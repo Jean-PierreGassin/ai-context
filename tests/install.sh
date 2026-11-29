@@ -310,6 +310,7 @@ test_global_install() {
     || fail 'global install left a Claude skill without its references'
 
   assert_jq '.enabledPlugins["personal@example"] == true' "$global_root/.claude/settings.json"
+  assert_jq '.syncClaudeAiPlugins == false' "$global_root/.claude/settings.json"
   assert_jq '[.hooks.Stop[].hooks[].command | select(test("[.]agents/hooks/play-sound[.]sh"))] | length == 1' \
     "$global_root/.claude/settings.json"
   assert_jq '[.hooks.Stop[].hooks[].command | select(test("[.]claude/hooks/"))] | length == 0' \
