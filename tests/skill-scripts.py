@@ -186,7 +186,104 @@ class SkillScriptsTests(unittest.TestCase):
         self.assertEqual(state_res.returncode, 0, state_res.stderr)
         self.assertIn("Branch: feat/demo @", state_res.stdout)
         self.assertIn("handoff: owned by ABC-1 - Demo; previous session sess-123 stopped", state_res.stdout)
-        self.assertIn(str(state_home / "agents" / "handoff" / "my-app-wt-feat-demo.md"), state_res.stdout)
+        handoff_dir = state_home / "agents" / "handoff"
+        self.assertIn(f"Handoff path: {handoff_dir / 'my-app-wt-feat-demo-'}", state_res.stdout)
+
+        paths = set()
+        for session_id in ("aaaaaaaa-1111-2222-3333-444455556666", "bbbbbbbb-1111-2222-3333-444455556666"):
+            res = run(
+                ["python3", str(state_script)],
+                cwd=wt,
+                env={"XDG_STATE_HOME": str(state_home), "CLAUDE_CODE_SESSION_ID": session_id},
+            )
+            self.assertEqual(res.returncode, 0, res.stderr)
+            line = next(row for row in res.stdout.splitlines() if row.startswith("Handoff path: "))
+            path = pathlib.Path(line.removeprefix("Handoff path: "))
+            self.assertIn(session_id[:8], path.name)
+            self.assertNotIn(session_id, path.name)
+            paths.add(path)
+        self.assertEqual(len(paths), 2)
+
+        handoff_dir.mkdir(parents=True)
+        taken = run(["python3", str(state_script)], cwd=wt, env={"XDG_STATE_HOME": str(state_home), "CLAUDE_CODE_SESSION_ID": "sess-aaa"})
+        taken_path = pathlib.Path(next(r for r in taken.stdout.splitlines() if r.startswith("Handoff path: ")).removeprefix("Handoff path: "))
+        taken_path.write_text("another task's note\n")
+        again = run(["python3", str(state_script)], cwd=wt, env={"XDG_STATE_HOME": str(state_home), "CLAUDE_CODE_SESSION_ID": "sess-aaa"})
+        again_path = pathlib.Path(next(r for r in again.stdout.splitlines() if r.startswith("Handoff path: ")).removeprefix("Handoff path: "))
+        self.assertNotEqual(again_path, taken_path)
+        self.assertFalse(again_path.exists())
+
+    def test_handoff_start_and_retire_sessions(self) -> None:
+        store = self.tmp / "agents.json"
+        store.write_text("[]")
+        fake = self.tmp / "fake-claude"
+        fake.write_text(
+            """#!/usr/bin/env python3
+import json, os, pathlib, subprocess, sys, time, uuid
+store = pathlib.Path(os.environ["FAKE_STORE"])
+rows = json.loads(store.read_text())
+args = sys.argv[1:]
+if args[:1] == ["agents"]:
+    print(json.dumps(rows))
+elif args[:1] == ["--bg"]:
+    full = str(uuid.uuid4())
+    name = args[args.index("--name") + 1]
+    rows.append({"id": full[:8], "sessionId": full, "name": name, "startedAt": int(time.time() * 1000)})
+    store.write_text(json.dumps(rows))
+    pathlib.Path(os.environ["FAKE_PROMPT"]).write_text(args[-1])
+    subprocess.Popen(["python3", "-c", "import time; time.sleep(120)", full], start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+elif args[:1] == ["rm"]:
+    store.write_text(json.dumps([r for r in rows if r["id"] != args[1]]))
+"""
+        )
+        fake.chmod(0o755)
+        handoff = self.tmp / "note.md"
+        handoff.write_text("continue\n")
+        prompt_file = self.tmp / "prompt.txt"
+        jobs = self.tmp / "jobs"
+        env = {
+            "HANDOFF_CLAUDE_BIN": str(fake),
+            "HANDOFF_JOBS_DIR": str(jobs),
+            "HANDOFF_WAIT_SECONDS": "5",
+            "FAKE_STORE": str(store),
+            "FAKE_PROMPT": str(prompt_file),
+            "CLAUDE_CODE_SESSION_ID": "",
+        }
+        script = SKILLS_ROOT / "handoff" / "scripts" / "handoff-finish.sh"
+        old_full = "0ld5e55f-1111-2222-3333-444455556666"
+
+        started = run(["bash", str(script), "start", "ABC-1 - Demo - next", "haiku", str(handoff), old_full], cwd=self.tmp, env=env)
+        self.assertEqual(started.returncode, 0, started.stderr)
+        self.assertRegex(started.stdout, r"^started [0-9a-f]{8} \(ABC-1 - Demo - next\)")
+        prompt = prompt_file.read_text()
+        self.assertIn(f"bash {script} retire 0ld5e55f", prompt)
+        self.assertNotIn(old_full, prompt)
+
+        taken = run(["bash", str(script), "start", "ABC-1 - Demo - next", "haiku", str(handoff), old_full], cwd=self.tmp, env=env)
+        self.assertEqual(taken.returncode, 1)
+        self.assertIn("already titled", taken.stderr)
+
+        new_short = started.stdout.split()[1]
+        full = next(r["sessionId"] for r in __import__("json").loads(store.read_text()) if r["id"] == new_short)
+        (jobs / new_short).mkdir(parents=True)
+        (jobs / new_short / "state.json").write_text('{"bridgeSessionId": "cse_demo", "name": "ABC-1 - Demo - next"}')
+
+        refused = run(["bash", str(script), "retire", new_short], cwd=self.tmp, env={**env, "CLAUDE_CODE_SESSION_ID": full})
+        self.assertEqual(refused.returncode, 1)
+        self.assertIn("refusing", refused.stderr)
+
+        retired = run(["bash", str(script), "retire", new_short], cwd=self.tmp, env=env)
+        self.assertEqual(retired.returncode, 0, retired.stderr)
+        self.assertIn(f"retired {new_short}", retired.stdout)
+        self.assertIn('archive "ABC-1 - Demo - next" in the Claude app', retired.stdout)
+        self.assertEqual(store.read_text(), "[]")
+
+        store.write_text("not json")
+        unreadable = run(["bash", str(script), "retire", "abcdef12"], cwd=self.tmp, env=env)
+        self.assertEqual(unreadable.returncode, 1)
+        self.assertIn("could not read claude agents", unreadable.stderr)
+        leftover = subprocess.run(["pgrep", "-f", full], capture_output=True, text=True)
+        self.assertEqual(leftover.stdout.strip(), "")
 
     def test_diff_and_pr_context(self) -> None:
         repo = self.tmp / "repo-pr"

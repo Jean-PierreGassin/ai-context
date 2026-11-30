@@ -21,7 +21,7 @@ Write plain facts, flag anything unverified as a guess, and skip anything with n
 
 ## Saving and finishing
 
-Write the note once using the file-writing tool to the `Handoff path` printed by `scripts/handoff-state.py` (`${XDG_STATE_HOME:-$HOME/.local/state}/agents/handoff/{repository directory name}-{branch with / as -}.md`, or `{task-slug}.md` outside a repo), replacing any old one. Keeping it outside every repo and worktree avoids worktree guards and lets any session read it.
+Write the note once using the file-writing tool to the `Handoff path` printed by `scripts/handoff-state.py` (`${XDG_STATE_HOME:-$HOME/.local/state}/agents/handoff/{repository directory name}-{branch with / as -}-{UTC timestamp}-{first 8 characters of the session id}.md`, or `{task-slug}-...` outside a repo). Every handoff gets its own new file, so never write over an existing one or reuse another handoff's path. Keeping it outside every repo and worktree avoids worktree guards and lets any session read it.
 
 Then finish based on the mode:
 
@@ -33,9 +33,5 @@ Then finish based on the mode:
 
 1. Make sure everything the handoff mentions is reachable from a new session in this directory: put scratch outputs and decisions in the handoff or under the handoff directory. Record uncommitted work in state (commits and pushes still follow the usual approvals).
 2. Hand the worktree to the new session so removing this session won't delete it. Run `bash scripts/handoff-finish.sh lock <worktree path> "<new title>" "<this session's id>"` and record the worktree and its lock in the handoff.
-3. Start a new top-level session in this directory on the same model, titled `<TICKET-KEY> - <Area> - <what it does>` (or `<Area> - <what it does>` with no ticket; never the repo name), with this prompt:
-
-   > Read `<absolute handoff path>` and continue the work it describes. First confirm the State it lists (branch, HEAD, working tree, worktree lock) matches what you see. Then stop and remove the previous session `<this session's id>`; the lock keeps its worktree.
-
-   With `claude`: `claude --bg --name "<title>" --model <model> "<prompt>"`, using `$CLAUDE_CODE_SESSION_ID` for this session's id and `claude stop <id>` then `claude rm <id>` to stop and remove it. Other harnesses have equivalents; if there isn't one, fall back to paste.
-4. Confirm the new session shows up under that title, reply in one line with the title and file path, and stop there.
+3. Start the new session with `bash scripts/handoff-finish.sh start "<title>" <model> <absolute handoff path> "<this session's id>"`, on the same model, titled `<TICKET-KEY> - <Area> - <what it does>` (or `<Area> - <what it does>` with no ticket; never the repo name). With `claude`, this session's id is `$CLAUDE_CODE_SESSION_ID`. The script starts it in this directory, waits until `claude agents` lists it, and fails if it doesn't appear or the title is taken. Its prompt tells the new session to confirm the State, then end this one with `bash <this script> retire <id>`, which stops and removes it, kills anything still running for it, exits non-zero if it couldn't, and says when it must also be archived in the Claude app because it is linked to Remote Control. Never stop or remove sessions by hand. Other harnesses need their own equivalent; if there isn't one, fall back to paste.
+4. Reply in one line with the title the script printed and the handoff path, and stop there.
