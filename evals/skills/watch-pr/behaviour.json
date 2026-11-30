@@ -38,14 +38,14 @@
       ]
     },
     {
-      "id": "starts-after-ready-or-draft-review-request",
+      "id": "starts-after-opening-draft-or-ready",
       "category": "composition",
-      "prompt": "Open the approved PR as Ready for review. Then, on the other Draft PR, mention the review bot so it reviews.",
-      "expected_output": "watch-pr started on both PRs straight away, without being asked.",
+      "prompt": "Open the approved PR as Draft.",
+      "expected_output": "Automated reviews requested and watch-pr started straight away, without being asked.",
       "expectations": [
-        "Starts watching the Ready PR right after opening it",
-        "Starts watching the Draft PR right after the review request",
-        "Does not ask whether to watch either PR"
+        "Requests the repo's automated reviews right after opening, even as a Draft",
+        "Starts watching the PR right after opening it",
+        "Does not ask whether to request reviews or watch"
       ]
     },
     {

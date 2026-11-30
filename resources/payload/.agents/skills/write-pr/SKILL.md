@@ -15,7 +15,7 @@ Check `${XDG_CONFIG_HOME:-$HOME/.config}/agents/write-pr` first: the user's PR r
 4. Draft the title and main context, and show them with the target branch and Draft/Ready state for approval before opening.
 5. Fill in the repo's PR template with the approved context unchanged, open the PR in the approved state, and assign it to the author.
 6. Keep the body updated as the PR evolves.
-7. Start `watch-pr` right after opening a PR as Ready, or after requesting a review on a Draft (for example by mentioning a review bot).
+7. Right after opening, Draft or Ready, request the repo's automated reviews (for example by mentioning a review bot) and start `watch-pr`.
 
 ## What goes in it
 
