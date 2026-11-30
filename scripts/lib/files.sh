@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# shellcheck disable=SC2154 # set by the sourcing script: is_dry_run, force_install, is_interactive
+# shellcheck disable=SC2154 # set by the sourcing script: is_dry_run, force_install, is_interactive, target_root, temporary_root
 
 ensure_directory() {
   [[ "$is_dry_run" == true ]] || mkdir -p "$1"
@@ -58,21 +58,40 @@ absolutise_agents_paths() {
   match_file_mode "$source_path" "$rewritten_path"
 }
 
+record_installed_path() {
+  if [[ "$is_dry_run" == true ]]; then return 0; fi
+  printf '%s\n' "${1#"$target_root/"}" >>"$temporary_root/installed-paths"
+}
+
+is_unchanged_since_install() {
+  local target_path="$1" recorded_sha actual_sha
+  recorded_sha="$(awk -F '\t' -v path="${target_path#"$target_root/"}" '$2 == path {print $1; exit}' \
+    "$temporary_root/installed-hashes")"
+  [[ -n "$recorded_sha" ]] || return 1
+  actual_sha="$(file_git_blob_sha "$target_path")"
+  [[ "$actual_sha" == "$recorded_sha" ]]
+}
+
 copy_managed_file() {
   local source_path="$1" target_path="$2" display_path="$3"
   if reject_unsafe_target "$target_path" "$display_path"; then return 0; fi
-  if [[ -f "$target_path" ]] && cmp -s "$source_path" "$target_path"; then return 0; fi
-  if [[ -e "$target_path" ]] && ! should_replace "$display_path"; then
+  if [[ -f "$target_path" ]] && cmp -s "$source_path" "$target_path"; then
+    record_installed_path "$target_path"
+    return 0
+  fi
+  if [[ ! -e "$target_path" ]]; then
+    record_change "installed $display_path"
+  elif is_unchanged_since_install "$target_path"; then
+    record_change "updated $display_path"
+  elif should_replace "$display_path"; then
+    record_change "replaced $display_path"
+  else
     record_skip "left existing $display_path unchanged"
     return 0
   fi
-  if [[ -e "$target_path" ]]; then
-    record_change "replaced $display_path"
-  else
-    record_change "installed $display_path"
-  fi
   if [[ "$is_dry_run" == true ]]; then return 0; fi
   atomic_copy "$source_path" "$target_path"
+  record_installed_path "$target_path"
 }
 
 copy_managed_skill_file() {
