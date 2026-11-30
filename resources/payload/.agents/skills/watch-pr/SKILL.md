@@ -1,6 +1,6 @@
 ---
 name: watch-pr
-description: Watch an open pull request for CI failures, conflicts and review feedback, and act on each with proof. Use right after opening a PR as Ready, after requesting a review on a Draft (for example by mentioning a review bot), or when asked to keep an eye on one.
+description: Watch an open pull request for CI failures, conflicts and review feedback, and act on each with proof. Use right after opening a PR, Draft or Ready, after requesting a review, or when asked to keep an eye on one.
 ---
 
 Keep the PR green, up to date, and answered until it merges or closes. Handle each event without waiting on the user.
