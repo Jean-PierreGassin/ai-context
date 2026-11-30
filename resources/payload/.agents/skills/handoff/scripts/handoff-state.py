@@ -2,6 +2,7 @@
 """Print verified git, worktree, PR, and output-path state for a handoff."""
 from __future__ import annotations
 
+import datetime
 import os
 import pathlib
 import re
@@ -19,17 +20,27 @@ def git(cwd: pathlib.Path, *args: str) -> subprocess.CompletedProcess[str]:
     )
 
 
+def safe_name(value: str) -> str:
+    return re.sub(r"[^A-Za-z0-9._-]+", "-", value).strip("-")
+
+
 def handoff_path(repo_root: pathlib.Path | None, branch: str, slug: str) -> pathlib.Path:
     state_home = pathlib.Path(
         os.environ.get("XDG_STATE_HOME") or (pathlib.Path.home() / ".local" / "state")
     )
     if repo_root is not None:
-        safe_branch = branch.replace("/", "-")
-        name = f"{repo_root.name}-{safe_branch}.md"
+        base = f"{repo_root.name}-{branch.replace('/', '-')}"
     else:
-        safe_slug = re.sub(r"[^A-Za-z0-9._-]+", "-", slug).strip("-") or "session"
-        name = f"{safe_slug}.md"
-    return state_home / "agents" / "handoff" / name
+        base = safe_name(slug) or "session"
+    stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%d-%H%M%S")
+    session = safe_name(os.environ.get("CLAUDE_CODE_SESSION_ID", ""))[:8] or str(os.getpid())
+    directory = state_home / "agents" / "handoff"
+    candidate = directory / f"{base}-{stamp}-{session}.md"
+    suffix = 2
+    while candidate.exists():
+        candidate = directory / f"{base}-{stamp}-{session}-{suffix}.md"
+        suffix += 1
+    return candidate
 
 
 def main(argv: list[str] | None = None) -> int:

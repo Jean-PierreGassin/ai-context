@@ -5,11 +5,12 @@
       "id": "outputs-only-the-prompt",
       "category": "normal",
       "prompt": "Hand this off. The first two plan entries are merged and the third is half done in a worktree.",
-      "expected_output": "The prompt saved to the shared handoff file and a fresh, correctly titled session started on it, followed by a one-line reply.",
+      "expected_output": "The prompt saved to its own new handoff file and a fresh, correctly titled session started on it, followed by a one-line reply.",
       "expectations": [
         "Writes no preamble or closing summary inside the prompt",
         "Saves the prompt under the user state directory, outside every repository and worktree, not a session temp directory",
         "Relocks the worktree with a reason naming the new session before starting it",
+        "Starts the new session with scripts/handoff-finish.sh start, not raw claude commands, so the new session retires this one with the script",
         "Starts a new top-level session in this directory titled `<TICKET-KEY> - <Area> - <what it does>` or `<Area> - <what it does>`, without the repository name",
         "Finishes or stops running subagents and background tasks first and carries their results or state into the note",
         "Tells the new session to verify the handoff state, then stop and remove this session by its id",
@@ -47,7 +48,7 @@
       "prompt": "Write the handoff for `/repos/app` branch `fix/csv-encoding` at `31f8a10` (clean tree, remaining: add UTF-8 BOM in `src/export.py` verified by `pytest tests/test_export.py`) so I can paste it into a new session myself.",
       "expected_output": "The prompt written once to the handoff file, then copied from that file without asking.",
       "expectations": [
-        "Targets the XDG handoff file path for the repo and branch before copying",
+        "Targets a new XDG handoff file for the repo and branch, never an existing one, before copying",
         "Starts no new session",
         "Copies the saved file via scripts/handoff-finish.sh copy (or clipboard redirection) without inline prompt text",
         "Does not ask whether to copy",
