@@ -112,11 +112,32 @@ def load_ownership(
     return sorted({validate_owned_skill_path(value) for value in data["owned_skill_paths"]})
 
 
+def calculate_git_blob_sha(path: pathlib.Path) -> str:
+    content = path.read_bytes()
+    return hashlib.sha1(f"blob {len(content)}\0".encode() + content).hexdigest()
+
+
+def load_installed_file_hashes(history_root: pathlib.Path) -> dict[str, str]:
+    ledger_path = ownership_path(history_root)
+    if not ledger_path.exists():
+        return {}
+    recorded_hashes = json.loads(ledger_path.read_text()).get("installed_file_hashes", {})
+    if not isinstance(recorded_hashes, dict):
+        raise ValueError(f"invalid ownership ledger: {ledger_path}")
+    return {str(validate_relative_path(path)): blob_sha for path, blob_sha in recorded_hashes.items()}
+
+
+def hash_installed_files(target_root: pathlib.Path, installed_paths_listing: pathlib.Path) -> dict[str, str]:
+    installed_paths = {validate_relative_path(line) for line in installed_paths_listing.read_text().splitlines() if line}
+    return {str(path): calculate_git_blob_sha(target_root / path) for path in installed_paths}
+
+
 def write_ownership(
     history_root: pathlib.Path,
     paths: list[pathlib.Path],
     scope: str,
     target_root: pathlib.Path,
+    installed_file_hashes: dict[str, str],
 ) -> None:
     history_root.mkdir(parents=True, exist_ok=True, mode=0o700)
     history_root.chmod(0o700)
@@ -127,6 +148,7 @@ def write_ownership(
         "scope": scope,
         "target": str(target_root.resolve()),
         "owned_skill_paths": [str(path) for path in sorted(set(paths))],
+        "installed_file_hashes": dict(sorted(installed_file_hashes.items())),
     }
     temporary_path.write_text(json.dumps(data, indent=2) + "\n")
     temporary_path.chmod(0o600)
@@ -262,7 +284,10 @@ def restore_snapshot(
 
 def parse_arguments() -> argparse.Namespace:
     parser = argparse.ArgumentParser()
-    parser.add_argument("command", choices=["snapshot", "history", "rollback", "ownership", "set-ownership"])
+    parser.add_argument(
+        "command",
+        choices=["snapshot", "history", "rollback", "ownership", "set-ownership", "installed-hashes"],
+    )
     parser.add_argument("--scope", choices=["project", "global"], required=True)
     parser.add_argument("--target", type=pathlib.Path, required=True)
     parser.add_argument("--payload", type=pathlib.Path, required=True)
@@ -270,6 +295,7 @@ def parse_arguments() -> argparse.Namespace:
     parser.add_argument("--action", default="install")
     parser.add_argument("--snapshot-id")
     parser.add_argument("--legacy-ownership", type=pathlib.Path)
+    parser.add_argument("--installed-paths", type=pathlib.Path)
     return parser.parse_args()
 
 
@@ -281,12 +307,17 @@ def main() -> int:
         for path in load_ownership(history_root, arguments.scope, target_root, arguments.legacy_ownership):
             print(path)
         return 0
+    if arguments.command == "installed-hashes":
+        for path, blob_sha in load_installed_file_hashes(history_root).items():
+            print(f"{blob_sha}\t{path}")
+        return 0
     if arguments.command == "set-ownership":
         write_ownership(
             history_root,
             desired_skill_paths(arguments.payload, arguments.scope),
             arguments.scope,
             target_root,
+            hash_installed_files(target_root, arguments.installed_paths),
         )
         return 0
     if arguments.command == "snapshot":
@@ -347,7 +378,13 @@ def main() -> int:
         validate_owned_skill_path(value)
         for value in selected_metadata.get("owned_skill_paths", [str(path) for path in current_owned_paths])
     ]
-    write_ownership(history_root, restored_ownership, arguments.scope, target_root)
+    write_ownership(
+        history_root,
+        restored_ownership,
+        arguments.scope,
+        target_root,
+        load_installed_file_hashes(history_root),
+    )
     print(f'{selected_metadata["id"]}\t{safety_snapshot}')
     return 0
 

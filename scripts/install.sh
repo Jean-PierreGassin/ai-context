@@ -279,7 +279,8 @@ apply_installation() {
     return 1
   fi
   python3 "$repository_root/scripts/state.py" set-ownership \
-    --scope "$scope" --target "$target_root" --payload "$payload_root" --state-root "$state_root"
+    --scope "$scope" --target "$target_root" --payload "$payload_root" --state-root "$state_root" \
+    --installed-paths "$temporary_root/installed-paths"
   printf '\n'
   success "Installed: $changed_count changed, $skipped_count unchanged"
   if ! command -v plannotator >/dev/null 2>&1; then
@@ -290,6 +291,10 @@ apply_installation() {
 main() {
   temporary_root="$(mktemp -d "${TMPDIR:-/tmp}/ai-context-install.XXXXXX")"
   trap 'rm -rf -- "$temporary_root"' EXIT
+  python3 "$repository_root/scripts/state.py" installed-hashes \
+    --scope "$scope" --target "$target_root" --payload "$payload_root" \
+    --state-root "$(resolve_state_root)" >"$temporary_root/installed-hashes"
+  : >"$temporary_root/installed-paths"
 
   plan_installation
 

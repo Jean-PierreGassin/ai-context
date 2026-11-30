@@ -21,6 +21,9 @@ readonly symlink_root="$fixture_root/symlink-home"
 readonly outside_root="$fixture_root/outside"
 readonly version_target="$fixture_root/version-target"
 readonly ownership_root="$fixture_root/ownership-target"
+readonly release_root="$fixture_root/release"
+readonly upgrade_root="$fixture_root/upgrade"
+readonly upgrade_home="$fixture_root/upgrade-home"
 
 scope=project
 caller_dir=
@@ -41,6 +44,10 @@ run_install() {
 
 run_dry_install() {
   "$repository_root/scripts/install.sh" "$scope" "$caller_dir" "$force_install" true false "$replace_config"
+}
+
+run_release_install() {
+  "$release_root/scripts/install.sh" "$scope" "$caller_dir" false false false false >/dev/null
 }
 
 run_rollback() {
@@ -253,6 +260,39 @@ test_fresh_install_rolls_back_to_nothing() {
   caller_dir="$project_root"
 }
 
+test_upgrade_updates_unmodified_managed_files() {
+  local hook_path='.agents/hooks/agent_hooks/main.py'
+
+  mkdir -p "$release_root" "$upgrade_root" "$upgrade_home"
+  cp -R "$repository_root/scripts" "$repository_root/resources" "$release_root/"
+  scope=project
+  caller_dir="$upgrade_root"
+  run_release_install
+  printf '# next release\n' >>"$release_root/resources/payload/$hook_path"
+  run_release_install
+  cmp -s "$release_root/resources/payload/$hook_path" "$upgrade_root/$hook_path" \
+    || fail 'upgrade left an unmodified managed file at its previous release'
+
+  printf '# local edit\n' >>"$upgrade_root/$hook_path"
+  printf '# another release\n' >>"$release_root/resources/payload/$hook_path"
+  run_release_install
+  grep -Fxq '# local edit' "$upgrade_root/$hook_path" \
+    || fail 'upgrade replaced a hand-edited managed file without confirmation'
+
+  scope=global
+  HOME="$upgrade_home"
+  export HOME
+  run_release_install
+  printf '\nnext release\n' >>"$release_root/resources/payload/AGENTS.md"
+  run_release_install
+  grep -Fxq 'next release' "$upgrade_home/.agents/AGENTS.md" \
+    || fail 'upgrade left the unmodified global instructions at their previous release'
+  HOME="$previous_home"
+  export HOME
+  scope=project
+  caller_dir="$project_root"
+}
+
 # ---------- Global install ----------
 
 test_global_install() {
@@ -413,6 +453,7 @@ main() {
   test_owned_skill_pruning_and_rollback
   test_rollback_restores_and_reapplies
   test_fresh_install_rolls_back_to_nothing
+  test_upgrade_updates_unmodified_managed_files
   test_global_install
   test_doctor_passes_on_the_installed_project
   test_version_rollback_removes_new_paths
