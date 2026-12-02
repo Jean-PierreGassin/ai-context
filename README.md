@@ -53,7 +53,7 @@ Rules a machine can check run as hooks. Rules that need judgement are plain-Engl
 
 - `migration-generator` refuses a hand-written Laravel migration and points to `php artisan make:migration`.
 - `play-sound` plays a sound when an interactive turn ends.
-- `context-handoff` (Claude) stops a session past ~250k tokens of context and tells it to hand off to a fresh session.
+- `context-handoff` (Claude) stops a session past ~350k tokens of context and tells it to hand off to a fresh session.
 
 Installing over an earlier version removes the retired `ask-first` and `commit-gate` hooks. A retired file you changed is left in place.
 

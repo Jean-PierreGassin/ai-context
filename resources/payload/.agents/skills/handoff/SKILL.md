@@ -1,6 +1,6 @@
 ---
 name: handoff
-description: Write a handoff prompt that lets the next session continue the current work cold, and start the fresh session that takes over and keeps working. Use when handing work to another session, agent or person, or when context passes ~250k tokens.
+description: Write a handoff prompt that lets the next session continue the current work cold, and start the fresh session that takes over and keeps working. Use when handing work to another session, agent or person, or when context passes ~350k tokens.
 ---
 
 Write the handoff as a prompt to the next session: a senior engineer who knows the stack well but hasn't seen this conversation, and who acts on it at once. Address it to them in the imperative ("Read X. Run Y. Fix Z."). It is a working prompt, not a report or a session log.
@@ -29,7 +29,7 @@ Write the note once using the file-writing tool to the `Handoff path` printed by
 
 Then finish based on the mode:
 
-- **continue** (default, and at ~250k tokens): move this work to a fresh session (steps below).
+- **continue** (default, and at ~350k tokens): move this work to a fresh session (steps below).
 - **paste** (the user wants text to paste, or a human is taking over): run `bash scripts/handoff-finish.sh copy <handoff path>` and reply in one line with the path and whether copying worked.
 - **brief** (`dispatch-session` needs a subagent brief): reply with the file path.
 

@@ -42,10 +42,14 @@ check() {
   printf '{"session_id":"%s","transcript_path":"%s","stop_hook_active":%s}' "$session" "$path" "$active" | sh "$hook"
 }
 
-large="$(transcript large 260000)"
+large="$(transcript large 360000)"
+below="$(transcript below 349997)"
+at="$(transcript at 349998)"
 small="$(transcript small 120000 400000)"
 
 expect 'a stop under the limit passes' '^$' "$(check under "$small")"
+expect 'a stop one token below 350,000 passes' '^$' "$(check below "$below")"
+expect 'a stop at 350,000 is blocked' '"decision": "block".*~350k tokens' "$(check at "$at")"
 expect 'a sidechain over the limit does not count' '^$' "$(check sidechain "$small")"
 expect 'a stop over the limit is blocked with the handoff instruction' '"decision": "block".*handoff' "$(check over "$large")"
 expect 'the block fires once per session' '^$' "$(check over "$large")"

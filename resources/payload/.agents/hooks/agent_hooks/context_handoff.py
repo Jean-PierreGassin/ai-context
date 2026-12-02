@@ -7,10 +7,10 @@ from typing import Any
 from agent_hooks import event
 from agent_hooks.state import JsonStore
 
-LIMIT_TOKENS = 250_000
+LIMIT_TOKENS = 350_000
 TAIL_BYTES = 4 * 1024 * 1024
 REASON = (
-    "Context is over ~250k tokens. Finish the current step, then use the `handoff` skill in continue mode: "
+    "Context has reached ~350k tokens. Finish the current step, then use the `handoff` skill in continue mode: "
     "start a fresh session on this work and stop here."
 )
 
@@ -65,7 +65,7 @@ def main(arguments: list[str]) -> int:
     if hook_event.get("stop_hook_active"):
         return 0
 
-    if context_tokens(str(hook_event.get("transcript_path", ""))) <= LIMIT_TOKENS:
+    if context_tokens(str(hook_event.get("transcript_path", ""))) < LIMIT_TOKENS:
         return 0
 
     if first_crossing(event.session_name(hook_event)):
