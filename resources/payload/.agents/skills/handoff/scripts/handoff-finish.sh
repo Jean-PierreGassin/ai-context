@@ -4,6 +4,8 @@ set -euo pipefail
 CLAUDE_BIN="${HANDOFF_CLAUDE_BIN:-claude}"
 JOBS_DIR="${HANDOFF_JOBS_DIR:-$HOME/.claude/jobs}"
 WAIT_SECONDS="${HANDOFF_WAIT_SECONDS:-30}"
+RETIRE_DELAY="${HANDOFF_RETIRE_DELAY:-20}"
+PERMISSION_MODE="${HANDOFF_PERMISSION_MODE:-auto}"
 SCRIPT_PATH="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$(basename "${BASH_SOURCE[0]}")"
 
 usage() {
@@ -69,18 +71,19 @@ cmd_start() {
 
   local prompt retire_command
   printf -v retire_command 'bash %q retire %q' "$SCRIPT_PATH" "$old_session_id"
-  prompt="Read \`$handoff_file\` and continue the work it describes. First confirm the State it lists (branch, HEAD, working tree, worktree lock) matches what you see. Then end the previous session by running \`$retire_command\` and check it exits 0; the worktree lock keeps its worktree. Pass on any line it prints about archiving."
+  prompt="Read \`$handoff_file\`: it is your prompt. Confirm the State it lists (branch, HEAD, working tree, worktree lock) matches what you see. The previous session is retired automatically; run \`$retire_command\` to make sure it is gone and check it exits 0 (it is safe to repeat, and the worktree lock keeps the worktree). Pass on any line it or \`$handoff_file.retire.log\` prints about archiving. Then work through the remaining pieces without asking whether to continue, stopping only for a decision that is the user's or an approval your instructions require."
 
   local since
   since="$(python3 -I -c 'import time; print(int(time.time() * 1000) - 5000)')"
-  "$CLAUDE_BIN" --bg --name "$title" --model "$model" "$prompt" >/dev/null </dev/null
+  "$CLAUDE_BIN" --bg --name "$title" --model "$model" --permission-mode "$PERMISSION_MODE" "$prompt" >/dev/null </dev/null
 
   local waited=0
   local new_id=""
   while [[ "$waited" -lt "$WAIT_SECONDS" ]]; do
     new_id="$(agents_field name "$title" "$since" | head -n 1)" || new_id=""
     if [[ -n "$new_id" ]]; then
-      printf 'started %s (%s)\n' "$new_id" "$title"
+      schedule_retire "$old_session_id" "$handoff_file.retire.log"
+      printf 'started %s (%s); retiring %s in %ss\n' "$new_id" "$title" "$old_session_id" "$RETIRE_DELAY"
       return 0
     fi
     sleep 1
@@ -88,6 +91,19 @@ cmd_start() {
   done
   printf 'new session %s did not appear in claude agents within %ss\n' "$title" "$WAIT_SECONDS" >&2
   return 1
+}
+
+schedule_retire() {
+  # shellcheck disable=SC2016
+  python3 -I -c '
+import os, subprocess, sys
+env = {k: v for k, v in os.environ.items() if k != "CLAUDE_CODE_SESSION_ID"}
+with open(sys.argv[4], "a") as log:
+    subprocess.Popen(
+        ["bash", "-c", "sleep \"$1\"; exec bash \"$2\" retire \"$3\"", "retire", *sys.argv[1:4]],
+        env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True,
+    )
+' "$RETIRE_DELAY" "$SCRIPT_PATH" "$1" "$2"
 }
 
 session_pids() {
