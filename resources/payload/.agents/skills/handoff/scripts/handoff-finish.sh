@@ -71,7 +71,7 @@ cmd_start() {
 
   local prompt retire_command
   printf -v retire_command 'bash %q retire %q' "$SCRIPT_PATH" "$old_session_id"
-  prompt="Read \`$handoff_file\`: it is your prompt. Confirm the State it lists (branch, HEAD, working tree, worktree lock) matches what you see. The previous session is retired automatically; run \`$retire_command\` to make sure it is gone and check it exits 0 (it is safe to repeat, and the worktree lock keeps the worktree). Pass on any line it or \`$handoff_file.retire.log\` prints about archiving. Then work through the remaining pieces without asking whether to continue, stopping only for a decision that is the user's or an approval your instructions require."
+  prompt="Read \`$handoff_file\`: it is your prompt. Start your first reply by restating the note's Last session section to the user as written, so they can read what the previous session changed. Confirm the State it lists (branch, HEAD, working tree, worktree lock) matches what you see. The previous session is retired automatically; run \`$retire_command\` to make sure it is gone and check it exits 0 (it is safe to repeat, and the worktree lock keeps the worktree). Pass on any line it or \`$handoff_file.retire.log\` prints about archiving. Then work through the remaining pieces without asking whether to continue, stopping only for a decision that is the user's or an approval your instructions require."
 
   local since
   since="$(python3 -I -c 'import time; print(int(time.time() * 1000) - 5000)')"
