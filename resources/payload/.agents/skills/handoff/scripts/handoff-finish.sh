@@ -117,6 +117,47 @@ session_pids() {
   } | sort -u
 }
 
+# `claude rm` keeps a session listed (and resumable) while its recorded worktree is
+# locked, and the handoff lock is what keeps that worktree for the new session. When the
+# lock is a handoff lock, drop the worktree from the stopped session's job state so `rm`
+# removes the session and leaves the worktree alone. Any other lock is respected.
+release_handed_off_worktree() {
+  local state_file="$1"
+  [[ -f "$state_file" ]] || return 0
+  local worktree
+  worktree="$(python3 -I -c '
+import json, sys
+try:
+    print(json.load(open(sys.argv[1])).get("worktreePath") or "")
+except (OSError, ValueError):
+    pass
+' "$state_file")"
+  [[ -n "$worktree" && -d "$worktree" ]] || return 0
+  if ! git -C "$worktree" worktree list --porcelain 2>/dev/null </dev/null | python3 -I -c '
+import os, sys
+path = os.path.realpath(sys.argv[1])
+for block in sys.stdin.read().split("\n\n"):
+    lines = block.splitlines()
+    if lines and os.path.realpath(lines[0].removeprefix("worktree ")) == path:
+        sys.exit(0 if any(line.startswith("locked handoff:") for line in lines) else 1)
+sys.exit(1)
+' "$worktree"; then
+    return 0
+  fi
+  python3 -I -c '
+import json, os, sys
+path = sys.argv[1]
+state = json.load(open(path))
+for key in ("worktreePath", "worktreeBranch"):
+    state.pop(key, None)
+tmp = path + ".tmp"
+with open(tmp, "w") as handle:
+    json.dump(state, handle)
+os.replace(tmp, path)
+' "$state_file"
+  printf 'kept worktree %s for the session it was handed to\n' "$worktree"
+}
+
 cmd_retire() {
   if [[ "$#" -ne 1 ]]; then
     usage
@@ -148,6 +189,7 @@ print(state.get("bridgeSessionId") or "-", state.get("name") or "")
   fi
 
   "$CLAUDE_BIN" stop "$short" >/dev/null 2>&1 </dev/null || true
+  release_handed_off_worktree "$JOBS_DIR/$short/state.json"
   "$CLAUDE_BIN" rm "$short" </dev/null || true
 
   local waited=0
