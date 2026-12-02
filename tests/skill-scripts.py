@@ -309,6 +309,66 @@ elif args[:1] == ["rm"]:
         leftover = subprocess.run(["pgrep", "-f", full], capture_output=True, text=True)
         self.assertEqual(leftover.stdout.strip(), "")
 
+    def test_handoff_retire_removes_session_whose_worktree_is_handed_off(self) -> None:
+        repo = self.tmp / "repo"
+        repo.mkdir()
+        init_git_repo(repo)
+        subprocess.run(["git", "commit", "--allow-empty", "-m", "init"], cwd=repo, check=True, capture_output=True)
+        worktree = self.tmp / "wt"
+        subprocess.run(["git", "worktree", "add", "-b", "wt", str(worktree)], cwd=repo, check=True, capture_output=True)
+        other = self.tmp / "other-wt"
+        subprocess.run(["git", "worktree", "add", "-b", "other", str(other)], cwd=repo, check=True, capture_output=True)
+        subprocess.run(["git", "worktree", "lock", "--reason", "release freeze", str(other)], cwd=repo, check=True, capture_output=True)
+
+        store = self.tmp / "agents.json"
+        jobs = self.tmp / "jobs"
+        sessions = {"0ld5e55f": worktree, "0th3r5e5": other}
+        store.write_text(json.dumps([{"id": s, "sessionId": f"{s}-1111-2222-3333-444455556666", "name": s, "startedAt": 0} for s in sessions]))
+        for short, path in sessions.items():
+            (jobs / short).mkdir(parents=True)
+            (jobs / short / "state.json").write_text(json.dumps({"name": short, "worktreePath": str(path), "worktreeBranch": path.name, "state": "stopped"}))
+        script = SKILLS_ROOT / "handoff" / "scripts" / "handoff-finish.sh"
+        lock = run(["bash", str(script), "lock", str(worktree), "ABC-1 - Demo - next", "0ld5e55f"], cwd=repo)
+        self.assertEqual(lock.returncode, 0, lock.stderr)
+
+        # Mirrors the real `claude rm`: it keeps a session whose recorded worktree is locked by something else.
+        fake = self.tmp / "fake-claude"
+        fake.write_text(
+            """#!/usr/bin/env python3
+import json, os, pathlib, subprocess, sys
+store = pathlib.Path(os.environ["FAKE_STORE"])
+rows = json.loads(store.read_text())
+args = sys.argv[1:]
+if args[:1] == ["agents"]:
+    print(json.dumps(rows))
+elif args[:1] == ["rm"]:
+    state = json.loads((pathlib.Path(os.environ["HANDOFF_JOBS_DIR"]) / args[1] / "state.json").read_text())
+    path = state.get("worktreePath")
+    if path:
+        listing = subprocess.run(["git", "-C", path, "worktree", "list", "--porcelain"], capture_output=True, text=True).stdout
+        block = next(b for b in listing.split("\\n\\n") if b.startswith(f"worktree {os.path.realpath(path)}\\n"))
+        if "\\nlocked" in block:
+            print(f"kept {args[1]} — its worktree is still at {path}")
+            sys.exit(1)
+    store.write_text(json.dumps([r for r in rows if r["id"] != args[1]]))
+"""
+        )
+        fake.chmod(0o755)
+        env = {"HANDOFF_CLAUDE_BIN": str(fake), "HANDOFF_JOBS_DIR": str(jobs), "FAKE_STORE": str(store), "CLAUDE_CODE_SESSION_ID": ""}
+
+        retired = run(["bash", str(script), "retire", "0ld5e55f"], cwd=self.tmp, env=env)
+        self.assertEqual(retired.returncode, 0, retired.stdout + retired.stderr)
+        self.assertIn("retired 0ld5e55f", retired.stdout)
+        self.assertNotIn("0ld5e55f", store.read_text())
+        self.assertTrue(worktree.is_dir())
+        listing = subprocess.run(["git", "worktree", "list", "--porcelain"], cwd=repo, capture_output=True, text=True).stdout
+        self.assertIn("locked handoff: owned by ABC-1 - Demo - next", listing)
+
+        kept = run(["bash", str(script), "retire", "0th3r5e5"], cwd=self.tmp, env=env)
+        self.assertEqual(kept.returncode, 1)
+        self.assertIn("0th3r5e5", store.read_text())
+        self.assertEqual(json.loads((jobs / "0th3r5e5" / "state.json").read_text())["worktreePath"], str(other))
+
     def test_diff_and_pr_context(self) -> None:
         repo = self.tmp / "repo-pr"
         repo.mkdir()
