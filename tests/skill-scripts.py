@@ -266,6 +266,7 @@ elif args[:1] == ["rm"]:
         self.assertTrue(prompt.startswith(f"Read `{handoff}`"))
         self.assertIn(f"bash {script} retire 0ld5e55f", prompt)
         self.assertIn("without asking", prompt)
+        self.assertIn("Start your first reply by restating the note's Last session section", prompt)
         self.assertNotIn(old_full, prompt)
         args = json.loads((self.tmp / "args.json").read_text())
         self.assertEqual(args[args.index("--permission-mode") + 1], "auto")

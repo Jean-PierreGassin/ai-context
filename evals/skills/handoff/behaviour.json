@@ -15,6 +15,7 @@
         "Finishes or stops running subagents and background tasks first and carries their results or state into the note",
         "Writes the note as an imperative prompt addressed to the next session, with only what changes the next move and no session history",
         "Ends the prompt with an instruction to keep working through the pieces without asking whether to continue",
+        "Starts the note with a Last session section for the user listing what the session changed, its results, and anything the user still has to do",
         "Relies on scripts/handoff-finish.sh start to retire this session automatically, and the new session confirms the retirement by its id",
         "Replies in a single line with the new session's title and the file path, then makes no further edits",
         "Cites the persisted plan and context files by path instead of restating them",

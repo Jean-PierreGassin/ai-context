@@ -9,7 +9,9 @@ First finish or stop any running subagents and background tasks, and carry their
 
 Run `python3 scripts/handoff-state.py` (in this skill's directory) to gather the verified location, branch, HEAD, working tree state, worktree locks, open PR, and exact output path. Link to plans, tickets, and reference files by exact path or URL instead of copying them in. Break the remaining work into independent pieces and mark where to start.
 
-Put in only what changes the next move:
+Start the note with a **Last session** section written for the user, not the next session. The user may have missed the previous session's final report, and the new session restates this section to them in its first reply. In short bullets, list what the session changed and its result: PRs opened or merged (with links), commits, files and installs changed, check results, decisions made, and anything the user still has to do. Include outcomes only, not how the session got there.
+
+After that section, put in only what changes the next move:
 - Goal and why, in one or two sentences
 - Exact paths or links to read first, with a short note on what each holds
 - Verified state on disk (from `scripts/handoff-state.py`, plus what's done and the last validation command and result)
