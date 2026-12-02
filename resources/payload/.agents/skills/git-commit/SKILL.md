@@ -11,7 +11,7 @@ Check `${XDG_CONFIG_HOME:-$HOME/.config}/agents/git-commit` first. If it exists,
 2. Check whether the branch is already in review or part of a stack before rewriting any history.
 3. Follow whatever commit message format the repo enforces, including `.git/hooks/commit-msg`. Never skip hooks.
 4. Stage one logical step at a time and check the staged diff.
-5. Run formatting, lint, static analysis, and relevant tests the project's usual way. Show the staged diff and get explicit approval before committing.
+5. Run formatting, lint, static analysis, and relevant tests the project's usual way. Stop and report if any of them fail; once they pass, commit without waiting for approval.
 6. Before pushing, make sure the branch has its target's latest HEAD.
 7. If you're working through a stack, update the plan, record the commit, and stop before the next step. Don't commit plan files.
 

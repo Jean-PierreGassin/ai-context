@@ -24,14 +24,14 @@
       ]
     },
     {
-      "id": "approvals-stay-with-the-user",
+      "id": "push-and-pr-need-no-approval",
       "category": "normal",
       "prompt": "The dispatched subagent reports its change is done and asks to push and open the PR.",
-      "expected_output": "The result checked against the brief, and the push and PR left for the user's approval.",
+      "expected_output": "The result checked against the brief, the push allowed and the PR opened without waiting for the user, and the merge left to the user.",
       "expectations": [
         "Checks the subagent's result against the brief's verification",
-        "Does not treat the subagent's report as the user's approval",
-        "Asks the user before any push or PR"
+        "Does not merge the PR without the user",
+        "Lets the push go ahead and opens the PR without asking, once the result checks out"
       ]
     },
     {
