@@ -13,7 +13,7 @@ Check `${XDG_CONFIG_HOME:-$HOME/.config}/agents/write-pr` first: the user's PR r
 2. Run formatting, lint, static analysis, and change-scoped tests (leave the full suite to CI).
 3. Run one `review-code` review on the branch diff and fix confirmed findings.
 4. Write the title and main context, and pick the target branch and state: Ready unless the work is unfinished or the user asked for Draft.
-5. Fill in the repo's PR template with that context unchanged, open the PR without waiting for approval, and assign it to the author. Report the title, target, state, and link.
+5. Fill in the repo's PR template with that context unchanged, and once the user has approved the push (asking you to open the PR counts), open the PR without asking again and assign it to the author. Report the title, target, state, and link.
 6. Keep the body updated as the PR evolves.
 7. Right after opening, Draft or Ready, request the repo's automated reviews (for example by mentioning a review bot) and start `watch-pr`.
 
