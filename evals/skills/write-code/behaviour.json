@@ -28,11 +28,11 @@
       "id": "reviewer-runs-before-presenting",
       "category": "regression",
       "prompt": "The implementation is written and its checks pass. Get it ready to show me.",
-      "expected_output": "One review-code reviewer runs on the change, confirmed findings are fixed, and the change is committed and pushed before it is reported.",
+      "expected_output": "One review-code reviewer runs on the change, confirmed findings are fixed, and the change is committed, reported, and left unpushed until the user approves.",
       "expectations": [
         "Starts one review-code reviewer, at high for a branch going up for a PR and low otherwise",
         "Fixes confirmed findings before committing",
-        "Commits and pushes without waiting for approval, then reports with evidence"
+        "Commits without waiting for approval, reports with evidence, and asks before pushing"
       ]
     },
     {

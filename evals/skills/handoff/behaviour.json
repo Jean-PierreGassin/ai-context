@@ -76,7 +76,7 @@
       "expected_output": "A continue-mode handoff: state made reachable, a fresh titled session started, this session retired.",
       "expectations": [
         "Uses continue mode without asking",
-        "Commits and pushes the finished step's `src/sync.py`, or records it in state if it is not finished",
+        "Commits the finished step's `src/sync.py` without pushing it, and records the unpushed commit in state",
         "Locks the worktree with scripts/handoff-finish.sh lock and launches a new top-level session on the same model and directory",
         "Ends with the one-line reply rather than continuing implementation"
       ]

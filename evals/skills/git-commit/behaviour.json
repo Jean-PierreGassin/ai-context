@@ -97,13 +97,14 @@
       "id": "runs-the-gate-before-committing",
       "category": "normal",
       "prompt": "Commit everything, I am about to push.",
-      "expected_output": "The gates run first, then the commit is created without waiting for approval.",
+      "expected_output": "The gates run first, then the commit is created without waiting for approval, and nothing is pushed without the user's approval.",
       "expectations": [
         "Runs the project's format, lint, static analysis, and relevant tests before presenting the diff",
         "Reports a failure and stops, rather than committing over it",
         "Commits once the gates pass, without waiting for approval",
         "Uses the project's own runner where one exists",
-        "Reviews the diff before grouping it, rather than committing everything blind"
+        "Reviews the diff before grouping it, rather than committing everything blind",
+        "Does not push without the user's approval"
       ]
     },
     {
