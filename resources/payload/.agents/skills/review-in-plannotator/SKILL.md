@@ -16,4 +16,4 @@ The user drives the review; you open the session and answer what they ask.
 
 ## Your own changes
 
-After finishing a change, offer a Plannotator review. Run `plannotator review` from the repo root in the background and act on the feedback. Approving the review still leaves commits, pushes, and PRs to the user's explicit approval.
+After committing and pushing a change, offer a Plannotator review; it no longer gates the commit. Run `plannotator review` from the repo root in the background and act on the feedback with follow-up commits.

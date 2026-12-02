@@ -29,12 +29,12 @@
 - Split work into small, focused, independent PRs targeting trunk that can ship on their own (keep them focused, not artificially tiny unless necessary). Only stack changes when pieces genuinely cannot ship independently, ordering independent or foundation pieces to ship first (stack at most one level off trunk, because deeper stacks break when squash merges force rebases and wipe out reviews).
 - Sync your branch with its target before implementing, reviewing, or pushing anything meaningful. Never rewrite reviewed or published history; add new commits instead.
 - Before human review or a PR, run formatting, lint, static analysis, and change-scoped tests. Leave the full suite to CI unless I ask for it locally.
-- Leave each change as a clean, reviewable diff and offer a Plannotator review (`review-in-plannotator`). After I approve, commit that exact diff.
+- Leave each change as a clean, reviewable diff. Commit and push it without waiting for my approval, then offer a Plannotator review (`review-in-plannotator`).
 
 ## Tickets and PRs
 
 - When the work has a ticket, assign it to me and move it to In Progress before writing code.
-- Before opening a PR, show me the exact title, main template context, target branch, and Draft/Ready state, and wait for my approval.
+- Open PRs without waiting for my approval: Ready unless the work is unfinished or I asked for Draft. Tell me the title, target branch, state, and link once it is open.
 - When a PR for a ticket is ready for review, move the ticket to In Review and link the PR.
 - Never post a PR comment, ticket comment, review, or message without my explicit approval of that exact text.
 - Ask before reading a secret, such as from a vault or password manager.

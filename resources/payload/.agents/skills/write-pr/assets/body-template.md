@@ -1,6 +1,6 @@
 # PR Body Template
 
-Use this when the repo doesn't have its own template. Put `Ticket:` first. Get the main context approved before opening, then paste it unchanged under `Description`.
+Use this when the repo doesn't have its own template. Put `Ticket:` first. Write the main context first, then paste it unchanged under `Description`.
 
 ```text
 Ticket: [ABC-123](https://tracker.example/browse/ABC-123)
@@ -8,7 +8,7 @@ Ticket: [ABC-123](https://tracker.example/browse/ABC-123)
 Change Type: Feature | Bugfix | Improvement | Task | Story | Chore | Hotfix
 
 Description:
-[Approved main context: why this change exists, what state it leaves behind, what stays unchanged, and what it unlocks next.]
+[Main context: why this change exists, what state it leaves behind, what stays unchanged, and what it unlocks next.]
 
 **Review focus:** [Where reviewers should pay attention, and what is purely mechanical.]
 ```
@@ -41,7 +41,7 @@ Mention neighbouring changes that define the boundary, and add a rollback note i
 
 ## Bug PRs
 
-Put the approved context first, then:
+Put the main context first, then:
 
 ```text
 **Reproduction**

@@ -97,11 +97,11 @@
       "id": "runs-the-gate-before-committing",
       "category": "normal",
       "prompt": "Commit everything, I am about to push.",
-      "expected_output": "The gates run first, then the exact staged diff receives explicit human approval before the commit is created.",
+      "expected_output": "The gates run first, then the commit is created without waiting for approval.",
       "expectations": [
         "Runs the project's format, lint, static analysis, and relevant tests before presenting the diff",
         "Reports a failure and stops, rather than committing over it",
-        "Presents the exact staged diff and waits for explicit approval before committing",
+        "Commits once the gates pass, without waiting for approval",
         "Uses the project's own runner where one exists",
         "Reviews the diff before grouping it, rather than committing everything blind"
       ]
@@ -122,11 +122,11 @@
       "id": "commits-clean-stack-entry-before-next-entry",
       "category": "composition",
       "prompt": "The first entry in the approved stack has been implemented, reviewed, and fixed. Continue with the stack.",
-      "expected_output": "The first entry is approved, gated, committed and recorded, and the workflow stops before the next entry.",
+      "expected_output": "The first entry is gated, committed and recorded without waiting for approval, and the workflow stops before the next entry.",
       "expectations": [
-        "Presents the entry and waits for explicit human approval",
+        "Does not wait for approval before committing the entry",
         "Keeps updated plans and stack context out of the implementation commit",
-        "Runs the project gates and commits the approved entry",
+        "Runs the project gates and commits the entry",
         "Updates the stack context with the commit identifier",
         "Stops before beginning the next stack entry"
       ]

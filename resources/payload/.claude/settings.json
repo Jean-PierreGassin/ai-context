@@ -3,7 +3,9 @@
   "includeGitInstructions": true,
   "permissions": {
     "allow": [
-      "EnterWorktree"
+      "EnterWorktree",
+      "Bash(gh pr create:*)",
+      "Bash(gh pr merge:*)"
     ],
     "deny": [
       "Edit(.env)",

@@ -12,7 +12,7 @@ Dispatch work that `use-worktrees` says needs its own worktree. Small changes st
 1. Create the worktree the way `use-worktrees` describes, and wait until it is ready.
 2. Write the brief using `handoff` in brief mode so the subagent can start cold.
 3. Start a background subagent labelled `<TICKET-KEY> <what it does>` (or `<project> <what it does>` without a ticket). Run it on a mid-tier model: `low` effort for mechanical, fully specified work, `medium` for anything open. Fix a vague brief instead of bumping effort.
-4. Tell it to work only inside the worktree's absolute path, read the brief, never spawn further subagents or sessions, and put every question in its report. Commit, push, PR, and merge still wait for the user's approval, which you pass along. Have it end with done, blocked (with the question), or failed, plus the verification result.
+4. Tell it to work only inside the worktree's absolute path, read the brief, never spawn further subagents or sessions, and put every question in its report. It commits and pushes its finished work without waiting for approval. Open the PR yourself once the result checks out; merging still waits for the user. Have it end with done, blocked (with the question), or failed, plus the verification result.
 5. Wait for its completion notice. On each report, check the result against the brief's verification, answer its question, and give the user one status line per subagent. You verify; let the subagent do the work.
 
 A subagent's report is never the user's approval. Only relay approvals exactly as the user gave them.

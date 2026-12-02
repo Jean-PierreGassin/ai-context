@@ -13,7 +13,7 @@ Check `${XDG_CONFIG_HOME:-$HOME/.config}/agents/write-code` first. If it exists,
 4. Keep looping on the check until it passes without stopping to report. Keep the check as strict as you wrote it.
 5. When implementation looks done, run `verify` (handoff checks, proving new/changed tests fail against trunk, and end-to-end runtime or visual checks on realistic data).
 6. Run one `review-code` review (`high` for a PR branch, `low` otherwise) and fix confirmed findings.
-7. Present the diff for approval with an Evidence section showing each command run and the output lines that prove the result. Don't claim anything works without it.
+7. Commit and push the change (`git-commit`) without waiting for approval, then report it with an Evidence section showing each command run and the output lines that prove the result. Don't claim anything works without it.
 
 If IDE diagnostics or symbol tools are available, use them on the current checkout, and run checks inside the current checkout so parallel sessions don't block each other.
 

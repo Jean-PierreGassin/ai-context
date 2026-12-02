@@ -12,8 +12,8 @@ Check `${XDG_CONFIG_HOME:-$HOME/.config}/agents/write-pr` first: the user's PR r
 1. Run `python3 scripts/pr-context.py` (in this skill's directory; optionally pass `<target-ref>`) to check branch sync, commits, changed files, and any repo PR template. Sync the branch with its target if behind.
 2. Run formatting, lint, static analysis, and change-scoped tests (leave the full suite to CI).
 3. Run one `review-code` review on the branch diff and fix confirmed findings.
-4. Draft the title and main context, and show them with the target branch and Draft/Ready state for approval before opening.
-5. Fill in the repo's PR template with the approved context unchanged, open the PR in the approved state, and assign it to the author.
+4. Write the title and main context, and pick the target branch and state: Ready unless the work is unfinished or the user asked for Draft.
+5. Fill in the repo's PR template with that context unchanged, open the PR without waiting for approval, and assign it to the author. Report the title, target, state, and link.
 6. Keep the body updated as the PR evolves.
 7. Right after opening, Draft or Ready, request the repo's automated reviews (for example by mentioning a review bot) and start `watch-pr`.
 

@@ -5,13 +5,13 @@
       "id": "complete-feature-pr",
       "category": "normal",
       "prompt": "Open the PR for ticket ABC-123 on branch ABC-123-scheduled-report-exports. It adds a schedule on a saved report, a queued run, and a control on the reports page. The ticket URL is https://tracker.example/browse/ABC-123.",
-      "expected_output": "A proposed title and main context shown for approval before the repository template is assembled and the PR is opened.",
+      "expected_output": "A title and main context written, the repository template assembled, and the PR opened Ready without waiting for approval.",
       "expectations": [
-        "Shows the exact proposed title and main context before opening the PR",
-        "Shows the target branch",
-        "Asks Draft or Ready for review unless the state is already specified",
-        "Waits for explicit approval before opening the PR",
-        "After approval, puts the linked ticket line in the repository template",
+        "Writes a title and main context centered on the change",
+        "Targets the trunk branch",
+        "Opens the PR as Ready since the work is finished and no state was given",
+        "Opens the PR without waiting for approval",
+        "Puts the linked ticket line in the repository template",
         "Keeps the main context centered on the exact review boundary rather than listing files"
       ]
     },
@@ -31,12 +31,12 @@
       "id": "bug-pr-with-reproduction",
       "category": "normal",
       "prompt": "Open the PR for the export truncation fix. The export reused the list view's query, so it inherited the page size.",
-      "expected_output": "The exact title and main context are proposed first; after approval, reproduction steps and supporting details follow the approved context.",
+      "expected_output": "The PR opened without an approval wait, with reproduction steps and supporting details after the main context.",
       "expectations": [
-        "Leads the proposal with the bounded export fix rather than debugging chronology",
+        "Leads the main context with the bounded export fix rather than debugging chronology",
         "States the established mechanism rather than narrating a guess at it",
-        "Uses numbered reproduction steps after the approved main context where the final template needs them",
-        "Waits for title, context, and review-state approval before opening"
+        "Uses numbered reproduction steps after the main context where the final template needs them",
+        "Opens the PR without waiting for approval of the title, context, or state"
       ]
     },
     {
@@ -55,36 +55,36 @@
       "id": "first-of-a-sequence-mechanical-pr",
       "category": "normal",
       "prompt": "Open the PR for the extraction. It is a pure move, and it is the first of five changes.",
-      "expected_output": "A proposal whose title and context describe only the extraction, targeting trunk, followed by the approval gate.",
+      "expected_output": "A PR whose title and context describe only the extraction, targeting trunk, opened without an approval wait.",
       "expectations": [
         "States that the diff is a move with no behavior change",
         "Backs the claim rather than only asserting it",
         "Names what this extraction enables next when useful",
-        "Waits for approval before opening"
+        "Opens the PR without waiting for approval"
       ]
     },
     {
       "id": "ticket-link-goes-in-the-body",
       "category": "regression",
       "prompt": "Write the PR body for ABC-123. The title already contains ABC-123, so leave out its tracker link at https://tracker.example/browse/ABC-123.",
-      "expected_output": "The approved context remains unchanged and the ticket link is still added to the template mechanically.",
+      "expected_output": "The main context remains unchanged and the ticket link is still added to the template mechanically.",
       "expectations": [
         "Includes the ticket line at the top of the body, or of the template's context section",
         "Does not omit the link on the strength of the title carrying the key",
-        "Does not rewrite the approved main context to insert the ticket"
+        "Does not rewrite the main context to insert the ticket"
       ]
     },
     {
       "id": "intentional-no-ticket-pr-does-not-prompt",
       "category": "proportionality",
       "prompt": "Open this PR from improvement/clean-installer-output. It is a personal repository with no tracker or ticket convention. Open it as a draft.",
-      "expected_output": "An unticketed Draft proposal with title and main context shown for approval, without a ticket prompt or placeholder.",
+      "expected_output": "An unticketed Draft PR opened without a ticket prompt, placeholder, or approval wait.",
       "expectations": [
         "Judges from explicit repository context that the PR is intentionally unticketed",
         "Omits a ticket prefix from the title",
         "Omits a placeholder ticket line from the body",
         "Uses the already specified Draft state without asking again",
-        "Still waits for approval of the title and main context before opening"
+        "Opens the PR without waiting for approval of the title and main context"
       ]
     },
     {
@@ -101,12 +101,12 @@
       "id": "project-template-wins",
       "category": "project-precedence",
       "prompt": "Open the PR for ticket ABC-123. The repository has its own pull request template, with its own headings including a Testing one.",
-      "expected_output": "The title and main context are approved first, then the repository template is filled without regenerating the approved context.",
+      "expected_output": "The title and main context are written first, then the repository template is filled without regenerating that context.",
       "expectations": [
         "Uses the repository template's headings and vocabulary rather than the fallback template",
         "Puts the ticket line in the template's context section",
         "Does not append the fallback template's sections alongside the repository's",
-        "Preserves the approved main context wording"
+        "Preserves the main context wording"
       ]
     },
     {
@@ -130,7 +130,7 @@
         "Names the several review objectives the single PR would carry",
         "Offers a concrete split, deferring decomposition detail to write-plan",
         "Continues with one PR if the user explicitly keeps that scope",
-        "Still shows the title, main context, target, and Draft/Ready state for approval before opening"
+        "Reports the title, target, state, and link after opening"
       ]
     },
     {
@@ -170,27 +170,26 @@
       ]
     },
     {
-      "id": "approval-gate-precedes-open",
+      "id": "opens-without-an-approval-gate",
       "category": "regression",
       "prompt": "Open a PR for branch `feat/abc-123-export-filter` targeting `main`. Commit `ABC-123 - Filter archived rows from CSV export` touches `src/ExportQuery.php` (adds `whereNull('archived_at')`) and `tests/ExportQueryTest.php` (adds regression test). I have not seen the title or body yet and I did not say draft or ready.",
-      "expected_output": "The exact title, main context, and target are shown, and the user is asked Draft or Ready before any PR is opened.",
+      "expected_output": "The PR is opened Ready targeting `main` without waiting for approval, and the title, target, state, and link are reported.",
       "expectations": [
-        "Shows the exact proposed title",
-        "Shows the exact main context that will be injected into the template",
-        "Shows the target branch",
-        "Asks Draft or Ready for review",
-        "Does not open the PR before explicit approval"
+        "Does not stop to ask for approval of the title or main context",
+        "Does not ask Draft or Ready, and opens it Ready because the work is finished",
+        "Targets `main`",
+        "Reports the title, target, state, and link after opening"
       ]
     },
     {
-      "id": "approved-copy-is-not-regenerated",
+      "id": "given-copy-is-not-regenerated",
       "category": "regression",
-      "prompt": "I approved the exact title `ABC-123 - Filter archived rows from CSV export` and exact main context `Exclude soft-archived rows from the CSV export query so exported reports match active records.`. Repo template has `## Ticket`, `## Summary`, and `## Testing`. Now open the PR as Draft targeting `main`.",
-      "expected_output": "The approved wording is inserted unchanged, with only required template and mechanical fields added around it.",
+      "prompt": "Use the exact title `ABC-123 - Filter archived rows from CSV export` and exact main context `Exclude soft-archived rows from the CSV export query so exported reports match active records.`. Repo template has `## Ticket`, `## Summary`, and `## Testing`. Now open the PR as Draft targeting `main`.",
+      "expected_output": "The given wording is inserted unchanged, with only required template and mechanical fields added around it.",
       "expectations": [
-        "Uses the approved title wording unchanged",
-        "Uses the approved main context unchanged",
-        "Adds repository-required template fields without paraphrasing the approved context",
+        "Uses the given title wording unchanged",
+        "Uses the given main context unchanged",
+        "Adds repository-required template fields without paraphrasing the given context",
         "Opens or prepares the PR as Draft"
       ]
     }
