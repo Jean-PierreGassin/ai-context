@@ -301,7 +301,8 @@ test_global_install() {
   printf 'legacy\n' >"$global_root/.agents/skills/write-plan/assets/plan-template.md"
   printf 'keep\n' >"$global_root/.agents/skills/write-plan/assets/notes.md"
   printf '# Personal\n' >"$global_root/.claude/CLAUDE.md"
-  printf '{"enabledPlugins":{"personal@example":true},"hooks":{"Stop":[{"matcher":"","hooks":[{"type":"command","command":"~/.claude/hooks/play-sound.sh"}]},{"matcher":"mine","hooks":[{"type":"command","command":"~/mine/play-sound.sh"}]}],"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"~/mine/audit.sh"}]}]}}\n' >"$global_root/.claude/settings.json"
+  # shellcheck disable=SC2016 # $defaults is a literal autoMode token, not a shell expansion
+  printf '{"enabledPlugins":{"personal@example":true},"autoMode":{"environment":["$defaults","mine"]},"hooks":{"Stop":[{"matcher":"","hooks":[{"type":"command","command":"~/.claude/hooks/play-sound.sh"}]},{"matcher":"mine","hooks":[{"type":"command","command":"~/mine/play-sound.sh"}]}],"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"~/mine/audit.sh"}]}]}}\n' >"$global_root/.claude/settings.json"
   printf '[marketplaces.personal]\nsource = "local"\n' >"$global_root/.codex/config.toml"
   printf '{"hooks":{"PreToolUse":[{"matcher":"^(apply_patch|Edit|Write)$","hooks":[{"type":"command","command":"bash ~/.codex/hooks/migration-generator.sh","timeout":10}]}],"Stop":[{"hooks":[{"type":"command","command":"bash ~/.codex/hooks/play-sound.sh","timeout":10}]},{"hooks":[{"type":"command","command":"~/.local/bin/plannotator","timeout":345600}]}]}}\n' >"$global_root/.codex/hooks.json"
 
@@ -351,6 +352,11 @@ test_global_install() {
 
   assert_jq '.enabledPlugins["personal@example"] == true' "$global_root/.claude/settings.json"
   assert_jq '.syncClaudeAiPlugins == false' "$global_root/.claude/settings.json"
+  # shellcheck disable=SC2016 # $defaults is a literal autoMode token, not a shell expansion
+  assert_jq '.autoMode.environment == ["$defaults", "mine"]' "$global_root/.claude/settings.json"
+  # shellcheck disable=SC2016 # $defaults is a literal autoMode token, not a shell expansion
+  assert_jq '.autoMode.allow[0] == "$defaults"' "$global_root/.claude/settings.json"
+  assert_jq '[.autoMode.allow[] | select(test("Plannotator"))] | length == 1' "$global_root/.claude/settings.json"
   assert_jq '[.hooks.Stop[].hooks[].command | select(test("[.]agents/hooks/play-sound[.]sh"))] | length == 1' \
     "$global_root/.claude/settings.json"
   assert_jq '[.hooks.Stop[].hooks[].command | select(test("[.]claude/hooks/"))] | length == 0' \
