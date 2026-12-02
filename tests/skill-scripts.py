@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import http.server
+import json
 import os
 import pathlib
 import shutil
 import subprocess
 import tempfile
 import threading
+import time
 import unittest
 
 
@@ -214,8 +216,11 @@ class SkillScriptsTests(unittest.TestCase):
         self.assertFalse(again_path.exists())
 
     def test_handoff_start_and_retire_sessions(self) -> None:
+        old_full = "0ld5e55f-1111-2222-3333-444455556666"
         store = self.tmp / "agents.json"
-        store.write_text("[]")
+        store.write_text(json.dumps([{"id": old_full[:8], "sessionId": old_full, "name": "ABC-1 - Demo - old", "startedAt": 0}]))
+        old_proc = subprocess.Popen(["python3", "-c", "import time; time.sleep(120)", old_full], start_new_session=True)
+        self.addCleanup(old_proc.kill)
         fake = self.tmp / "fake-claude"
         fake.write_text(
             """#!/usr/bin/env python3
@@ -231,6 +236,7 @@ elif args[:1] == ["--bg"]:
     rows.append({"id": full[:8], "sessionId": full, "name": name, "startedAt": int(time.time() * 1000)})
     store.write_text(json.dumps(rows))
     pathlib.Path(os.environ["FAKE_PROMPT"]).write_text(args[-1])
+    pathlib.Path(os.environ["FAKE_ARGS"]).write_text(json.dumps(args))
     subprocess.Popen(["python3", "-c", "import time; time.sleep(120)", full], start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 elif args[:1] == ["rm"]:
     store.write_text(json.dumps([r for r in rows if r["id"] != args[1]]))
@@ -247,24 +253,41 @@ elif args[:1] == ["rm"]:
             "HANDOFF_WAIT_SECONDS": "5",
             "FAKE_STORE": str(store),
             "FAKE_PROMPT": str(prompt_file),
+            "FAKE_ARGS": str(self.tmp / "args.json"),
+            "HANDOFF_RETIRE_DELAY": "0",
             "CLAUDE_CODE_SESSION_ID": "",
         }
         script = SKILLS_ROOT / "handoff" / "scripts" / "handoff-finish.sh"
-        old_full = "0ld5e55f-1111-2222-3333-444455556666"
 
         started = run(["bash", str(script), "start", "ABC-1 - Demo - next", "haiku", str(handoff), old_full], cwd=self.tmp, env=env)
         self.assertEqual(started.returncode, 0, started.stderr)
         self.assertRegex(started.stdout, r"^started [0-9a-f]{8} \(ABC-1 - Demo - next\)")
         prompt = prompt_file.read_text()
+        self.assertTrue(prompt.startswith(f"Read `{handoff}`"))
         self.assertIn(f"bash {script} retire 0ld5e55f", prompt)
+        self.assertIn("without asking", prompt)
         self.assertNotIn(old_full, prompt)
+        args = json.loads((self.tmp / "args.json").read_text())
+        self.assertEqual(args[args.index("--permission-mode") + 1], "auto")
+
+        retire_log = pathlib.Path(f"{handoff}.retire.log")
+        for _ in range(100):
+            if old_proc.poll() is not None and "retired 0ld5e55f" in (retire_log.read_text() if retire_log.exists() else ""):
+                break
+            time.sleep(0.1)
+        self.assertIsNotNone(old_proc.poll(), "old session process still running")
+        self.assertIn("retired 0ld5e55f", retire_log.read_text())
+        self.assertNotIn("0ld5e55f", store.read_text())
+
+        again = run(["bash", str(script), "retire", "0ld5e55f"], cwd=self.tmp, env=env)
+        self.assertEqual(again.returncode, 0, again.stderr)
 
         taken = run(["bash", str(script), "start", "ABC-1 - Demo - next", "haiku", str(handoff), old_full], cwd=self.tmp, env=env)
         self.assertEqual(taken.returncode, 1)
         self.assertIn("already titled", taken.stderr)
 
         new_short = started.stdout.split()[1]
-        full = next(r["sessionId"] for r in __import__("json").loads(store.read_text()) if r["id"] == new_short)
+        full = next(r["sessionId"] for r in json.loads(store.read_text()) if r["id"] == new_short)
         (jobs / new_short).mkdir(parents=True)
         (jobs / new_short / "state.json").write_text('{"bridgeSessionId": "cse_demo", "name": "ABC-1 - Demo - next"}')
 

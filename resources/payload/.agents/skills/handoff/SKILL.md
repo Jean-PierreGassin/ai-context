@@ -1,15 +1,15 @@
 ---
 name: handoff
-description: Write a handoff prompt that lets an expert engineer continue the current work cold, and start the fresh session that takes over. Use when handing work to another session, agent or person, or when context passes ~250k tokens.
+description: Write a handoff prompt that lets the next session continue the current work cold, and start the fresh session that takes over and keeps working. Use when handing work to another session, agent or person, or when context passes ~250k tokens.
 ---
 
-Write a handoff note that lets a senior engineer pick up this work cold: someone who knows the stack well, but hasn't seen this conversation.
+Write the handoff as a prompt to the next session: a senior engineer who knows the stack well but hasn't seen this conversation, and who acts on it at once. Address it to them in the imperative ("Read X. Run Y. Fix Z."). It is a working prompt, not a report or a session log.
 
 First finish or stop any running subagents and background tasks, and carry their results or state into the note.
 
 Run `python3 scripts/handoff-state.py` (in this skill's directory) to gather the verified location, branch, HEAD, working tree state, worktree locks, open PR, and exact output path. Link to plans, tickets, and reference files by exact path or URL instead of copying them in. Break the remaining work into independent pieces and mark where to start.
 
-Keep the note to what changes the next move:
+Put in only what changes the next move:
 - Goal and why, in one or two sentences
 - Exact paths or links to read first, with a short note on what each holds
 - Verified state on disk (from `scripts/handoff-state.py`, plus what's done and the last validation command and result)
@@ -17,7 +17,9 @@ Keep the note to what changes the next move:
 - Remaining work split into independent pieces, marking where to start, with a concrete pass/fail command and expected result for each (tell the receiver to loop on it until it passes)
 - Constraints, gotchas, and dead ends
 
-Write plain facts, flag anything unverified as a guess, and skip anything with nothing useful to say.
+Leave out the history of the session, what was tried and abandoned (unless it is a trap to avoid), greetings, recaps and closing summaries. Write plain facts, flag anything unverified as a guess, and skip any section with nothing useful to say.
+
+In continue mode, end the prompt with the instruction to keep going: work through the pieces in order without asking whether to continue, and stop only for a decision that is the user's or an approval the instructions require.
 
 ## Saving and finishing
 
@@ -33,5 +35,6 @@ Then finish based on the mode:
 
 1. Make sure everything the handoff mentions is reachable from a new session in this directory: put scratch outputs and decisions in the handoff or under the handoff directory. Record uncommitted work in state (commits and pushes still follow the usual approvals).
 2. Hand the worktree to the new session so removing this session won't delete it. Run `bash scripts/handoff-finish.sh lock <worktree path> "<new title>" "<this session's id>"` and record the worktree and its lock in the handoff.
-3. Start the new session with `bash scripts/handoff-finish.sh start "<title>" <model> <absolute handoff path> "<this session's id>"`, on the same model, titled `<TICKET-KEY> - <Area> - <what it does>` (or `<Area> - <what it does>` with no ticket; never the repo name). With `claude`, this session's id is `$CLAUDE_CODE_SESSION_ID`. The script starts it in this directory, waits until `claude agents` lists it, and fails if it doesn't appear or the title is taken. Its prompt tells the new session to confirm the State, then end this one with `bash <this script> retire <id>`, which stops and removes it, kills anything still running for it, exits non-zero if it couldn't, and says when it must also be archived in the Claude app because it is linked to Remote Control. Never stop or remove sessions by hand. Other harnesses need their own equivalent; if there isn't one, fall back to paste.
-4. Reply in one line with the title the script printed and the handoff path, and stop there.
+3. Start the new session with `bash scripts/handoff-finish.sh start "<title>" <model> <absolute handoff path> "<this session's id>"`, on the same model, titled `<TICKET-KEY> - <Area> - <what it does>` (or `<Area> - <what it does>` with no ticket; never the repo name). With `claude`, this session's id is `$CLAUDE_CODE_SESSION_ID`. The script starts it in this directory in `auto` permission mode (`HANDOFF_PERMISSION_MODE` overrides), so it runs without permission prompts, waits until `claude agents` lists it, and fails if it doesn't appear or the title is taken.
+4. Once the new session is listed, the script retires this session by itself after `HANDOFF_RETIRE_DELAY` seconds (default 20), with output in `<handoff path>.retire.log`. `retire` stops and removes the session, kills anything still running for it, exits non-zero if it couldn't, and says when the session must also be archived in the Claude app because it is linked to Remote Control. The new session's prompt tells it to confirm the State and run `retire` again as a check (it is safe to repeat), then keep working. Never stop or remove sessions by hand. Other harnesses need their own equivalent; if there isn't one, fall back to paste.
+5. Reply in one line with the title the script printed and the handoff path, and stop there. Do no more work: this session is about to be removed.
