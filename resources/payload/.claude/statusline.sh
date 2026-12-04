@@ -216,6 +216,9 @@ if [[ -n "${used}" ]]; then
     fi
     if [[ "${ctx_tokens}" =~ ^[0-9]+$ ]]; then
         ctx_tokens_int="${ctx_tokens}"
+        if [[ "${ctx_size_int}" -gt 0 ]]; then
+            used_int=$(( (ctx_tokens_int * 100 + ctx_size_int / 2) / ctx_size_int ))
+        fi
     fi
 
     if [[ "${ctx_size_int}" -ge "${CONTEXT_GREEN_TOKENS}" \
