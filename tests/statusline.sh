@@ -40,6 +40,16 @@ expect_green '200k window at 150k tokens' false "$(render 75 200000)"
 expect_green '200k window at 60k tokens' false "$(render 30 200000)"
 expect_green '200k window at 20k tokens' true "$(render 10 200000)"
 
+render_compacting() {
+  local used="$1" tokens="$2"
+
+  printf '{"session_id":"s","cwd":"/","model":{"display_name":"Opus"},"context_window":{"used_percentage":%s,"context_window_size":1000000,"current_usage":{"input_tokens":%s,"cache_creation_input_tokens":0,"cache_read_input_tokens":0}}}' \
+    "$used" "$tokens" | bash "$statusline"
+}
+
+expect_green '400k auto-compact window at 200k tokens' true "$(render_compacting 50 200000)"
+expect_green '400k auto-compact window at 380k tokens' true "$(render_compacting 95 380000)"
+
 no_context="$(printf '{"cwd":"/","model":{"display_name":"Opus"}}' | bash "$statusline")"
 if [[ "$no_context" == *'ctx '* ]]; then
   printf 'FAIL no used_percentage: got %q\n' "$no_context" >&2

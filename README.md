@@ -49,13 +49,14 @@ Later installs update packaged skill files and remove only stale files it previo
 
 ## Hooks
 
-Rules a machine can check run as hooks. Rules that need judgement are plain-English instructions in `AGENTS.md`. Three more hooks:
+Rules a machine can check run as hooks. Rules that need judgement are plain-English instructions in `AGENTS.md`. Two more hooks:
 
 - `migration-generator` refuses a hand-written Laravel migration and points to `php artisan make:migration`.
 - `play-sound` plays a sound when an interactive turn ends.
-- `context-handoff` (Claude) stops a session past ~350k tokens of context and tells it to hand off to a fresh session.
 
-Installing over an earlier version removes the retired `ask-first` and `commit-gate` hooks. A retired file you changed is left in place.
+Long Claude sessions compact automatically: the installer turns auto-compact on with a 400k-token window. A per-model `autoCompactWindow` in `modelSettings` still overrides it for that model.
+
+Installing over an earlier version removes the retired `ask-first`, `commit-gate` and `context-handoff` hooks. A retired file you changed is left in place.
 
 ## Change checks
 

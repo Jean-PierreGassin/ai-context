@@ -4,6 +4,7 @@
   "permissions": {
     "allow": [
       "EnterWorktree",
+      "Bash(git push:*)",
       "Bash(gh pr create:*)",
       "Bash(gh pr merge:*)"
     ],
@@ -25,6 +26,8 @@
     ]
   },
   "model": "opus",
+  "autoCompactEnabled": true,
+  "autoCompactWindow": 400000,
   "disableClaudeAiConnectors": true,
   "syncClaudeAiPlugins": false,
   "hooks": {
@@ -73,11 +76,6 @@
             "type": "command",
             "command": "sh \"$CLAUDE_PROJECT_DIR/.agents/hooks/verify-changes.sh\" turn",
             "timeout": 180
-          },
-          {
-            "type": "command",
-            "command": "sh \"$CLAUDE_PROJECT_DIR/.agents/hooks/context-handoff.sh\"",
-            "timeout": 10
           },
           {
             "type": "command",

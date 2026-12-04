@@ -9,4 +9,4 @@ Work in the main checkout by default. Use a worktree when the main checkout need
 
 Create a worktree using the project's worktree command, or branch from your immediate target and name the worktree after the branch. Copy the files listed in the project's include list without printing them, and install dependencies the project's usual way.
 
-Leave worktrees in place for review. When removing one, run `bash scripts/safe-remove.sh <worktree-path>` (in this skill's directory; it checks nothing is uncommitted or unpushed, unlocks any handoff lock, removes without `--force`, and prunes).
+Leave worktrees in place for review. When removing one, run `bash scripts/safe-remove.sh <worktree-path>` (in this skill's directory; it checks nothing is uncommitted or unpushed, unlocks a locked worktree, removes without `--force`, and prunes).

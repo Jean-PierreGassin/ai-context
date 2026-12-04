@@ -5,3 +5,5 @@ d7b75a56e573b730354ab1d87c176b349f151540	.claude/output-styles/efficient.md
 754f747fb6f7e9896f44e6717949340007a47efd	.agents/hooks/agent_hooks/commit_gate.py
 25240ee9815569dcc35306a9101ccd13c2efcc86	.agents/hooks/ask-first.sh
 e6d0f45942dbbb5dbdb095f491ac6b3c8dc29aa1	.agents/hooks/commit-gate.sh
+0d939c48bdaa95e934218724d1314af75ff54bc1	.agents/hooks/agent_hooks/context_handoff.py
+48aa6cd91a9a8130756b872367132b6f85973000	.agents/hooks/context-handoff.sh
