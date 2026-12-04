@@ -11,7 +11,7 @@ Dispatch work that `use-worktrees` says needs its own worktree. Small changes st
 
 1. Create the worktree the way `use-worktrees` describes, and wait until it is ready.
 2. Write the brief as a prompt the subagent can act on cold, in the imperative: the goal and why, exact paths or links to read first, verified state (branch, HEAD, what's done), decisions made and why, the work with a concrete pass/fail command for each piece, and constraints or dead ends. Link to plans and tickets instead of copying them in. Pass the brief as the subagent's prompt.
-3. Start a background subagent labelled `<TICKET-KEY> <what it does>` (or `<project> <what it does>` without a ticket). Run it on a mid-tier model: `low` effort for mechanical, fully specified work, `medium` for anything open. Fix a vague brief instead of bumping effort.
+3. Start a background subagent labelled `<TICKET-KEY> <what it does>` (or `<project> <what it does>` without a ticket).
 4. Tell it to work only inside the worktree's absolute path, never spawn further subagents or sessions, and put every question in its report. It commits its finished work without waiting for approval, but never pushes. Once the result checks out, ask the user to approve the push; after that, push and open the PR yourself. Merging still waits for the user. Have it end with done, blocked (with the question), or failed, plus the verification result.
 5. Wait for its completion notice. On each report, check the result against the brief's verification, answer its question, and give the user one status line per subagent. You verify; let the subagent do the work.
 
