@@ -6,7 +6,7 @@
 
 - macOS, Linux, WSL, or Git Bash (no native PowerShell)
 - Bash 3.2+, Python 3.11+, `jq`
-- Optional: [Task](https://taskfile.dev/docs/installation), [Gum](https://github.com/charmbracelet/gum#installation)
+- Optional: [Task](https://taskfile.dev/docs/installation), [Gum](https://github.com/charmbracelet/gum#installation), [PyYAML](https://pypi.org/project/PyYAML/) (`write-pr` review gates)
 
 Reviews open in [Plannotator](https://plannotator.ai) on request.
 
