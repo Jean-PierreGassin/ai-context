@@ -77,7 +77,7 @@ expect 'a skipped test blocks' '"decision": "block".*tests/OrderTest.php:3 adds:
 printf '<?php\n$draft = 1; // @phpstan-ignore-line\n$work = 2; // @phpstan-ignore-line\n' >"$project/app/Draft.php"
 expect 'uncommitted lines the agent did not write are silent' '^$' "$(edit_file test app/Draft.php '<?php\n$draft = 1; // @phpstan-ignore-line\n$work = 2; // @phpstan-ignore-line\n$agent = 3;\n')"
 
-expect 'a skip outside tests is silent' '^$' "$(edit_file test app/Paginator.php '<?php\n$items->skip(2);\n')"
+expect 'a skip outside tests is silent' '^$' "$(edit_file test app/Paginator.php '<?php\n\ndeclare(strict_types=1);\n\n$items->skip(2);\n')"
 expect 'an edited baseline blocks' '"decision": "block".*phpstan-baseline.neon changed' "$(edit_file test phpstan-baseline.neon 'parameters:\n    ignoreErrors: []\n')"
 
 printf 'parameters:\n    ignoreErrors: [x]\n' >"$project/phpstan-baseline.neon"
@@ -85,7 +85,7 @@ bash_event='{"session_id":"test","tool_name":"Bash","tool_use_id":"shell","cwd":
 expect 'a baseline changed by a shell command is silent' '^$' "$(run_hook edit "$bash_event")"
 
 rm "$XDG_CONFIG_HOME/agents/weakening"
-expect 'no rules file is silent' '^$' "$(edit_file test app/Late.php '<?php\n$late = 3; // @phpstan-ignore-line\n')"
+expect 'no rules file is silent' '^$' "$(edit_file test app/Late.php '<?php\n\ndeclare(strict_types=1);\n\n$late = 3; // @phpstan-ignore-line\n')"
 
 if ((failures > 0)); then
   exit 1
