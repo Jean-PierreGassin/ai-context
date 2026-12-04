@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+unset CDPATH
+repository_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+readonly repository_root
+readonly statusline="$repository_root/resources/payload/.claude/statusline.sh"
+readonly bold_green=$'\033[1;38;2;80;250;123m'
+
+failures=0
+
+render() {
+  local used="$1" size="$2" total_input="${3:-0}"
+
+  printf '{"session_id":"s","cwd":"/","model":{"display_name":"Opus"},"context_window":{"used_percentage":%s,"context_window_size":%s,"total_input_tokens":%s}}' \
+    "$used" "$size" "$total_input" | bash "$statusline"
+}
+
+expect_green() {
+  local label="$1" green="$2" output="$3"
+  local is_green=false
+
+  if [[ "$output" == *"${bold_green}ctx "* ]]; then
+    is_green=true
+  fi
+
+  if [[ "$is_green" == "$green" ]]; then
+    return
+  fi
+
+  printf 'FAIL %s: expected green=%s, got %q\n' "$label" "$green" "$output" >&2
+  failures=$((failures + 1))
+}
+
+expect_green '1M window at 400k tokens' true "$(render 40 1000000 2000000)"
+expect_green '1M window at 250k tokens' true "$(render 25 1000000 2000000)"
+expect_green '1M window just over 400k tokens' false "$(render 40.1 1000000)"
+expect_green '1M window at 750k tokens' false "$(render 75 1000000)"
+expect_green '200k window at 150k tokens' false "$(render 75 200000)"
+expect_green '200k window at 60k tokens' false "$(render 30 200000)"
+expect_green '200k window at 20k tokens' true "$(render 10 200000)"
+
+no_context="$(printf '{"cwd":"/","model":{"display_name":"Opus"}}' | bash "$statusline")"
+if [[ "$no_context" == *'ctx '* ]]; then
+  printf 'FAIL no used_percentage: got %q\n' "$no_context" >&2
+  failures=$((failures + 1))
+fi
+
+if [[ "$failures" -gt 0 ]]; then
+  exit 1
+fi
+
+printf 'statusline tests passed\n'

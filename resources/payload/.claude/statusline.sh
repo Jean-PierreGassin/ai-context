@@ -3,7 +3,7 @@
 #
 # Two-line Claude Code status line
 # Line 1: repo (cyan) // branch (magenta) · git state in words
-# Line 2: context window bar (green, then gold, then red) · session cost · model
+# Line 2: context window bar (green through 400k tokens on large windows, then gold, then red) · session cost · model
 
 input=$(cat)
 
@@ -35,12 +35,11 @@ _parse=$(echo "${input}" | jq -r '[
   (.model.display_name // ""),
   (.context_window.used_percentage | if . != null then tostring else "" end),
   (.context_window.context_window_size | if . != null then tostring else "" end),
-  (.context_window.total_input_tokens | if . != null then tostring else "" end),
   (.cost.total_cost_usd | if . != null then tostring else "" end),
   (.effort.level // "")
 ] | join("")')
 
-IFS=$'\x1f' read -r session_id cwd model_name used ctx_size ctx_tokens total_cost effort <<< "${_parse}"
+IFS=$'\x1f' read -r session_id cwd model_name used ctx_size total_cost effort <<< "${_parse}"
 
 # ---------------------------------------------------------------------------
 # LINE 1: repo and branch, else the path
@@ -167,6 +166,7 @@ fi
 # ---------------------------------------------------------------------------
 CONTEXT_COMPACT_NOW_PERCENT=75
 CONTEXT_COMPACT_SOON_PERCENT=40
+CONTEXT_GREEN_TOKENS=400000
 CONTEXT_WATCH_TOKENS=150000
 CONTEXT_WATCH_PERCENT=25
 CONTEXT_BAR_CELLS=20
@@ -206,15 +206,24 @@ CONTEXT_COMPACT_NOW_MESSAGES=(
 context_line=""
 if [[ -n "${used}" ]]; then
     used_int="${used%.*}"
-    ctx_tokens_int="${ctx_tokens%.*}"
+    ctx_size_int=0
+    ctx_tokens_int=0
+    if [[ "${ctx_size}" =~ ^[0-9]+$ ]]; then
+        ctx_size_int="${ctx_size}"
+        ctx_tokens_int="$(awk -v u="${used}" -v s="${ctx_size}" 'BEGIN { printf "%d", u * s / 100 + 0.5 }')"
+    fi
 
-    if [[ "${used_int}" -ge "${CONTEXT_COMPACT_NOW_PERCENT}" ]]; then
+    if [[ "${ctx_size_int}" -ge "${CONTEXT_GREEN_TOKENS}" \
+            && "${ctx_tokens_int}" -le "${CONTEXT_GREEN_TOKENS}" ]]; then
+        ctx_colour="${BOLD_GREEN}"
+        ctx_messages=("${CONTEXT_CALM_MESSAGES[@]}")
+    elif [[ "${used_int}" -ge "${CONTEXT_COMPACT_NOW_PERCENT}" ]]; then
         ctx_colour="${BOLD_RED}"
         ctx_messages=("${CONTEXT_COMPACT_NOW_MESSAGES[@]}")
     elif [[ "${used_int}" -ge "${CONTEXT_COMPACT_SOON_PERCENT}" ]]; then
         ctx_colour="${RED}"
         ctx_messages=("${CONTEXT_COMPACT_SOON_MESSAGES[@]}")
-    elif [[ "${ctx_tokens_int:-0}" -ge "${CONTEXT_WATCH_TOKENS}" \
+    elif [[ "${ctx_tokens_int}" -ge "${CONTEXT_WATCH_TOKENS}" \
             || "${used_int}" -ge "${CONTEXT_WATCH_PERCENT}" ]]; then
         ctx_colour="${GOLD}"
         ctx_messages=("${CONTEXT_WATCH_MESSAGES[@]}")
@@ -237,7 +246,7 @@ if [[ -n "${used}" ]]; then
     bar="${bar}$(printf '%*s' "${empty_cells}" '' | tr ' ' '-')"
 
     ctx_size_label=""
-    if [[ "${ctx_size}" =~ ^[0-9]+$ && "${ctx_size}" -gt 0 ]]; then
+    if [[ "${ctx_size_int}" -gt 0 ]]; then
         ctx_size_label="/$(( ctx_size / 1000 ))k"
     fi
 
