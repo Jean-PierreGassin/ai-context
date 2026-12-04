@@ -55,12 +55,19 @@ expect_absent 'a lint directive is silent' 'Panel.vue:4 ' "$output"
 expect_absent 'a type directive is silent' 'Panel.vue:5 ' "$output"
 expect 'a template comment is flagged' 'Panel.vue:10 comment' "$output"
 
-output="$(run_check constants.ts 'export const NAVIGATION_DELAY_MS = 300;\nexport const waitlistChoices = ["a", "b"];\n' --camel-case-constants)"
-expect 'a screaming constant is flagged when asked' 'constants.ts:1 SCREAMING_SNAKE_CASE constant' "$output"
-expect_absent 'a camelCase constant is silent' 'constants.ts:2 ' "$output"
+mkdir -p "$temporary_root/nuxt" "$temporary_root/other"
+git -C "$temporary_root/nuxt" init -q
+git -C "$temporary_root/nuxt" remote add origin git@github.com:example/content-nuxt.git
+git -C "$temporary_root/other" init -q
+git -C "$temporary_root/other" remote add origin https://github.com/example/website.git
 
-output="$(run_check constants.js 'export const NAVIGATION_DELAY_MS = 300;\n')"
-expect_absent 'constant casing is only checked when asked' 'SCREAMING_SNAKE_CASE' "$output"
+output="$(run_check nuxt/utils/constants.ts 'export const NAVIGATION_DELAY_MS = 300;\nexport const waitlistChoices = ["a", "b"];\nconst MAX = 5;\n')"
+expect 'a screaming constant is flagged in content-nuxt' 'constants.ts:1 SCREAMING_SNAKE_CASE constant' "$output"
+expect_absent 'a camelCase constant is silent' 'constants.ts:2 ' "$output"
+expect 'a single-word screaming constant is flagged' 'constants.ts:3 SCREAMING_SNAKE_CASE' "$output"
+
+output="$(run_check other/resources/constants.js 'export const NAVIGATION_DELAY_MS = 300;\n')"
+expect_absent 'constant casing is only checked in content-nuxt' 'SCREAMING_SNAKE_CASE' "$output"
 
 output="$(run_check run.sh '#!/usr/bin/env bash\n# shellcheck disable=SC2016\n# start the services\nset -euo pipefail\necho "#not a comment"\n')"
 expect_absent 'a shebang is silent' 'run.sh:1 ' "$output"
@@ -72,14 +79,13 @@ output="$(run_check Taskfile.yml 'version: "3"\n# shared tasks\ntasks:\n  up:\n 
 expect 'a yaml comment is flagged' 'Taskfile.yml:2 comment' "$output"
 expect 'a trailing yaml comment is flagged' 'Taskfile.yml:6 comment' "$output"
 
-output="$(run_check multiline.ts 'const total = price\n  * quantity;\nconst notes = `\n// not a comment\n* item\n`;\nconst rate = 2; // per hour\nconst link = "https://example.com";\n// Return type: string\nif (ready) // when loaded\n{\n  start();\n}\nconst MAX = 5;\n' --camel-case-constants)"
+output="$(run_check multiline.ts 'const total = price\n  * quantity;\nconst notes = `\n// not a comment\n* item\n`;\nconst rate = 2; // per hour\nconst link = "https://example.com";\n// Return type: string\nif (ready) // when loaded\n{\n  start();\n}\n')"
 expect_absent 'a continued expression is not a comment' 'multiline.ts:2 ' "$output"
 expect_absent 'template literal lines are not comments' 'multiline.ts:[45] ' "$output"
 expect 'a trailing comment is flagged' 'multiline.ts:7 comment' "$output"
 expect_absent 'a url is not a comment' 'multiline.ts:8 ' "$output"
 expect 'a comment mentioning a directive word is still a comment' 'multiline.ts:9 comment' "$output"
 expect_absent 'a braced if with a trailing comment is not braceless' 'multiline.ts:10 if without braces' "$output"
-expect 'a single-word screaming constant is flagged' 'multiline.ts:14 SCREAMING_SNAKE_CASE' "$output"
 
 output="$(run_check heredoc.sh '#!/usr/bin/env bash\ncat <<EOF\n# Title\nEOF\n')"
 expect_absent 'heredoc content is not a comment' 'heredoc.sh:3 ' "$output"

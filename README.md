@@ -89,23 +89,19 @@ Only the agent's Edit and Write tool changes are checked. `block-shell-edits` ke
 
 When a review catches a repeat mistake, `review-code` proposes a deterministic rule instead of a Markdown instruction: a project lint rule, then an `edit` check, then a `weakening` pattern. It adds the rule only once you approve.
 
-### PHP style check
+### Style check
 
-`~/.agents/checks/php-style-check.py` is a ready-made `edit` check for PHP. It judges only `$ADDED_LINES`:
-
-```text
-edit my-app *.php python3 -I "$HOME/.agents/checks/php-style-check.py" $FILES
-```
-
-Besides line layout, it flags Pest helpers or datasets added above the first test, new files without `declare(strict_types=1)`, `forceFill`, `array_merge` into itself, a `??=` memo over a pipeline, `Throwable` parameters, more than two Actions injected into an Action, `Log::` calls in an Action's `execute()`, and, in tests, `Mockery::on`, `setTestNow`, hardcoded request paths and additions to `tests/TestCase.php`.
-
-### Script style check
-
-`~/.agents/checks/script-style-check.py` is the same kind of `edit` check for TypeScript, JavaScript, Vue, shell, YAML, TOML and Python. It flags new comments (tool directives such as `eslint-disable` and `shellcheck` are allowed) and, in scripts, an `if` without braces. `--camel-case-constants` also flags `SCREAMING_SNAKE_CASE` constants:
+`~/.agents/checks/style-check.py` is a ready-made `edit` check for every repository. It judges only `$ADDED_LINES` and picks the rules for each file itself, so one line covers everything:
 
 ```text
-edit my-app * python3 -I "$HOME/.agents/checks/script-style-check.py" --camel-case-constants $FILES
+edit * * python3 -I "$HOME/.agents/checks/style-check.py" $FILES
 ```
+
+- PHP (`php-style-check.py`): line layout, Pest helpers or datasets added above a test, new files without `declare(strict_types=1)`, `forceFill`, `array_merge` into itself, a `??=` memo over a pipeline, `Throwable` parameters, more than two Actions injected into an Action, `Log::` calls in an Action's `execute()`, and, in tests, `Mockery::on`, `setTestNow`, hardcoded request paths and additions to `tests/TestCase.php`
+- TypeScript, JavaScript, Vue, shell, YAML, TOML and Python (`script-style-check.py`): new comments (tool directives such as `eslint-disable` and `shellcheck` are allowed), an `if` without braces, and `SCREAMING_SNAKE_CASE` constants in `content-nuxt`
+- Other files are skipped
+
+Each script also runs on its own with the same arguments.
 
 ### Weakened verification
 

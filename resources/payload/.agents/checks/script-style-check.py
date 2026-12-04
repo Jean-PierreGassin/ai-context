@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import functools
 import os
 import re
+import subprocess
 import sys
 from collections import defaultdict
 
@@ -30,6 +32,7 @@ TOOL_DIRECTIVES = (
 )
 IF_STATEMENT = re.compile(r"^\s*(?:\}\s*else\s+)?if\s*\(")
 SCREAMING_CONSTANT = re.compile(r"^\s*(?:export\s+)?const\s+[A-Z][A-Z0-9_]+\s*[=:]")
+CAMEL_CASE_CONSTANT_REPOSITORIES = {"content-nuxt"}
 
 
 def added_line_numbers() -> dict[str, set[int]]:
@@ -119,7 +122,17 @@ def line_findings(path: str, code: str, line: str, number: int, camel_case_const
     return [f"{path}:{number} {finding}: {line.strip()[:100]}" for finding in findings if finding]
 
 
-def file_findings(path: str, numbers: set[int], camel_case_constants: bool) -> list[str]:
+@functools.lru_cache(maxsize=None)
+def repository_name(directory: str) -> str:
+    try:
+        remote = subprocess.run(["git", "-C", directory, "remote", "get-url", "origin"], capture_output=True, text=True, check=False)
+    except OSError:
+        return ""
+
+    return os.path.basename(remote.stdout.strip().rstrip("/")).removesuffix(".git")
+
+
+def file_findings(path: str, numbers: set[int]) -> list[str]:
     try:
         with open(path, errors="replace") as source_file:
             source = source_file.read()
@@ -128,6 +141,7 @@ def file_findings(path: str, numbers: set[int], camel_case_constants: bool) -> l
 
     lines = source.splitlines()
     code_lines = code_view(path, source).splitlines()
+    camel_case_constants = repository_name(os.path.dirname(os.path.abspath(path))) in CAMEL_CASE_CONSTANT_REPOSITORIES
 
     return [
         finding
@@ -138,11 +152,8 @@ def file_findings(path: str, numbers: set[int], camel_case_constants: bool) -> l
 
 
 def main() -> int:
-    arguments = sys.argv[1:]
-    camel_case_constants = "--camel-case-constants" in arguments
-    paths = [argument for argument in arguments if argument != "--camel-case-constants"]
     numbers = added_line_numbers()
-    findings = [finding for path in paths for finding in file_findings(path, numbers.get(path, set()), camel_case_constants)]
+    findings = [finding for path in sys.argv[1:] for finding in file_findings(path, numbers.get(path, set()))]
 
     if findings:
         print("Fix each, or keep it and say why the rule does not apply:\n- " + "\n- ".join(findings[:15]))
