@@ -394,6 +394,164 @@ elif args[:1] == ["rm"]:
         self.assertIn("Behind target: 0, Ahead: 1", pr_res.stdout)
         self.assertIn(".github/pull_request_template.md", pr_res.stdout)
 
+    def test_review_gates_matches_path_filtered_workflows(self) -> None:
+        repo = self.tmp / "repo-gates"
+        workflows = repo / ".github" / "workflows"
+        workflows.mkdir(parents=True)
+        init_git_repo(repo)
+        (workflows / "payments.yml").write_text(
+            "name: Payments review\n"
+            "on:\n"
+            "  pull_request:\n"
+            "    types: [opened]\n"
+            "    paths:\n"
+            "      - 'app/*/Payments/**'\n"
+            "      - \"app/**/*Stripe*\"\n"
+            "jobs:\n"
+            "  route:\n"
+            "    runs-on: ubuntu-latest\n"
+        )
+        (workflows / "push-only.yml").write_text(
+            "on:\n"
+            "  push:\n"
+            "    paths:\n"
+            "      - 'app/**'\n"
+        )
+        (workflows / "unfiltered.yml").write_text("on: pull_request\n")
+        (repo / "README.md").write_text("base\n")
+        subprocess.run(["git", "add", "."], cwd=repo, check=True, capture_output=True)
+        subprocess.run(["git", "commit", "-m", "init"], cwd=repo, check=True, capture_output=True)
+        subprocess.run(["git", "checkout", "-b", "feat/gates"], cwd=repo, check=True, capture_output=True)
+
+        for path in ("app/Domain/Payments/Refund.php", "app/Billing/Deep/StripeClient.php", "app/A/B/Payments/Nested.php"):
+            (repo / path).parent.mkdir(parents=True, exist_ok=True)
+            (repo / path).write_text("x\n")
+        subprocess.run(["git", "add", "app/Domain"], cwd=repo, check=True, capture_output=True)
+        subprocess.run(["git", "commit", "-m", "payments"], cwd=repo, check=True, capture_output=True)
+        (repo / "big.txt").write_text("".join(f"{n}\n" for n in range(1200)))
+
+        script = SKILLS_ROOT / "write-pr" / "scripts" / "review-gates.py"
+        res = run(["python3", str(script), "main"], cwd=repo)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        report = json.loads(res.stdout)
+
+        self.assertEqual(report["lines_changed"], 1203)
+        self.assertEqual(report["files_changed"], 4)
+        self.assertEqual(
+            report["path_gates"],
+            [{
+                "workflow": ".github/workflows/payments.yml",
+                "name": "Payments review",
+                "files": ["app/Billing/Deep/StripeClient.php", "app/Domain/Payments/Refund.php"],
+            }],
+        )
+
+    def test_review_gates_reads_yaml_forms_and_target_workflows(self) -> None:
+        repo = self.tmp / "repo-gates-yaml"
+        workflows = repo / ".github" / "workflows"
+        workflows.mkdir(parents=True)
+        init_git_repo(repo)
+        (workflows / "mapping.yml").write_text("on: {pull_request: {paths: ['src/**']}}\n")
+        (workflows / "multiline.yml").write_text(
+            "on:\n  pull_request:\n    paths: [\n      'lib/**',\n      'a,b/**'\n    ]\n"
+        )
+        (workflows / "split.yml").write_text(
+            "on:\n  pull_request:\n    paths: ['src/**']\n  pull_request_target:\n    paths-ignore: ['docs/**', '.github/**']\n"
+        )
+        (workflows / "target.yml").write_text("on:\n  pull_request_target:\n    paths: ['src/**']\n")
+        (workflows / "removed.yml").write_text("on:\n  pull_request:\n    paths: ['src/**']\n")
+        (repo / "README.md").write_text("x\n")
+        subprocess.run(["git", "add", "."], cwd=repo, check=True, capture_output=True)
+        subprocess.run(["git", "commit", "-m", "init"], cwd=repo, check=True, capture_output=True)
+        subprocess.run(["git", "checkout", "-b", "feat/yaml"], cwd=repo, check=True, capture_output=True)
+
+        subprocess.run(["git", "rm", "-q", ".github/workflows/target.yml", ".github/workflows/removed.yml"], cwd=repo, check=True, capture_output=True)
+        subprocess.run(["git", "commit", "-m", "remove workflows"], cwd=repo, check=True, capture_output=True)
+        for path in ("src/é.py", "a,b/x.txt", "docs/guide.md"):
+            (repo / path).parent.mkdir(parents=True, exist_ok=True)
+            (repo / path).write_text("x\n")
+        (repo / "README.md").write_text("y\n")
+
+        script = SKILLS_ROOT / "write-pr" / "scripts" / "review-gates.py"
+        res = run(["python3", str(script), "main"], cwd=repo)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        gates = {gate["workflow"].rsplit("/", 1)[1]: gate["files"] for gate in json.loads(res.stdout)["path_gates"]}
+
+        self.assertEqual(gates.get("mapping.yml"), ["src/é.py"])
+        self.assertEqual(gates.get("multiline.yml"), ["a,b/x.txt"])
+        self.assertEqual(gates.get("split.yml"), ["README.md", "a,b/x.txt", "src/é.py"])
+        self.assertEqual(gates.get("target.yml"), ["src/é.py"])
+        self.assertNotIn("removed.yml", gates)
+
+    def test_review_gates_reads_target_workflows_from_the_default_branch(self) -> None:
+        repo = self.tmp / "repo-gates-default"
+        workflows = repo / ".github" / "workflows"
+        repo.mkdir()
+        init_git_repo(repo)
+        (repo / "README.md").write_text("x\n")
+        subprocess.run(["git", "add", "."], cwd=repo, check=True, capture_output=True)
+        subprocess.run(["git", "commit", "-m", "init"], cwd=repo, check=True, capture_output=True)
+        subprocess.run(["git", "branch", "release"], cwd=repo, check=True, capture_output=True)
+        workflows.mkdir(parents=True)
+        (workflows / "target.yml").write_text("on:\n  pull_request_target:\n    paths: [on, 'src/**']\n")
+        subprocess.run(["git", "add", "."], cwd=repo, check=True, capture_output=True)
+        subprocess.run(["git", "commit", "-m", "workflow"], cwd=repo, check=True, capture_output=True)
+        subprocess.run(["git", "update-ref", "refs/remotes/origin/main", "main"], cwd=repo, check=True, capture_output=True)
+        subprocess.run(["git", "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main"], cwd=repo, check=True, capture_output=True)
+        subprocess.run(["git", "checkout", "-q", "-b", "feat/release", "release"], cwd=repo, check=True, capture_output=True)
+        (repo / "on").write_text("x\n")
+
+        script = SKILLS_ROOT / "write-pr" / "scripts" / "review-gates.py"
+        res = run(["python3", str(script), "release"], cwd=repo)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        gates = json.loads(res.stdout)["path_gates"]
+
+        self.assertEqual(gates, [{"workflow": ".github/workflows/target.yml", "name": None, "files": ["on"]}])
+
+    def test_review_gates_follows_github_filter_syntax(self) -> None:
+        repo = self.tmp / "repo-gates-syntax"
+        workflows = repo / ".github" / "workflows"
+        workflows.mkdir(parents=True)
+        init_git_repo(repo)
+        (workflows / "same-indent.yml").write_text(
+            "on:\n  pull_request:\n    paths:\n    - 'docs/**' # why\n"
+        )
+        (workflows / "flow.yml").write_text(
+            "on:\n  \"pull_request\":\n    paths: ['src/**', \"!src/third/**\"] # inline\n"
+        )
+        (workflows / "ignore.yml").write_text(
+            "on:\n  pull_request_target:\n    paths-ignore:\n      - 'docs/**'\n      - '*.md'\n"
+        )
+        (workflows / "classes.yml").write_text(
+            "on:\n  pull_request:\n    paths:\n      - 'lib/*.[jt]s'\n      - 'colou?r.txt'\n"
+        )
+        (workflows / "events.yml").write_text("on: [pull_request, push]\n")
+        for path in ("moved.txt", "src/third/x.js", "README.md"):
+            (repo / path).parent.mkdir(parents=True, exist_ok=True)
+            (repo / path).write_text("x\n")
+        subprocess.run(["git", "add", "."], cwd=repo, check=True, capture_output=True)
+        subprocess.run(["git", "commit", "-m", "init"], cwd=repo, check=True, capture_output=True)
+        subprocess.run(["git", "checkout", "-b", "feat/syntax"], cwd=repo, check=True, capture_output=True)
+
+        (repo / "docs").mkdir()
+        subprocess.run(["git", "mv", "moved.txt", "docs/moved.txt"], cwd=repo, check=True, capture_output=True)
+        (repo / "src" / "third" / "x.js").write_text("y\n")
+        (repo / "README.md").write_text("y\n")
+        (repo / "lib").mkdir()
+        for path in ("lib/a.ts", "lib/a.cs", "color.txt", "colouur.txt"):
+            (repo / path).write_text("x\n")
+
+        script = SKILLS_ROOT / "write-pr" / "scripts" / "review-gates.py"
+        res = run(["python3", str(script), "main"], cwd=repo)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        gates = {gate["workflow"].rsplit("/", 1)[1]: gate["files"] for gate in json.loads(res.stdout)["path_gates"]}
+
+        self.assertEqual(gates.get("same-indent.yml"), ["docs/moved.txt"])
+        self.assertNotIn("flow.yml", gates)
+        self.assertEqual(gates.get("ignore.yml"), ["color.txt", "colouur.txt", "lib/a.cs", "lib/a.ts", "moved.txt", "src/third/x.js"])
+        self.assertEqual(gates.get("classes.yml"), ["color.txt", "lib/a.ts"])
+        self.assertNotIn("events.yml", gates)
+
     def test_safe_remove_worktree(self) -> None:
         repo = self.tmp / "repo-wt"
         repo.mkdir()
