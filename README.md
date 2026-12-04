@@ -97,6 +97,16 @@ When a review catches a repeat mistake, `review-code` proposes a deterministic r
 edit my-app *.php python3 -I "$HOME/.agents/checks/php-style-check.py" $FILES
 ```
 
+Besides line layout, it flags Pest helpers or datasets added above the first test, new files without `declare(strict_types=1)`, `forceFill`, `array_merge` into itself, a `??=` memo over a pipeline, `Throwable` parameters, more than two Actions injected into an Action, `Log::` calls in an Action's `execute()`, and, in tests, `Mockery::on`, `setTestNow`, hardcoded request paths and additions to `tests/TestCase.php`.
+
+### Script style check
+
+`~/.agents/checks/script-style-check.py` is the same kind of `edit` check for TypeScript, JavaScript, Vue, shell, YAML, TOML and Python. It flags new comments (tool directives such as `eslint-disable` and `shellcheck` are allowed) and, in scripts, an `if` without braces. `--camel-case-constants` also flags `SCREAMING_SNAKE_CASE` constants:
+
+```text
+edit my-app * python3 -I "$HOME/.agents/checks/script-style-check.py" --camel-case-constants $FILES
+```
+
 ### Weakened verification
 
 The same hook flags changes that make work easier to pass rather than more correct. It reads `${XDG_CONFIG_HOME:-$HOME/.config}/agents/weakening`:
