@@ -33,7 +33,8 @@
 ## Tickets and PRs
 
 - When the work has a ticket, assign it to me and move it to In Progress before writing code.
-- Once I approve the push, open the PR without asking again: Ready unless the work is unfinished or I asked for Draft. Tell me the title, target branch, state, and link once it is open.
-- When a PR for a ticket is ready for review, move the ticket to In Review and link the PR.
+- Once I approve the push, open the PR as Draft without asking again, unless I asked for Ready. Tell me the title, target branch, state, and link once it is open.
+- Leave automated reviews (such as CodeRabbit) off a Draft until I have reviewed it and say to request them. Marking a Draft Ready is my call.
+- When a ticket's PR goes Ready (I mark it Ready, or it opened Ready at my request), move the ticket to In Review and link the PR. A Draft leaves the ticket In Progress.
 - Never post a PR comment, ticket comment, review, or message without my explicit approval of that exact text.
 - Ask before reading a secret, such as from a vault or password manager.
