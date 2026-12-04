@@ -54,7 +54,7 @@ Rules a machine can check run as hooks. Rules that need judgement are plain-Engl
 - `migration-generator` refuses a hand-written Laravel migration and points to `php artisan make:migration`.
 - `play-sound` plays a sound when an interactive turn ends.
 
-Long Claude sessions compact automatically: the installer turns auto-compact on and leaves its window at Claude Code's default of 400k tokens.
+Long Claude sessions compact automatically: the installer turns auto-compact on with a 400k-token window. A per-model `autoCompactWindow` in `modelSettings` still overrides it for that model.
 
 Installing over an earlier version removes the retired `ask-first`, `commit-gate` and `context-handoff` hooks. A retired file you changed is left in place.
 

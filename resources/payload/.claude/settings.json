@@ -26,6 +26,7 @@
   },
   "model": "opus",
   "autoCompactEnabled": true,
+  "autoCompactWindow": 400000,
   "disableClaudeAiConnectors": true,
   "syncClaudeAiPlugins": false,
   "hooks": {
