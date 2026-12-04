@@ -74,3 +74,4 @@ printf '%s\n' '{"autoCompactEnabled":false,"hooks":{"Stop":[{"matcher":"","hooks
 merge_json_file "$repository_root/resources/payload/.claude/settings.json" "$target" '.claude/settings.json'
 jq -e '.autoCompactEnabled == true and .autoCompactWindow == 400000' "$target" >/dev/null
 jq -e '[.hooks[][].hooks[].command | select(test("context-handoff"))] | length == 0' "$target" >/dev/null
+jq -e '.permissions.allow | index("Bash(git push:*)") != null' "$target" >/dev/null
