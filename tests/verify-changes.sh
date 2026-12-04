@@ -122,6 +122,21 @@ rm "$XDG_CONFIG_HOME/agents/verify-changes"
 expect 'no settings file is silent' '^$' "$(run_hook edit "$(edit_event "$project/src/bad.txt")")"
 expect 'a handoff without settings says so' 'No checks configured' "$(cd "$project" && sh "$hook" handoff)"
 
+script_event() {
+  printf '{"session_id":"builtin","tool_name":"Edit","tool_use_id":"%s","tool_input":{"file_path":"%s"}}' "$1" "$2"
+}
+
+printf 'export const ready = true;\n' >"$project/src/guard.ts"
+run_hook before-tool "$(script_event guard "$project/src/guard.ts")"
+printf 'export const ready = true;\nif (ready) return;\n' >"$project/src/guard.ts"
+expect 'the style check runs without settings' '"decision": "block".*guard.ts:2 if without braces' "$(run_hook edit "$(script_event guard "$project/src/guard.ts")")"
+
+mkdir -p "$project/app/Models"
+run_hook before-tool "$(script_event model "$project/app/Models/Ticket.php")"
+printf '<?php\n\ndeclare(strict_types=1);\n\nfinal class Ticket\n{\n}\n' >"$project/app/Models/Ticket.php"
+run_hook edit "$(script_event model "$project/app/Models/Ticket.php")" >/dev/null
+expect 'the PHPStan rules skip a repository without PHPStan' '^0$' "$(run_hook turn '{"session_id":"builtin"}' | grep -c 'phpstan' || true)"
+
 if ((failures > 0)); then
   exit 1
 fi

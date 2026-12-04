@@ -3,6 +3,7 @@ from __future__ import annotations
 import concurrent.futures
 import fnmatch
 import os
+import pathlib
 import shlex
 import subprocess
 import tempfile
@@ -30,6 +31,7 @@ PHASES = {"edit", "turn", "handoff"}
 CHECK_TIMEOUT_SECONDS = 150
 REPORTED_OUTPUT_LINES = 40
 SKIPPED_EXIT_CODES = {0, 126, 127}
+CHECKS_DIRECTORY = pathlib.Path(__file__).resolve().parents[2] / "checks"
 
 
 @dataclass(frozen=True)
@@ -38,6 +40,12 @@ class Check:
     repository: str
     pattern: str
     command: str
+
+
+BUNDLED_CHECKS = [
+    Check("edit", "*", "*", "python3 -I " + shlex.quote(str(CHECKS_DIRECTORY / "style-check.py")) + " $FILES"),
+    Check("turn", "*", "*.php", "python3 -I " + shlex.quote(str(CHECKS_DIRECTORY / "phpstan" / "check.py")) + " $FILES"),
+]
 
 
 @dataclass(frozen=True)
@@ -60,10 +68,10 @@ def load_config() -> Config:
     config_path = locations.config_file("verify-changes")
 
     if not config_path.is_file():
-        return Config("", [])
+        return Config("", list(BUNDLED_CHECKS))
 
     environment = ""
-    checks = []
+    checks = list(BUNDLED_CHECKS)
 
     for line in config_path.read_text().splitlines():
         parts = line.split(None, 3)

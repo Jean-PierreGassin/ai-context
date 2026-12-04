@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 import re
+import subprocess
 import sys
 from collections import defaultdict
 
@@ -23,6 +24,34 @@ MAXIMUM_RETURNS = 3
 COMMENT_OR_STRING = re.compile(r"//[^\n]*|#(?!\[)[^\n]*|/\*.*?\*/|\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*'", re.DOTALL)
 FUNCTION_DECLARATION = re.compile(r"\bfunction\b")
 RETURN_STATEMENT = re.compile(r"\breturn\b")
+NAMED_FUNCTION = re.compile(r"\bfunction\s+(\w+)\s*\(")
+PEST_TEST_CASE = re.compile(r"^(it|test|describe)\(")
+PEST_SCAFFOLD = re.compile(r"^(function\s+\w+|dataset\()")
+STRICT_TYPES = re.compile(r"declare\s*\(\s*strict_types\s*=\s*1\s*\)")
+FORCE_FILL = re.compile(r"->forceFill\(")
+ARRAY_MERGE_INTO_ITSELF = re.compile(r"(\$[\w>-]+)\s*=\s*array_merge\(\s*(\$[\w>-]+)\s*,")
+MEMO_ASSIGNMENT = re.compile(r"\?\?=")
+MOCKERY_ON = re.compile(r"\bMockery::on\(")
+SET_TEST_NOW = re.compile(r"\bsetTestNow\(")
+HARDCODED_REQUEST_PATH = re.compile(r"\b(get|post|put|patch|delete|options)(Json)?\(\s*['\"]/[^'\"]")
+THROWABLE_PARAMETER = re.compile(r"(^|[(,|])\s*\??\\?([\w\\]*\\)?(Throwable|\w*Exception|Error|TypeError|ValueError|ArgumentCountError)\s+\$")
+FRAMEWORK_THROWABLE_HOOKS = {
+    "failed",
+    "report",
+    "render",
+    "shouldReport",
+    "shouldntReport",
+    "renderForConsole",
+    "prepareException",
+    "convertExceptionToResponse",
+    "unauthenticated",
+    "invalid",
+    "invalidJson",
+    "context",
+}
+INJECTED_ACTION = re.compile(r"\b\w+Action\s+\$")
+MAXIMUM_INJECTED_ACTIONS = 2
+LOG_CALL = re.compile(r"\bLog::")
 
 
 def added_line_numbers() -> dict[str, set[int]]:
@@ -141,7 +170,33 @@ def string_body_line_numbers(source: str) -> set[int]:
     return numbers
 
 
-def line_findings(line: str, previous_line: str, in_docblock: bool, in_string: bool) -> list[str]:
+def is_test_file(path: str) -> bool:
+    return path.endswith("Test.php")
+
+
+def array_merge_into_itself(code: str) -> bool:
+    match = ARRAY_MERGE_INTO_ITSELF.search(code)
+
+    return bool(match) and match.group(1) == match.group(2)
+
+
+def call_findings(line: str, code: str, path: str) -> list[str]:
+    findings = [
+        "forceFill (use update([...]))" if FORCE_FILL.search(code) else "",
+        "array_merge into itself (collect the pieces, merge once after the loop)" if array_merge_into_itself(code) else "",
+    ]
+
+    if is_test_file(path):
+        findings += [
+            "Mockery::on (use withArgs() or Mockery::capture())" if MOCKERY_ON.search(code) else "",
+            "setTestNow (use freezeTime() and travel())" if SET_TEST_NOW.search(code) else "",
+            "hardcoded path in a request (use route())" if HARDCODED_REQUEST_PATH.search(line) else "",
+        ]
+
+    return findings
+
+
+def line_findings(line: str, previous_line: str, in_docblock: bool, in_string: bool, path: str = "") -> list[str]:
     stripped = line.strip()
 
     if in_string:
@@ -155,6 +210,7 @@ def line_findings(line: str, previous_line: str, in_docblock: bool, in_string: b
         f"line over {MAXIMUM_LINE_LENGTH}" if len(line) > MAXIMUM_LINE_LENGTH else "",
         "control block without a blank line above it" if CONTROL_BLOCK.match(line) and previous_line and not previous_line.endswith(("{", ":", "<?php")) else "",
         broken_call_finding(stripped),
+        *call_findings(line, code, path),
     ]
 
     return [finding + ": " + stripped[:100] for finding in findings if finding]
@@ -222,19 +278,160 @@ def return_count_findings(path: str, source: str, numbers: set[int]) -> list[str
     return findings
 
 
+def line_number_at(source: str, offset: int) -> int:
+    return source.count("\n", 0, offset) + 1
+
+
+def pest_scaffold_findings(path: str, lines: list[str], numbers: set[int]) -> list[str]:
+    if not is_test_file(path):
+        return []
+
+    last_case = max((number for number, line in enumerate(lines, start=1) if PEST_TEST_CASE.match(line)), default=0)
+
+    return [
+        f"{path}:{number} helper or dataset above a test (move it below the last test): {lines[number - 1].strip()[:100]}"
+        for number in sorted(numbers)
+        if number < last_case and number <= len(lines) and PEST_SCAFFOLD.match(lines[number - 1])
+    ]
+
+
+def is_tracked(path: str) -> bool:
+    directory, name = os.path.split(os.path.abspath(path))
+
+    try:
+        listing = subprocess.run(["git", "-C", directory, "ls-files", "--error-unmatch", "--", name], capture_output=True, check=False)
+    except OSError:
+        return True
+
+    return listing.returncode == 0
+
+
+def strict_types_findings(path: str, source: str, lines: list[str], numbers: set[int]) -> list[str]:
+    is_whole_file_added = bool(lines) and all(number in numbers for number, line in enumerate(lines, start=1) if line.strip())
+    is_new_file = is_whole_file_added and not is_tracked(path)
+    needs_declaration = source.startswith("<?php") and not path.endswith(".blade.php") and not STRICT_TYPES.search(source)
+
+    return [f"{path}:1 new file without declare(strict_types=1)"] if is_new_file and needs_declaration else []
+
+
+def signature_spans(code: str, name_pattern: str = r"\w+") -> list[tuple[str, int, int]]:
+    spans = []
+
+    for declaration in NAMED_FUNCTION.finditer(code):
+        if not re.fullmatch(name_pattern, declaration.group(1)):
+            continue
+
+        opening = declaration.end() - 1
+        closing = matching_parenthesis(code, opening)
+
+        if closing != -1:
+            spans.append((declaration.group(1), opening, closing))
+
+    return spans
+
+
+def matching_parenthesis(code: str, opening: int) -> int:
+    depth = 0
+
+    for position in range(opening, len(code)):
+        depth += (code[position] == "(") - (code[position] == ")")
+
+        if depth == 0:
+            return position
+
+    return -1
+
+
+def throwable_parameter_findings(path: str, source: str, code: str, numbers: set[int]) -> list[str]:
+    findings = []
+
+    for name, opening, closing in signature_spans(code):
+        if name in FRAMEWORK_THROWABLE_HOOKS:
+            continue
+
+        first_line = line_number_at(source, opening)
+
+        for index, signature_part in enumerate(code[opening : closing + 1].split("\n")):
+            number = first_line + index
+
+            if number in numbers and THROWABLE_PARAMETER.search(signature_part):
+                findings.append(f"{path}:{number} throwable parameter (pass the message or what the callee needs)")
+
+    return findings
+
+
+def action_findings(path: str, source: str, code: str, numbers: set[int]) -> list[str]:
+    if not path.endswith("Action.php"):
+        return []
+
+    findings = []
+
+    for _, start, end in signature_spans(code, "__construct"):
+        first, last = line_number_at(source, start), line_number_at(source, end)
+        injected = len(INJECTED_ACTION.findall(code[start:end]))
+
+        if injected > MAXIMUM_INJECTED_ACTIONS and numbers.intersection(range(first, last + 1)):
+            findings.append(f"{path}:{first} {injected} Actions injected (more than {MAXIMUM_INJECTED_ACTIONS}, move the orchestration to the caller)")
+
+    for declaration, opening, closing in function_bodies(code):
+        if not NAMED_FUNCTION.match(code, declaration) or NAMED_FUNCTION.match(code, declaration).group(1) != "execute":
+            continue
+
+        for call in LOG_CALL.finditer(code, opening, closing):
+            number = line_number_at(source, call.start())
+
+            if number in numbers:
+                findings.append(f"{path}:{number} Log call in execute (give it its own named method)")
+
+    return findings
+
+
+def memoised_pipeline_findings(path: str, code: str, numbers: set[int]) -> list[str]:
+    code_lines = code.splitlines()
+
+    return [
+        f"{path}:{number} memoised pipeline (resolve it in a named method, keep ??= on one line)"
+        for number in sorted(numbers)
+        if number < len(code_lines) and MEMO_ASSIGNMENT.search(code_lines[number - 1]) and code_lines[number].lstrip().startswith("->")
+    ]
+
+
+def base_test_case_findings(path: str, numbers: set[int]) -> list[str]:
+    if not path.endswith("tests/TestCase.php") or not numbers:
+        return []
+
+    return [f"{path}:{min(numbers)} addition to the base TestCase (fake locally in the tests that need it)"]
+
+
+def structure_findings(path: str, source: str, lines: list[str], numbers: set[int]) -> list[str]:
+    code = code_only(source)
+
+    return [
+        *base_test_case_findings(path, numbers),
+        *pest_scaffold_findings(path, lines, numbers),
+        *memoised_pipeline_findings(path, code, numbers),
+        *strict_types_findings(path, source, lines, numbers),
+        *action_findings(path, source, code, numbers),
+        *throwable_parameter_findings(path, source, code, numbers),
+    ]
+
+
 def file_findings(path: str, numbers: set[int]) -> list[str]:
-    with open(path, errors="replace") as source_file:
-        source = source_file.read()
+    try:
+        with open(path, errors="replace") as source_file:
+            source = source_file.read()
+    except OSError:
+        return []
 
     lines = source.splitlines()
-    findings = return_count_findings(path, source, numbers)
+    findings = structure_findings(path, source, lines, numbers) + return_count_findings(path, source, numbers)
     existing_numbers = sorted(number for number in numbers if number <= len(lines))
     docblock_lines, _ = docblock_line_numbers(lines)
     string_lines = string_body_line_numbers(source)
 
     for number in existing_numbers:
         previous_line = lines[number - 2].strip() if number > 1 else ""
-        new_findings = line_findings(lines[number - 1], previous_line, number in docblock_lines, number in string_lines)
+        new_findings = line_findings(lines[number - 1], previous_line, number in docblock_lines, number in string_lines, path)
         findings.extend(f"{path}:{number} {finding}" for finding in new_findings)
 
     return findings
