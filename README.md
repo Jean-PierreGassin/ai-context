@@ -94,14 +94,18 @@ When a review catches a repeat mistake, `review-code` proposes a deterministic r
 `~/.agents/checks/style-check.py` runs as an `edit` check in every repository with no configuration. It judges only `$ADDED_LINES` and picks the rules for each file itself:
 
 - PHP (`php-style-check.py`): line layout, Pest helpers or datasets added above a test, new files without `declare(strict_types=1)`, `forceFill`, `array_merge` into itself, a `??=` memo over a pipeline, `Throwable` parameters, more than two Actions injected into an Action, `Log::` calls in an Action's `execute()`, and, in tests, `Mockery::on`, `setTestNow`, hardcoded request paths and additions to `tests/TestCase.php`
-- TypeScript, JavaScript, Vue, shell, YAML, TOML and Python (`script-style-check.py`): new comments (tool directives such as `eslint-disable` and `shellcheck` are allowed), an `if` without braces, and `SCREAMING_SNAKE_CASE` constants in `content-nuxt`
+- TypeScript, JavaScript, Vue, shell, YAML, TOML and Python (`script-style-check.py`): new comments (tool directives such as `eslint-disable` and `shellcheck` are allowed), an `if` without braces, and `SCREAMING_SNAKE_CASE` constants in the repositories you list
 - Other files are skipped
 
-Each script also runs on its own with the same arguments.
+Each script also runs on its own with the same arguments. To check constant casing in a repository, add a line naming its origin repository (globs work) to `${XDG_CONFIG_HOME:-$HOME/.config}/agents/style-check`:
+
+```text
+camel-case-constants my-frontend
+```
 
 ### PHPStan rules
 
-`~/.agents/checks/phpstan/` holds extra PHPStan rules, such as no increment or decrement counter methods on Eloquent models. They run as a `turn` check on changed files under `app/` in any repository with `vendor/bin/phpstan`, on top of its own `phpstan-baselined.neon`, `phpstan.neon` or `phpstan.neon.dist`, and report only their own findings on lines the branch added. Add a rule as `rules/<Name>.php` in the `PersonalPHPStan\Rules` namespace with an identifier starting `personal.`.
+`~/.agents/checks/phpstan/` holds extra PHPStan rules, such as no increment or decrement counter methods on Eloquent models. They run as a `turn` check on changed files under `app/` in any repository with `vendor/bin/phpstan`, on top of its own `phpstan.neon` or `phpstan.neon.dist`, and report only their own findings on lines the branch added. Add a rule as `rules/<Name>.php` in the `PersonalPHPStan\Rules` namespace with an identifier starting `personal.`.
 
 ### Weakened verification
 

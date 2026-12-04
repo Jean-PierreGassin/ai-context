@@ -12,7 +12,7 @@ RULES_DIRECTORY = Path(__file__).resolve().parent / "rules"
 AUTOLOAD = Path(__file__).resolve().parent / "autoload.php"
 RULE_NAMESPACE = "PersonalPHPStan\\Rules\\"
 IDENTIFIER_PREFIX = "personal."
-PROJECT_CONFIGURATIONS = ("phpstan-baselined.neon", "phpstan.neon", "phpstan.neon.dist")
+PROJECT_CONFIGURATIONS = ("phpstan.neon", "phpstan.neon.dist")
 ANALYSED_DIRECTORY = "app/"
 HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
 

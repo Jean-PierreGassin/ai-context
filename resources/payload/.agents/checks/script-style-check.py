@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import fnmatch
 import functools
 import os
+import pathlib
 import re
 import subprocess
 import sys
@@ -32,7 +34,20 @@ TOOL_DIRECTIVES = (
 )
 IF_STATEMENT = re.compile(r"^\s*(?:\}\s*else\s+)?if\s*\(")
 SCREAMING_CONSTANT = re.compile(r"^\s*(?:export\s+)?const\s+[A-Z][A-Z0-9_]+\s*[=:]")
-CAMEL_CASE_CONSTANT_REPOSITORIES = {"content-nuxt"}
+CAMEL_CASE_CONSTANTS_SETTING = "camel-case-constants"
+
+
+@functools.lru_cache(maxsize=None)
+def repository_settings(setting: str) -> tuple[str, ...]:
+    config_home = pathlib.Path(os.environ.get("XDG_CONFIG_HOME", pathlib.Path.home() / ".config"))
+    settings_path = config_home / "agents" / "style-check"
+
+    try:
+        settings_lines = settings_path.read_text().splitlines()
+    except OSError:
+        return ()
+
+    return tuple(parts[1] for parts in (line.split() for line in settings_lines) if len(parts) == 2 and parts[0] == setting)
 
 
 def added_line_numbers() -> dict[str, set[int]]:
@@ -141,7 +156,8 @@ def file_findings(path: str, numbers: set[int]) -> list[str]:
 
     lines = source.splitlines()
     code_lines = code_view(path, source).splitlines()
-    camel_case_constants = repository_name(os.path.dirname(os.path.abspath(path))) in CAMEL_CASE_CONSTANT_REPOSITORIES
+    name = repository_name(os.path.dirname(os.path.abspath(path)))
+    camel_case_constants = any(fnmatch.fnmatch(name, pattern) for pattern in repository_settings(CAMEL_CASE_CONSTANTS_SETTING))
 
     return [
         finding

@@ -109,7 +109,7 @@ expect 'a helper between tests is flagged' 'BetweenTest.php:8 helper or dataset 
 output="$(run_check views/page.blade.php '<div>{{ $name }}</div>\n')"
 expect_absent 'a blade view needs no strict types' 'strict_types' "$output"
 
-output="$(run_check Calls.php '<?php\n\ndeclare(strict_types=1);\n\n$ticket->forceFill(["sold" => true]);\n$responses = array_merge($responses, $batch);\n$all = array_merge(...$responsesByBatch);\n$this->platform ??= collect($platforms)\n    ->first();\n$this->secret ??= $this->firstSecret();\n$page ??= eventPage(\n    selection: $selection,\n);\n')"
+output="$(run_check Calls.php '<?php\n\ndeclare(strict_types=1);\n\n$order->forceFill(["shipped" => true]);\n$responses = array_merge($responses, $batch);\n$all = array_merge(...$responsesByBatch);\n$this->currency ??= collect($currencies)\n    ->first();\n$this->secret ??= $this->firstSecret();\n$page ??= orderPage(\n    selection: $selection,\n);\n')"
 expect 'forceFill is flagged' 'Calls.php:5 forceFill' "$output"
 expect 'array_merge into itself is flagged' 'Calls.php:6 array_merge into itself' "$output"
 expect_absent 'a single array_merge is silent' 'Calls.php:7 ' "$output"
@@ -117,13 +117,13 @@ expect 'a memo over a pipeline is flagged' 'Calls.php:8 memoised pipeline' "$out
 expect_absent 'a one-line memo is silent' 'Calls.php:10 ' "$output"
 expect_absent 'a memo over a broken call is silent' 'Calls.php:11 ' "$output"
 
-output="$(run_check tests/Unit/MockTest.php '<?php\n\ndeclare(strict_types=1);\n\nit("sends", function () {\n    $mock->shouldReceive("send")\n        ->with(Mockery::on(fn (array $sent): bool => true));\n    Date::setTestNow("2026-09-16 09:01:00");\n    $this->get("/admin/tickets");\n    $this->postJson(route("admin.tickets.store"));\n});\n')"
+output="$(run_check tests/Unit/MockTest.php '<?php\n\ndeclare(strict_types=1);\n\nit("sends", function () {\n    $mock->shouldReceive("send")\n        ->with(Mockery::on(fn (array $sent): bool => true));\n    Date::setTestNow("2026-09-16 09:01:00");\n    $this->get("/admin/orders");\n    $this->postJson(route("admin.orders.store"));\n});\n')"
 expect 'Mockery::on is flagged in tests' 'MockTest.php:7 Mockery::on' "$output"
 expect 'setTestNow is flagged in tests' 'MockTest.php:8 setTestNow' "$output"
 expect 'a hardcoded request path is flagged in tests' 'MockTest.php:9 hardcoded path' "$output"
 expect_absent 'a named route is silent' 'MockTest.php:10 ' "$output"
 
-output="$(run_check Reporter.php '<?php\n\ndeclare(strict_types=1);\n\nfinal class Reporter\n{\n    public function record(Ticket $ticket, Throwable $throwable): void\n    {\n    }\n\n    public function recordLater(\n        Ticket $ticket,\n        RuntimeException $exception,\n    ): void {\n    }\n\n    public function failed(?Throwable $exception): void\n    {\n    }\n}\n')"
+output="$(run_check Reporter.php '<?php\n\ndeclare(strict_types=1);\n\nfinal class Reporter\n{\n    public function record(Order $order, Throwable $throwable): void\n    {\n    }\n\n    public function recordLater(\n        Order $order,\n        RuntimeException $exception,\n    ): void {\n    }\n\n    public function failed(?Throwable $exception): void\n    {\n    }\n}\n')"
 expect 'a throwable parameter is flagged' 'Reporter.php:7 throwable parameter' "$output"
 expect 'a throwable parameter on its own line is flagged' 'Reporter.php:13 throwable parameter' "$output"
 expect_absent 'the framework failed hook is silent' 'Reporter.php:17 ' "$output"
@@ -140,12 +140,12 @@ expect_absent 'a deleted file does not crash' 'Traceback' "$output"
 output="$(run_check tests/Feature/HomeTest.php '<?php\n\ndeclare(strict_types=1);\n\nit("loads", function () {\n    $this->get("/")\n        ->assertOk();\n});\n')"
 expect_absent 'the home page path is silent' 'HomeTest.php:6 hardcoded path' "$output"
 
-output="$(run_check app/Actions/ApplyRefundAction.php '<?php\n\ndeclare(strict_types=1);\n\nfinal class ApplyRefundAction\n{\n    public function __construct(\n        private readonly MarkTicketAction $markTicket,\n        private readonly NotifySellerAction $notifySeller,\n        private readonly RecordRefundAction $recordRefund,\n        private readonly RefundService $refunds,\n    ) {\n    }\n\n    public function execute(Refund $refund): void\n    {\n        Log::warning("refund", ["id" => $refund->id]);\n        $this->logRefund($refund);\n    }\n\n    private function logRefund(Refund $refund): void\n    {\n        Log::info("refund", ["id" => $refund->id]);\n    }\n}\n')"
-expect 'three injected actions are flagged' 'ApplyRefundAction.php:7 3 Actions injected' "$output"
-expect 'a log call in execute is flagged' 'ApplyRefundAction.php:17 Log call in execute' "$output"
-expect_absent 'a log call in its own method is silent' 'ApplyRefundAction.php:23 ' "$output"
+output="$(run_check app/Actions/ShipOrderAction.php '<?php\n\ndeclare(strict_types=1);\n\nfinal class ShipOrderAction\n{\n    public function __construct(\n        private readonly PackOrderAction $packOrder,\n        private readonly NotifyCustomerAction $notifyCustomer,\n        private readonly RecordShipmentAction $recordShipment,\n        private readonly ShippingService $shipping,\n    ) {\n    }\n\n    public function execute(Order $order): void\n    {\n        Log::warning("shipping", ["id" => $order->id]);\n        $this->logShipping($order);\n    }\n\n    private function logShipping(Order $order): void\n    {\n        Log::info("shipping", ["id" => $order->id]);\n    }\n}\n')"
+expect 'three injected actions are flagged' 'ShipOrderAction.php:7 3 Actions injected' "$output"
+expect 'a log call in execute is flagged' 'ShipOrderAction.php:17 Log call in execute' "$output"
+expect_absent 'a log call in its own method is silent' 'ShipOrderAction.php:23 ' "$output"
 
-output="$(run_check app/Actions/MarkTicketAction.php '<?php\n\ndeclare(strict_types=1);\n\nfinal class MarkTicketAction\n{\n    public function __construct(\n        private readonly RecordRefundAction $recordRefund,\n        private readonly NotifySellerAction $notifySeller,\n        private readonly RefundService $refunds,\n    ) {\n    }\n}\n')"
+output="$(run_check app/Actions/PackOrderAction.php '<?php\n\ndeclare(strict_types=1);\n\nfinal class PackOrderAction\n{\n    public function __construct(\n        private readonly RecordShipmentAction $recordShipment,\n        private readonly NotifyCustomerAction $notifyCustomer,\n        private readonly ShippingService $shipping,\n    ) {\n    }\n}\n')"
 expect_absent 'two injected actions are silent' 'Actions injected' "$output"
 
 output="$(run_check_lines tests/TestCase.php '<?php\n\nabstract class TestCase extends BaseTestCase\n{\n    protected function setUp(): void\n    {\n        parent::setUp();\n        Http::fake();\n        Queue::fake();\n    }\n}\n' '8 9')"

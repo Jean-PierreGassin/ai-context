@@ -41,7 +41,7 @@ git -C "$project" init -q
 printf 'parameters:\n    level: 4\n' >"$project/phpstan.neon"
 git -C "$project" add phpstan.neon
 git -C "$project" -c user.name=test -c user.email=test@example.com commit -q -m base
-printf '<?php\n\nfinal class Ticket\n{\n    public function incrementSold(): void\n    {\n    }\n}\n' >"$project/app/Models/Ticket.php"
+printf '<?php\n\nfinal class Order\n{\n    public function incrementShipped(): void\n    {\n    }\n}\n' >"$project/app/Models/Order.php"
 
 cat >"$project/vendor/bin/phpstan" <<'EOF'
 #!/usr/bin/env bash
@@ -56,25 +56,25 @@ while (($# > 0)); do
 done
 
 cp "$configuration" "$(dirname "$0")/../../used.neon"
-file="$PWD/app/Models/Ticket.php"
-printf '{"totals":{"errors":0,"file_errors":2},"files":{"%s":{"errors":2,"messages":[{"message":"Counter method Ticket::incrementSold() on a model.","line":5,"identifier":"personal.modelCounterMethod"},{"message":"A project finding.","line":3,"identifier":"method.notFound"}]}},"errors":[]}' "$file"
+file="$PWD/app/Models/Order.php"
+printf '{"totals":{"errors":0,"file_errors":2},"files":{"%s":{"errors":2,"messages":[{"message":"Counter method Order::incrementShipped() on a model.","line":5,"identifier":"personal.modelCounterMethod"},{"message":"A project finding.","line":3,"identifier":"method.notFound"}]}},"errors":[]}' "$file"
 EOF
 chmod +x "$project/vendor/bin/phpstan"
 
 status=0
-output="$(cd "$project" && python3 -I "$check" app/Models/Ticket.php)" || status=$?
-expect 'a bundled rule finding is reported' 'app/Models/Ticket.php:5 Counter method' "$output"
+output="$(cd "$project" && python3 -I "$check" app/Models/Order.php)" || status=$?
+expect 'a bundled rule finding is reported' 'app/Models/Order.php:5 Counter method' "$output"
 expect_absent 'the project'"'"'s own findings are left to its own checks' 'A project finding' "$output"
 expect 'findings exit 1' '^1$' "$status"
 expect 'the project configuration is included' 'phpstan\.neon' "$(cat "$project/used.neon")"
 expect 'the bundled rules are registered' 'NoCounterMethodsOnModelsRule' "$(cat "$project/used.neon")"
 
-output="$(cd "$project" && python3 -I "$check" tests/TicketTest.php resources/views/page.blade.php)"
+output="$(cd "$project" && python3 -I "$check" tests/OrderTest.php resources/views/page.blade.php)"
 expect 'files outside app are skipped' '^$' "$output"
 
 rm "$project/vendor/bin/phpstan"
 status=0
-output="$(cd "$project" && python3 -I "$check" app/Models/Ticket.php)" || status=$?
+output="$(cd "$project" && python3 -I "$check" app/Models/Order.php)" || status=$?
 expect 'a project without PHPStan is skipped silently' '^$' "$output"
 expect 'a project without PHPStan exits 0' '^0$' "$status"
 

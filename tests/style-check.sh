@@ -35,18 +35,18 @@ expect_absent() {
   failures=$((failures + 1))
 }
 
-printf '<?php\n\ndeclare(strict_types=1);\n\n$ticket->forceFill([]);\n' >"$temporary_root/Ticket.php"
+printf '<?php\n\ndeclare(strict_types=1);\n\n$order->forceFill([]);\n' >"$temporary_root/Order.php"
 printf 'if (ready) return;\n' >"$temporary_root/guard.ts"
 printf '# heading\n' >"$temporary_root/notes.md"
 
-for file in Ticket.php guard.ts notes.md; do
+for file in Order.php guard.ts notes.md; do
   awk -v path="$temporary_root/$file" '{ print path ":" NR }' "$temporary_root/$file"
 done >"$temporary_root/added"
 
 status=0
-output="$(ADDED_LINES="$temporary_root/added" python3 -I "$check" "$temporary_root/Ticket.php" "$temporary_root/guard.ts" "$temporary_root/notes.md")" || status=$?
+output="$(ADDED_LINES="$temporary_root/added" python3 -I "$check" "$temporary_root/Order.php" "$temporary_root/guard.ts" "$temporary_root/notes.md")" || status=$?
 
-expect 'a php change gets the php rules' 'Ticket.php:5 forceFill' "$output"
+expect 'a php change gets the php rules' 'Order.php:5 forceFill' "$output"
 expect 'a script change gets the script rules' 'guard.ts:1 if without braces' "$output"
 expect_absent 'a file type without rules is skipped' 'notes.md' "$output"
 expect 'findings share one header' '^Fix each, or keep it' "$output"

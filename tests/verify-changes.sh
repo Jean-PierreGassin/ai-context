@@ -132,9 +132,9 @@ printf 'export const ready = true;\nif (ready) return;\n' >"$project/src/guard.t
 expect 'the style check runs without settings' '"decision": "block".*guard.ts:2 if without braces' "$(run_hook edit "$(script_event guard "$project/src/guard.ts")")"
 
 mkdir -p "$project/app/Models"
-run_hook before-tool "$(script_event model "$project/app/Models/Ticket.php")"
-printf '<?php\n\ndeclare(strict_types=1);\n\nfinal class Ticket\n{\n}\n' >"$project/app/Models/Ticket.php"
-run_hook edit "$(script_event model "$project/app/Models/Ticket.php")" >/dev/null
+run_hook before-tool "$(script_event model "$project/app/Models/Order.php")"
+printf '<?php\n\ndeclare(strict_types=1);\n\nfinal class Order\n{\n}\n' >"$project/app/Models/Order.php"
+run_hook edit "$(script_event model "$project/app/Models/Order.php")" >/dev/null
 expect 'the PHPStan rules skip a repository without PHPStan' '^0$' "$(run_hook turn '{"session_id":"builtin"}' | grep -c 'phpstan' || true)"
 
 if ((failures > 0)); then

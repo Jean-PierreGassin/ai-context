@@ -49,25 +49,31 @@ output="$(run_check guard.ts 'export function total(items: number[]): number {\n
 expect 'an if without braces is flagged' 'guard.ts:2 if without braces' "$output"
 expect_absent 'a braced if is silent' 'guard.ts:4 ' "$output"
 
-output="$(run_check Panel.vue '<script setup lang="ts">\n// load the venues first\nconst venues = useVenues();\n/* eslint-disable vue/no-v-html */\n// @ts-expect-error untyped module\nimport legacy from "legacy";\n</script>\n\n<template>\n  <!-- the venue list -->\n  <VenueList :venues="venues" />\n</template>\n')"
+output="$(run_check Panel.vue '<script setup lang="ts">\n// load the orders first\nconst orders = useOrders();\n/* eslint-disable vue/no-v-html */\n// @ts-expect-error untyped module\nimport legacy from "legacy";\n</script>\n\n<template>\n  <!-- the order list -->\n  <OrderList :orders="orders" />\n</template>\n')"
 expect 'a line comment in a script is flagged' 'Panel.vue:2 comment' "$output"
 expect_absent 'a lint directive is silent' 'Panel.vue:4 ' "$output"
 expect_absent 'a type directive is silent' 'Panel.vue:5 ' "$output"
 expect 'a template comment is flagged' 'Panel.vue:10 comment' "$output"
 
-mkdir -p "$temporary_root/nuxt" "$temporary_root/other"
-git -C "$temporary_root/nuxt" init -q
-git -C "$temporary_root/nuxt" remote add origin git@github.com:example/content-nuxt.git
+export XDG_CONFIG_HOME="$temporary_root/config"
+mkdir -p "$XDG_CONFIG_HOME/agents" "$temporary_root/shop" "$temporary_root/other"
+printf 'camel-case-constants shop-*\n' >"$XDG_CONFIG_HOME/agents/style-check"
+git -C "$temporary_root/shop" init -q
+git -C "$temporary_root/shop" remote add origin git@github.com:example/shop-front.git
 git -C "$temporary_root/other" init -q
-git -C "$temporary_root/other" remote add origin https://github.com/example/website.git
+git -C "$temporary_root/other" remote add origin https://github.com/example/back-office.git
 
-output="$(run_check nuxt/utils/constants.ts 'export const NAVIGATION_DELAY_MS = 300;\nexport const waitlistChoices = ["a", "b"];\nconst MAX = 5;\n')"
-expect 'a screaming constant is flagged in content-nuxt' 'constants.ts:1 SCREAMING_SNAKE_CASE constant' "$output"
+output="$(run_check shop/utils/constants.ts 'export const RETRY_DELAY_MS = 300;\nexport const sortChoices = ["a", "b"];\nconst MAX = 5;\n')"
+expect 'a screaming constant is flagged in a configured repository' 'constants.ts:1 SCREAMING_SNAKE_CASE constant' "$output"
 expect_absent 'a camelCase constant is silent' 'constants.ts:2 ' "$output"
 expect 'a single-word screaming constant is flagged' 'constants.ts:3 SCREAMING_SNAKE_CASE' "$output"
 
-output="$(run_check other/resources/constants.js 'export const NAVIGATION_DELAY_MS = 300;\n')"
-expect_absent 'constant casing is only checked in content-nuxt' 'SCREAMING_SNAKE_CASE' "$output"
+output="$(run_check other/resources/constants.js 'export const RETRY_DELAY_MS = 300;\n')"
+expect_absent 'constant casing is only checked in configured repositories' 'SCREAMING_SNAKE_CASE' "$output"
+
+rm "$XDG_CONFIG_HOME/agents/style-check"
+output="$(run_check shop/utils/settings.ts 'export const RETRY_DELAY_MS = 300;\n')"
+expect_absent 'without settings no repository checks constant casing' 'SCREAMING_SNAKE_CASE' "$output"
 
 output="$(run_check run.sh '#!/usr/bin/env bash\n# shellcheck disable=SC2016\n# start the services\nset -euo pipefail\necho "#not a comment"\n')"
 expect_absent 'a shebang is silent' 'run.sh:1 ' "$output"
