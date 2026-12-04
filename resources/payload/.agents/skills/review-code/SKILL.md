@@ -9,7 +9,7 @@ Before starting, run `python3 scripts/diff-context.py` (in this skill's director
 
 ## How to run it
 
-Spawn one fresh, read-only `code-reviewer` subagent with no shared context. Pass it only the goal, diff range, effort, and the paths of any preference files listed in the user's instructions. Run it on a mid-tier model: `low` effort for a `low` review, `medium` for `high`.
+Spawn one fresh, read-only `code-reviewer` subagent with no shared context. Pass it only the goal, diff range, effort, and the paths of any preference files listed in the user's instructions.
 
 ## What to check
 
