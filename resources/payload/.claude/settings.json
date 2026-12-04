@@ -19,7 +19,7 @@
     "allow": [
       "$defaults",
       "Creating local git commits in the working repository without asking first: the user lets Claude commit finished, checked work without approval.",
-      "Pushing the current branch to the working repository's own remote once the user has approved the push in this session. Approving a Plannotator review (plannotator review returning an approval) counts as approving the push.",
+      "Pushing the current branch to the working repository's own remote once the user has approved the push in this session. Approving a Plannotator review does not count as approving the push.",
       "Opening a pull request with gh pr create in the working repository once the push has been approved, without asking again.",
       "Merging a pull request with gh pr merge in the working repository when the user asked in this session for that pull request to be merged: that request is the human approval.",
       "Creating and removing git worktrees under .claude/worktrees/ and deleting their local and remote branches once their commits are pushed or merged."

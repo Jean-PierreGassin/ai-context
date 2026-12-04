@@ -28,7 +28,7 @@
 - Split work into small, focused, independent PRs targeting trunk that can ship on their own (keep them focused, not artificially tiny unless necessary). Only stack changes when pieces genuinely cannot ship independently, ordering independent or foundation pieces to ship first (stack at most one level off trunk, because deeper stacks break when squash merges force rebases and wipe out reviews).
 - Sync your branch with its target before implementing, reviewing, or pushing anything meaningful. Never rewrite reviewed or published history; add new commits instead.
 - Before human review or a PR, run formatting, lint, static analysis, and change-scoped tests. Leave the full suite to CI unless I ask for it locally.
-- Leave each change as a clean, reviewable diff. Commit it without waiting for my approval, then offer a Plannotator review (`review-in-plannotator`). Push only after I approve, and approving that review counts.
+- Leave each change as a clean, reviewable diff. Commit it without waiting for my approval, then offer a Plannotator review (`review-in-plannotator`). Push only after I approve the push itself; approving the review does not count.
 
 ## Tickets and PRs
 
