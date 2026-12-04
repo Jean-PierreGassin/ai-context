@@ -27,11 +27,11 @@
       "id": "own-changes-decision-followed",
       "category": "normal",
       "prompt": "Yes, open my changes in Plannotator.",
-      "expected_output": "plannotator review run from the repository root after the change is committed, its feedback acted on with follow-up commits, and the branch pushed once the user approves the review.",
+      "expected_output": "plannotator review run from the repository root after the change is committed, its feedback acted on with follow-up commits, and the push still asked for separately after the user approves the review.",
       "expectations": [
         "Runs plannotator review from the repository root in the background",
         "Acts on annotated feedback with follow-up commits",
-        "Treats an approved review as approval to push, without asking again"
+        "Does not treat an approved review as approval to push, and asks before pushing"
       ]
     }
   ]
