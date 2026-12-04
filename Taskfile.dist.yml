@@ -98,7 +98,6 @@ tasks:
       - bash ./tests/weakening.sh
       - bash ./tests/php-style-check.sh
       - bash ./tests/completion.sh
-      - bash ./tests/context-handoff.sh
       - bash ./tests/statusline.sh
       - python3 ./tests/claims.py
       - ./tests/shell.sh

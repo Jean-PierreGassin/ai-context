@@ -35,11 +35,13 @@ _parse=$(echo "${input}" | jq -r '[
   (.model.display_name // ""),
   (.context_window.used_percentage | if . != null then tostring else "" end),
   (.context_window.context_window_size | if . != null then tostring else "" end),
+  (.context_window.current_usage
+    | if type == "object" then [.input_tokens, .cache_creation_input_tokens, .cache_read_input_tokens] | map(. // 0) | add | tostring else "" end),
   (.cost.total_cost_usd | if . != null then tostring else "" end),
   (.effort.level // "")
 ] | join("")')
 
-IFS=$'\x1f' read -r session_id cwd model_name used ctx_size total_cost effort <<< "${_parse}"
+IFS=$'\x1f' read -r session_id cwd model_name used ctx_size ctx_tokens total_cost effort <<< "${_parse}"
 
 # ---------------------------------------------------------------------------
 # LINE 1: repo and branch, else the path
@@ -211,6 +213,9 @@ if [[ -n "${used}" ]]; then
     if [[ "${ctx_size}" =~ ^[0-9]+$ ]]; then
         ctx_size_int="${ctx_size}"
         ctx_tokens_int="$(awk -v u="${used}" -v s="${ctx_size}" 'BEGIN { printf "%d", u * s / 100 + 0.5 }')"
+    fi
+    if [[ "${ctx_tokens}" =~ ^[0-9]+$ ]]; then
+        ctx_tokens_int="${ctx_tokens}"
     fi
 
     if [[ "${ctx_size_int}" -ge "${CONTEXT_GREEN_TOKENS}" \

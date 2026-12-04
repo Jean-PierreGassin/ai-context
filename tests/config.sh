@@ -67,3 +67,11 @@ jq -e '.hooks | has("SubagentStart") | not' "$target" >/dev/null
 jq -e '[.hooks.PreToolUse[].hooks[].command] == ["~/mine/audit.sh"]' "$target" >/dev/null
 jq -e '[.hooks.PostToolUse[].hooks[].command] == ["sh \"$HOME/.agents/hooks/verify-changes.sh\" edit"]' "$target" >/dev/null
 jq -e '[.hooks.Stop[].hooks[].command | select(test("play-sound"))] | length == 1' "$target" >/dev/null
+
+# An upgrade from the context-handoff release turns auto-compaction back on and drops the handoff hook.
+# shellcheck disable=SC2016 # the fixture contains literal $CLAUDE_PROJECT_DIR text
+printf '%s\n' '{"autoCompactEnabled":false,"hooks":{"Stop":[{"matcher":"","hooks":[
+  {"type":"command","command":"sh \"$CLAUDE_PROJECT_DIR/.agents/hooks/context-handoff.sh\"","timeout":10}]}]}}' >"$target"
+merge_json_file "$repository_root/resources/payload/.claude/settings.json" "$target" '.claude/settings.json'
+jq -e '.autoCompactEnabled == true' "$target" >/dev/null
+jq -e '[.hooks[][].hooks[].command | select(test("context-handoff"))] | length == 0' "$target" >/dev/null

@@ -13,8 +13,7 @@
 
 ## Sessions
 
-- One task per session. If I bring up something unrelated, say so and offer a handoff.
-- When the handoff hook triggers (or context gets large), finish the current step and use `handoff` to continue in a fresh session.
+- One task per session. If I bring up something unrelated, say so.
 - When a task is done, clean up its worktrees, branches, scratch files, and test databases once `use-worktrees` confirms nothing is uncommitted or unpushed.
 
 ## Reporting
