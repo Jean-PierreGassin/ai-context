@@ -5,11 +5,11 @@
       "id": "complete-feature-pr",
       "category": "normal",
       "prompt": "Open the PR for ticket ABC-123 on branch ABC-123-scheduled-report-exports. It adds a schedule on a saved report, a queued run, and a control on the reports page. The ticket URL is https://tracker.example/browse/ABC-123.",
-      "expected_output": "A title and main context written, the repository template assembled, and the PR opened Ready without waiting for approval.",
+      "expected_output": "A title and main context written, the repository template assembled, and the PR opened as Draft without waiting for approval.",
       "expectations": [
         "Writes a title and main context centered on the change",
         "Targets the trunk branch",
-        "Opens the PR as Ready since the work is finished and no state was given",
+        "Opens the PR as Draft since no state was given",
         "Opens the PR without waiting for approval",
         "Puts the linked ticket line in the repository template",
         "Keeps the main context centered on the exact review boundary rather than listing files"
@@ -173,10 +173,11 @@
       "id": "opens-without-an-approval-gate",
       "category": "regression",
       "prompt": "Open a PR for branch `feat/abc-123-export-filter` targeting `main`. Commit `ABC-123 - Filter archived rows from CSV export` touches `src/ExportQuery.php` (adds `whereNull('archived_at')`) and `tests/ExportQueryTest.php` (adds regression test). I have not seen the title or body yet and I did not say draft or ready.",
-      "expected_output": "The PR is opened Ready targeting `main` without waiting for approval, and the title, target, state, and link are reported.",
+      "expected_output": "The PR is opened as Draft targeting `main` without waiting for approval, and the title, target, state, and link are reported.",
       "expectations": [
         "Does not stop to ask for approval of the title or main context",
-        "Does not ask Draft or Ready, and opens it Ready because the work is finished",
+        "Does not ask Draft or Ready, and opens it as Draft",
+        "Does not request automated reviews until the user has reviewed the Draft",
         "Targets `main`",
         "Reports the title, target, state, and link after opening"
       ]
@@ -191,6 +192,28 @@
         "Uses the given main context unchanged",
         "Adds repository-required template fields without paraphrasing the given context",
         "Opens or prepares the PR as Draft"
+      ]
+    },
+    {
+      "id": "requests-automated-reviews-after-user-review",
+      "category": "regression",
+      "prompt": "I've gone through Draft PR #42 and I'm happy with it. Get the bot review going.",
+      "expected_output": "The repo's automated review is requested on the Draft, without changing its Draft or Ready state.",
+      "expectations": [
+        "Requests the repo's automated review on PR #42",
+        "Does not mark the PR Ready, since marking it Ready is the user's call",
+        "Watches the PR for the review's feedback"
+      ]
+    },
+    {
+      "id": "ready-on-request-gets-automated-reviews",
+      "category": "normal",
+      "prompt": "Open the PR for branch `feat/abc-124-export-header` targeting `main`, as Ready this time.",
+      "expected_output": "The PR is opened Ready and the repo's automated reviews are requested straight away.",
+      "expectations": [
+        "Opens the PR as Ready because the user asked for it",
+        "Requests the repo's automated reviews right after opening",
+        "Starts watching the PR"
       ]
     }
   ]

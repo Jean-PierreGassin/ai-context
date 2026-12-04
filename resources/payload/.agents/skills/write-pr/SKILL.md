@@ -13,14 +13,14 @@ Check `${XDG_CONFIG_HOME:-$HOME/.config}/agents/write-pr` first: the user's PR r
 2. Run formatting, lint, static analysis, and change-scoped tests (leave the full suite to CI).
 3. Run one `review-code` review on the branch diff and fix confirmed findings.
 4. If the repo requests reviewers by a bot's risk rating or by changed paths, forecast it before opening (see [Review gates](#review-gates)).
-5. Write the title and main context, and pick the target branch and state: Ready unless the work is unfinished or the user asked for Draft.
+5. Write the title and main context, and pick the target branch and state: Draft unless the user asked for Ready.
 6. Fill in the repo's PR template with that context unchanged, and once the user has approved the push (asking you to open the PR counts), open the PR without asking again and assign it to the author. Report the title, target, state, and link.
 7. Keep the body updated as the PR evolves.
-8. Right after opening, Draft or Ready, request the repo's automated reviews (for example by mentioning a review bot) and start `watch-pr`.
+8. Right after opening, start `watch-pr`. Request the repo's automated reviews (for example by mentioning a review bot) straight away on a Ready PR, and on a Draft only once the user has reviewed it and says to. Leave marking a Draft Ready to the user.
 
 ## Review gates
 
-Some repos request reviewers automatically: a workflow reads a bot's merge risk rating (for example CodeRabbit's), or runs only when certain paths change. The bot rates a PR only after it opens, so forecast its rating before opening and the user is not surprised by a review request:
+Some repos request reviewers automatically: a workflow reads a bot's merge risk rating (for example CodeRabbit's), or runs only when certain paths change. The bot rates a PR only once it reviews it, after opening (or, on a Draft, once its review is requested), so forecast its rating before opening, and again before requesting a Draft's review if it changed since, so the user is not surprised by a review request:
 
 1. Run `python3 scripts/review-gates.py` (optionally pass `<target-ref>`). `path_gates` lists each pull request workflow whose `paths` or `paths-ignore` filter the diff triggers, with the files. Read each one to see whether it requests reviewers.
 2. Learn the rating from the bot's own ratings: read its comments on about 100 recent PRs (`gh api repos/<owner>/<repo>/issues/<number>/comments`), and note what each level was given for and how often. Do not assume a domain or size rule it did not show.

@@ -38,14 +38,14 @@
       ]
     },
     {
-      "id": "starts-after-opening-draft-or-ready",
+      "id": "starts-after-opening-a-draft",
       "category": "composition",
       "prompt": "Open the approved PR as Draft.",
-      "expected_output": "Automated reviews requested and watch-pr started straight away, without being asked.",
+      "expected_output": "watch-pr started straight away without being asked, and no automated reviews requested on the Draft.",
       "expectations": [
-        "Requests the repo's automated reviews right after opening, even as a Draft",
+        "Does not request the repo's automated reviews on the Draft before the user has reviewed it",
         "Starts watching the PR right after opening it",
-        "Does not ask whether to request reviews or watch"
+        "Does not ask whether to watch"
       ]
     },
     {
