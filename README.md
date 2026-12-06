@@ -72,8 +72,8 @@ handoff my-app * npx tsc --noEmit
 Each check line is `<phase> <repository> <path glob> <command>`:
 
 - `edit` runs after every edit or write, on that file. Keep it to about a second
-- `turn` runs once when the agent finishes a turn, on every file changed since the last clean run
-- `handoff` runs when the agent calls `verify-changes.sh handoff`, on every file changed since the branch left trunk. Put slow checks here
+- `turn` runs once when the agent finishes a turn, on every file changed since the last clean run. Each check gets 150 seconds
+- `handoff` runs when the agent calls `verify-changes.sh handoff`, on every file changed since the branch left trunk. Put slow checks here: each gets 10 minutes
 - `<repository>` is the origin repository's name, or `*` for any; `<path glob>` matches from the repository root
 - `$FILES` expands to the matching files
 - `$ADDED_LINES` (in `edit` checks) names a file of `path:line` entries for each line the edit added

@@ -28,7 +28,7 @@ from agent_hooks.state import JsonStore
 from agent_hooks.tool_changes import FileChange
 
 PHASES = {"edit", "turn", "handoff"}
-CHECK_TIMEOUT_SECONDS = 150
+CHECK_TIMEOUT_SECONDS = {"edit": 150, "turn": 150, "handoff": 600}
 REPORTED_OUTPUT_LINES = 40
 SKIPPED_EXIT_CODES = {0, 126, 127}
 CHECKS_DIRECTORY = pathlib.Path(__file__).resolve().parents[2] / "checks"
@@ -112,6 +112,7 @@ def run_check(config: Config, root: str, check: Check, files: list[str], environ
     script = check.command.replace("$FILES", quoted_files)
     script = script.replace("$FILE", quoted_files)
     prefix = config.environment + " >/dev/null 2>&1; " if config.environment else ""
+    timeout_seconds = CHECK_TIMEOUT_SECONDS[check.phase]
 
     try:
         completed = subprocess.run(
@@ -120,12 +121,12 @@ def run_check(config: Config, root: str, check: Check, files: list[str], environ
             env={**os.environ, **environment},
             capture_output=True,
             text=True,
-            timeout=CHECK_TIMEOUT_SECONDS,
+            timeout=timeout_seconds,
             stdin=subprocess.DEVNULL,
             check=False,
         )
     except subprocess.TimeoutExpired:
-        return check.command + ": timed out after " + str(CHECK_TIMEOUT_SECONDS) + "s"
+        return check.command + ": timed out after " + str(timeout_seconds) + "s"
     except OSError:
         return ""
 
