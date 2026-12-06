@@ -122,6 +122,31 @@ rm "$XDG_CONFIG_HOME/agents/verify-changes"
 expect 'no settings file is silent' '^$' "$(run_hook edit "$(edit_event "$project/src/bad.txt")")"
 expect 'a handoff without settings says so' 'No checks configured' "$(cd "$project" && sh "$hook" handoff)"
 
+timed_out_check() {
+  local phase="$1"
+
+  python3 -I - "$repository_root/resources/payload/.agents/hooks" "$phase" <<'EOF'
+import subprocess
+import sys
+
+sys.path.insert(0, sys.argv[1])
+
+from agent_hooks import verify_changes
+
+
+def time_out(command, **options):
+    raise subprocess.TimeoutExpired(command, options["timeout"])
+
+
+verify_changes.subprocess.run = time_out
+check = verify_changes.Check(sys.argv[2], "*", "*", "slow-check")
+print(verify_changes.run_check(verify_changes.Config("", []), ".", check, ["file.txt"], {}))
+EOF
+}
+
+expect 'a turn check stays inside the Stop hook budget' 'timed out after 150s' "$(timed_out_check turn)"
+expect 'a handoff check has room for a cold full analysis' 'timed out after 600s' "$(timed_out_check handoff)"
+
 script_event() {
   printf '{"session_id":"builtin","tool_name":"Edit","tool_use_id":"%s","tool_input":{"file_path":"%s"}}' "$1" "$2"
 }
