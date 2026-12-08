@@ -1,0 +1,73 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+unset CDPATH
+repository_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+readonly repository_root
+temporary_root="$(mktemp -d "${TMPDIR:-/tmp}/ai-context-broad-delete-test.XXXXXX")"
+temporary_root="$(cd -- "$temporary_root" && pwd -P)"
+readonly temporary_root
+trap 'rm -rf "$temporary_root"' EXIT
+
+readonly hook="$repository_root/resources/payload/.agents/hooks/broad-delete.sh"
+readonly project="$temporary_root/project"
+readonly scratch="$temporary_root/test-session/scratchpad"
+
+mkdir -p "$project/.git" "$project/.claude/worktrees/feature" "$project/build/output" "$scratch/run"
+
+failures=0
+
+expect() {
+  local label="$1" pattern="$2" output="$3"
+
+  if [[ "$output" =~ $pattern ]]; then
+    return
+  fi
+
+  printf 'FAIL %s: got %s\n' "$label" "$output" >&2
+  failures=$((failures + 1))
+}
+
+check() {
+  jq -nc --arg cwd "$project" --arg command "$1" \
+    '{session_id: "test-session", cwd: $cwd, hook_event_name: "PreToolUse", tool_name: "Bash", tool_input: {command: $command}}' \
+    | sh "$hook"
+}
+
+readonly denied='"deny".*List the exact paths you created and delete those; a recursive delete with a glob or variable can remove other sessions.* files'
+
+expect 'a glob after a quoted variable is denied' "$denied" "$(check 'rm -rf "$dir"/*')"
+expect 'a glob in a scratch folder is denied' "$denied" "$(check 'rm -rf scratchpad/*')"
+expect 'an unquoted variable is denied' "$denied" "$(check 'rm -rf $TMPDIR/build')"
+expect 'a known variable is still denied' "$denied" "$(check 'rm -rf "$HOME/build"')"
+expect 'a quoted command substitution is denied' "$denied" "$(check 'rm -rf "$(cat paths.txt)"')"
+expect 'an unquoted command substitution is denied' "$denied" "$(check 'rm -rf $(cat paths.txt)')"
+expect 'a backtick substitution is denied' "$denied" "$(check 'rm -rf `cat paths.txt`')"
+expect 'rm fed by xargs is denied' "$denied" "$(check 'cat paths.txt | xargs rm -rf')"
+expect 'rm -fr with a glob is denied' "$denied" "$(check 'rm -fr build/*')"
+expect 'rm --recursive with a glob is denied' "$denied" "$(check 'rm --recursive build/?')"
+expect 'find -delete with a name pattern is denied' "$denied" "$(check "find . -name '*.pyc' -delete")"
+expect 'find -delete from a variable is denied' "$denied" "$(check 'find "$dir" -type f -delete')"
+expect 'find -exec rm -r is denied' "$denied" "$(check "find build -name 'cache*' -exec rm -rf {} +")"
+expect 'the repository root is denied' "$denied" "$(check "rm -rf $project")"
+expect 'the current directory at the repository root is denied' "$denied" "$(check 'rm -rf .')"
+expect 'find -delete from the repository root is denied' "$denied" "$(check 'find -type f -delete')"
+expect 'a worktrees folder is denied' "$denied" "$(check 'rm -rf .claude/worktrees')"
+expect 'the session scratch root is denied' "$denied" "$(check "rm -rf $scratch")"
+expect 'the home directory is denied' "$denied" "$(check 'rm -rf ~')"
+expect 'the temporary root is denied' "$denied" "$(check 'rm -rf /tmp')"
+
+expect 'an explicit temporary path is allowed' '^$' "$(check 'rm -rf /tmp/x/build')"
+expect 'an explicit project path is allowed' '^$' "$(check 'rm -rf build/output')"
+expect 'an explicit scratch path is allowed' '^$' "$(check "rm -rf $scratch/run")"
+expect 'an explicit worktree inside the worktrees folder is allowed' '^$' "$(check 'rm -rf .claude/worktrees/feature')"
+expect 'a non-recursive glob is allowed' '^$' "$(check 'rm -f *.log')"
+expect 'find -delete on an explicit path is allowed' '^$' "$(check 'find /tmp/x/build -type f -delete')"
+expect 'find without -delete is allowed' '^$' "$(check "find . -name '*.pyc'")"
+expect 'a quoted mention is allowed' '^$' "$(check "echo 'rm -rf *'")"
+
+if ((failures > 0)); then
+  exit 1
+fi
+
+printf 'broad-delete tests passed\n'
