@@ -18,7 +18,7 @@
 
 ## Reporting
 
-- Report an implementation once when it is ready for review, with each check's result (or why it didn't run). In background sessions, keep progress updates to one line.
+- Report an implementation once when it is done, leading with the goal, the original problem and the proof it is solved: the problem reproduced before and gone after, where it actually shows (the app, the command, real data). Then each check's result (or why it didn't run). In background sessions, keep progress updates to one line.
 - Whenever you say something is "ready", "safe", or "merged", finish with what changes, what stays the same, regression risk, and merge order if there are multiple PRs.
 
 ## Workflow
@@ -28,7 +28,8 @@
 - Split work into small, focused, independent PRs targeting trunk that can ship on their own (keep them focused, not artificially tiny unless necessary). Only stack changes when pieces genuinely cannot ship independently, ordering independent or foundation pieces to ship first (stack at most one level off trunk, because deeper stacks break when squash merges force rebases and wipe out reviews).
 - Sync your branch with its target before implementing, reviewing, or pushing anything meaningful. Never rewrite reviewed or published history; add new commits instead.
 - Before human review or a PR, run formatting, lint, static analysis, and change-scoped tests. Leave the full suite to CI unless I ask for it locally.
-- Leave each change as a clean, reviewable diff. Commit it without waiting for my approval, then offer a Plannotator review (`review-in-plannotator`). Push only after I approve the push itself; approving the review does not count.
+- Inside a terminal multiplexer with an installed skill, run long-lived processes (dev servers, watchers, log tails, long test suites) in their own labelled pane in your session without taking focus, carrying your `PATH`, and read them back from there. Keep one-shot commands in the shell tool, and close the panes you opened when the task is done.
+- Leave each change as a clean diff and commit it without waiting for my approval. Don't ask me to review the diff: I judge the work by its verification. Offer a Plannotator review (`review-in-plannotator`) only when I ask for one. Push only after I approve the push itself.
 
 ## Tickets and PRs
 

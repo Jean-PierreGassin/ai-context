@@ -9,7 +9,7 @@ Caller:
 
 - Get the range with `python3 scripts/diff-context.py [<base-ref>]` from this skill's directory, and goal and effort (`low` for one change, `high` for a PR branch) from the request, ticket and branch.
 - Spawn one fresh, read-only `code-reviewer` agent, passing only goal, range, effort and the preference-file paths the user's instructions list.
-- Fix confirmed findings, then offer `review-in-plannotator`.
+- Fix confirmed findings. Offer `review-in-plannotator` only when the user asks to review the diff.
 - If a mistake recurs (elsewhere in the diff, in `git log -S` fixes, or per the user), propose the most deterministic check instead of a Markdown rule (the project's linter, then a `verify-changes` `edit` check or script, then a `weakening` pattern), prove it flags the mistake and passes the fix, and show the exact rule and file for approval.
 
 Reviewer:
