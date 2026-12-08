@@ -56,7 +56,7 @@ Rules a machine can check run as hooks. Rules that need judgement are plain-Engl
 
 Long Claude sessions compact automatically: the installer turns auto-compact on with a 400k-token window. A per-model `autoCompactWindow` in `modelSettings` still overrides it for that model.
 
-Claude's agent view and background sessions are off (`disableAgentView`). Subagents are unaffected. Code Mode is on (`CLAUDE_CODE_EXPERIMENTAL_CODE_MODE`); hooks fire for the tool calls its scripts make.
+Claude's agent view and background sessions are off (`disableAgentView`). Subagents are unaffected. Code Mode is off: an install removes the `CLAUDE_CODE_EXPERIMENTAL_CODE_MODE` setting earlier releases added, unless you changed its value.
 
 Installing over an earlier version removes the retired `ask-first`, `commit-gate`, `context-handoff` and `play-sound` hooks. A terminal that shows agent status, or a Claude notification channel, replaces `play-sound`. A retired file you changed is left in place.
 
