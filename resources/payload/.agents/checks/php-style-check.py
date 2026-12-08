@@ -52,6 +52,15 @@ FRAMEWORK_THROWABLE_HOOKS = {
 INJECTED_ACTION = re.compile(r"\b\w+Action\s+\$")
 MAXIMUM_INJECTED_ACTIONS = 2
 LOG_CALL = re.compile(r"\bLog::")
+TRAILING_COMMENT = re.compile(r"//.*|#(?!\[).*")
+TERNARY = re.compile(r"\?:|(?:^|\s)\?\s")
+CONCATENATION = re.compile(r"\"\"\s*\.\s*\$|\$\w+(?:\??->\w+|\[[^\]]*\])*\s*\.\s*\"\"")
+GENERIC_ASSIGNMENT = re.compile(r"^\s*\$(data|result|item|value|handler|manager)\s*=(?![=>])")
+FINAL_MODEL = re.compile(r"\bfinal\b.*\bclass\s+\w+\s+extends\s+\\?(?:[\w\\]*\\)?(Model|Authenticatable|Pivot|MorphPivot)\b")
+STRICT_SEARCH_CALL = re.compile(r"\b(in_array|array_search)\(")
+JSON_CALL = re.compile(r"\b(json_decode|json_encode)\(")
+BOOLEAN_DECLARATION = re.compile(r"\bbool\s+\$(\w+)")
+BOOLEAN_NAME = re.compile(r"(is|has|can|should|was|will)([A-Z0-9_]|$)")
 
 
 def added_line_numbers() -> dict[str, set[int]]:
@@ -214,6 +223,56 @@ def line_findings(line: str, previous_line: str, in_docblock: bool, in_string: b
     ]
 
     return [finding + ": " + stripped[:100] for finding in findings if finding]
+
+
+def single_line_calls(pattern: re.Pattern[str], code: str) -> list[tuple[str, str]]:
+    calls = []
+
+    for call in pattern.finditer(code):
+        closing = matching_parenthesis(code, call.end() - 1)
+
+        if closing != -1:
+            calls.append((call.group(1), code[call.end() : closing]))
+
+    return calls
+
+
+def is_strict_search(arguments: str) -> bool:
+    last_argument = arguments.rsplit(",", 1)[-1].strip()
+
+    return "strict:" in arguments or (top_level_commas(arguments) == 2 and last_argument == "true")
+
+
+def call_flag_findings(code: str) -> list[str]:
+    loose_searches = [f"{name} without strict: true" for name, arguments in single_line_calls(STRICT_SEARCH_CALL, code) if not is_strict_search(arguments)]
+    unchecked_json = [f"{name} without JSON_THROW_ON_ERROR" for name, arguments in single_line_calls(JSON_CALL, code) if "JSON_THROW_ON_ERROR" not in arguments]
+
+    return loose_searches + unchecked_json
+
+
+def boolean_name_findings(code: str) -> list[str]:
+    return [
+        f"boolean name without is/has/can/should/was/will (${name}, name the yes-or-no question)"
+        for name in BOOLEAN_DECLARATION.findall(code)
+        if not BOOLEAN_NAME.match(name)
+    ]
+
+
+def expression_findings(line: str, path: str) -> list[str]:
+    if path.endswith(".blade.php") or LINE_COMMENT.search(line):
+        return []
+
+    code = TRAILING_COMMENT.sub("", STRING_LITERAL.sub('""', line))
+    findings = [
+        "ternary (use ??, match or a guard)" if TERNARY.search(code) else "",
+        "concatenation (interpolate)" if CONCATENATION.search(code) else "",
+        "generic name (name what it holds)" if GENERIC_ASSIGNMENT.match(code) else "",
+        "final on an Eloquent model (models stay extendable)" if FINAL_MODEL.search(code) else "",
+        *call_flag_findings(code),
+        *boolean_name_findings(code),
+    ]
+
+    return [finding + ": " + line.strip()[:100] for finding in findings if finding]
 
 
 def code_only(source: str) -> str:
@@ -426,12 +485,17 @@ def file_findings(path: str, numbers: set[int]) -> list[str]:
     lines = source.splitlines()
     findings = structure_findings(path, source, lines, numbers) + return_count_findings(path, source, numbers)
     existing_numbers = sorted(number for number in numbers if number <= len(lines))
-    docblock_lines, _ = docblock_line_numbers(lines)
+    docblock_lines, annotation_lines = docblock_line_numbers(lines)
     string_lines = string_body_line_numbers(source)
+    prose_lines = docblock_lines | annotation_lines | string_lines
 
     for number in existing_numbers:
         previous_line = lines[number - 2].strip() if number > 1 else ""
         new_findings = line_findings(lines[number - 1], previous_line, number in docblock_lines, number in string_lines, path)
+
+        if number not in prose_lines:
+            new_findings += expression_findings(lines[number - 1], path)
+
         findings.extend(f"{path}:{number} {finding}" for finding in new_findings)
 
     return findings

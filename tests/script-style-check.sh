@@ -45,6 +45,20 @@ run_check() {
   ADDED_LINES="$temporary_root/added" python3 -I "$check" "$@" "$file" || true
 }
 
+run_check_lines() {
+  local file="$temporary_root/$1" content="$2" lines="$3" number
+
+  mkdir -p "$(dirname -- "$file")"
+  printf '%b' "$content" >"$file"
+  : >"$temporary_root/added"
+
+  for number in $lines; do
+    printf '%s:%s\n' "$file" "$number" >>"$temporary_root/added"
+  done
+
+  ADDED_LINES="$temporary_root/added" python3 -I "$check" "$file" || true
+}
+
 output="$(run_check guard.ts 'export function total(items: number[]): number {\n  if (items.length === 0) return 0;\n\n  if (items.length === 1) {\n    return items[0];\n  }\n\n  return items.reduce((sum, item) => sum + item, 0);\n}\n')"
 expect 'an if without braces is flagged' 'guard.ts:2 if without braces' "$output"
 expect_absent 'a braced if is silent' 'guard.ts:4 ' "$output"
@@ -98,6 +112,31 @@ expect_absent 'heredoc content is not a comment' 'heredoc.sh:3 ' "$output"
 
 output="$(run_check module.py 'def run():\n    """Run it.\n\n    # Heading\n    """\n    return 1\n')"
 expect_absent 'docstring content is not a comment' 'module.py:4 ' "$output"
+
+output="$(run_check nested.ts 'const size = width > 900 ? "large" : width > 600 ? "medium" : "small";\nconst label = ready ? "ready" : "waiting";\nconst city = user?.address?.city ?? fallback ?? "unknown";\ntype Props = { title?: string; onClose?: () => void };\nconst secure = /^https?:/.test(url) ? "yes" : "no";\ntype Kind<T> = T extends string ? "text" : T extends number ? "number" : "other";\nonClose?.();\nfunction open(id?: number, force?: boolean): void {}\nconst shown = { label: short ? name.replace(/ tickets?/, "") : name };\nconst count = (quantity ? 1 : 0) + (priced ? 1 : 0);\n')"
+expect 'a nested ternary is flagged' 'nested.ts:1 more than one ternary on a line' "$output"
+expect 'two side-by-side ternaries are flagged' 'nested.ts:10 more than one ternary on a line' "$output"
+expect_absent 'one ternary, optional chaining, optional fields and regex literals are silent' 'nested.ts:[2-9] ' "$output"
+
+output="$(run_check Badge.vue '<template>\n  <span :class="active ? '"'on'"' : muted ? '"'muted'"' : '"'off'"'">{{ label }}</span>\n</template>\n\n<script setup lang="ts">\nconst label = "Badge";\n</script>\n\n<style scoped>\n.badge { color: red; }\n</style>\n')"
+expect 'a new component with the template first is flagged' 'Badge.vue:1 template before script' "$output"
+expect 'a nested ternary in a binding is flagged' 'Badge.vue:2 more than one ternary on a line' "$output"
+expect 'an SFC style block is flagged' 'Badge.vue:9 SFC <style> block' "$output"
+
+output="$(run_check Card.vue '<script setup lang="ts">\nconst title = "Card";\n</script>\n\n<template>\n  <h2 :class="open ? '"'open'"' : '"'closed'"'">{{ title }}</h2>\n</template>\n')"
+expect_absent 'a script-first component with one ternary is silent' 'Card.vue' "$output"
+
+output="$(run_check_lines Legacy.vue '<template>\n  <p>{{ title }}</p>\n</template>\n\n<script setup lang="ts">\nconst title = "Legacy";\n</script>\n\n<style scoped>\np { color: red; }\n</style>\n' '6')"
+expect_absent 'an existing component keeps its order and style block' 'Legacy.vue' "$output"
+
+output="$(run_check new.sh '#!/usr/bin/env bash\necho "start"\n')"
+expect 'a new shell script without strict mode is flagged' 'new.sh:1 new shell script without set -euo pipefail' "$output"
+
+output="$(run_check strict.bash '#!/usr/bin/env bash\nset -Eeuo pipefail\necho "start"\n')"
+expect_absent 'a new script with strict mode is silent' 'strict.bash' "$output"
+
+output="$(run_check_lines old.sh '#!/usr/bin/env bash\necho "start"\necho "more"\n' '3')"
+expect_absent 'an existing script is left alone' 'old.sh' "$output"
 
 output="$(ADDED_LINES=/dev/null python3 -I "$check" "$temporary_root/gone.ts" 2>&1 || true)"
 expect_absent 'a deleted file does not crash' 'Traceback' "$output"

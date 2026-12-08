@@ -94,9 +94,10 @@ When a review catches a repeat mistake, `review-code` proposes a deterministic r
 
 `~/.agents/checks/style-check.py` runs as an `edit` check in every repository with no configuration. It judges only `$ADDED_LINES` and picks the rules for each file itself:
 
-- PHP (`php-style-check.py`): line layout, Pest helpers or datasets added above a test, new files without `declare(strict_types=1)`, `forceFill`, `array_merge` into itself, a `??=` memo over a pipeline, `Throwable` parameters, more than two Actions injected into an Action, `Log::` calls in an Action's `execute()`, and, in tests, `Mockery::on`, `setTestNow`, hardcoded request paths and additions to `tests/TestCase.php`
-- TypeScript, JavaScript, Vue, shell, YAML, TOML and Python (`script-style-check.py`): new comments (tool directives such as `eslint-disable` and `shellcheck` are allowed), an `if` without braces, and `SCREAMING_SNAKE_CASE` constants in the repositories you list
-- Other files are skipped
+- Any file: a new file directly inside a `utils`, `services`, `common` or `helpers` folder
+- PHP (`php-style-check.py`): line layout, Pest helpers or datasets added above a test, new files without `declare(strict_types=1)`, `forceFill`, `array_merge` into itself, a `??=` memo over a pipeline, `Throwable` parameters, more than two Actions injected into an Action, `Log::` calls in an Action's `execute()`, and, in tests, `Mockery::on`, `setTestNow`, hardcoded request paths and additions to `tests/TestCase.php`. Outside Blade views also ternaries, string concatenation with a variable, generic names (`$data`, `$result`, `$item`, `$value`, `$handler`, `$manager`), `bool` names without an `is`, `has`, `can`, `should`, `was` or `will` prefix, `final` on an Eloquent model, and single-line `in_array`/`array_search` calls without `strict: true` or `json_decode`/`json_encode` calls without `JSON_THROW_ON_ERROR`
+- TypeScript, JavaScript, Vue, shell, YAML, TOML and Python (`script-style-check.py`): new comments (tool directives such as `eslint-disable` and `shellcheck` are allowed), an `if` without braces, `SCREAMING_SNAKE_CASE` constants in the repositories you list, more than one ternary on a line of a script or Vue binding, SFC `<style>` blocks, a new Vue file with `<template>` before `<script>`, and a new `.sh` or `.bash` file without `set -euo pipefail`
+- Other file types get only the folder rule
 
 Each script also runs on its own with the same arguments. To check constant casing in a repository, add a line naming its origin repository (globs work) to `${XDG_CONFIG_HOME:-$HOME/.config}/agents/style-check`:
 

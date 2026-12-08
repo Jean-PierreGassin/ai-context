@@ -65,6 +65,23 @@ if ((status != 0)); then
   failures=$((failures + 1))
 fi
 
+mkdir -p "$temporary_root/src/utils" "$temporary_root/app/Services" "$temporary_root/services/billing" "$temporary_root/src/helpers"
+printf 'export const today = 1;\n' >"$temporary_root/src/utils/dates.ts"
+printf '<?php\n\ndeclare(strict_types=1);\n' >"$temporary_root/app/Services/Billing.php"
+printf 'export const total = 1;\n' >"$temporary_root/services/billing/invoice.ts"
+printf 'export const first = 1;\nexport const second = 2;\n' >"$temporary_root/src/helpers/old.ts"
+
+for file in src/utils/dates.ts app/Services/Billing.php services/billing/invoice.ts; do
+  awk -v path="$temporary_root/$file" '{ print path ":" NR }' "$temporary_root/$file"
+done >"$temporary_root/added"
+printf '%s:2\n' "$temporary_root/src/helpers/old.ts" >>"$temporary_root/added"
+
+output="$(ADDED_LINES="$temporary_root/added" python3 -I "$check" "$temporary_root/src/utils/dates.ts" "$temporary_root/app/Services/Billing.php" "$temporary_root/services/billing/invoice.ts" "$temporary_root/src/helpers/old.ts" || true)"
+expect 'a new file in a utils folder is flagged' 'utils/dates.ts:1 new file in a utils/services/common/helpers folder' "$output"
+expect 'a new file in a Services folder is flagged' 'Services/Billing.php:1 new file in a utils/services/common/helpers folder' "$output"
+expect_absent 'a services folder above the parent is silent' 'invoice.ts' "$output"
+expect_absent 'an edit to an existing helper is silent' 'old.ts' "$output"
+
 if ((failures > 0)); then
   exit 1
 fi
