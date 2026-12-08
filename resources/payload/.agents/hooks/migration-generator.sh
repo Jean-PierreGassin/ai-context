@@ -45,8 +45,6 @@ case "$harness" in
         ;;
 esac
 
-outcome=pass
-
 while IFS= read -r migration_path; do
     [ -n "$migration_path" ] || continue
 
@@ -60,6 +58,7 @@ while IFS= read -r migration_path; do
         *) continue ;;
     esac
 
+    outcome=pass
     [ -e "$absolute_path" ] && continue
 
     migration_name=$(basename "$absolute_path" .php)

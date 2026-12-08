@@ -150,6 +150,9 @@ migration_event six "$laravel/database/migrations/2024_01_01_000000_create_order
 expect 'an edit to an existing migration is logged as a pass' '"hook":"migration-generator".*"outcome":"pass"' "$(last_run)"
 migration_event six "$project/notes.md" | bash "$hooks/migration-generator.sh" claude "$project" >/dev/null
 expect 'a project without migrations is logged as skipped' '"hook":"migration-generator".*"outcome":"skipped"' "$(last_run)"
+jq -nc --arg cwd "$laravel" '{session_id: "six", cwd: $cwd, tool_name: "apply_patch", tool_input: {command: "*** Begin Patch\n*** Add File: app/Models/Item.php\n+<?php\n*** End Patch"}}' \
+  | bash "$hooks/migration-generator.sh" codex "$laravel" >/dev/null
+expect 'a Codex patch that adds no migration is logged as skipped' '"hook":"migration-generator".*"outcome":"skipped"' "$(last_run)"
 
 cat >"$project/.claude/settings.json" <<'EOF'
 {"hooks":{
@@ -169,7 +172,7 @@ expect 'a conditional hook with no runs is listed as conditional' 'No runs in th
 status_output="$(cd "$project" && HOME="$temporary_root/home" "$repository_root/bin/ai-context" hooks status)"
 expect 'status lists each logged hook' 'watch-pr +[0-9]+ +[0-9]+ +1 +4 +2 ' "$status_output"
 expect 'status shows durations' 'block-no-verify( +[0-9]+){9}' "$status_output"
-expect 'status lists the migration hook' 'migration-generator +3 +3 +1 +0 +0 +1 +0 ' "$status_output"
+expect 'status lists the migration hook' 'migration-generator +4 +4 +2 +0 +0 +1 +0 ' "$status_output"
 expect 'status names configured hooks with no runs' 'No runs in the last 7 days: verify-changes turn' "$status_output"
 expect 'status logs every configured hook' '^0$' "$(grep -c 'Not logged' <<<"$status_output" || true)"
 expect 'status has a help topic' 'hooks status' "$("$repository_root/bin/ai-context" help hooks)"
