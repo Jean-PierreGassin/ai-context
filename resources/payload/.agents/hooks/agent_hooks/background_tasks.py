@@ -13,9 +13,11 @@ from agent_hooks import event
 from agent_hooks.reported_once import ReportedOnce
 from agent_hooks.state import JsonStore
 
-MARKERS = (b'"run_in_background":true', b'"backgroundTaskId"', b"<task-notification>", b'"name":"TaskStop"', b'"name":"KillShell"', b'"status":"completed"')
+MARKERS = (b'"run_in_background":true', b'"backgroundTaskId"', b"<task-notification>", b'"name":"TaskStop"', b'"name":"KillShell"', b'"agentId"')
 NOTIFIED_TASK = re.compile(r"\A<task-notification>\s*<task-id>([\w-]+)</task-id>")
 STOPPING_TOOLS = {"TaskStop": "task_id", "KillShell": "shell_id"}
+FINAL_AGENT_STATUSES = {"completed", "failed", "killed"}
+WAITING_ON_BACKGROUND_WORK = "waiting on its own background work"
 LSOF_TIMEOUT_SECONDS = 5
 LABEL_LENGTH = 80
 
@@ -70,6 +72,16 @@ def label(tool_input: dict[str, Any]) -> str:
     return first_line[:LABEL_LENGTH]
 
 
+def mark_ended(stored: dict[str, Any], task: str) -> None:
+    stored["ended"].append(task)
+    stored["paused"] = [paused for paused in stored["paused"] if paused != task]
+
+
+def mark_paused(stored: dict[str, Any], agent: str) -> None:
+    if agent not in stored["paused"]:
+        stored["paused"].append(agent)
+
+
 def read_tool_uses(record: dict[str, Any], stored: dict[str, Any]) -> None:
     content = record.get("message", {}).get("content")
 
@@ -82,7 +94,7 @@ def read_tool_uses(record: dict[str, Any], stored: dict[str, Any]) -> None:
         if name == "Bash" and tool_input.get("run_in_background"):
             stored["labels"][block.get("id", "")] = label(tool_input)
         elif name in STOPPING_TOOLS:
-            stored["ended"].append(str(tool_input.get(STOPPING_TOOLS[name], "")))
+            mark_ended(stored, str(tool_input.get(STOPPING_TOOLS[name], "")))
 
 
 def read_launch(record: dict[str, Any], stored: dict[str, Any], agent: str) -> None:
@@ -102,15 +114,22 @@ def read_notification(record: dict[str, Any], stored: dict[str, Any]) -> None:
     content = record.get("content") if record.get("type") == "queue-operation" else record.get("message", {}).get("content")
     notified = NOTIFIED_TASK.match(content) if isinstance(content, str) else None
 
-    if notified:
-        stored["ended"].append(notified.group(1))
+    if notified and WAITING_ON_BACKGROUND_WORK in content:
+        mark_paused(stored, notified.group(1))
+    elif notified:
+        mark_ended(stored, notified.group(1))
 
 
 def read_returned_agent(record: dict[str, Any], stored: dict[str, Any]) -> None:
     result = record.get("toolUseResult")
 
-    if isinstance(result, dict) and result.get("agentId") and result.get("status") == "completed":
-        stored["ended"].append(str(result["agentId"]))
+    if not isinstance(result, dict) or not result.get("agentId") or result.get("status") not in FINAL_AGENT_STATUSES:
+        return
+
+    if WAITING_ON_BACKGROUND_WORK in json.dumps(record.get("message", {}).get("content")):
+        mark_paused(stored, str(result["agentId"]))
+    else:
+        mark_ended(stored, str(result["agentId"]))
 
 
 def read_record(line: bytes, stored: dict[str, Any], agent: str) -> None:
@@ -128,7 +147,10 @@ def read_record(line: bytes, stored: dict[str, Any], agent: str) -> None:
     read_returned_agent(record, stored)
 
 
-def has_finished(transcript: pathlib.Path, agent: str, ended: set[str]) -> bool:
+def has_finished(transcript: pathlib.Path, agent: str, ended: set[str], paused: set[str]) -> bool:
+    if agent in paused:
+        return False
+
     if not agent or agent in ended:
         return True
 
@@ -150,6 +172,7 @@ def open_tasks(hook_event: dict[str, Any]) -> dict[str, dict[str, str]]:
         offsets = stored.setdefault("offsets", {})
         stored.setdefault("labels", {})
         stored.setdefault("started", {})
+        stored.setdefault("paused", [])
         ended = set(stored.get("ended", []))
         stored["ended"] = []
 
@@ -163,7 +186,9 @@ def open_tasks(hook_event: dict[str, Any]) -> dict[str, dict[str, str]]:
         stored["started"] = {task: details for task, details in stored["started"].items() if task not in ended}
         stored["ended"] = sorted(ended)
 
-        return {task: details for task, details in stored["started"].items() if has_finished(transcript, details.get("agent", ""), ended)}
+        paused = set(stored["paused"])
+
+        return {task: details for task, details in stored["started"].items() if has_finished(transcript, details.get("agent", ""), ended, paused)}
 
     return task_store(hook_event).update(scan)
 
@@ -264,11 +289,9 @@ def report(hook_event: dict[str, Any]) -> str:
     tasks = open_tasks(hook_event)
     unreported_keys = set(reported.unreported(["background " + task for task in tasks]))
     candidates = {task: details for task, details in tasks.items() if "background " + task in unreported_keys}
-    live = running_tasks(candidates) if candidates else []
-    live_ids = {item.task for item in live}
-    finished_tasks = [task for task in candidates if task not in live_ids]
-    paused_subagents = {candidates[item.task].get("agent", "") for item in live} - {""}
-    running = [item for item in live if candidates[item.task].get("agent", "") not in paused_subagents]
+    running = running_tasks(candidates) if candidates else []
+    running_ids = {item.task for item in running}
+    finished_tasks = [task for task in candidates if task not in running_ids]
 
     if finished_tasks:
         forget(hook_event, finished_tasks)
