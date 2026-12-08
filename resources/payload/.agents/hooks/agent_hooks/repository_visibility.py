@@ -1,17 +1,13 @@
 from __future__ import annotations
 
 import functools
-import os
 import re
-import shutil
-import subprocess
 import time
 
-from agent_hooks import locations, repository
+from agent_hooks import gh, locations, repository
+from agent_hooks.denylist import HOOK_NAME
 from agent_hooks.state import JsonStore
 
-HOOK_NAME = "public-repo-guard"
-GH_TIMEOUT_SECONDS = 3
 CACHE_SECONDS = 24 * 60 * 60
 DEFAULT_HOST = "github.com"
 NOT_PUBLIC = {"PRIVATE", "INTERNAL"}
@@ -66,23 +62,7 @@ def gh_default(directory: str) -> str:
 
 
 def asked(name: str) -> str:
-    if not shutil.which("gh"):
-        return ""
-
-    try:
-        completed = subprocess.run(
-            ["gh", "repo", "view", name, "--json", "visibility", "--jq", ".visibility"],
-            env={**os.environ, "GH_PROMPT_DISABLED": "1"},
-            capture_output=True,
-            text=True,
-            timeout=GH_TIMEOUT_SECONDS,
-            stdin=subprocess.DEVNULL,
-            check=False,
-        )
-    except (OSError, subprocess.TimeoutExpired):
-        return ""
-
-    return completed.stdout.strip().upper() if completed.returncode == 0 else ""
+    return (gh.output(["repo", "view", name, "--json", "visibility", "--jq", ".visibility"]) or "").strip().upper()
 
 
 @functools.cache

@@ -6,7 +6,6 @@ from dataclasses import dataclass
 from agent_hooks import repository, shell
 from agent_hooks.added_lines import HUNK_HEADER
 from agent_hooks.denylist import Text, UnreadableError
-from agent_hooks.watch_pr import PUSH_OPTIONS_WITH_VALUES
 
 PUBLISHES_NOTHING = {"--delete", "-d", "--dry-run", "-n"}
 EVERY_BRANCH = {"--all", "--branches", "--mirror"}
@@ -38,7 +37,7 @@ def destination(source: str, target: str, current_branch: str) -> str:
 
 
 def push(directory: str, push_arguments: list[str]) -> Push | None:
-    arguments = shell.parse_arguments(push_arguments, PUSH_OPTIONS_WITH_VALUES)
+    arguments = shell.parse_arguments(push_arguments, shell.PUSH_OPTIONS_WITH_VALUES)
 
     if arguments.flags & PUBLISHES_NOTHING:
         return None

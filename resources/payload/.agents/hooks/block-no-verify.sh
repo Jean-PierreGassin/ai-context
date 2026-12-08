@@ -2,7 +2,7 @@
 input="$(cat)"
 
 case "$input" in
-  *git*) ;;
+  *[gG][iI][tT]*) ;;
   *) exit 0 ;;
 esac
 

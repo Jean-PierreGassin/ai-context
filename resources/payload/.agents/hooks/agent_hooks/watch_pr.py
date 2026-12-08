@@ -2,14 +2,10 @@ from __future__ import annotations
 
 import json
 import os
-import shutil
-import subprocess
 from typing import Any
 
-from agent_hooks import event, repository, shell
+from agent_hooks import event, gh, repository, shell
 
-GH_TIMEOUT_SECONDS = 3
-PUSH_OPTIONS_WITH_VALUES = frozenset({"--repo", "--receive-pack", "--exec", "-o", "--push-option"})
 NO_BRANCH_PUSH_FLAGS = {"--tags", "--delete", "-d", "--dry-run", "-n", "--mirror", "--all", "--branches", "--prune"}
 WATCH = "Keep watching it for CI, conflicts and review feedback with the watch-pr skill until it is merged or closed."
 
@@ -26,7 +22,7 @@ def is_pushed(directory: str, remote: str, source: str, branch: str) -> bool:
 
 
 def refspec_branch(directory: str, remote: str, refspec: str) -> str:
-    source, _, destination = refspec.removeprefix("+").partition(":")
+    source, destination = shell.split_refspec(refspec)
 
     if not source:
         return ""
@@ -55,7 +51,7 @@ def upstream_branch(directory: str) -> str:
 
 
 def pushed_branches(directory: str, push_arguments: list[str]) -> list[str]:
-    arguments = shell.parse_arguments(push_arguments, PUSH_OPTIONS_WITH_VALUES)
+    arguments = shell.parse_arguments(push_arguments, shell.PUSH_OPTIONS_WITH_VALUES)
 
     if arguments.flags & NO_BRANCH_PUSH_FLAGS:
         return []
@@ -69,22 +65,9 @@ def pushed_branches(directory: str, push_arguments: list[str]) -> list[str]:
 
 
 def open_pull_request(directory: str, branch: str) -> str:
-    if not shutil.which("gh"):
-        return ""
-
     try:
-        completed = subprocess.run(
-            ["gh", "pr", "view", branch, "--json", "state,url"],
-            cwd=directory,
-            env={**os.environ, "GH_PROMPT_DISABLED": "1"},
-            capture_output=True,
-            text=True,
-            timeout=GH_TIMEOUT_SECONDS,
-            stdin=subprocess.DEVNULL,
-            check=False,
-        )
-        pull_request = json.loads(completed.stdout) if completed.returncode == 0 else {}
-    except (OSError, subprocess.TimeoutExpired, ValueError):
+        pull_request = json.loads(gh.output(["pr", "view", branch, "--json", "state,url"], directory) or "{}")
+    except ValueError:
         return ""
 
     is_open = isinstance(pull_request, dict) and pull_request.get("state") == "OPEN"
@@ -92,21 +75,8 @@ def open_pull_request(directory: str, branch: str) -> str:
     return str(pull_request.get("url") or branch) if is_open else ""
 
 
-def without_redirects(words: list[str]) -> list[str]:
-    kept: list[str] = []
-    skips_next = False
-
-    for word in words:
-        if not skips_next and word not in shell.REDIRECTS:
-            kept.append(word)
-
-        skips_next = word in shell.REDIRECTS and not skips_next
-
-    return kept
-
-
 def push_context(command: shell.SimpleCommand, working_directory: str) -> str:
-    global_options, subcommand, push_arguments = shell.git_invocation(without_redirects(command.words))
+    global_options, subcommand, push_arguments = shell.git_invocation(shell.without_redirects(command.words))
 
     if subcommand != "push":
         return ""

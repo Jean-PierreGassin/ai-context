@@ -6,12 +6,9 @@ from dataclasses import dataclass
 from typing import Any
 
 from agent_hooks import denylist, event, locations, pushed_changes, repository_visibility, shell
-from agent_hooks.denylist import Hit, Text, UnreadableError
+from agent_hooks.denylist import HOOK_NAME, LIST_NAME, Hit, Text, UnreadableError
 from agent_hooks.reported_once import ReportedOnce
-from agent_hooks.watch_pr import without_redirects
 
-HOOK_NAME = "public-repo-guard"
-LIST_NAME = "public-denylist"
 SHOWN_HITS = 20
 HISTORY_WRITERS = {"am", "checkout", "cherry-pick", "commit", "merge", "pull", "rebase", "reset", "revert", "switch", "tag"}
 TITLED_BODY = {"-t": "title", "--title": "title", "-b": "body", "--body": "body"}
@@ -45,7 +42,7 @@ def gh_action(command: shell.SimpleCommand) -> tuple[str, ...]:
 
 
 def heredoc_bodies(command_line: str) -> list[str]:
-    return [heredoc.group(0).split("\n", 1)[1].rsplit("\n", 1)[0] for heredoc in shell.HEREDOC.finditer(command_line)]
+    return [heredoc.body for heredoc in shell.split_heredocs(command_line)[1]]
 
 
 def file_texts(command: shell.SimpleCommand, path: str, area: str, kind: str, command_line: str) -> list[Text]:
@@ -62,7 +59,7 @@ def file_texts(command: shell.SimpleCommand, path: str, area: str, kind: str, co
 
 
 def option_texts(area: str, kind: str, value: str, command_line: str) -> list[Text]:
-    if shell.HEREDOC_WORD in value:
+    if shell.HEREDOC_PLACEHOLDER.search(value):
         return [(area + " " + kind, value), *[(area + " " + kind, body) for body in heredoc_bodies(command_line)]]
 
     if "$(" in value:
@@ -103,7 +100,7 @@ def gh_repository(command: shell.SimpleCommand, arguments: shell.Arguments) -> s
 def gh_target(command: shell.SimpleCommand, command_line: str) -> Target:
     _, text_options = GH_COMMANDS[gh_action(command)]
     options_with_values = frozenset({*text_options, *FILE_OPTIONS, *REPOSITORY_OPTIONS, *OTHER_OPTIONS_WITH_VALUES})
-    arguments = shell.parse_arguments(without_redirects(command.words)[GH_ACTION_END:], options_with_values)
+    arguments = shell.parse_arguments(shell.without_redirects(command.words)[GH_ACTION_END:], options_with_values)
     is_gist = command.words[1] == "gist"
     repository = "" if is_gist else gh_repository(command, arguments)
 
@@ -111,7 +108,7 @@ def gh_target(command: shell.SimpleCommand, command_line: str) -> Target:
 
 
 def push_target(command: shell.SimpleCommand, working_directory: str, follows_history_change: bool) -> Target | None:
-    global_options, _, push_arguments = shell.git_invocation(without_redirects(command.words))
+    global_options, _, push_arguments = shell.git_invocation(shell.without_redirects(command.words))
     base = command.directory or working_directory
     git_directory = global_options.value("-C")
     directory = shell.resolve(base, git_directory, command.variables) if git_directory else base

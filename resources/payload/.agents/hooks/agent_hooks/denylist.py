@@ -4,6 +4,8 @@ import pathlib
 import re
 from dataclasses import dataclass
 
+HOOK_NAME = "public-repo-guard"
+LIST_NAME = "public-denylist"
 Text = tuple[str, str]
 
 
