@@ -9,7 +9,7 @@ argument-hint: "<question or topic>"
 - `${XDG_CONFIG_HOME:-$HOME/.config}/agents/knowledge` holds `key=value` lines run in POSIX sh: `vault` prints the vault directory, `clones` is the clones directory, `ticket` prints a ticket with comments given `$KEY`. Ask for and save missing keys.
 
 1. Vault: `V="$(sh -c "$vault")"`, then follow `$V/AGENTS.md`. Find raw notes via the wiki index and decisions page and cite them, not the wiki; unbacked wiki claims are Gaps. Then `grep -rilF` raw notes per term, following `[[links]]` one level. If unmounted, note it under Gaps and continue.
-2. Code: in the matching clone, trace the lines on `origin/<trunk>` to their PR, reviews and ticket (`KEY=<KEY> sh -c "$ticket"`), adding their keys to the terms.
+2. Code questions: in the matching clone, trace the lines on `origin/<trunk>` to their PR, reviews and ticket (`KEY=<KEY> sh -c "$ticket"`), adding their keys to the terms.
 3. Slack, then Notion: read full threads and pages; unauthenticated Notion is a Gap.
 4. Tag each point by date as Decided (outcome or merged PR), Proposed, Discussed, or Superseded (by what). The latest decided point wins; flag unresolved conflicts.
 5. Report `• Short Title: one or two sentences. (Status, date, source)`, answer first, ending with `• Gaps:`; or start with `No Record Found:` and the sources and terms tried.

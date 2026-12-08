@@ -3,8 +3,8 @@ name: write-ticket
 description: Write or edit tracker tickets. Use when drafting a story, bug, task or investigation, or deciding whether substantial work needs a ticket.
 ---
 
-- Use the project workflow's existing ticket and real key; never invent one.
+- Find the existing ticket from the project workflow and use its real key; never invent one.
 - Follow the type's reference over older tickets: [story](references/story.md) (new user-facing capability), [bug](references/bug.md), [task](references/task.md) (one slice of a story), [investigation](references/investigation.md) (open question).
-- Write outcomes, business rules, edge cases and test scenarios in domain terms, keeping constraints expensive to reverse. Say code and step order belong in a `write-plan` plan, and standard practice is left to review.
+- Write outcomes, business rules, edge cases and test scenarios in domain terms, keeping constraints expensive to reverse. Leave out code, signatures and step order, saying they belong in a `write-plan` plan, and standard practice, saying review enforces it.
 - Make it self-contained, with related tickets hyperlinked.
 - Copy tracker fields (parent, type, priority, assignee, labels, links) from recent siblings, then read the ticket back.
