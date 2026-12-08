@@ -49,9 +49,10 @@ Later installs update packaged skill files and remove only stale files it previo
 
 ## Hooks
 
-Rules a machine can check run as hooks. Rules that need judgement are plain-English instructions in `AGENTS.md`. Two more hooks:
+Rules a machine can check run as hooks. Rules that need judgement are plain-English instructions in `AGENTS.md`. More hooks:
 
 - `migration-generator` refuses a hand-written Laravel migration and points to `php artisan make:migration`.
+- `shell-reads` tells Claude to open a file with Read before editing it, after Claude reads it with `cat`, `head`, `tail`, `nl` or `sed` without `-i`, because Claude Code refuses an edit to a file only a shell command read. It notes each file once a session (once per subagent), and only a file Git tracks that Claude has not opened with Read or written with Write; logs, temporary files and untracked files say nothing. A shell prefilter keeps Python off most commands, and recording Read and Write runs in the background.
 - `watch-pr` tells Claude to keep watching a pull request with the `watch-pr` skill after it opens one with `gh pr create`, marks one ready with `gh pr ready`, or pushes a branch whose pull request is open. A push counts only once the remote-tracking branch matches the pushed commit, so a rejected push, a tag push or a deletion says nothing. It asks `gh pr view` only after a push, gives it 3 seconds, and stays silent when `gh` is missing or signed out.
 
 Long Claude sessions compact automatically: the installer turns auto-compact on with a 400k-token window. A per-model `autoCompactWindow` in `modelSettings` still overrides it for that model.
