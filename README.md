@@ -69,6 +69,7 @@ The `verify-changes` hook runs checks on files an agent changes. The bundled [st
 ```text
 env . "$HOME/.config/my-env.sh"
 edit * *.py ruff check $FILES
+format my-app src/*.ts npx prettier --write $FILES
 turn my-app src/*.ts npx eslint $FILES
 handoff my-app * npx tsc --noEmit
 ```
@@ -76,6 +77,7 @@ handoff my-app * npx tsc --noEmit
 Each check line is `<phase> <repository> <path glob> <command>`:
 
 - `edit` runs after every edit or write, on that file. Keep it to about a second
+- `format` runs a formatter when the agent finishes a turn, before the `turn` checks and on the same files. It fixes instead of blocking: the files it changed are named in one line. Only a formatter that exits non-zero blocks, as a `turn` check would. Keep linters out of it
 - `turn` runs once when the agent finishes a turn, on every file changed since the last clean run. Each check gets 150 seconds
 - `handoff` runs when the agent calls `verify-changes.sh handoff`, on every file changed since the branch left trunk. Put slow checks here: each gets 10 minutes
 - `<repository>` is the origin repository's name, or `*` for any; `<path glob>` matches from the repository root
@@ -83,7 +85,7 @@ Each check line is `<phase> <repository> <path glob> <command>`:
 - `$ADDED_LINES` names a file of `path:line` entries for each line the edit added (in `edit` checks) or the branch added since it left trunk, untracked files included (in `handoff` checks)
 - `env` is an optional command run before each check, for example to load a toolchain
 
-Commands run from the repository root. `edit` checks run side by side; `turn` and `handoff` checks run one at a time per repository. A missing command is skipped.
+Commands run from the repository root. `edit` checks run side by side; `format`, `turn` and `handoff` checks run one at a time per repository. A missing command is skipped.
 
 A failed check is reported to the agent once. A finding that names a `path:line` is remembered by its file, rule and line text, so moving the line does not report it again. A failed `turn` check blocks once; after one fix attempt it is shown to you instead. State is per session, and a subagent's edits are its own: they never fail its parent's configured `turn` checks. The bundled style check at the end of a turn covers repositories a subagent edited once that subagent has finished, naming the repository when it is not the working directory's.
 

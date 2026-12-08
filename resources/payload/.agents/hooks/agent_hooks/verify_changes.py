@@ -32,9 +32,9 @@ from agent_hooks.state import JsonStore
 from agent_hooks.tool_changes import FileChange
 
 Item = TypeVar("Item")
-PHASES = {"edit", "turn", "handoff"}
+PHASES = {"edit", "format", "turn", "handoff"}
 PARALLEL_CHECK_PHASES = {"edit"}
-CHECK_TIMEOUT_SECONDS = {"edit": 150, "turn": 150, "handoff": 600}
+CHECK_TIMEOUT_SECONDS = {"edit": 150, "format": 150, "turn": 150, "handoff": 600}
 REPORTED_OUTPUT_LINES = 40
 SKIPPED_EXIT_CODES = {0, 126, 127}
 CHECKS_DIRECTORY = pathlib.Path(__file__).resolve().parents[2] / "checks"
@@ -630,31 +630,54 @@ def turn_style_report(config: Config, hook_event: dict[str, Any]) -> str:
     return "The style check flagged new lines on the branch, however they were written:\n\n" + "\n\n".join(found)
 
 
+def file_digest(path: str) -> str:
+    try:
+        with open(path, "rb") as source:
+            return hashlib.sha256(source.read()).hexdigest()
+    except OSError:
+        return ""
+
+
+def format_changes(config: Config, changes: dict[str, list[str]]) -> tuple[str, list[str]]:
+    before = {(root, file): file_digest(os.path.join(root, file)) for root, files in changes.items() for file in files}
+    format_failures = failures(config, "format", changes)
+    formatted = [file for (root, file), digest in before.items() if file_digest(os.path.join(root, file)) != digest]
+
+    return ("Formatted at the end of the turn: " + ", ".join(formatted) if formatted else ""), format_failures
+
+
+def joined(*reports: str) -> str:
+    return "\n\n".join(report for report in reports if report)
+
+
 def run_turn(settings: Settings, hook_event: dict[str, Any]) -> None:
     state = turn_state(hook_event)
     stored = state.load()
     changes = existing_changes(stored)
-    turn_failures = failures(settings.config, "turn", changes) if changes else []
+    formatted, format_failures = format_changes(settings.config, changes) if changes else ("", [])
+    turn_failures = format_failures + (failures(settings.config, "turn", changes) if changes else [])
 
     if turn_failures and hook_event.get("stop_hook_active") and stored.get("blocked"):
         state.clear()
-        event.notify("Turn checks still fail after one fix attempt:\n\n" + "\n\n".join(turn_failures))
+        event.notify(joined(formatted, "Turn checks still fail after one fix attempt:\n\n" + "\n\n".join(turn_failures)))
         return
 
     new_failures = turn_reported(hook_event).keep_new_findings(turn_failures, list(changes)) if turn_failures else []
 
     if new_failures:
         state.update(lambda current: current.update({"blocked": True}))
-        event.block("Checks on the files changed this turn failed. Fix them, or say why one does not apply:\n\n" + "\n\n".join(new_failures))
+        event.block(joined(formatted, "Checks on the files changed this turn failed. Fix them, or say why one does not apply:\n\n" + "\n\n".join(new_failures)))
         return
 
     state.clear()
     background_report = background_tasks.report(hook_event)
     found_reports = [turn_style_report(settings.config, hook_event), *completion_reports(settings, hook_event, bool(changes)), background_report]
-    reports = [report for report in found_reports if report]
+    reports = joined(*found_reports)
 
     if reports:
-        event.block("\n\n".join(reports))
+        event.block(joined(formatted, reports))
+    elif formatted:
+        event.notify(formatted)
 
 
 HOOK_PHASES: dict[str, Callable[[Settings, dict[str, Any]], None]] = {

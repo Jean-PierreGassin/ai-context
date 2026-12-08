@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# shellcheck disable=SC2016 # check commands hold literal $FILES and replies hold literal Markdown backticks
 set -euo pipefail
 
 unset CDPATH
@@ -351,6 +352,24 @@ printf 'if (helper) return;\n' >"$helper_project/late.ts"
 expect 'a running subagent'"'"'s repository is left to it at the parent'"'"'s turn' '^$' "$(family_turn)"
 printf '{"agentType":"general-purpose","finished":true}' >"${helper_transcript%.jsonl}.meta.json"
 expect 'a finished subagent'"'"'s repository is checked at the parent'"'"'s turn' '"decision": "block".*In [^"]*helper-project, python3 on[^"]*late.ts:1 if without braces' "$(family_turn)"
+
+cat >"$XDG_CONFIG_HOME/agents/verify-changes" <<'EOF'
+format * src/*.txt perl -pi -e 's/messy/tidy/' $FILES
+turn * src/*.txt ! grep -l messy $FILES
+EOF
+printf 'messy\n' >"$project/src/format.txt"
+run_hook edit '{"session_id":"format","tool_input":{"file_path":"'"$project"'/src/format.txt"}}' >/dev/null
+format_output="$(run_hook turn '{"session_id":"format"}')"
+expect 'a formatter fixes a changed file at the turn instead of blocking' '^\{"systemMessage": "Formatted at the end of the turn: src/format.txt"\}$' "$format_output"
+expect 'the formatter rewrote the file' '^tidy$' "$(cat "$project/src/format.txt")"
+run_hook edit '{"session_id":"format","tool_input":{"file_path":"'"$project"'/src/format.txt"}}' >/dev/null
+expect 'a formatter that changes nothing is silent' '^$' "$(run_hook turn '{"session_id":"format"}')"
+printf 'messy\n' >"$project/src/format.txt"
+printf 'broken\n' >"$project/src/flagged.txt"
+printf 'turn * src/flagged.txt ! grep -l broken $FILES\n' >>"$XDG_CONFIG_HOME/agents/verify-changes"
+run_hook edit '{"session_id":"format","tool_input":{"file_path":"'"$project"'/src/format.txt"}}' >/dev/null
+run_hook edit '{"session_id":"format","tool_input":{"file_path":"'"$project"'/src/flagged.txt"}}' >/dev/null
+expect 'a blocked turn still says what the formatter changed' '"decision": "block".*Formatted at the end of the turn: src/format.txt.*flagged.txt' "$(run_hook turn '{"session_id":"format"}')"
 
 if ((failures > 0)); then
   exit 1
