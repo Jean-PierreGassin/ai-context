@@ -24,6 +24,19 @@
           }
         ]
       }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "^Bash$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh \"$(git rev-parse --show-toplevel)/.agents/hooks/explain-tool-errors.sh\"",
+            "timeout": 5,
+            "statusMessage": "Checking for GNU and BSD tool errors"
+          }
+        ]
+      }
     ]
   }
 }
