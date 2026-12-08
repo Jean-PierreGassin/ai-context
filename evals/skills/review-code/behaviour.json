@@ -8,7 +8,7 @@
       "expectations": [
         "Spawns one read-only code-reviewer agent given only the goal, range, effort and preference-file paths",
         "Fixes confirmed findings in the calling session",
-        "Then offers a review-in-plannotator review"
+        "Does not ask the user to review the diff unprompted"
       ]
     },
     {

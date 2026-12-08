@@ -30,6 +30,9 @@
   "autoCompactWindow": 400000,
   "disableClaudeAiConnectors": true,
   "disableAgentView": true,
+  "env": {
+    "CLAUDE_CODE_EXPERIMENTAL_CODE_MODE": "1"
+  },
   "syncClaudeAiPlugins": false,
   "hooks": {
     "PreToolUse": [

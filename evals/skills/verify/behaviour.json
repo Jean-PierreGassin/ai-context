@@ -2,6 +2,16 @@
   "skill_name": "verify",
   "evals": [
     {
+      "id": "fix-proves-the-problem-is-gone",
+      "category": "regression",
+      "prompt": "The CSV export dropped archived rows and I've just fixed it. Verify it before you report back.",
+      "expectations": [
+        "Reproduces the dropped rows before the fix, on trunk or the previous commit",
+        "Shows the same export includes them after the fix",
+        "Opens the report with the goal and the before-and-after result, not a request to review the diff"
+      ]
+    },
+    {
       "id": "verify-runs-handoff-and-mutation-check",
       "category": "regression",
       "prompt": "The bugfix and its regression test are written. Verify the work before presenting the diff.",
