@@ -4,7 +4,7 @@ input="$(cat)"
 case "$input" in
   *git*) ;;
   *)
-    . "${0%/*}/log-run.sh"
+    . "$(dirname -- "$0")/log-run.sh"
     log_run block-no-verify skipped "$input"
     exit 0
     ;;

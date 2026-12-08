@@ -134,6 +134,11 @@ if command -v dash >/dev/null 2>&1; then
   expect 'a skipped run logged by dash with an escaped path is valid JSON' '"session":"eight"' "$(last_run | jq -c . 2>&1)"
 fi
 
+for wrapper in block-no-verify watch-pr; do
+  (cd "$hooks" && bash_event ten 'ls' | sh "$wrapper.sh" >/dev/null 2>&1) || true
+  expect "$wrapper run by its bare file name logs its skip" "\"hook\":\"$wrapper\".*\"session\":\"ten\".*\"outcome\":\"skipped\"" "$(last_run)"
+done
+
 readonly laravel="$temporary_root/laravel"
 mkdir -p "$laravel/database/migrations"
 : >"$laravel/artisan"
@@ -153,6 +158,8 @@ expect 'a project without migrations is logged as skipped' '"hook":"migration-ge
 jq -nc --arg cwd "$laravel" '{session_id: "six", cwd: $cwd, tool_name: "apply_patch", tool_input: {command: "*** Begin Patch\n*** Add File: app/Models/Item.php\n+<?php\n*** End Patch"}}' \
   | bash "$hooks/migration-generator.sh" codex "$laravel" >/dev/null
 expect 'a Codex patch that adds no migration is logged as skipped' '"hook":"migration-generator".*"outcome":"skipped"' "$(last_run)"
+(cd "$hooks" && migration_event ten "$project/notes.md" | bash migration-generator.sh claude "$project" >/dev/null 2>&1) || true
+expect 'migration-generator run by its bare file name logs its run' '"hook":"migration-generator".*"session":"ten"' "$(last_run)"
 
 cat >"$project/.claude/settings.json" <<'EOF'
 {"hooks":{
@@ -170,9 +177,9 @@ expect 'a conditional hook with no runs is not reported as silent' '^0$' "$(grep
 expect 'a conditional hook with no runs is listed as conditional' 'No runs in the last 7 days, but these run only when their condition matches: migration-generator' "$skip_status"
 
 status_output="$(cd "$project" && HOME="$temporary_root/home" "$repository_root/bin/ai-context" hooks status)"
-expect 'status lists each logged hook' 'watch-pr +[0-9]+ +[0-9]+ +1 +4 +2 ' "$status_output"
+expect 'status lists each logged hook' 'watch-pr +[0-9]+ +[0-9]+ +2 +4 +2 ' "$status_output"
 expect 'status shows durations' 'block-no-verify( +[0-9]+){9}' "$status_output"
-expect 'status lists the migration hook' 'migration-generator +4 +4 +2 +0 +0 +1 +0 ' "$status_output"
+expect 'status lists the migration hook' 'migration-generator +5 +5 +3 +0 +0 +1 +0 ' "$status_output"
 expect 'status names configured hooks with no runs' 'No runs in the last 7 days: verify-changes turn' "$status_output"
 expect 'status logs every configured hook' '^0$' "$(grep -c 'Not logged' <<<"$status_output" || true)"
 expect 'status has a help topic' 'hooks status' "$("$repository_root/bin/ai-context" help hooks)"

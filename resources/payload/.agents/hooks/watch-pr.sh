@@ -4,7 +4,7 @@ input="$(cat)"
 case "$input" in
   *push* | *"pr create"* | *"pr ready"*) ;;
   *)
-    . "${0%/*}/log-run.sh"
+    . "$(dirname -- "$0")/log-run.sh"
     log_run watch-pr skipped "$input"
     exit 0
     ;;

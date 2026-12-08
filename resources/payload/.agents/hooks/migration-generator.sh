@@ -10,7 +10,7 @@ project_dir="${2:-}"
 payload=$(cat)
 outcome=skipped
 
-. "${BASH_SOURCE[0]%/*}/log-run.sh"
+. "$(dirname -- "${BASH_SOURCE[0]}")/log-run.sh"
 
 log_finish() {
     local status=$? duration_ms='' error=''
