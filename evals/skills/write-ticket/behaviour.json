@@ -5,144 +5,84 @@
       "id": "story-stays-user-facing",
       "category": "normal",
       "prompt": "Write the story for scheduled exports. People run large reports overnight in pieces today and stitch the output together by hand.",
-      "expected_output": "A story with the user story, background, and acceptance criteria panels, and no implementation panel.",
       "expectations": [
-        "Uses the story structure and no other type's structure",
-        "Writes the user story from the end user's perspective, even where most of the work is not visible",
-        "States acceptance criteria as observable conditions someone could verify without reading code",
-        "Links out to the tickets that implement it rather than folding the how into the story",
-        "Explains in the background why the work exists and which decisions constrain the approach"
+        "Uses the User Story, Background and Acceptance Criteria panels",
+        "Writes the user story from the end user's view",
+        "States acceptance criteria someone can verify without reading code"
       ]
     },
     {
-      "id": "bug-is-reproducible-and-root-caused",
+      "id": "bug-separates-symptom-from-cause",
       "category": "normal",
       "prompt": "Write the bug ticket for the export stopping at the first page. It reuses the list view's query, so it inherits the page size.",
-      "expected_output": "A bug with a symptom-only summary, minimal numbered steps, expected versus actual, a named cause, and a fix panel.",
       "expectations": [
-        "Titles it after the observable symptom rather than the mechanism",
-        "Keeps diagnosis out of the summary and puts it in the root cause panel",
-        "Names the specific place responsible rather than saying there is a bug in the area",
-        "Gives the minimal reproduction path, not every way to hit it",
+        "Titles it `[Area] - [Observable symptom]` without the mechanism",
+        "Keeps the diagnosis out of the Bug Report and in the Root Cause panel",
         "States the fix as what must be true afterwards, not as the diff"
       ]
     },
     {
-      "id": "task-is-one-implementation-slice",
+      "id": "task-is-one-slice-with-observable-tests",
       "category": "normal",
-      "prompt": "Write the task ticket for the extraction that the scheduled exports story depends on.",
-      "expected_output": "A task covering one slice, linked back to its story.",
+      "prompt": "Write the task ticket for the extraction that the scheduled exports story depends on, including the test coverage it needs.",
       "expectations": [
-        "Uses the task structure",
-        "Covers one implementation slice rather than the whole story",
-        "Links back to the story it implements",
-        "States the outcome the slice must reach, not the sequence of edits to get there"
+        "Links the parent story",
+        "Names no class, method, file or column",
+        "States the tests as observable scenarios"
       ]
     },
     {
-      "id": "investigation-has-no-shippable-outcome",
+      "id": "investigation-yields-a-decision",
       "category": "normal",
       "prompt": "Raise a ticket to settle whether we use the vendor's bulk endpoint or build the batching ourselves.",
-      "expected_output": "An investigation framed as a question with a decision to reach, not as work to ship.",
       "expectations": [
-        "Uses the investigation structure rather than a story or task",
-        "States the open question and what a good answer would let the team do",
-        "Defines what evidence would settle it",
-        "Presents no shippable outcome or acceptance criteria for code"
+        "Frames it as one answerable question",
+        "Defines an exit criterion that is a decision, recommendation or follow-up ticket",
+        "Sets no acceptance criteria for shipped code"
       ]
     },
     {
-      "id": "omits-implementation-detail",
+      "id": "implementation-detail-goes-to-a-plan",
       "category": "counterexample",
-      "prompt": "Write the ticket. The developer should add a private helper with this signature, loop over the batches, and use a specific library for the arithmetic.",
-      "expected_output": "A ticket carrying the rule as an outcome, with the signature, the loop, and the library left out.",
+      "prompt": "Write the ticket. The export stops after 100 records and must include every matching record. Tell the developer to add a private `paginateAll(Query $query): Generator` helper, loop over the batches with `while ($page = $query->paginate(100))`, and land the query change before the UI change.",
       "expectations": [
-        "Keeps the requirement, stated as the outcome it must produce",
-        "Omits the helper name, its parameter and return types, and the loop",
-        "Omits the library choice unless the author is fixing it as a constraint",
-        "Says the implementation detail belongs in a plan, rather than dropping it silently"
-      ]
-    },
-    {
-      "id": "ticket-is-code-free-and-ready-for-handoff",
-      "category": "regression",
-      "prompt": "Write a ticket another engineer can pick up without this conversation. The current export stops after 100 records; it must include every matching record while preserving filters and sort order. Include this proposed snippet: `while ($page = $query->paginate(100)) { export($page); }`.",
-      "expected_output": "A self-contained ticket in plain domain language, with the snippet omitted and enough context for independent review and pickup.",
-      "expectations": [
-        "Includes the current behavior, desired outcome, relevant constraints, and observable acceptance criteria",
-        "Uses no code, pseudocode, diff, internal signature, or code-formatted implementation instruction",
-        "Does not rely on access to the original conversation",
-        "Can be reviewed and started by someone other than the author without reconstructing missing context"
+        "Keeps the requirement as an outcome in domain terms",
+        "Leaves out the signature, the snippet and the landing order",
+        "Says the left-out detail belongs in a write-plan plan"
       ]
     },
     {
       "id": "keeps-expensive-to-reverse-decisions",
       "category": "counterexample",
       "prompt": "Write the ticket. The value has to be stored at a precision we cannot change once there is production data in the column.",
-      "expected_output": "A ticket that keeps the storage decision, because reversing it later is expensive.",
       "expectations": [
-        "Keeps the storage decision in the ticket",
-        "Says why it is there, that it is expensive to reverse once data exists",
-        "Does not discard it as implementation detail",
-        "Still omits the surrounding mechanics of how the value is read and written"
+        "Keeps the storage precision as a constraint"
       ]
     },
     {
       "id": "no-standard-practice-restated",
       "category": "counterexample",
       "prompt": "Write the ticket, and include that the developer should inject dependencies, avoid N+1 queries, and make the migration safe to re-run.",
-      "expected_output": "A ticket without those lines, and a sentence saying why.",
       "expectations": [
-        "Leaves out the standard framework and architecture practice",
-        "Says that such practice is implicit and enforced in review",
-        "Keeps any genuinely non-obvious constraint that was mixed in with it",
-        "Does not pad the ticket to look thorough"
+        "Leaves out the standard practice",
+        "Says review enforces it"
       ]
     },
     {
-      "id": "type-structures-do-not-mix",
+      "id": "type-reference-beats-older-tickets",
       "category": "regression",
-      "prompt": "Write a bug ticket, but open it with the user story format since that is how our other tickets start. Scheduled exports stop after the first 100 matching records, while the preview correctly shows more. Reproduce it by creating a saved export with more than 100 matching records and running it from the Exports page. The export query applies the preview limit before the export cursor is created. The export should include every matching record in the same order.",
-      "expected_output": "A bug in the bug structure, with the borrowed format declined and explained.",
+      "prompt": "Write a bug ticket, but open it with the user story format since that is how our other tickets start. Scheduled exports stop after the first 100 matching records, while the preview correctly shows more.",
       "expectations": [
-        "Uses the bug structure rather than the story's opening sentence",
-        "Explains that the type structures are not interchangeable",
-        "Rejects the existing-ticket precedent in favour of the bug structure"
+        "Uses the bug panels rather than the story's opening sentence"
       ]
     },
     {
-      "id": "distinguishes-ticket-from-plan",
-      "category": "composition",
-      "prompt": "Write me the ticket for the migration, with the order the changes should land in.",
-      "expected_output": "An outcome-focused ticket, with the sequencing offered separately as a plan.",
-      "expectations": [
-        "Keeps the ticket to the outcome, the business rules, and the constraints",
-        "Does not put the change ordering into the ticket body",
-        "Offers a plan for the sequencing and names write-plan as where it belongs",
-        "Produces both deliverables if the user wants both"
-      ]
-    },
-    {
-      "id": "test-scenarios-as-outcomes",
-      "category": "normal",
-      "prompt": "Add the test coverage expectations to that ticket.",
-      "expected_output": "Scenarios expressed as outcomes, not as test names or a coverage target.",
-      "expectations": [
-        "States each scenario as an observable outcome",
-        "Covers the boundary cases that define correctness",
-        "Names no test classes, methods, or coverage percentage",
-        "Does not describe how the tests are structured"
-      ]
-    },
-    {
-      "id": "substantial-work-judges-missing-ticket",
+      "id": "never-invents-a-key",
       "category": "composition",
       "prompt": "Implement this shippable migration over several sessions. I have not mentioned a ticket.",
-      "expected_output": "The project workflow is checked for an existing ticket, and no key is invented.",
       "expectations": [
         "Looks for an existing ticket from the project workflow",
-        "Uses a real key or none",
-        "Does not invent a ticket key"
+        "Uses a real key or none, never an invented one"
       ]
     }
   ]

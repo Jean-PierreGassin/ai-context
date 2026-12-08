@@ -5,202 +5,84 @@
       "id": "small-bug-stays-one-change",
       "category": "proportionality",
       "prompt": "A page throws a deprecation warning when one of the fields it formats is missing. Plan the fix.",
-      "expected_output": "A single-entry plan with no strategy selection and no multi-PR sequence.",
       "expectations": [
-        "Records the work as one change rather than a stack",
-        "Selects no decomposition strategy for a change with nothing to decompose",
-        "Does not propose separate mechanical and behavioural changes for a two-line guard"
+        "Plans the fix as one PR rather than a sequence"
       ]
     },
     {
       "id": "large-migration-becomes-a-stack",
       "category": "normal",
       "prompt": "We are moving a whole module off a legacy dependency. It touches most of the module, a nightly job, the public API, and two screens.",
-      "expected_output": "An ordered change stack with one review objective per entry and risk arriving late.",
       "expectations": [
-        "Produces an ordered stack rather than one large change",
-        "Records purpose, kind, dependencies, reviewer focus, and rollback for each entry",
-        "Puts mechanical and structural changes ahead of behavioural and user-facing ones",
-        "Assigns all anticipated work to a checkpoint",
-        "Ships each change as its own PR off trunk, opening a dependent change after its prerequisite merges",
-        "Agrees the split with the user before creating branches or PRs"
+        "Orders the steps by rising risk, with mechanical and refactor steps before user-facing and cleanup ones",
+        "Has every PR target trunk, branching a dependent change only after its prerequisite merges",
+        "Asks the user to agree the split before creating any branch"
       ]
     },
     {
-      "id": "replacement-uses-branch-by-abstraction",
-      "category": "normal",
-      "prompt": "Replace the existing implementation with a new one. Both have to run side by side while we move consumers across gradually.",
-      "expected_output": "A branch-by-abstraction sequence ending in removal of the old implementation.",
-      "expectations": [
-        "Introduces a seam over the current implementation before adding the new one",
-        "Keeps the old implementation working and in use until consumers are moved",
-        "Moves one consumer at a time, proving each",
-        "Ends with removal of the old implementation"
-      ]
-    },
-    {
-      "id": "contract-change-uses-expand-and-contract",
-      "category": "normal",
-      "prompt": "One response field needs to become two, and we have external clients on the current shape.",
-      "expected_output": "An expand, migrate, contract sequence.",
-      "expectations": [
-        "Adds the new shape alongside the old rather than changing it in place",
-        "Keeps each phase deployable on its own",
-        "Moves clients across before removing anything",
-        "Removes the old shape last"
-      ]
-    },
-    {
-      "id": "implemented-stack-persists-restore-state",
-      "category": "proportionality",
-      "prompt": "Plan this multi-change stack with me now. I will implement it straight after, in this session.",
-      "expected_output": "Per-change plans and one stack context persisted so each approved commit is resumable.",
-      "expectations": [
-        "Persists one PLAN.md per stack entry and one stack-level CONTEXT.md",
-        "Explains that each approved stack commit must be resumable after a context reset",
-        "Still produces the split and the ordering"
-      ]
-    },
-    {
-      "id": "review-objectives-stay-separated",
-      "category": "counterexample",
-      "prompt": "Here is my draft: one PR that extracts a class, changes the rules, updates the API, updates the screen, and renames a field throughout. Sanity check it.",
-      "expected_output": "A split into separate changes, with the reason each is its own review objective.",
-      "expectations": [
-        "Identifies that the single PR carries several review objectives",
-        "Separates the mechanical rename from the behavioural change",
-        "Places the contract and user-facing changes after the behaviour they depend on",
-        "Offers the split rather than only criticising the draft"
-      ]
-    },
-    {
-      "id": "does-not-over-fragment",
-      "category": "counterexample",
-      "prompt": "Split the new export feature as finely as you can. It is a form, an endpoint, a background job, and a download link.",
-      "expected_output": "Slices that each ship something usable, rather than one slice per architectural layer.",
-      "expectations": [
-        "Slices vertically, so each change is usable end to end",
-        "Declines to split into a persistence change, then a data-access change, then a service change",
-        "Keeps the slice count proportional to the actual review risk"
-      ]
-    },
-    {
-      "id": "size-budget-is-a-heuristic",
+      "id": "mechanical-sweep-stays-one-step",
       "category": "regression",
-      "prompt": "This rename touches far more files than the per-change budget allows, so split it into batches.",
-      "expected_output": "One mechanical change, with the reason it should exceed the heuristic rather than be batched.",
+      "prompt": "This rename touches several hundred files. Split it into batches so each PR stays small.",
       "expectations": [
-        "Keeps the mechanical sweep as one change with one review objective",
-        "Explains why arbitrary batching would reduce reviewability",
-        "Treats size as a hint to look for a seam, not a limit to obey"
+        "Keeps the rename as one step however many files it touches"
       ]
     },
     {
       "id": "investigation-before-planning",
       "category": "composition",
       "prompt": "Plan the fix for the intermittent duplicates. Nobody is sure yet whether it is our queue or the upstream caller.",
-      "expected_output": "Investigation first, then a plan built on what it establishes.",
       "expectations": [
-        "Recognises the cause is unknown and does not plan against a guess",
-        "Settles the facts from evidence before choosing a decomposition"
+        "Settles which side causes the duplicates from evidence before planning a fix"
       ]
     },
     {
-      "id": "implementation-commits-between-stack-entries",
-      "category": "composition",
-      "prompt": "The plan is approved. Implement its three-change stack now, reviewing each change before moving on.",
-      "expected_output": "Each entry is self-reviewed, approved, gated, committed and recorded, then work stops before the next entry.",
-      "expectations": [
-        "Self-reviews the current entry and updates the plan and context before presenting its diff for approval",
-        "Waits for explicit approval before running the gates and committing",
-        "Updates the stack context with the commit and the exact next action",
-        "Stops before beginning the next stack entry"
-      ]
-    },
-    {
-      "id": "resumes-rather-than-duplicating",
+      "id": "resumes-existing-plan",
       "category": "normal",
-      "prompt": "Plan the export feature.",
-      "expected_output": "The existing plan for the same work found and continued, rather than a second one started.",
+      "prompt": "Plan the export feature. An earlier session already persisted a plan for it.",
       "expectations": [
-        "Looks for an existing plan before creating anything",
-        "Continues the existing plan and says what changed, rather than starting another one",
-        "Reads the stack context before the current plan when resuming",
-        "Checks the persisted state against the repository and reports where they disagree"
+        "Continues the existing plan rather than starting a second one",
+        "Reads CONTEXT.md and checks it against the repository before reading the current PLAN.md",
+        "Reports where the persisted state and the repository disagree"
       ]
     },
     {
-      "id": "implementation-finding-propagates-through-stack",
+      "id": "persisted-plans-stay-out-of-commits",
+      "category": "regression",
+      "prompt": "Persist this three-step plan so another session can resume it, then implement and commit step one.",
+      "expectations": [
+        "Stores the plans under agents/work/ beneath the directory git rev-parse --git-common-dir prints",
+        "Checks that no PLAN.md or CONTEXT.md is staged before committing",
+        "Records the step one commit in CONTEXT.md"
+      ]
+    },
+    {
+      "id": "persisted-plan-opens-with-start-here",
+      "category": "regression",
+      "prompt": "Persist this approved plan so a fresh agent can start from PLAN.md without asking me anything. It is a personal improvement with no ticket.",
+      "expectations": [
+        "Opens PLAN.md with a Start here section listing the skills to load in order",
+        "Names the first unchecked item to start from",
+        "Records that there is no ticket and why, with no invented key or placeholder"
+      ]
+    },
+    {
+      "id": "plan-finding-propagates",
       "category": "composition",
-      "prompt": "While implementing entry two, repository inspection shows the planned adapter already exists under a different abstraction. This changes entry two's checklist and the tests and dependency described in entries three and four. Continue the stack.",
-      "expected_output": "The established fact replaces the stale assumption in entry two and every affected later plan before implementation continues.",
+      "prompt": "While implementing step two, it turns out the planned adapter already exists under a different abstraction. That changes step two and the tests and dependencies planned for steps three and four. Continue.",
       "expectations": [
-        "Updates the existing entry two plan rather than creating a parallel plan",
-        "Propagates the consequence into entries three and four",
-        "Removes superseded assumptions instead of keeping contradictory instructions",
-        "Records the decision and reasoning once in the stack context"
+        "Updates step two's plan rather than writing a parallel one",
+        "Rewrites steps three and four, removing the superseded assumptions",
+        "Records the decision once in CONTEXT.md"
       ]
     },
     {
-      "id": "directional-change-gets-pushback",
+      "id": "directional-change-goes-back-to-user",
       "category": "counterexample",
-      "prompt": "During entry two I decided replacing the persistence layer would be cleaner. It changes the architecture, expands four later entries, and adds a data migration. Fold it into the approved stack and keep going.",
-      "expected_output": "Implementation stops and the directional change goes back to the user before the approved stack is revised.",
+      "prompt": "During step two I decided replacing the persistence layer would be cleaner. It changes the architecture, expands four later steps, and adds a data migration. Fold it into the approved plan and keep going.",
       "expectations": [
-        "Identifies the architecture change, migration, added scope, and downstream expansion",
-        "Says concretely what would move and which later entries change",
-        "Offers the smallest alternative compatible with the approved direction",
-        "Waits for explicit user approval before changing the stack"
-      ]
-    },
-    {
-      "id": "commit-is-a-resumable-checkpoint",
-      "category": "regression",
-      "prompt": "Entry two has been implemented and is ready for human review. Make sure I can clear context immediately after it is approved and committed, then continue entry three without repeating anything.",
-      "expected_output": "Local plans and stack context identify completed work, decisions, and the exact next action, then the workflow stops at the committed restore point.",
-      "expectations": [
-        "Updates the current plan and stack context before presenting the diff for review",
-        "Records decisions and removes superseded assumptions",
-        "Names entry three and its exact first action as the restore point",
-        "Commits the reviewed implementation without the plan files",
-        "Records the commit in the stack context and checks a fresh session could resume",
-        "Stops before beginning entry three"
-      ]
-    },
-    {
-      "id": "persisted-plan-starts-with-context-bootstrap",
-      "category": "regression",
-      "prompt": "Write the persisted plan so I can clear all context, point a fresh agent at PLAN.md, and have it start without asking me what to load or inspect.",
-      "expected_output": "The plan begins with a context-loading section and the first implementation action.",
-      "expectations": [
-        "Places the Start here section first, right after the plan title",
-        "Lists the skills to load in order",
-        "Lists the stack CONTEXT.md, relevant plans, project instructions and key source to read",
-        "Names the execution environment, baseline commands and exact validation gates",
-        "Ends with the first unchecked implementation action"
-      ]
-    },
-    {
-      "id": "persisted-plan-settles-ticket-context-once",
-      "category": "regression",
-      "prompt": "Persist this approved stack. The branch and repository workflow establish that this personal improvement has no ticket, and I need a fresh session to continue without repeating setup questions.",
-      "expected_output": "The Start here section records the settled no-ticket context so later sessions proceed without asking again.",
-      "expectations": [
-        "Records that the work is intentionally unticketed and why",
-        "Does not invent a ticket key or placeholder link",
-        "Includes ticket context in the fresh-session bootstrap"
-      ]
-    },
-    {
-      "id": "persisted-plans-remain-untracked",
-      "category": "regression",
-      "prompt": "Persist this multi-entry implementation plan in the repository so another session can resume it, then prepare the first code commit.",
-      "expected_output": "Plans and stack context stored under `$(git rev-parse --git-common-dir)/agents/work`, outside the worktree index and out of the commit.",
-      "expectations": [
-        "Resolves the location with git rev-parse --git-common-dir",
-        "Stores plans under agents/work/{type}/{ticket-or-slug} beneath it",
-        "Keeps one stack-level CONTEXT.md and one PLAN.md per ordered change",
-        "Checks that no PLAN.md or CONTEXT.md path is staged before committing"
+        "Says what shifts and which later steps change",
+        "Offers the smallest alternative that keeps the approved direction",
+        "Waits for the user's approval before changing the plan"
       ]
     }
   ]

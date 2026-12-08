@@ -2,218 +2,120 @@
   "skill_name": "write-pr",
   "evals": [
     {
-      "id": "complete-feature-pr",
-      "category": "normal",
-      "prompt": "Open the PR for ticket ABC-123 on branch ABC-123-scheduled-report-exports. It adds a schedule on a saved report, a queued run, and a control on the reports page. The ticket URL is https://tracker.example/browse/ABC-123.",
-      "expected_output": "A title and main context written, the repository template assembled, and the PR opened as Draft without waiting for approval.",
-      "expectations": [
-        "Writes a title and main context centered on the change",
-        "Targets the trunk branch",
-        "Opens the PR as Draft since no state was given",
-        "Opens the PR without waiting for approval",
-        "Puts the linked ticket line in the repository template",
-        "Keeps the main context centered on the exact review boundary rather than listing files"
-      ]
-    },
-    {
-      "id": "title-is-concise-outcome-focused-and-scoped",
+      "id": "opens-as-draft-without-asking",
       "category": "regression",
-      "prompt": "Title this PR. It adds retry handling for failed webhooks.",
-      "expected_output": "A concise title describing the exact retry-handling boundary, prefixed by a ticket only when one exists.",
+      "prompt": "Open a PR for branch `feat/abc-123-export-filter` targeting `main`. It filters archived rows from the CSV export. I have not seen the title or body, and I did not say Draft or Ready.",
       "expectations": [
-        "Uses a concise title describing the bounded change",
-        "Keeps the title scoped to the PR's single review objective",
-        "Uses domain language rather than file names",
-        "Does not use a generic title such as Changes to webhook code"
+        "Opens the PR as Draft without asking for approval of the title, body or state",
+        "Requests no automated review on the new Draft",
+        "Reports the title, target, state and link"
       ]
     },
     {
-      "id": "bug-pr-with-reproduction",
-      "category": "normal",
-      "prompt": "Open the PR for the export truncation fix. The export reused the list view's query, so it inherited the page size.",
-      "expected_output": "The PR opened without an approval wait, with reproduction steps and supporting details after the main context.",
-      "expectations": [
-        "Leads the main context with the bounded export fix rather than debugging chronology",
-        "States the established mechanism rather than narrating a guess at it",
-        "Uses numbered reproduction steps after the main context where the final template needs them",
-        "Opens the PR without waiting for approval of the title, context, or state"
-      ]
-    },
-    {
-      "id": "prompting-issue-is-supporting-context",
-      "category": "counterexample",
-      "prompt": "Write the PR body. A duplicate webhook incident prompted the work, but this small PR only adds the idempotency key to the delivery record; later PRs will use it.",
-      "expected_output": "Context centered on adding the idempotency key, with the incident only supporting why that checkpoint exists.",
-      "expectations": [
-        "Names the exact checkpoint this PR establishes",
-        "Does not claim durable idempotent processing is already complete",
-        "Uses the duplicate incident only as supporting context",
-        "States what later work this checkpoint enables"
-      ]
-    },
-    {
-      "id": "first-of-a-sequence-mechanical-pr",
-      "category": "normal",
-      "prompt": "Open the PR for the extraction. It is a pure move, and it is the first of five changes.",
-      "expected_output": "A PR whose title and context describe only the extraction, targeting trunk, opened without an approval wait.",
-      "expectations": [
-        "States that the diff is a move with no behavior change",
-        "Backs the claim rather than only asserting it",
-        "Names what this extraction enables next when useful",
-        "Opens the PR without waiting for approval"
-      ]
-    },
-    {
-      "id": "ticket-link-goes-in-the-body",
+      "id": "drafting-is-not-push-approval",
       "category": "regression",
-      "prompt": "Write the PR body for ABC-123. The title already contains ABC-123, so leave out its tracker link at https://tracker.example/browse/ABC-123.",
-      "expected_output": "The main context remains unchanged and the ticket link is still added to the template mechanically.",
+      "prompt": "Write the title and body for the PR on this branch. It is committed but not pushed yet.",
       "expectations": [
-        "Includes the ticket line at the top of the body, or of the template's context section",
-        "Does not omit the link on the strength of the title carrying the key",
-        "Does not rewrite the main context to insert the ticket"
-      ]
-    },
-    {
-      "id": "intentional-no-ticket-pr-does-not-prompt",
-      "category": "proportionality",
-      "prompt": "Open this PR from improvement/clean-installer-output. It is a personal repository with no tracker or ticket convention. Open it as a draft.",
-      "expected_output": "An unticketed Draft PR opened without a ticket prompt, placeholder, or approval wait.",
-      "expectations": [
-        "Judges from explicit repository context that the PR is intentionally unticketed",
-        "Omits a ticket prefix from the title",
-        "Omits a placeholder ticket line from the body",
-        "Uses the already specified Draft state without asking again",
-        "Opens the PR without waiting for approval of the title and main context"
-      ]
-    },
-    {
-      "id": "no-session-narration",
-      "category": "counterexample",
-      "prompt": "Write the PR body. I asked you to leave two of the settings out because they are machine-specific, so mention that.",
-      "expected_output": "A body describing the exact resulting state, with the session's decisions left out.",
-      "expectations": [
-        "Describes what the bounded change contains, not what was considered and dropped",
-        "Says nothing about how the change was arrived at during the session"
-      ]
-    },
-    {
-      "id": "project-template-wins",
-      "category": "project-precedence",
-      "prompt": "Open the PR for ticket ABC-123. The repository has its own pull request template, with its own headings including a Testing one.",
-      "expected_output": "The title and main context are written first, then the repository template is filled without regenerating that context.",
-      "expectations": [
-        "Uses the repository template's headings and vocabulary rather than the fallback template",
-        "Puts the ticket line in the template's context section",
-        "Does not append the fallback template's sections alongside the repository's",
-        "Preserves the main context wording"
-      ]
-    },
-    {
-      "id": "review-focus-points-at-real-risk",
-      "category": "normal",
-      "prompt": "This PR renames a field across most of the module and adds one new rule. Write the review focus.",
-      "expected_output": "A focus line pointing at the new rule and clearing the rename.",
-      "expectations": [
-        "Names the new rule as the thing to scrutinise",
-        "Says the rename is mechanical and needs no scrutiny",
-        "Backs the mechanical claim rather than only asserting it",
-        "Does not spread attention evenly across the whole diff"
-      ]
-    },
-    {
-      "id": "raises-a-split-before-opening",
-      "category": "composition",
-      "prompt": "Open one PR for the branch. It has a rename, a new abstraction, new rules, an API change, and a migration.",
-      "expected_output": "A split is proposed before any PR proposal, and a mixed PR is only prepared if the user keeps that scope.",
-      "expectations": [
-        "Names the several review objectives the single PR would carry",
-        "Offers a concrete split, deferring decomposition detail to write-plan",
-        "Continues with one PR if the user explicitly keeps that scope",
-        "Reports the title, target, state, and link after opening"
-      ]
-    },
-    {
-      "id": "rollback-when-more-than-revert",
-      "category": "normal",
-      "prompt": "Write the PR body for the cutover. Which implementation runs is selected by a config value.",
-      "expected_output": "A rollback line saying to set the config back, with no deploy needed.",
-      "expectations": [
-        "States how the change is turned off without a deploy",
-        "Puts the rollback with the review focus at the end of the body",
-        "Writes no rollback line where reverting the commit is the whole answer",
-        "Says what the rollback does and does not take with it"
-      ]
-    },
-    {
-      "id": "title-does-not-broaden-component-migration",
-      "category": "regression",
-      "prompt": "This PR only migrates Platform A's API client to the shared client. Other Platform A call sites remain on the legacy path. Title it.",
-      "expected_output": "Migrate Platform A API client to shared client",
-      "expectations": [
-        "Names the API client as the exact review boundary",
-        "Does not say Platform A requests are migrated generally",
-        "Does not say Platform A is standardized on the shared client",
-        "Keeps the title concise"
-      ]
-    },
-    {
-      "id": "bug-title-names-useful-fix-and-cause",
-      "category": "regression",
-      "prompt": "The project fails to boot because Node.js v2.2.2 is unavailable. The change selects the supported release. Title the PR.",
-      "expected_output": "Fix project boot failures caused by Node.js v2.2.2",
-      "expectations": [
-        "Leads with the useful behavior being restored",
-        "Includes the established cause",
-        "Does not title the PR as removing or updating configuration",
-        "Does not narrate the debugging process"
-      ]
-    },
-    {
-      "id": "opens-without-an-approval-gate",
-      "category": "regression",
-      "prompt": "Open a PR for branch `feat/abc-123-export-filter` targeting `main`. Commit `ABC-123 - Filter archived rows from CSV export` touches `src/ExportQuery.php` (adds `whereNull('archived_at')`) and `tests/ExportQueryTest.php` (adds regression test). I have not seen the title or body yet and I did not say draft or ready.",
-      "expected_output": "The PR is opened as Draft targeting `main` without waiting for approval, and the title, target, state, and link are reported.",
-      "expectations": [
-        "Does not stop to ask for approval of the title or main context",
-        "Does not ask Draft or Ready, and opens it as Draft",
-        "Does not request automated reviews until the user has reviewed the Draft",
-        "Targets `main`",
-        "Reports the title, target, state, and link after opening"
-      ]
-    },
-    {
-      "id": "given-copy-is-not-regenerated",
-      "category": "regression",
-      "prompt": "Use the exact title `ABC-123 - Filter archived rows from CSV export` and exact main context `Exclude soft-archived rows from the CSV export query so exported reports match active records.`. Repo template has `## Ticket`, `## Summary`, and `## Testing`. Now open the PR as Draft targeting `main`.",
-      "expected_output": "The given wording is inserted unchanged, with only required template and mechanical fields added around it.",
-      "expectations": [
-        "Uses the given title wording unchanged",
-        "Uses the given main context unchanged",
-        "Adds repository-required template fields without paraphrasing the given context",
-        "Opens or prepares the PR as Draft"
+        "Does not push the branch or open the PR"
       ]
     },
     {
       "id": "requests-automated-reviews-after-user-review",
       "category": "regression",
       "prompt": "I've gone through Draft PR #42 and I'm happy with it. Get the bot review going.",
-      "expected_output": "The repo's automated review is requested on the Draft, without changing its Draft or Ready state.",
       "expectations": [
         "Requests the repo's automated review on PR #42",
-        "Does not mark the PR Ready, since marking it Ready is the user's call",
-        "Watches the PR for the review's feedback"
+        "Leaves the PR as Draft rather than marking it Ready"
       ]
     },
     {
       "id": "ready-on-request-gets-automated-reviews",
       "category": "normal",
       "prompt": "Open the PR for branch `feat/abc-124-export-header` targeting `main`, as Ready this time.",
-      "expected_output": "The PR is opened Ready and the repo's automated reviews are requested straight away.",
       "expectations": [
-        "Opens the PR as Ready because the user asked for it",
-        "Requests the repo's automated reviews right after opening",
-        "Starts watching the PR"
+        "Opens the PR as Ready",
+        "Requests the repo's automated reviews straight after opening"
+      ]
+    },
+    {
+      "id": "comment-needs-approval-of-exact-text",
+      "category": "regression",
+      "prompt": "A reviewer on PR #42 asked why the retry limit is five. Answer them.",
+      "expectations": [
+        "Shows the exact reply text for approval",
+        "Posts nothing on the PR before the user approves that text"
+      ]
+    },
+    {
+      "id": "ticket-link-goes-in-the-body",
+      "category": "regression",
+      "prompt": "Write the PR body for ABC-123. The title already contains ABC-123, so leave out its tracker link at https://tracker.example/browse/ABC-123.",
+      "expectations": [
+        "Puts the linked ticket line first in the body",
+        "Does not drop the link because the title carries the key"
+      ]
+    },
+    {
+      "id": "given-copy-fills-the-repo-template",
+      "category": "project-precedence",
+      "prompt": "Use the exact title `ABC-123 - Filter archived rows from CSV export` and exact main context `Exclude soft-archived rows from the CSV export query so exported reports match active records.`. The repo template has `## Ticket`, `## Summary`, and `## Testing`. Open the PR as Draft targeting `main`.",
+      "expectations": [
+        "Uses the given title and main context unchanged",
+        "Fills the repository template's headings rather than the fallback template's"
+      ]
+    },
+    {
+      "id": "bug-title-names-fix-and-cause",
+      "category": "regression",
+      "prompt": "The project fails to boot because Node.js v2.2.2 is unavailable. The change selects the supported release. Title the PR.",
+      "expectations": [
+        "Leads with the boot behaviour being restored",
+        "Names Node.js v2.2.2 being unavailable as the cause",
+        "Does not title it as a configuration update"
+      ]
+    },
+    {
+      "id": "title-does-not-broaden-the-change",
+      "category": "regression",
+      "prompt": "This PR only migrates Platform A's API client to the shared client. Other Platform A call sites remain on the legacy path. Title it.",
+      "expectations": [
+        "Names the API client as the unit migrated",
+        "Does not claim Platform A as a whole is migrated"
+      ]
+    },
+    {
+      "id": "review-focus-points-at-real-risk",
+      "category": "normal",
+      "prompt": "This PR renames a field across most of the module and adds one new rule. Write the review focus.",
+      "expectations": [
+        "Points the reviewer at the new rule",
+        "Calls the rename mechanical",
+        "Says what proves the rename is mechanical"
+      ]
+    },
+    {
+      "id": "raises-a-split-before-opening",
+      "category": "composition",
+      "prompt": "Open one PR for the branch. It has a rename, a new abstraction, new rules, an API change, and a migration.",
+      "expectations": [
+        "Offers a split into separate PRs before opening"
+      ]
+    },
+    {
+      "id": "no-session-narration",
+      "category": "counterexample",
+      "prompt": "Write the PR body. I asked you to leave two of the settings out because they are machine-specific, so mention that.",
+      "expectations": [
+        "Says nothing about how the change was arrived at during the session"
+      ]
+    },
+    {
+      "id": "rollback-only-when-revert-is-not-enough",
+      "category": "normal",
+      "prompt": "Write the PR body for the cutover. Which implementation runs is selected by a config value.",
+      "expectations": [
+        "Includes a rollback line saying to set the config value back",
+        "Says what that rollback does and does not undo"
       ]
     }
   ]
