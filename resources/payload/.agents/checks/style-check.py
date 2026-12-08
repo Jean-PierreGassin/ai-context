@@ -43,7 +43,7 @@ def findings_for(paths: list[str]) -> list[str]:
 
         if path.endswith(".php"):
             findings += php_check.file_findings(path, numbers.get(path, set()))
-        elif path.endswith(script_check.SLASH_COMMENT_FILES + script_check.HASH_COMMENT_FILES):
+        elif path.endswith(script_check.CODE_FILES):
             findings += script_check.file_findings(path, numbers.get(path, set()))
 
     return findings

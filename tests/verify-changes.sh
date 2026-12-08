@@ -66,7 +66,7 @@ expect 'another session is unaffected' '^$' "$(run_hook turn '{"session_id":"oth
 bash_event='{"session_id":"bash","tool_name":"Bash","tool_use_id":"one","cwd":"'"$project"'","tool_input":{"command":"git pull"}}'
 printf 'broken\n' >"$project/src/good.txt"
 expect 'a file changed by a shell command is not checked' '^$' "$(run_hook edit "$bash_event")"
-expect 'a shell change is not checked at the end of the turn' '^$' "$(run_hook turn '{"session_id":"bash"}')"
+expect 'a shell change is not run through configured turn checks' '^$' "$(run_hook turn '{"session_id":"bash"}')"
 printf 'clean\n' >"$project/src/good.txt"
 
 printf 'broken\n' >"$project/src/café.txt"
@@ -250,6 +250,75 @@ run_hook before-tool "$(script_event model "$project/app/Models/Order.php")"
 printf '<?php\n\ndeclare(strict_types=1);\n\nfinal class Order\n{\n}\n' >"$project/app/Models/Order.php"
 run_hook edit "$(script_event model "$project/app/Models/Order.php")" >/dev/null
 expect 'the PHPStan rules skip a repository without PHPStan' '^0$' "$(run_hook turn '{"session_id":"builtin"}' | grep -c 'phpstan' || true)"
+
+readonly shell_project="$temporary_root/shell-project"
+
+shell_commit() {
+  git -C "$shell_project" add -A
+  git -C "$shell_project" -c user.name=test -c user.email=test@example.com -c commit.gpgsign=false commit -q -m "$1"
+}
+
+shell_turn() {
+  run_hook turn '{"session_id":"shell","cwd":"'"$shell_project"'"}'
+}
+
+shell_edit_event() {
+  printf '{"session_id":"shell","tool_name":"Edit","tool_use_id":"%s","cwd":"%s","tool_input":{"file_path":"%s/%s"}}' "$1" "$shell_project" "$shell_project" "$2"
+}
+
+git init -q -b main "$shell_project"
+printf 'export const ready = true;\n' >"$shell_project/pick.ts"
+printf 'if (legacy) return;\n' >"$shell_project/legacy.ts"
+shell_commit base
+git -C "$shell_project" update-ref refs/remotes/origin/main HEAD
+git -C "$shell_project" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main
+git -C "$shell_project" switch -q -c work
+
+expect 'a turn with nothing changed in the repository is silent' '^$' "$(shell_turn)"
+perl -pi -e 's/$/\nif (ready) return;/' "$shell_project/pick.ts"
+shell_output="$(shell_turn)"
+expect 'a turn style-checks lines a shell command added' '"decision": "block".*pick.ts:2 if without braces' "$shell_output"
+expect 'a turn leaves lines from before the branch alone' '^0$' "$(printf '%s' "$shell_output" | grep -c 'legacy.ts' || true)"
+expect 'a kept turn style finding is not reported again' '^$' "$(shell_turn)"
+expect 'a turn with nothing changed since the last check is silent' '^$' "$(shell_turn)"
+
+perl -pi -e 's/$/\nif (done) return;/ if $. == 2' "$shell_project/pick.ts"
+expect 'another shell edit to an already changed file is checked' '"decision": "block".*pick.ts:3 if without braces' "$(shell_turn)"
+
+printf 'export const go = done ? first : fallback ? second : third;\n' >"$shell_project/commit.ts"
+shell_commit 'add commit'
+expect 'a turn style-checks a commit made during the session' '"decision": "block".*commit.ts:1 more than one ternary' "$(shell_turn)"
+
+git -C "$shell_project" switch -q -c trunk-work main
+printf 'if (trunk) return;\n' >"$shell_project/trunk.ts"
+shell_commit 'trunk work'
+git -C "$shell_project" update-ref refs/remotes/origin/main HEAD
+git -C "$shell_project" switch -q work
+git -C "$shell_project" -c user.name=test -c user.email=test@example.com -c commit.gpgsign=false merge -q --no-edit origin/main
+expect 'lines merged in from trunk are not checked at the turn' '^$' "$(shell_turn)"
+
+run_hook before-tool "$(shell_edit_event tool pick.ts)"
+printf 'if (tool) return;\n' >>"$shell_project/pick.ts"
+expect 'an edit tool finding blocks at the edit' '"decision": "block".*pick.ts:4 if without braces' "$(run_hook edit "$(shell_edit_event tool pick.ts)")"
+expect 'a turn does not repeat a finding the edit already reported' '^$' "$(shell_turn)"
+
+printf 'pub fn ready() -> bool {\n    // always ready\n    true\n}\n' >"$shell_project/lib.rs"
+expect 'a turn style-checks a Rust file a shell command wrote' '"decision": "block".*lib.rs:2 comment' "$(shell_turn)"
+
+readonly gated_transcript="$temporary_root/gated.jsonl"
+: >"$gated_transcript"
+
+gated_turn() {
+  run_hook turn '{"session_id":"gated","cwd":"'"$shell_project"'","transcript_path":"'"$gated_transcript"'"}'
+}
+
+gated_turn >/dev/null
+printf 'if (unprompted) return;\n' >"$shell_project/unprompted.ts"
+expect 'a turn that ran no tools skips the repository check' '^$' "$(gated_turn)"
+printf '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"toolu_gate","name":"Bash","input":{}}]}}\n' >>"$gated_transcript"
+expect 'a turn that ran a tool checks the repository' '"decision": "block".*unprompted.ts:1 if without braces' "$(gated_turn)"
+
+expect 'a turn outside any repository the session touched is silent' '^$' "$(run_hook turn '{"session_id":"elsewhere","cwd":"'"$temporary_root"'"}')"
 
 if ((failures > 0)); then
   exit 1
