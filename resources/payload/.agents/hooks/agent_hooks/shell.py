@@ -13,6 +13,7 @@ COMMAND_SEPARATORS = {";", "&", "&&", "||", "|", "\n"}
 SUBSHELL_OPENERS = {"(", "$("}
 REDIRECTS = {"<", ">", ">>", "<<<", ">&", "<&", ">|"}
 WRAPPERS = {"command", "env", "time", "exec", "nohup", "sudo", "xargs"}
+WRAPPER_OPTIONS_WITH_VALUES = {"xargs": {"-I", "-J", "-L", "-n", "-P", "-s", "-E", "-d", "-a", "-R", "-S"}}
 COMMAND_PREFIXES = {"then", "do", "else", "elif", "if", "while", "until", "{", "!", *WRAPPERS}
 DECLARATIONS = {"export", "local", "declare"}
 GIT_OPTIONS_WITH_VALUES = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env"}
@@ -22,6 +23,8 @@ GIT_OPTIONS_WITH_VALUES = {"-C", "-c", "--git-dir", "--work-tree", "--namespace"
 class Word:
     text: str
     quoted: bool
+    start: int = 0
+    end: int = 0
 
 
 @dataclass(frozen=True)
@@ -33,6 +36,7 @@ class SimpleCommand:
     assignments: list[str]
     variables: dict[str, str]
     follows_pipe: bool
+    spans: list[tuple[int, int]]
 
     @property
     def name(self) -> str:
@@ -93,19 +97,23 @@ def operator_at(command: str, index: int) -> str:
 def tokens(command: str) -> Iterator[Word | str]:
     characters: list[str] = []
     is_quoted = False
+    start = 0
     index = 0
 
     def word() -> Iterator[Word]:
         nonlocal characters, is_quoted
 
         if characters or is_quoted:
-            yield Word("".join(characters), is_quoted)
+            yield Word("".join(characters), is_quoted, start, index)
 
         characters, is_quoted = [], False
 
     while index < len(command):
         character = command[index]
         operator = operator_at(command, index)
+
+        if not characters and not is_quoted:
+            start = index
 
         if command.startswith("\\\n", index):
             index += 2
@@ -201,7 +209,10 @@ def without_prefixes(words: list[Word], variables: dict[str, str]) -> list[str]:
             remember_assignment(prefix.text, words[0].text if words else "", variables)
 
         while prefix.text in WRAPPERS and words and words[0].text.startswith("-"):
-            words.pop(0)
+            option = words.pop(0)
+
+            if option.text in WRAPPER_OPTIONS_WITH_VALUES.get(prefix.text, ()) and words:
+                words.pop(0)
 
     return assignments
 
@@ -228,6 +239,7 @@ def commands(command: str, directory: str | None = None) -> Iterator[SimpleComma
                 assignments,
                 dict(variables),
                 follows_pipe,
+                [(word.start, word.end) for word in words],
             )
 
         words.clear()

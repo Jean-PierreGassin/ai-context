@@ -37,6 +37,12 @@ def ask(reason: str) -> None:
     decide("ask", reason)
 
 
+def update_input(tool_input: dict[str, Any], context: str) -> None:
+    update = {"hookEventName": "PreToolUse", "updatedInput": tool_input, "additionalContext": context}
+
+    print(json.dumps({"hookSpecificOutput": update}))
+
+
 def block(reason: str) -> None:
     print(json.dumps({"decision": "block", "reason": reason}))
 
