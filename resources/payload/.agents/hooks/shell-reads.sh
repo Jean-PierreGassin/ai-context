@@ -3,10 +3,9 @@ input="$(cat)"
 
 case "$input" in
   *'"tool_name":"Bash"'*)
-    case "$input" in
-      *[!A-Za-z0-9_.-]cat\ * | *[!A-Za-z0-9_.-]head\ * | *[!A-Za-z0-9_.-]tail\ * | *[!A-Za-z0-9_.-]sed\ * | *[!A-Za-z0-9_.-]nl\ *) ;;
-      *) exit 0 ;;
-    esac
+    printf '%s' "$input" \
+      | grep -Eq '("command":"|[;&(`]|\\n|then |do |else )[[:space:]]*(cat|head|tail|sed|nl)[[:space:]]+[^<>|[:space:]]' \
+      || exit 0
     ;;
 esac
 
