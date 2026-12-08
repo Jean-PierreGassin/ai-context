@@ -264,9 +264,11 @@ def report(hook_event: dict[str, Any]) -> str:
     tasks = open_tasks(hook_event)
     unreported_keys = set(reported.unreported(["background " + task for task in tasks]))
     candidates = {task: details for task, details in tasks.items() if "background " + task in unreported_keys}
-    running = running_tasks(candidates) if candidates else []
-    running_ids = {item.task for item in running}
-    finished_tasks = [task for task in candidates if task not in running_ids]
+    live = running_tasks(candidates) if candidates else []
+    live_ids = {item.task for item in live}
+    finished_tasks = [task for task in candidates if task not in live_ids]
+    paused_subagents = {candidates[item.task].get("agent", "") for item in live} - {""}
+    running = [item for item in live if candidates[item.task].get("agent", "") not in paused_subagents]
 
     if finished_tasks:
         forget(hook_event, finished_tasks)

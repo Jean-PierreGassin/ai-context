@@ -159,7 +159,7 @@ Claims are found by the detector from [Andon](https://github.com/PrimeFoldTools/
 
 ### Background commands
 
-When a turn ends while a background command Claude started, or one of its subagents started, is still running, Claude is told once per command to stop it or say why it keeps running. Commands come from the session transcript: a background Bash call that has no completion notice and was not stopped. Each one counts only while a process still holds its output file, and the report lists those processes and any ports they listen on. A command Claude is still waiting on counts too, so it is reported once. A subagent's commands count only once that subagent has finished (it returned, a completion notice for it arrived, or its transcript is marked finished); while it runs they are its own. Processes detached from the command's output (`nohup ... &`, terminal panes) are not tracked.
+When a turn ends while a background command Claude started is still running, Claude is told once per command to stop it or say why it keeps running. Commands come from the session transcript: a background Bash call that has no completion notice and was not stopped. Each one counts only while a process still holds its output file, and the report lists those processes and any ports they listen on. A command Claude is still waiting on counts too, so it is reported once. A subagent's commands are its own, including after it stops with them still running, since it resumes when they finish, so they are not reported to its parent. Processes detached from the command's output (`nohup ... &`, terminal panes) are not tracked.
 
 ### Response rules
 

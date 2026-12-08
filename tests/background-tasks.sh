@@ -88,6 +88,13 @@ notify() {
     '{type: "user", message: {role: "user", content: ("<task-notification>\n<task-id>" + $task + "</task-id>\n<status>" + $status + "</status>\n</task-notification>")}}' >>"$transcript"
 }
 
+notify_waiting() {
+  local agent="$1"
+
+  jq -nc --arg agent "$agent" \
+    '{type: "queue-operation", operation: "enqueue", content: ("<task-notification>\n<task-id>" + $agent + "</task-id>\n<status>completed</status>\n<summary>Agent \"Review\" is waiting on its own background work</summary>\n</task-notification>")}' >>"$transcript"
+}
+
 stop_task() {
   local tool="$1" field="$2" task="$3"
 
@@ -133,22 +140,28 @@ expect 'a reported background command is let through' '^$' "$(stop)"
 launch "$subagent_transcript" bsubagent "Serve the preview"
 keep_running bsubagent
 expect 'a running subagent'"'"'s background command is left to it' '^$' "$(stop)"
+notify_waiting one
+expect 'a subagent waiting on its own background command is left to it' '^$' "$(stop)"
 notify one completed
-expect 'a background command a notified subagent left running blocks' '"decision": "block".*Serve the preview' "$(stop)"
+expect 'a notified subagent whose command still runs is left to it' '^$' "$(stop)"
 
 readonly finished_transcript="$temporary_root/projects/app/$session/subagents/agent-two.jsonl"
 launch "$finished_transcript" bmeta "Wait for the build"
 keep_running bmeta
 expect 'a background command of a subagent still working is left to it' '^$' "$(stop)"
 printf '{"agentType":"general-purpose","finished":true}' >"${finished_transcript%.jsonl}.meta.json"
-expect 'a background command a finished subagent left running blocks' '"decision": "block".*Wait for the build' "$(stop)"
+expect 'a finished subagent whose command still runs is left to it' '^$' "$(stop)"
 
 readonly returned_transcript="$temporary_root/projects/app/$session/subagents/agent-three.jsonl"
 launch "$returned_transcript" breturned "Poll the queue"
 keep_running breturned
 expect 'a background command of a subagent that has not returned is left to it' '^$' "$(stop)"
 jq -nc '{type: "user", message: {role: "user", content: [{tool_use_id: "toolu_agent", type: "tool_result", content: "report"}]}, toolUseResult: {agentId: "three", status: "completed"}}' >>"$transcript"
-expect 'a background command a returned subagent left running blocks' '"decision": "block".*Poll the queue' "$(stop)"
+expect 'a returned subagent whose command still runs is left to it' '^$' "$(stop)"
+
+launch "$transcript" blate "Serve the docs"
+keep_running blate
+expect 'the parent'"'"'s own command still blocks beside paused subagents' '"decision": "block".*Serve the docs' "$(stop)"
 
 if ((failures > 0)); then
   exit 1
