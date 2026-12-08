@@ -7,6 +7,7 @@ import pathlib
 import re
 import shlex
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -48,10 +49,11 @@ class Check:
     command: str
 
 
-STYLE_CHECK_COMMAND = "python3 -I " + shlex.quote(str(CHECKS_DIRECTORY / "style-check.py")) + " $FILES"
+PYTHON_COMMAND = "python3 -I" + (" -X pycache_prefix=" + shlex.quote(sys.pycache_prefix) if sys.pycache_prefix else " -B")
+STYLE_CHECK_COMMAND = PYTHON_COMMAND + " " + shlex.quote(str(CHECKS_DIRECTORY / "style-check.py")) + " $FILES"
 BUNDLED_CHECKS = [
     Check("edit", "*", "*", STYLE_CHECK_COMMAND),
-    Check("turn", "*", "*.php", "python3 -I " + shlex.quote(str(CHECKS_DIRECTORY / "phpstan" / "check.py")) + " $FILES"),
+    Check("turn", "*", "*.php", PYTHON_COMMAND + " " + shlex.quote(str(CHECKS_DIRECTORY / "phpstan" / "check.py")) + " $FILES"),
 ]
 HANDOFF_STYLE_CHECK = Check("handoff", "*", "*", STYLE_CHECK_COMMAND)
 TURN_STYLE_CHECK = Check("turn", "*", "*", STYLE_CHECK_COMMAND)

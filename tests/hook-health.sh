@@ -137,6 +137,15 @@ find "$release" -name __pycache__ -prune -exec rm -rf {} +
 (cd "$project" && HOME="$temporary_root/home" "$release/bin/ai-context" hooks status >/dev/null)
 expect 'status leaves no bytecode in the payload' '^$' "$(find "$release" -name __pycache__)"
 
+readonly installed="$temporary_root/installed/.agents"
+mkdir -p "$installed"
+cp -R "$repository_root/resources/payload/.agents/hooks" "$repository_root/resources/payload/.agents/checks" "$installed/"
+find "$installed" -name __pycache__ -prune -exec rm -rf {} +
+printf 'if (x) return;\n' >"$project/edited.ts"
+jq -nc --arg path "$project/edited.ts" --arg cwd "$project" '{session_id: "seven", cwd: $cwd, tool_input: {file_path: $path}}' \
+  | sh "$installed/hooks/verify-changes.sh" edit >/dev/null
+expect 'checks run by a hook write no bytecode beside them' '^$' "$(find "$installed" -name __pycache__)"
+
 if ((failures > 0)); then
   exit 1
 fi

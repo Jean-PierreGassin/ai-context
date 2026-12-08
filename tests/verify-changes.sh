@@ -214,7 +214,7 @@ rm "$XDG_CONFIG_HOME/agents/verify-changes" "$project/src/moved.txt" "$project/s
 timed_out_check() {
   local phase="$1"
 
-  python3 -I - "$repository_root/resources/payload/.agents/hooks" "$phase" <<'EOF'
+  python3 -I -B - "$repository_root/resources/payload/.agents/hooks" "$phase" <<'EOF'
 import subprocess
 import sys
 
