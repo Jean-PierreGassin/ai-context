@@ -1,0 +1,127 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+unset CDPATH
+repository_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+readonly repository_root
+temporary_root="$(mktemp -d "${TMPDIR:-/tmp}/ai-context-hook-health-test.XXXXXX")"
+readonly temporary_root
+trap 'rm -rf "$temporary_root"' EXIT
+
+readonly hooks="$repository_root/resources/payload/.agents/hooks"
+readonly crashing="$temporary_root/crashing-hooks"
+readonly hanging="$temporary_root/hanging-hooks"
+readonly project="$temporary_root/project"
+export XDG_STATE_HOME="$temporary_root/state"
+export XDG_CACHE_HOME="$temporary_root/cache"
+export XDG_CONFIG_HOME="$temporary_root/config"
+readonly log="$XDG_STATE_HOME/agents/hook-health/runs.jsonl"
+
+mkdir -p "$project/.claude" "$XDG_CONFIG_HOME"
+git -C "$project" init -q
+cp -R "$hooks" "$crashing"
+cp -R "$hooks" "$hanging"
+printf 'def main(arguments):\n    raise KeyError("missing")\n' >"$crashing/agent_hooks/watch_pr.py"
+printf 'import os\nimport time\n\n\ndef main(arguments):\n    time.sleep(float(os.environ["HANG_SECONDS"]))\n' >"$hanging/agent_hooks/watch_pr.py"
+
+failures=0
+
+expect() {
+  local label="$1" pattern="$2" output="$3"
+
+  if [[ "$output" =~ $pattern ]]; then
+    return
+  fi
+
+  printf 'FAIL %s: got %s\n' "$label" "$output" >&2
+  failures=$((failures + 1))
+}
+
+bash_event() {
+  jq -nc --arg session "$1" --arg command "$2" --arg cwd "$project" \
+    '{session_id: $session, cwd: $cwd, tool_input: {command: $command}, tool_response: {stdout: "", stderr: ""}}'
+}
+
+last_run() {
+  tail -n 1 "$log"
+}
+
+crash_output="$(bash_event one 'git push' | sh "$crashing/watch-pr.sh")"
+expect 'a crash is reported to the user' '"systemMessage": "The watch-pr check crashed \(KeyError\); it did not run' "$crash_output"
+expect 'a crash is reported to the agent' '"hookEventName": "PostToolUse", "additionalContext": "The watch-pr check crashed' "$crash_output"
+expect 'a crash is logged with its exception type' '"outcome":"crashed".*"error":"KeyError"' "$(jq -c . <<<"$(last_run)")"
+expect 'a crash run carries hook, session and repository' '^true$' \
+  "$(last_run | jq --arg project "$project" '.hook == "watch-pr" and .session == "one" and .repository == $project and (.duration_ms | type) == "number" and (.time | test("Z$"))')"
+expect 'a second crash in the session is not reported again' '^$' "$(bash_event one 'git push' | sh "$crashing/watch-pr.sh")"
+expect 'a crash in another session is reported there' 'crashed \(KeyError\)' "$(bash_event two 'git push' | sh "$crashing/watch-pr.sh")"
+expect 'a crashing hook exits cleanly' '^0$' "$(
+  bash_event one 'git push' | sh "$crashing/watch-pr.sh" >/dev/null
+  printf '%s' "$?"
+)"
+
+expect 'a passing run is silent' '^$' "$(bash_event one 'git status' | sh "$hooks/block-no-verify.sh")"
+expect 'a passing run is logged' '"hook":"block-no-verify".*"outcome":"pass"' "$(last_run)"
+expect 'a denied command still denies' '"permissionDecision": "deny"' "$(bash_event one 'git commit --no-verify -m x' | sh "$hooks/block-no-verify.sh")"
+expect 'a denied command is logged as blocked' '"outcome":"blocked"' "$(last_run)"
+
+expect 'the no-verify guard blocks when it cannot run at all' '^"block"$' \
+  "$(jq '.hooks.PreToolUse[].hooks[] | select(.command | test("block-no-verify")) | .onFailure' "$repository_root/resources/payload/.claude/settings.json")"
+unreadable_output="$(printf 'not json, but git commit --no-verify' | sh "$hooks/block-no-verify.sh")"
+expect 'the no-verify guard blocks what it cannot read' '"permissionDecision": "deny".*could not check this command \(JSONDecodeError\)' "$unreadable_output"
+expect 'the unreadable command is logged as a crash' '"outcome":"crashed".*"error":"JSONDecodeError"' "$(last_run)"
+
+readonly running="$XDG_STATE_HOME/agents/hook-health/running"
+
+wait_for_marker() {
+  for _ in $(seq 50); do
+    [[ -n "$(ls -A "$running" 2>/dev/null)" ]] && return
+    sleep 0.1
+  done
+}
+
+bash_event three 'git push' | HANG_SECONDS=30 sh "$hanging/watch-pr.sh" >/dev/null 2>&1 &
+wait_for_marker
+hanging_hook="$(ls "$running")"
+kill -KILL "${hanging_hook%.json}"
+wait 2>/dev/null || true
+timeout_output="$(bash_event three 'git status' | sh "$hooks/block-no-verify.sh")"
+expect 'a killed run is reported by the next run' '"systemMessage": "The watch-pr check that started at [0-9T:Z-]+ did not finish' "$timeout_output"
+expect 'a killed run is reported to the agent' '"hookEventName": "PreToolUse", "additionalContext": "The watch-pr check that started at [0-9T:Z-]+ did not finish' "$timeout_output"
+expect 'a killed run is logged as timed out' '^1$' "$(jq -c 'select(.outcome == "timed out" and .hook == "watch-pr" and .session == "three")' "$log" | wc -l | tr -d ' ')"
+expect 'a reaped run is not reported again' '^$' "$(bash_event three 'git status' | sh "$hooks/block-no-verify.sh")"
+
+bash_event four 'git push' | HANG_SECONDS=1 sh "$hanging/watch-pr.sh" >/dev/null 2>&1 &
+launcher=$!
+wait_for_marker
+kill -KILL "$launcher"
+wait "$launcher" 2>/dev/null || true
+sleep 1.5
+expect 'a run that outlives its caller is reported' 'The watch-pr check that started at [0-9T:Z-]+ did not finish' "$(bash_event four 'git status' | sh "$hooks/block-no-verify.sh")"
+expect 'a run that outlives its caller is logged as timed out' '^1$' "$(jq -c 'select(.outcome == "timed out" and .session == "four")' "$log" | wc -l | tr -d ' ')"
+expect 'no run is left marked as running' '^$' "$(ls -A "$running")"
+
+python3 -c 'import sys; open(sys.argv[1], "a").write("x" * 6 * 1024 * 1024 + "\n")' "$log"
+bash_event one 'git status' | sh "$hooks/block-no-verify.sh" >/dev/null
+expect 'a full log is rotated' '^1$' "$(wc -l <"$log" | tr -d ' ')"
+expect 'the rotated log is kept once' '^runs.1.jsonl runs.jsonl$' "$(cd "$XDG_STATE_HOME/agents/hook-health" && echo runs*)"
+
+expect 'handoff still runs without an event' 'Handoff checks' "$(cd "$project" && sh "$hooks/verify-changes.sh" handoff </dev/null || true)"
+
+cat >"$project/.claude/settings.json" <<'EOF'
+{"hooks":{
+  "PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"sh \"$CLAUDE_PROJECT_DIR/.agents/hooks/block-no-verify.sh\""}]},
+    {"matcher":"Write","hooks":[{"type":"command","command":"bash \"$CLAUDE_PROJECT_DIR/.agents/hooks/migration-generator.sh\" claude \"$CLAUDE_PROJECT_DIR\""}]}],
+  "Stop":[{"matcher":"","hooks":[{"type":"command","command":"sh \"$CLAUDE_PROJECT_DIR/.agents/hooks/verify-changes.sh\" turn"}]}]}}
+EOF
+status_output="$(cd "$project" && HOME="$temporary_root/home" "$repository_root/bin/ai-context" hooks status)"
+expect 'status lists each logged hook' 'watch-pr +[0-9]+ +[0-9]+ +4 +2 ' "$status_output"
+expect 'status shows durations' 'block-no-verify( +[0-9]+){8}' "$status_output"
+expect 'status names configured hooks with no runs' 'No runs in the last 7 days: verify-changes turn' "$status_output"
+expect 'status names configured hooks it cannot see' 'Not logged: migration-generator' "$status_output"
+expect 'status has a help topic' 'hooks status' "$("$repository_root/bin/ai-context" help hooks)"
+
+if ((failures > 0)); then
+  exit 1
+fi
+
+printf 'hook health tests passed\n'

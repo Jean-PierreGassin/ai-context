@@ -5,6 +5,10 @@ unset CDPATH
 repository_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 readonly repository_root
 readonly hook="$repository_root/resources/payload/.agents/hooks/block-no-verify.sh"
+temporary_root="$(mktemp -d "${TMPDIR:-/tmp}/ai-context-block-no-verify-test.XXXXXX")"
+readonly temporary_root
+trap 'rm -rf "$temporary_root"' EXIT
+export XDG_STATE_HOME="$temporary_root/state"
 
 failures=0
 

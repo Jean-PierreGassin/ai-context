@@ -62,6 +62,15 @@ Claude's agent view and background sessions are off (`disableAgentView`). Subage
 
 Installing over an earlier version removes the retired `ask-first`, `commit-gate`, `context-handoff` and `play-sound` hooks. A terminal that shows agent status, or a Claude notification channel, replaces `play-sound`. A retired file you changed is left in place.
 
+### Hook health
+
+A hook that fails does not stop the agent, so a check that crashed would otherwise just not run. The Python hooks (`block-no-verify`, `verify-changes`, `watch-pr`) log each run as one JSON line in `${XDG_STATE_HOME:-$HOME/.local/state}/agents/hook-health/runs.jsonl`: time, hook, session, repository, duration and outcome (`pass`, `findings`, `blocked`, `crashed` with the exception type, or `timed out`). The log rotates at 5 MB and keeps one previous file. Nothing is written to the repository.
+
+- A crash is reported once per session per hook to you and the agent ("the watch-pr check crashed (KeyError); it did not run"), without blocking work.
+- `block-no-verify` is a guard, so it fails closed: input it cannot read is denied with the reason, and `onFailure: block` denies the command when the hook cannot run or times out.
+- A run that was stopped before it finished, usually at its timeout, is reported once by the next hook run.
+- `ai-context hooks status` summarises the last day and week: runs, crashes, timeouts, blocks, findings, median and 95th percentile duration, and any hook configured in the global or project Claude settings that has not run. `block-no-verify` and `watch-pr` skip commands with no Git or pull request text before logging, so a quiet week can show no runs.
+
 ## Change checks
 
 The `verify-changes` hook runs checks on files an agent changes. The bundled [style check](#style-check) and [PHPStan rules](#phpstan-rules) are always on. Add your own in `${XDG_CONFIG_HOME:-$HOME/.config}/agents/verify-changes`:
@@ -165,6 +174,7 @@ em-dash —
 ai-context doctor [--global]               # check an installation
 ai-context history [--global]              # list saved versions
 ai-context rollback [SNAPSHOT_ID] [--global]  # restore a version
+ai-context hooks status                    # summarise hook runs
 ```
 
 ## Update
