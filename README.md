@@ -83,9 +83,9 @@ Each check line is `<phase> <repository> <path glob> <command>`:
 
 Commands run from the repository root. `edit` checks run side by side; `turn` and `handoff` checks run one at a time per repository. A missing command is skipped.
 
-A failed check is reported to the agent once. A finding that names a `path:line` is remembered by its file, rule and line text, so moving the line does not report it again. A failed `turn` check blocks once; after one fix attempt it is shown to you instead. State is per session, and a subagent's edits are its own: they never fail its parent's turn.
+A failed check is reported to the agent once. A finding that names a `path:line` is remembered by its file, rule and line text, so moving the line does not report it again. A failed `turn` check blocks once; after one fix attempt it is shown to you instead. State is per session, and a subagent's edits are its own: they never fail its parent's configured `turn` checks. The bundled style check at the end of a turn covers repositories a subagent edited once that subagent has finished, naming the repository when it is not the working directory's.
 
-`edit` and `turn` checks see only the agent's Edit and Write tool changes. `handoff` checks see every change on the branch, however it was made.
+`edit` and `turn` checks you configure see only the agent's Edit and Write tool changes. `handoff` checks see every change on the branch, however it was made.
 
 ### Recurring review findings
 
@@ -93,12 +93,26 @@ When a review catches a repeat mistake, `review-code` proposes a deterministic r
 
 ### Style check
 
-`~/.agents/checks/style-check.py` runs as an `edit` check and a `handoff` check in every repository with no configuration, so edits made from the shell, scripts or by hand are caught at handoff. At handoff a moved file counts only its changed lines, and a line whose finding was already reported is not checked again until it changes, so a finding kept on purpose fails handoff once. It judges only `$ADDED_LINES` and picks the rules for each file itself:
+`~/.agents/checks/style-check.py` runs as an `edit` check, at the end of every turn and as a `handoff` check in every repository with no configuration. At the end of a turn it checks the lines added in the repositories of the session's working directory and edited files (a subagent's once it has finished), so edits made from the shell, by scripts or by hand are caught without a handoff:
+
+- Lines come from the branch's diff against trunk (untracked files count fully, a moved file only its changed lines), limited to files changed since the session's first turn check, so a commit made during the session counts and lines merged in from trunk do not
+- Without a trunk to compare against, the session's first turn check is the baseline
+- The check is skipped when no tool ran since the last one, or when the working tree's status, `HEAD` and changed files' sizes and modification times are unchanged
+- It blocks once per stop: a retried stop skips it, and findings past the first 15 come at the next stop
+
+A line whose finding was already reported at a turn or a handoff is not checked again until it changes, and a turn does not repeat a finding an edit reported, so a finding kept on purpose blocks once. A moved file counts only its changed lines at handoff too. It judges only `$ADDED_LINES` and picks the rules for each file itself:
 
 - Any file: a new file directly inside a `utils`, `services`, `common` or `helpers` folder
 - PHP (`php-style-check.py`): line layout (a line counts as over 120 characters by its code alone, so string and heredoc text never trips it), Pest helpers or datasets added above a test, new files without `declare(strict_types=1)`, `forceFill`, `array_merge` into itself, a `??=` memo over a pipeline, `Throwable` parameters, more than two Actions injected into an Action, `Log::` calls in an Action's `execute()`, and, in tests, `Mockery::on`, `setTestNow`, hardcoded request paths and additions to `tests/TestCase.php`. Outside Blade views also ternaries, string concatenation with a variable, generic names (`$data`, `$result`, `$item`, `$value`, `$handler`, `$manager`), `bool` names without an `is`, `has`, `can`, `should`, `was` or `will` prefix, `final` on an Eloquent model, and single-line `in_array`/`array_search` calls without `strict: true` or `json_decode`/`json_encode` calls without `JSON_THROW_ON_ERROR`
 - TypeScript, JavaScript, Vue, shell, YAML, TOML and Python (`script-style-check.py`): new comments (tool directives such as `eslint-disable` and `shellcheck` are allowed), an `if` without braces, `SCREAMING_SNAKE_CASE` constants in the repositories you list, more than one ternary on a line of a script or Vue binding, SFC `<style>` blocks, a new Vue file with `<template>` before `<script>`, and a new `.sh` or `.bash` file without `set -euo pipefail`
-- Other file types get only the folder rule
+- Other source code (Rust, Go, Swift, Kotlin, Java, C#, C, C++, Objective-C, Scala, Dart, Groovy, Zig, Ruby, Perl, R, Elixir, Julia, PowerShell, Lua, Haskell, CSS, SCSS and Less): new comments, by each language's comment syntax, with tool directives such as `//go:build`, `nolint` and `rubocop` allowed. Generated files (`DO NOT EDIT` or `@generated` near the top, or names like `*.pb.go`) are skipped. The other rules above depend on a language's syntax, so they stay with their language
+- Structure (`structure-style-check.py`), in PHP, TypeScript, JavaScript, Vue scripts, Python and the brace languages above:
+  - An `else`, `elseif` or `else if` after branches that all end in `return`, `throw`, `continue`, `break` or `exit`. Shell and Ruby are checked for this rule too
+  - A control block (`if`, loops, `switch`, `match`, `try`) nested more than 3 deep, reported once at the block that crosses the limit
+  - A function the change adds or grows past 50 lines. Shell and Ruby functions are checked for this rule too
+  - A bare number other than 0, 1 and 2. Numbers that are named are allowed: assigned to a variable or constant, a default, a named or keyword argument, an array key or a key's value. Constant definitions, rows of numbers, tests, config, migrations, seeders and factories are skipped
+  - The limits fire on under 5% of the code accepted in recent months
+- Other file types, such as prose, data and lockfiles, get only the folder rule
 
 Each script also runs on its own with the same arguments. To check constant casing in a repository, add a line naming its origin repository (globs work) to `${XDG_CONFIG_HOME:-$HOME/.config}/agents/style-check`:
 
@@ -133,7 +147,7 @@ Claims are found by the detector from [Andon](https://github.com/PrimeFoldTools/
 
 ### Background commands
 
-When a turn ends while a background command Claude started, or one of its subagents started, is still running, Claude is told once per command to stop it or say why it keeps running. Commands come from the session transcript: a background Bash call that has no completion notice and was not stopped. Each one counts only while a process still holds its output file, and the report lists those processes and any ports they listen on. A command Claude is still waiting on counts too, so it is reported once. Processes detached from the command's output (`nohup ... &`, terminal panes) are not tracked.
+When a turn ends while a background command Claude started, or one of its subagents started, is still running, Claude is told once per command to stop it or say why it keeps running. Commands come from the session transcript: a background Bash call that has no completion notice and was not stopped. Each one counts only while a process still holds its output file, and the report lists those processes and any ports they listen on. A command Claude is still waiting on counts too, so it is reported once. A subagent's commands count only once that subagent has finished (it returned, a completion notice for it arrived, or its transcript is marked finished); while it runs they are its own. Processes detached from the command's output (`nohup ... &`, terminal panes) are not tracked.
 
 ### Response rules
 

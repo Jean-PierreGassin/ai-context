@@ -99,6 +99,7 @@ tasks:
       - bash ./tests/weakening.sh
       - bash ./tests/php-style-check.sh
       - bash ./tests/script-style-check.sh
+      - bash ./tests/structure-style-check.sh
       - bash ./tests/style-check.sh
       - bash ./tests/phpstan-check.sh
       - bash ./tests/completion.sh

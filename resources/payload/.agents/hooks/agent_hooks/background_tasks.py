@@ -13,7 +13,7 @@ from agent_hooks import event
 from agent_hooks.reported_once import ReportedOnce
 from agent_hooks.state import JsonStore
 
-MARKERS = (b'"run_in_background":true', b'"backgroundTaskId"', b"<task-notification>", b'"name":"TaskStop"', b'"name":"KillShell"')
+MARKERS = (b'"run_in_background":true', b'"backgroundTaskId"', b"<task-notification>", b'"name":"TaskStop"', b'"name":"KillShell"', b'"status":"completed"')
 NOTIFIED_TASK = re.compile(r"\A<task-notification>\s*<task-id>([\w-]+)</task-id>")
 STOPPING_TOOLS = {"TaskStop": "task_id", "KillShell": "shell_id"}
 LSOF_TIMEOUT_SECONDS = 5
@@ -28,10 +28,14 @@ class RunningTask:
     ports: list[str]
 
 
-def transcript_files(transcript: pathlib.Path) -> list[pathlib.Path]:
-    subagents = transcript.with_suffix("") / "subagents"
+def subagents_directory(transcript: pathlib.Path) -> pathlib.Path:
+    return transcript.with_suffix("") / "subagents"
 
-    return [transcript, *sorted(subagents.glob("agent-*.jsonl"))]
+
+def transcript_files(transcript: pathlib.Path) -> list[tuple[pathlib.Path, str]]:
+    subagent_files = sorted(subagents_directory(transcript).glob("agent-*.jsonl"))
+
+    return [(transcript, ""), *((path, path.stem.removeprefix("agent-")) for path in subagent_files)]
 
 
 def new_lines(path: pathlib.Path, offset: int) -> tuple[list[bytes], int]:
@@ -81,7 +85,7 @@ def read_tool_uses(record: dict[str, Any], stored: dict[str, Any]) -> None:
             stored["ended"].append(str(tool_input.get(STOPPING_TOOLS[name], "")))
 
 
-def read_launch(record: dict[str, Any], stored: dict[str, Any]) -> None:
+def read_launch(record: dict[str, Any], stored: dict[str, Any], agent: str) -> None:
     result = record.get("toolUseResult")
 
     if not isinstance(result, dict) or not result.get("backgroundTaskId") or not result.get("backgroundOutputPath"):
@@ -91,7 +95,7 @@ def read_launch(record: dict[str, Any], stored: dict[str, Any]) -> None:
     tool_use_ids = [block.get("tool_use_id") for block in content if isinstance(block, dict)] if isinstance(content, list) else []
     labels = [stored["labels"].pop(tool_use_id, "") for tool_use_id in tool_use_ids if tool_use_id]
     known_labels = [known_label for known_label in labels if known_label]
-    stored["started"][result["backgroundTaskId"]] = {"path": result["backgroundOutputPath"], "label": known_labels[0] if known_labels else ""}
+    stored["started"][result["backgroundTaskId"]] = {"path": result["backgroundOutputPath"], "label": known_labels[0] if known_labels else "", "agent": agent}
 
 
 def read_notification(record: dict[str, Any], stored: dict[str, Any]) -> None:
@@ -102,7 +106,14 @@ def read_notification(record: dict[str, Any], stored: dict[str, Any]) -> None:
         stored["ended"].append(notified.group(1))
 
 
-def read_record(line: bytes, stored: dict[str, Any]) -> None:
+def read_returned_agent(record: dict[str, Any], stored: dict[str, Any]) -> None:
+    result = record.get("toolUseResult")
+
+    if isinstance(result, dict) and result.get("agentId") and result.get("status") == "completed":
+        stored["ended"].append(str(result["agentId"]))
+
+
+def read_record(line: bytes, stored: dict[str, Any], agent: str) -> None:
     try:
         record = json.loads(line)
     except ValueError:
@@ -112,8 +123,21 @@ def read_record(line: bytes, stored: dict[str, Any]) -> None:
         return
 
     read_tool_uses(record, stored)
-    read_launch(record, stored)
+    read_launch(record, stored, agent)
     read_notification(record, stored)
+    read_returned_agent(record, stored)
+
+
+def has_finished(transcript: pathlib.Path, agent: str, ended: set[str]) -> bool:
+    if not agent or agent in ended:
+        return True
+
+    try:
+        metadata = json.loads((subagents_directory(transcript) / ("agent-" + agent + ".meta.json")).read_text())
+    except (OSError, ValueError):
+        return False
+
+    return isinstance(metadata, dict) and metadata.get("finished") is True
 
 
 def open_tasks(hook_event: dict[str, Any]) -> dict[str, dict[str, str]]:
@@ -129,17 +153,17 @@ def open_tasks(hook_event: dict[str, Any]) -> dict[str, dict[str, str]]:
         ended = set(stored.get("ended", []))
         stored["ended"] = []
 
-        for path in transcript_files(transcript):
+        for path, agent in transcript_files(transcript):
             lines, offsets[str(path)] = new_lines(path, offsets.get(str(path), 0))
 
             for line in lines:
-                read_record(line, stored)
+                read_record(line, stored, agent)
 
         ended.update(stored["ended"])
         stored["started"] = {task: details for task, details in stored["started"].items() if task not in ended}
         stored["ended"] = sorted(ended)
 
-        return dict(stored["started"])
+        return {task: details for task, details in stored["started"].items() if has_finished(transcript, details.get("agent", ""), ended)}
 
     return task_store(hook_event).update(scan)
 

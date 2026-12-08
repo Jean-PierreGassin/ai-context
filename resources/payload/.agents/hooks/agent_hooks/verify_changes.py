@@ -54,6 +54,11 @@ BUNDLED_CHECKS = [
     Check("turn", "*", "*.php", "python3 -I " + shlex.quote(str(CHECKS_DIRECTORY / "phpstan" / "check.py")) + " $FILES"),
 ]
 HANDOFF_STYLE_CHECK = Check("handoff", "*", "*", STYLE_CHECK_COMMAND)
+TURN_STYLE_CHECK = Check("turn", "*", "*", STYLE_CHECK_COMMAND)
+STYLE_FINDINGS_SHOWN = 15
+STATUS_PATH_FIELDS = {"1": 8, "2": 9, "u": 10}
+WORKTREE_STATUS = ["--no-optional-locks", "status", "--porcelain=v2", "-z", "--branch", "--no-ahead-behind", "--untracked-files=all"]
+TOOL_USE_MARKER = b'"type":"tool_use"'
 FINDING_LOCATION = re.compile(r"^- (.*?:\d+) ")
 
 
@@ -259,12 +264,22 @@ def reported_line_keys(failure: str, added: dict[str, list[added_lines.AddedLine
     return [keys[location.group(1)] for location in locations_found if location and location.group(1) in keys]
 
 
-def style_failures(config: Config, root: str, files: list[str], added: dict[str, list[added_lines.AddedLine]]) -> tuple[list[str], int]:
+def style_failures(
+    config: Config,
+    root: str,
+    files: list[str],
+    added: dict[str, list[added_lines.AddedLine]],
+    check: Check = HANDOFF_STYLE_CHECK,
+) -> tuple[list[str], int]:
     reported = handoff_reported(root)
     unreported_keys = set(reported.unreported([line_key(file, line) for file, lines in added.items() for line in lines]))
     unreported = {file: [line for line in lines if line_key(file, line) in unreported_keys] for file, lines in added.items()}
     skipped_count = sum(len(lines) for lines in added.values()) - sum(len(lines) for lines in unreported.values())
-    check_results = run_with_added_lines(unreported, lambda environment: [run_check(config, root, HANDOFF_STYLE_CHECK, files, environment)])
+
+    if not any(unreported.values()):
+        return [], skipped_count
+
+    check_results = run_with_added_lines(unreported, lambda environment: [run_check(config, root, check, files, environment)])
     new_failures = [failure for failure in check_results if failure]
 
     for failure in new_failures:
@@ -313,8 +328,24 @@ def is_watched(settings: Settings, root: str) -> bool:
     return has_checks or settings.weakening_rules.covers(name)
 
 
+def edited_roots_store(hook_event: dict[str, Any]) -> JsonStore:
+    return JsonStore("verify-changes", event.session_name(hook_event) + "-edited-roots")
+
+
+def editing_agent(hook_event: dict[str, Any]) -> str:
+    return event.file_safe(str(hook_event.get("agent_id") or ""))
+
+
 def remember_change(hook_event: dict[str, Any], change: FileChange) -> None:
     edits.record(event.session_name(hook_event), change.root)
+
+    def add_root(stored: dict[str, Any]) -> None:
+        roots = stored.setdefault(editing_agent(hook_event), [])
+
+        if change.root not in roots:
+            roots.append(change.root)
+
+    edited_roots_store(hook_event).update(add_root)
 
     def add_file(stored: dict[str, Any]) -> None:
         files = stored.setdefault("changes", {}).setdefault(change.root, [])
@@ -441,6 +472,164 @@ def completion_reports(settings: Settings, hook_event: dict[str, Any]) -> list[s
     return claims_reports(settings.config, hook_event, message) + response_rules_reports(settings, hook_event, message)
 
 
+def turn_style_store(hook_event: dict[str, Any]) -> JsonStore:
+    return JsonStore("verify-changes", event.agent_name(hook_event) + "-turn-style")
+
+
+def finished_subagents(hook_event: dict[str, Any], edited_roots: dict[str, list[str]]) -> list[str]:
+    transcript = pathlib.Path(str(hook_event.get("transcript_path") or ""))
+    ended = set(background_tasks.task_store(hook_event).load().get("ended", []))
+    own_agent = editing_agent(hook_event)
+
+    return sorted(agent for agent in edited_roots if agent and agent != own_agent and background_tasks.has_finished(transcript, agent, ended))
+
+
+def session_roots(hook_event: dict[str, Any], edited_roots: dict[str, list[str]], finished: list[str]) -> list[str]:
+    cwd = str(hook_event.get("cwd") or "")
+    roots = {repository.toplevel(cwd)} if cwd and os.path.isdir(cwd) else set()
+    agents = [editing_agent(hook_event), *finished]
+    roots.update(root for agent in agents for root in edited_roots.get(agent, []) if os.path.isdir(root))
+
+    return sorted(root for root in roots if root)
+
+
+def status_paths(status_fields: list[str]) -> list[str]:
+    paths = []
+    fields = iter(status_fields)
+
+    for field in fields:
+        kind = field[:1]
+
+        if kind == "?":
+            paths.append(field[2:])
+        elif kind in STATUS_PATH_FIELDS:
+            paths.append(field.split(" ", STATUS_PATH_FIELDS[kind])[-1])
+
+        if kind == "2":
+            next(fields, "")
+
+    return paths
+
+
+def worktree_fingerprint(root: str) -> str:
+    status = repository.git_output(root, *WORKTREE_STATUS)
+    stamps = [status]
+
+    for path in status_paths(status.split("\0")):
+        try:
+            file_status = os.stat(os.path.join(root, path))
+        except OSError:
+            continue
+
+        stamps.append(path + " " + str(file_status.st_mtime_ns) + " " + str(file_status.st_size))
+
+    return hashlib.sha256("\0".join(stamps).encode()).hexdigest()
+
+
+def head(root: str) -> str:
+    return repository.git(root, "rev-parse", "--verify", "-q", "HEAD")
+
+
+def session_files(root: str, base: str, baseline: str) -> list[str]:
+    files = changed_since(root, base)
+
+    if not baseline or baseline == base:
+        return files
+
+    changed_this_session = set(changed_since(root, baseline))
+
+    return [file for file in files if file in changed_this_session]
+
+
+def shown_findings(failures_found: list[str]) -> int:
+    return sum(line.startswith("- ") for failure in failures_found for line in failure.splitlines())
+
+
+def session_style_failures(config: Config, hook_event: dict[str, Any], root: str, baseline: str) -> tuple[list[str], bool]:
+    base = merge_base(root) or baseline or head(root)
+    files = session_files(root, base, baseline)
+    renames = renamed_from(root, base) if files else {}
+    added = {file: added_since(root, base, file, renames.get(file, "")) for file in files}
+    found, _skipped_count = style_failures(config, root, files, added, TURN_STYLE_CHECK) if files else ([], 0)
+    new_failures = ReportedOnce("verify-changes", event.session_name(hook_event)).keep_new_findings(found, [root])
+
+    return new_failures, shown_findings(found) >= STYLE_FINDINGS_SHOWN
+
+
+def transcript_sizes(hook_event: dict[str, Any]) -> dict[str, int]:
+    transcript = pathlib.Path(str(hook_event.get("transcript_path") or ""))
+    sizes = {}
+
+    for path, _agent in background_tasks.transcript_files(transcript) if transcript.is_file() else []:
+        try:
+            sizes[str(path)] = path.stat().st_size
+        except OSError:
+            continue
+
+    return sizes
+
+
+def has_tool_use(path: str, start: int, end: int) -> bool:
+    try:
+        with open(path, "rb") as transcript:
+            transcript.seek(start)
+            return TOOL_USE_MARKER in transcript.read(end - start)
+    except OSError:
+        return True
+
+
+def ran_tools_since(checked: dict[str, int], sizes: dict[str, int]) -> bool:
+    if not sizes or not checked:
+        return True
+
+    return any(has_tool_use(path, checked.get(path, 0) if checked.get(path, 0) <= size else 0, size) for path, size in sizes.items())
+
+
+def located(hook_event: dict[str, Any], root: str, failure: str) -> str:
+    cwd = str(hook_event.get("cwd") or "")
+    is_working_repository = bool(cwd) and os.path.isdir(cwd) and repository.toplevel(cwd) == root
+
+    return failure if is_working_repository else "In " + root + ", " + failure
+
+
+def turn_style_report(config: Config, hook_event: dict[str, Any]) -> str:
+    if hook_event.get("stop_hook_active"):
+        return ""
+
+    store = turn_style_store(hook_event)
+    checked = store.load()
+    sizes = transcript_sizes(hook_event)
+    edited_roots = edited_roots_store(hook_event).load()
+    finished = finished_subagents(hook_event, edited_roots)
+    is_unchanged = checked.get("complete") and checked.get("finished", []) == finished
+
+    if is_unchanged and not ran_tools_since(checked.get("transcripts", {}), sizes):
+        return ""
+
+    checked_roots = checked.get("roots", {})
+    found = []
+
+    for root in session_roots(hook_event, edited_roots, finished):
+        fingerprint = worktree_fingerprint(root)
+        previous = checked_roots.get(root, {})
+
+        if previous.get("fingerprint") == fingerprint:
+            continue
+
+        baseline = previous.get("baseline", "")
+        root_failures, is_truncated = session_style_failures(config, hook_event, root, baseline)
+        checked_roots[root] = {"baseline": baseline or head(root), "fingerprint": "" if is_truncated else fingerprint}
+        found += [located(hook_event, root, failure) for failure in root_failures]
+
+    is_complete = all(checked_root.get("fingerprint") for checked_root in checked_roots.values())
+    store.update(lambda stored: stored.update({"roots": checked_roots, "transcripts": sizes, "complete": is_complete, "finished": finished}))
+
+    if not found:
+        return ""
+
+    return "The style check flagged new lines on the branch, however they were written:\n\n" + "\n\n".join(found)
+
+
 def run_turn(settings: Settings, hook_event: dict[str, Any]) -> None:
     state = turn_state(hook_event)
     stored = state.load()
@@ -460,7 +649,8 @@ def run_turn(settings: Settings, hook_event: dict[str, Any]) -> None:
         return
 
     state.clear()
-    found_reports = [*completion_reports(settings, hook_event), background_tasks.report(hook_event)]
+    background_report = background_tasks.report(hook_event)
+    found_reports = [turn_style_report(settings.config, hook_event), *completion_reports(settings, hook_event), background_report]
     reports = [report for report in found_reports if report]
 
     if reports:

@@ -132,7 +132,23 @@ expect 'a reported background command is let through' '^$' "$(stop)"
 
 launch "$subagent_transcript" bsubagent "Serve the preview"
 keep_running bsubagent
-expect 'a background command a subagent started blocks' '"decision": "block".*Serve the preview' "$(stop)"
+expect 'a running subagent'"'"'s background command is left to it' '^$' "$(stop)"
+notify one completed
+expect 'a background command a notified subagent left running blocks' '"decision": "block".*Serve the preview' "$(stop)"
+
+readonly finished_transcript="$temporary_root/projects/app/$session/subagents/agent-two.jsonl"
+launch "$finished_transcript" bmeta "Wait for the build"
+keep_running bmeta
+expect 'a background command of a subagent still working is left to it' '^$' "$(stop)"
+printf '{"agentType":"general-purpose","finished":true}' >"${finished_transcript%.jsonl}.meta.json"
+expect 'a background command a finished subagent left running blocks' '"decision": "block".*Wait for the build' "$(stop)"
+
+readonly returned_transcript="$temporary_root/projects/app/$session/subagents/agent-three.jsonl"
+launch "$returned_transcript" breturned "Poll the queue"
+keep_running breturned
+expect 'a background command of a subagent that has not returned is left to it' '^$' "$(stop)"
+jq -nc '{type: "user", message: {role: "user", content: [{tool_use_id: "toolu_agent", type: "tool_result", content: "report"}]}, toolUseResult: {agentId: "three", status: "completed"}}' >>"$transcript"
+expect 'a background command a returned subagent left running blocks' '"decision": "block".*Poll the queue' "$(stop)"
 
 if ((failures > 0)); then
   exit 1
