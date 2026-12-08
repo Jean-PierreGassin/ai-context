@@ -68,7 +68,12 @@ expect_absent 'a split chain is silent' 'Chain.php:[45] ' "$output"
 output="$(run_check Heredoc.php "<?php\n\$prompt = <<<'PROMPT'\n    For each address, work out its requests, the paths it asked for,\n    then call \$this->a->b() and it's done\n    $long_prose\n    PROMPT;\n")"
 expect_absent 'heredoc prose is not a broken call' 'Heredoc.php:3 ' "$output"
 expect_absent 'heredoc prose is not a chain' 'Heredoc.php:4 ' "$output"
-expect 'a long heredoc line is still too long' 'Heredoc.php:5 line over 120' "$output"
+expect_absent 'a long heredoc line is data, not code' 'Heredoc.php:5 ' "$output"
+
+output="$(run_check Long.php "<?php\n\$messages = [\n    'prompt' => '$long_prose',\n];\n\$total = \$order->subtotal + \$order->shipping + \$order->handling + \$order->insurance + \$order->taxes + \$order->duties + \$order->fees;\n\$text = 'first line\n$long_prose\n    end';\n")"
+expect_absent 'a line long only because of its string is data, not code' 'Long.php:3 ' "$output"
+expect 'a long line of code is still too long' 'Long.php:5 line over 120' "$output"
+expect_absent 'a long line inside a multi-line string is data, not code' 'Long.php:7 ' "$output"
 
 output="$(run_check Quoted.php "<?php\n\$prompt = 'first line\n    For each address, work out its requests, the paths it asked for,\n    end';\n")"
 expect_absent 'multi-line string prose is not a broken call' 'Quoted.php:3 ' "$output"

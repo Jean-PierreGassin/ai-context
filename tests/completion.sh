@@ -55,7 +55,9 @@ stop() {
 }
 
 edit "$project/src/app.txt"
-expect 'a claim without a handoff pass blocks' '"decision": "block".*\\"Done.\\".*my-app' "$(stop 'Done.')"
+claim_block="$(stop 'Done.')"
+expect 'a claim without a handoff pass blocks' '"decision": "block".*\\"Done.\\".*my-app' "$claim_block"
+expect 'the claim block names the handoff command by its full path' "Run sh $hook handoff from" "$claim_block"
 expect 'the same claim on the same files is let through' '^$' "$(stop 'Done.' true)"
 expect 'a claim in a later turn on the same files is let through' '^$' "$(stop 'All set.')"
 
@@ -83,6 +85,11 @@ expect 'a repository without handoff checks never blocks a claim' '^$' "$(
 printf 'changed by the user or a shell command\n' >"$project/src/app.txt"
 run_hook edit "{\"session_id\":\"test\",\"tool_name\":\"Bash\",\"cwd\":\"$project\",\"tool_input\":{\"command\":\"git pull\"}}" >/dev/null
 expect 'a claim after changes the agent did not edit is silent' '^$' "$(stop 'Done.')"
+
+printf 'changed by a subagent\n' >"$project/src/app.txt"
+run_hook edit "{\"session_id\":\"test\",\"agent_id\":\"helper\",\"tool_name\":\"Edit\",\"tool_input\":{\"file_path\":\"$project/src/app.txt\"}}" >/dev/null
+expect 'a claim after a subagent edit blocks' '"decision": "block".*my-app' "$(stop 'Merged.')"
+(cd "$project" && sh "$hook" handoff >/dev/null)
 
 cat >"$XDG_CONFIG_HOME/agents/response-rules" <<'EOF'
 em-dash —

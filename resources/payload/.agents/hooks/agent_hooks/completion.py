@@ -1,11 +1,14 @@
 from __future__ import annotations
 
+import pathlib
 import re
+import shlex
 from dataclasses import dataclass
 
 from agent_hooks import andon, locations, patterns
 
-BLOCKQUOTE = re.compile(r"^ {0,3}>")
+HOOK_PATH = pathlib.Path(__file__).resolve().parents[1] / "verify-changes.sh"
+HANDOFF_COMMAND = "sh " + shlex.quote(str(HOOK_PATH)) + " handoff"
 
 
 @dataclass(frozen=True)
@@ -28,19 +31,8 @@ def load_response_rules() -> list[ResponseRule]:
     return rules
 
 
-def prose(message: str) -> str:
-    characters = list(message)
-
-    for start, end in andon.markdown_code_spans(message):
-        characters[start:end] = " " * (end - start)
-
-    unquoted_lines = [line for line in "".join(characters).splitlines() if not BLOCKQUOTE.match(line)]
-
-    return "\n".join(unquoted_lines)
-
-
 def response_rules_report(message: str, rules: list[ResponseRule]) -> str:
-    readable_text = prose(message)
+    readable_text = andon.prose(message)
     broken_rules = [rule.name for rule in rules if rule.expression.search(readable_text)]
 
     if not broken_rules:
@@ -55,6 +47,7 @@ def claims_report(claims: list[str], unverified_repositories: list[str]) -> str:
     return (
         "Your reply says the work is finished (" + quoted_claims + "), but you changed "
         + ", ".join(unverified_repositories)
-        + " after its handoff checks last passed. Run verify-changes.sh handoff from the repository root and show its"
-        " output, or say plainly what is still unverified."
+        + " after its handoff checks last passed. Run "
+        + HANDOFF_COMMAND
+        + " from the repository root and show its output, or say plainly what is still unverified."
     )

@@ -209,14 +209,14 @@ def line_findings(line: str, previous_line: str, in_docblock: bool, in_string: b
     stripped = line.strip()
 
     if in_string:
-        return [f"line over {MAXIMUM_LINE_LENGTH}: " + stripped[:100]] if len(line) > MAXIMUM_LINE_LENGTH else []
+        return []
 
     code = STRING_LITERAL.sub('""', line)
     findings = [
         "comment or docblock prose" if is_comment_prose(line, in_docblock) else "",
         "chain with more than one link on a line" if CHAINED_LINKS.search(code) or PROPERTY_THEN_CALL.search(code) else "",
         nested_new_finding(line),
-        f"line over {MAXIMUM_LINE_LENGTH}" if len(line) > MAXIMUM_LINE_LENGTH else "",
+        f"line over {MAXIMUM_LINE_LENGTH}" if len(code) > MAXIMUM_LINE_LENGTH else "",
         "control block without a blank line above it" if CONTROL_BLOCK.match(line) and previous_line and not previous_line.endswith(("{", ":", "<?php")) else "",
         broken_call_finding(stripped),
         *call_findings(line, code, path),

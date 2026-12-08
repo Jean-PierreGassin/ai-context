@@ -80,9 +80,9 @@ Each check line is `<phase> <repository> <path glob> <command>`:
 - `$ADDED_LINES` names a file of `path:line` entries for each line the edit added (in `edit` checks) or the branch added since it left trunk, untracked files included (in `handoff` checks)
 - `env` is an optional command run before each check, for example to load a toolchain
 
-Commands run from the repository root, one at a time per repository. A missing command is skipped.
+Commands run from the repository root. `edit` checks run side by side; `turn` and `handoff` checks run one at a time per repository. A missing command is skipped.
 
-A failed check is reported to the agent once. A failed `turn` check blocks once; after one fix attempt it is shown to you instead. State is per session.
+A failed check is reported to the agent once. A finding that names a `path:line` is remembered by its file, rule and line text, so moving the line does not report it again. A failed `turn` check blocks once; after one fix attempt it is shown to you instead. State is per session, and a subagent's edits are its own: they never fail its parent's turn.
 
 `edit` and `turn` checks see only the agent's Edit and Write tool changes. `handoff` checks see every change on the branch, however it was made.
 
@@ -95,7 +95,7 @@ When a review catches a repeat mistake, `review-code` proposes a deterministic r
 `~/.agents/checks/style-check.py` runs as an `edit` check and a `handoff` check in every repository with no configuration, so edits made from the shell, scripts or by hand are caught at handoff. At handoff a moved file counts only its changed lines, and a line whose finding was already reported is not checked again until it changes, so a finding kept on purpose fails handoff once. It judges only `$ADDED_LINES` and picks the rules for each file itself:
 
 - Any file: a new file directly inside a `utils`, `services`, `common` or `helpers` folder
-- PHP (`php-style-check.py`): line layout, Pest helpers or datasets added above a test, new files without `declare(strict_types=1)`, `forceFill`, `array_merge` into itself, a `??=` memo over a pipeline, `Throwable` parameters, more than two Actions injected into an Action, `Log::` calls in an Action's `execute()`, and, in tests, `Mockery::on`, `setTestNow`, hardcoded request paths and additions to `tests/TestCase.php`. Outside Blade views also ternaries, string concatenation with a variable, generic names (`$data`, `$result`, `$item`, `$value`, `$handler`, `$manager`), `bool` names without an `is`, `has`, `can`, `should`, `was` or `will` prefix, `final` on an Eloquent model, and single-line `in_array`/`array_search` calls without `strict: true` or `json_decode`/`json_encode` calls without `JSON_THROW_ON_ERROR`
+- PHP (`php-style-check.py`): line layout (a line counts as over 120 characters by its code alone, so string and heredoc text never trips it), Pest helpers or datasets added above a test, new files without `declare(strict_types=1)`, `forceFill`, `array_merge` into itself, a `??=` memo over a pipeline, `Throwable` parameters, more than two Actions injected into an Action, `Log::` calls in an Action's `execute()`, and, in tests, `Mockery::on`, `setTestNow`, hardcoded request paths and additions to `tests/TestCase.php`. Outside Blade views also ternaries, string concatenation with a variable, generic names (`$data`, `$result`, `$item`, `$value`, `$handler`, `$manager`), `bool` names without an `is`, `has`, `can`, `should`, `was` or `will` prefix, `final` on an Eloquent model, and single-line `in_array`/`array_search` calls without `strict: true` or `json_decode`/`json_encode` calls without `JSON_THROW_ON_ERROR`
 - TypeScript, JavaScript, Vue, shell, YAML, TOML and Python (`script-style-check.py`): new comments (tool directives such as `eslint-disable` and `shellcheck` are allowed), an `if` without braces, `SCREAMING_SNAKE_CASE` constants in the repositories you list, more than one ternary on a line of a script or Vue binding, SFC `<style>` blocks, a new Vue file with `<template>` before `<script>`, and a new `.sh` or `.bash` file without `set -euo pipefail`
 - Other file types get only the folder rule
 
@@ -126,7 +126,7 @@ Each finding is reported once per session. The agent undoes it or says why it is
 
 ### Finished-work claims
 
-When a turn ends on a claim that the work is finished ("Done.") and the handoff checks you configured have not passed since the last edit, the agent is told once to run them or say what is unverified.
+When a turn ends on a claim that the work is finished ("Done.") and the handoff checks you configured have not passed since the last edit, the agent is told once to run them, by the hook's full path, or say what is unverified. "Ready" on its own describes a state ("the worktree is ready"), so it counts only as "ready for review", "ready to merge" and the like.
 
 Claims are found by the detector from [Andon](https://github.com/PrimeFoldTools/Andon), copied unchanged under its MIT license into `.agents/hooks/agent_hooks/third_party/andon/`, with its corpus in `tests/third_party/andon/`.
 

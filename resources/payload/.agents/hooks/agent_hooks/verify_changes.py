@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import concurrent.futures
 import fnmatch
 import hashlib
 import os
@@ -9,10 +8,11 @@ import re
 import shlex
 import subprocess
 import tempfile
+import threading
 import time
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, TypeVar
 
 from agent_hooks import (
     added_lines,
@@ -30,7 +30,9 @@ from agent_hooks.reported_once import ReportedOnce
 from agent_hooks.state import JsonStore
 from agent_hooks.tool_changes import FileChange
 
+Item = TypeVar("Item")
 PHASES = {"edit", "turn", "handoff"}
+PARALLEL_CHECK_PHASES = {"edit"}
 CHECK_TIMEOUT_SECONDS = {"edit": 150, "turn": 150, "handoff": 600}
 REPORTED_OUTPUT_LINES = 40
 SKIPPED_EXIT_CODES = {0, 126, 127}
@@ -93,7 +95,11 @@ def load_config() -> Config:
 
 
 def turn_state(hook_event: dict[str, Any]) -> JsonStore:
-    return JsonStore("verify-changes", event.session_name(hook_event))
+    return JsonStore("verify-changes", event.agent_name(hook_event))
+
+
+def turn_reported(hook_event: dict[str, Any]) -> ReportedOnce:
+    return ReportedOnce("verify-changes", event.agent_name(hook_event) + "-turn")
 
 
 def response_retry(hook_event: dict[str, Any]) -> JsonStore:
@@ -146,20 +152,48 @@ def run_check(config: Config, root: str, check: Check, files: list[str], environ
     return tool_name + " on " + ", ".join(files) + ":\n" + "\n".join(output_lines[-REPORTED_OUTPUT_LINES:])
 
 
-def repository_failures(config: Config, phase: str, root: str, files: list[str], environment: dict[str, str]) -> list[str]:
-    checks = matching_checks(config, phase, root, files)
-    results = [run_check(config, root, check, matching_files, environment) for check, matching_files in checks]
+def in_parallel(run: Callable[[Item], list[str]], items: list[Item]) -> list[str]:
+    results: list[list[str]] = [[] for _item in items]
+    errors: list[BaseException] = []
 
-    return [failure for failure in results if failure]
+    def run_into(index: int, item: Item) -> None:
+        try:
+            results[index] = run(item)
+        except BaseException as error:
+            errors.append(error)
+
+    threads = [threading.Thread(target=run_into, args=(index, item)) for index, item in enumerate(items)]
+
+    for thread in threads:
+        thread.start()
+
+    for thread in threads:
+        thread.join()
+
+    if errors:
+        raise errors[0]
+
+    return [result for item_results in results for result in item_results]
+
+
+def repository_failures(config: Config, phase: str, root: str, files: list[str], environment: dict[str, str]) -> list[str]:
+    checks = list(matching_checks(config, phase, root, files))
+
+    def run(match: tuple[Check, list[str]]) -> list[str]:
+        failure = run_check(config, root, match[0], match[1], environment)
+
+        return [failure] if failure else []
+
+    if phase in PARALLEL_CHECK_PHASES:
+        return in_parallel(run, checks)
+
+    return [failure for match in checks for failure in run(match)]
 
 
 def failures(config: Config, phase: str, changes: dict[str, list[str]], environment: dict[str, str] | None = None) -> list[str]:
     check_environment = environment or {}
 
-    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
-        results = pool.map(lambda change: repository_failures(config, phase, change[0], change[1], check_environment), changes.items())
-
-        return [failure for repository_results in results for failure in repository_results]
+    return in_parallel(lambda change: repository_failures(config, phase, change[0], change[1], check_environment), list(changes.items()))
 
 
 def merge_base(root: str) -> str:
@@ -308,7 +342,7 @@ def edit_report(config: Config, hook_event: dict[str, Any], change: FileChange) 
     finally:
         os.unlink(listing_path)
 
-    edit_failures = ReportedOnce("verify-changes", event.session_name(hook_event)).keep_new(all_failures, len(all_failures))
+    edit_failures = ReportedOnce("verify-changes", event.session_name(hook_event)).keep_new_findings(all_failures, [change.root])
 
     if not edit_failures:
         return ""
@@ -412,8 +446,16 @@ def run_turn(settings: Settings, hook_event: dict[str, Any]) -> None:
     changes = existing_changes(stored)
     turn_failures = failures(settings.config, "turn", changes) if changes else []
 
-    if turn_failures:
-        report_turn_failures(hook_event, state, stored, turn_failures)
+    if turn_failures and hook_event.get("stop_hook_active") and stored.get("blocked"):
+        state.clear()
+        event.notify("Turn checks still fail after one fix attempt:\n\n" + "\n\n".join(turn_failures))
+        return
+
+    new_failures = turn_reported(hook_event).keep_new_findings(turn_failures, list(changes)) if turn_failures else []
+
+    if new_failures:
+        state.update(lambda current: current.update({"blocked": True}))
+        event.block("Checks on the files changed this turn failed. Fix them, or say why one does not apply:\n\n" + "\n\n".join(new_failures))
         return
 
     state.clear()
@@ -421,18 +463,6 @@ def run_turn(settings: Settings, hook_event: dict[str, Any]) -> None:
 
     if reports:
         event.block("\n\n".join(reports))
-
-
-def report_turn_failures(hook_event: dict[str, Any], state: JsonStore, stored: dict[str, Any], turn_failures: list[str]) -> None:
-    report = "\n\n".join(turn_failures)
-
-    if hook_event.get("stop_hook_active") and stored.get("blocked"):
-        state.clear()
-        event.notify("Turn checks still fail after one fix attempt:\n\n" + report)
-        return
-
-    state.update(lambda current: current.update({"blocked": True}))
-    event.block("Checks on the files changed this turn failed. Fix them, or say why one does not apply:\n\n" + report)
 
 
 HOOK_PHASES: dict[str, Callable[[Settings, dict[str, Any]], None]] = {

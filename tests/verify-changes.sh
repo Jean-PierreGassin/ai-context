@@ -52,8 +52,9 @@ expect 'a passing edit is silent' '^$' "$(run_hook edit "$(edit_event "$project/
 expect 'an unmatched file is silent' '^$' "$(run_hook edit "$(edit_event "$project/README.md")")"
 expect 'a failing edit blocks' '"decision": "block".*src/bad.txt' "$(run_hook edit "$(edit_event "$project/src/bad.txt")")"
 expect 'the same failure is not reported again' '^$' "$(run_hook edit "$(edit_event "$project/src/bad.txt")")"
-expect 'a failing turn blocks' '"decision": "block".*bad.txt' "$(run_hook turn '{"session_id":"test"}')"
-expect 'a missing checker is skipped' '^0$' "$(run_hook turn '{"session_id":"test"}' | grep -c missing-checker || true)"
+turn_output="$(run_hook turn '{"session_id":"test"}')"
+expect 'a failing turn blocks' '"decision": "block".*bad.txt' "$turn_output"
+expect 'a missing checker is skipped' '^0$' "$(printf '%s' "$turn_output" | grep -c missing-checker || true)"
 expect 'a repeated failure stops blocking' '"systemMessage"' "$(run_hook turn '{"session_id":"test","stop_hook_active":true}')"
 
 printf 'fixed\n' >"$project/src/bad.txt"
@@ -90,7 +91,7 @@ cat >"$XDG_CONFIG_HOME/agents/verify-changes" <<'EOF'
 edit * README.md cat "$ADDED_LINES"; false
 EOF
 readme_event() {
-  printf '{"session_id":"lines","tool_name":"Edit","tool_use_id":"%s","tool_input":{"file_path":"%s/README.md"}}' "$1" "$project"
+  printf '{"session_id":"lines-%s","tool_name":"Edit","tool_use_id":"%s","tool_input":{"file_path":"%s/README.md"}}' "$1" "$1" "$project"
 }
 
 printf 'notes\nwork in progress by the user\n' >"$project/README.md"
@@ -169,6 +170,46 @@ printf 'export const twice = ready ? first : fallback ? second : third;\n' >>"$b
 second_output="$(cd "$branch_project" && sh "$hook" handoff || true)"
 expect 'a new handoff style finding fails again' 'Handoff checks failed.*once.ts:2 more than one ternary' "$second_output"
 expect 'a new handoff style finding does not repeat the kept one' '^0$' "$(printf '%s' "$second_output" | grep -c 'once.ts:1 ' || true)"
+
+cat >"$XDG_CONFIG_HOME/agents/verify-changes" <<'EOF'
+edit * src/moved.txt grep -Hn broken $FILES; ! grep -q broken $FILES
+turn * src/kept.txt grep -Hn broken $FILES; ! grep -q broken $FILES
+turn * src/delegated.txt ! grep -l broken $FILES
+EOF
+
+moved_event() {
+  printf '{"session_id":"moved","tool_name":"Edit","tool_input":{"file_path":"%s/src/%s"}}' "$project" "$1"
+}
+
+printf 'broken\n' >"$project/src/moved.txt"
+expect 'an edit finding blocks the first time' '"decision": "block".*src/moved.txt:1:broken' "$(run_hook edit "$(moved_event moved.txt)")"
+printf 'intro\nbroken\n' >"$project/src/moved.txt"
+expect 'an edit finding whose line only moved is not reported again' '^$' "$(run_hook edit "$(moved_event moved.txt)")"
+printf 'intro\nbroken\nbroken again\n' >"$project/src/moved.txt"
+moved_output="$(run_hook edit "$(moved_event moved.txt)")"
+expect 'a new edit finding in the same file is reported' '"decision": "block".*src/moved.txt:3:broken again' "$moved_output"
+expect 'a new edit finding does not repeat the moved one' '^0$' "$(printf '%s' "$moved_output" | grep -c 'moved.txt:2:' || true)"
+
+printf 'broken\n' >"$project/src/kept.txt"
+run_hook edit "$(moved_event kept.txt)" >/dev/null
+expect 'a turn finding blocks the first time' '"decision": "block".*src/kept.txt:1:broken' "$(run_hook turn '{"session_id":"moved"}')"
+expect 'a turn finding that stays after one retry notifies' '"systemMessage"' "$(run_hook turn '{"session_id":"moved","stop_hook_active":true}')"
+printf 'intro\nbroken\n' >"$project/src/kept.txt"
+run_hook edit "$(moved_event kept.txt)" >/dev/null
+expect 'a turn finding whose line only moved does not block a later turn' '^$' "$(run_hook turn '{"session_id":"moved"}')"
+printf 'intro\nbroken\nbroken again\n' >"$project/src/kept.txt"
+run_hook edit "$(moved_event kept.txt)" >/dev/null
+kept_output="$(run_hook turn '{"session_id":"moved"}')"
+expect 'a new turn finding blocks' '"decision": "block".*src/kept.txt:3:broken again' "$kept_output"
+expect 'a new turn finding does not repeat the moved one' '^0$' "$(printf '%s' "$kept_output" | grep -c 'kept.txt:2:' || true)"
+run_hook turn '{"session_id":"moved","stop_hook_active":true}' >/dev/null
+
+printf 'broken\n' >"$project/src/delegated.txt"
+run_hook edit '{"session_id":"lead","agent_id":"helper","agent_type":"general-purpose","tool_name":"Edit","tool_input":{"file_path":"'"$project"'/src/delegated.txt"}}' >/dev/null
+expect 'a turn does not check files a subagent edited' '^$' "$(run_hook turn '{"session_id":"lead"}')"
+run_hook edit '{"session_id":"lead","tool_name":"Edit","tool_input":{"file_path":"'"$project"'/src/delegated.txt"}}' >/dev/null
+expect 'a turn checks files the session itself edited' '"decision": "block".*delegated.txt' "$(run_hook turn '{"session_id":"lead"}')"
+rm "$XDG_CONFIG_HOME/agents/verify-changes" "$project/src/moved.txt" "$project/src/kept.txt" "$project/src/delegated.txt"
 
 timed_out_check() {
   local phase="$1"
