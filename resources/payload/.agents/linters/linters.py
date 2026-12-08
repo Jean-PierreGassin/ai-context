@@ -158,7 +158,7 @@ def cache_home() -> Path:
     return Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "agents" / "linters"
 
 
-def user_registry_directory() -> Path:
+def private_directory() -> Path:
     return Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "agents" / "linters"
 
 
@@ -220,7 +220,7 @@ def entry_from(key: str, settings: dict[str, Any]) -> Entry:
 
 def registry_files() -> dict[str, Path]:
     files = {path.stem: path for path in sorted(REGISTRY_DIRECTORY.glob("*.toml"))}
-    files.update({path.stem: path for path in sorted(user_registry_directory().glob("*.toml"))})
+    files.update({path.stem: path for path in sorted(private_directory().glob("*.toml"))})
 
     return files
 
@@ -599,7 +599,13 @@ def locate(entry: Entry, path: Path) -> Invocation | None:
 
 
 def placeholders(entry: Entry, invocation: Invocation) -> dict[str, str]:
-    values = {"personal": str(LINTERS_DIRECTORY), "cache": str(cache_home()), "root": str(invocation.root), "root_hash": root_hash(invocation.root)}
+    values = {
+        "personal": str(LINTERS_DIRECTORY),
+        "private": str(private_directory()),
+        "cache": str(cache_home()),
+        "root": str(invocation.root),
+        "root_hash": root_hash(invocation.root),
+    }
 
     if entry.layer:
         values["layer"] = str(layered(entry, invocation))
@@ -623,11 +629,21 @@ def layer_directory(linter: str, invocation: Invocation) -> Path:
 PHPSTAN_CONFIGURATIONS = ("phpstan.neon", "phpstan.neon.dist", "phpstan.dist.neon")
 
 
+PHP_NAMESPACE = re.compile(r"^namespace\s+([\w\\]+)\s*;", re.MULTILINE)
+
+
+def php_class(path: Path) -> str:
+    match = PHP_NAMESPACE.search(path.read_text(errors="replace"))
+
+    return f"{match.group(1)}\\{path.stem}" if match else path.stem
+
+
 def phpstan_neon(entry: Entry, invocation: Invocation) -> Path:
     root = invocation.root
     directory = layer_directory("phpstan", invocation)
+    rule_files = [*sorted((LINTERS_DIRECTORY / "phpstan" / "rules").glob("*.php")), *sorted((private_directory() / "phpstan" / "rules").glob("*.php"))]
     included = [f"    - {root / name}" for name in PHPSTAN_CONFIGURATIONS if (root / name).is_file()][:1]
-    rules = [f"    - PersonalPHPStan\\Rules\\{rule.stem}" for rule in sorted((LINTERS_DIRECTORY / "phpstan" / "rules").glob("*.php"))]
+    rules = [f"    - {php_class(rule)}" for rule in rule_files]
     includes = ["includes:", *included, ""] if included else []
     level = [] if included else ["    level: 0"]
     parameters = ["parameters:", *level, f"    tmpDir: {directory / 'tmp'}", "    reportUnmatchedIgnoredErrors: false", ""]
@@ -644,14 +660,16 @@ TYPESCRIPT_SUFFIXES = (".ts", ".mts", ".cts")
 def eslint_flat(entry: Entry, invocation: Invocation) -> Path:
     personal = LINTERS_DIRECTORY / "eslint" / "eslint.config.mjs"
     projects = [path for path in (invocation.root / name for name in ESLINT_CONFIGURATIONS) if path.is_file()][:1]
+    extras = [path for path in [private_directory() / "eslint" / "eslint.config.mjs"] if path.is_file()]
 
-    if not projects:
+    if not projects and not extras:
         return personal
 
-    suffix = ".mts" if projects[0].suffix in TYPESCRIPT_SUFFIXES else ".mjs"
+    suffix = ".mts" if any(path.suffix in TYPESCRIPT_SUFFIXES for path in projects) else ".mjs"
     configuration = layer_directory("eslint", invocation) / f"eslint.config{suffix}"
-    locations = json.dumps([path.as_uri() for path in projects])
-    configuration.write_text(f"import {{ layered }} from {json.dumps(personal.as_uri())};\n\nexport default await layered({locations}, []);\n")
+    project_locations = json.dumps([path.as_uri() for path in projects])
+    extra_locations = json.dumps([path.as_uri() for path in extras])
+    configuration.write_text(f"import {{ layered }} from {json.dumps(personal.as_uri())};\n\nexport default await layered({project_locations}, {extra_locations});\n")
 
     return configuration
 
@@ -1143,7 +1161,7 @@ def add_language(name: str) -> int:
         print(f"No standard linter is known for {name}. Write its registry entry by hand, or add one of: {known}", file=sys.stderr)
         return 1
 
-    target = user_registry_directory() / f"{key}.toml"
+    target = private_directory() / f"{key}.toml"
 
     if target.exists() or (REGISTRY_DIRECTORY / f"{key}.toml").exists():
         print(f"{settings['language']} already has a registry entry", file=sys.stderr)

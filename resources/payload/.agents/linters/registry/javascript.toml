@@ -10,6 +10,7 @@ path = "eslint"
 version = { file = "node_modules/eslint/package.json", arguments = ["--version"], minimum = 9 }
 root = ["package.json"]
 layer = "eslint-flat"
+passthrough = ["private/"]
 arguments = ["--config", "{layer}", "--format", "json", "--no-warn-ignored", "{files}"]
 
 [provision]

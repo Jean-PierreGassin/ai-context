@@ -812,6 +812,33 @@ EOF
     expect 'a personal rule the project also sets keeps the personal setting' 'build.ts:1 function of 66 lines, more than 50' "$output"
     expect 'the layered configuration is kept in the cache' 'eslint.config.mjs' "$(find "$XDG_CACHE_HOME/agents/linters/eslint" -name 'eslint.config.*' 2>/dev/null || true)"
     expect 'the project is left untouched' '^$' "$(git -C "$layered_scripts" status --porcelain --untracked-files=all)"
+
+    mkdir -p "$user_registry/eslint"
+    cat >"$user_registry/eslint/eslint.config.mjs" <<'EOF'
+const shout = {
+  create: (context) => ({
+    Literal(node) {
+      if (node.value === "QUIET") context.report({ node, message: "Quiet literal." })
+    },
+  }),
+}
+
+export default [{ plugins: { private: { rules: { shout } } }, rules: { "private/shout": "error" } }]
+EOF
+    for project in "$script_project" "$layered_scripts"; do
+      printf 'export const level = (): string => "QUIET"\n' >"$project/src/quiet.ts"
+      cd "$project"
+      added_all src/quiet.ts
+      cd "$repository_root"
+      output="$(lint_in "$project" turn src/quiet.ts)"
+      expect "a private ESLint rule is loaded from the private directory in $(basename "$project")" 'quiet.ts:1 Quiet literal\.' "$output"
+    done
+    cd "$layered_scripts"
+    added_all src/kept.ts
+    cd "$repository_root"
+    output="$(lint_in "$layered_scripts" turn src/kept.ts)"
+    expect_absent 'a private ESLint rule passes clean code' 'Quiet' "$output"
+    rm -r "$user_registry/eslint" "$script_project/src/quiet.ts" "$layered_scripts/src/quiet.ts"
   fi
 else
   skip 'ESLint needs node and npm'
@@ -1014,6 +1041,47 @@ EOF
     added_all "$php_project/app/Labels.php"
     output="$(run_in "$php_project" turn "$style_check" "$php_project/app/Labels.php")"
     expect 'an unused trait is still checked' 'Labels.php:11 ternary' "$output"
+
+    mkdir -p "$user_registry/phpstan/rules"
+    cat >"$user_registry/phpstan/rules/ShoutRule.php" <<'EOF'
+<?php
+
+declare(strict_types=1);
+
+namespace PrivateFixture\Rules;
+
+use PhpParser\Node;
+use PhpParser\Node\Scalar\String_;
+use PHPStan\Analyser\Scope;
+use PHPStan\Rules\Rule;
+use PHPStan\Rules\RuleErrorBuilder;
+
+/**
+ * @implements Rule<String_>
+ */
+final class ShoutRule implements Rule
+{
+    public function getNodeType(): string
+    {
+        return String_::class;
+    }
+
+    public function processNode(Node $node, Scope $scope): array
+    {
+        if ($node->value !== 'LOUD') {
+            return [];
+        }
+
+        return [RuleErrorBuilder::message('Loud literal.')->identifier('private.shout')->build()];
+    }
+}
+EOF
+    printf "<?php\n\nfunction volume(): string\n{\n    return 'LOUD';\n}\n" >"$php_project/app/Loud.php"
+    added_all "$php_project/app/Loud.php" "$php_project/app/Clean.php"
+    output="$(lint_in "$php_project" turn "$php_project/app/Loud.php" "$php_project/app/Clean.php")"
+    expect 'a private PHPStan rule is loaded from the private directory' 'Loud.php:5 Loud literal\.' "$output"
+    expect_absent 'a private PHPStan rule passes clean code' 'Clean.php' "$output"
+    rm -r "$user_registry/phpstan" "$php_project/app/Loud.php"
   else
     cd "$repository_root"
     skip 'PHPStan could not be installed with composer'

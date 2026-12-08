@@ -12,7 +12,8 @@ path = "phpstan"
 root = ["composer.json"]
 layer = "phpstan-neon"
 arguments = ["analyse", "-c", "{layer}", "-a", "{personal}/phpstan/autoload.php", "--error-format=json", "--no-progress", "--memory-limit=2G", "{files}"]
-passthrough = ["personal."]
+passthrough = ["personal.", "private."]
+environment = { AGENTS_LINTERS_PRIVATE = "{private}" }
 
 [provision]
 installer = "composer"
