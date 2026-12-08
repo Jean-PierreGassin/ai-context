@@ -22,6 +22,7 @@ from agent_hooks import (
     edits,
     event,
     handoff_passes,
+    kept_findings,
     locations,
     repository,
     tool_changes,
@@ -260,8 +261,9 @@ def handoff_reported(root: str) -> ReportedOnce:
 def reported_line_keys(failure: str, added: dict[str, list[added_lines.AddedLine]]) -> list[str]:
     keys = {file + ":" + str(line.number): line_key(file, line) for file, lines in added.items() for line in lines}
     locations_found = [FINDING_LOCATION.match(finding) for finding in failure.splitlines()]
+    strict = kept_findings.strict_locations(failure)
 
-    return [keys[location.group(1)] for location in locations_found if location and location.group(1) in keys]
+    return [keys[location.group(1)] for location in locations_found if location and location.group(1) in keys and location.group(1) not in strict]
 
 
 def style_failures(
@@ -378,6 +380,8 @@ def edit_report(config: Config, hook_event: dict[str, Any], change: FileChange) 
 
     if not edit_failures:
         return ""
+
+    kept_findings.remember(event.session_name(hook_event), change.root, edit_failures)
 
     return "Checks failed on " + change.file + ". Fix them before moving on:\n\n" + "\n\n".join(edit_failures)
 
@@ -618,6 +622,7 @@ def turn_style_report(config: Config, hook_event: dict[str, Any]) -> str:
 
         baseline = previous.get("baseline", "")
         root_failures, is_truncated = session_style_failures(config, hook_event, root, baseline)
+        kept_findings.remember(event.session_name(hook_event), root, root_failures)
         checked_roots[root] = {"baseline": baseline or head(root), "fingerprint": "" if is_truncated else fingerprint}
         found += [located(hook_event, root, failure) for failure in root_failures]
 
@@ -628,6 +633,63 @@ def turn_style_report(config: Config, hook_event: dict[str, Any]) -> str:
         return ""
 
     return "The style check flagged new lines on the branch, however they were written:\n\n" + "\n\n".join(found)
+
+
+def present_findings(config: Config, recorded: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    present = {}
+
+    for root in sorted({entry["root"] for entry in recorded.values()}):
+        files = sorted({entry["file"] for entry in recorded.values() if entry["root"] == root and os.path.isfile(os.path.join(root, entry["file"]))})
+
+        if not files:
+            continue
+
+        base = merge_base(root)
+        renames = renamed_from(root, base)
+        added = {file: added_since(root, base, file, renames.get(file, "")) for file in files}
+        output = run_with_added_lines(added, lambda environment, root=root, files=files: [run_check(config, root, HANDOFF_STYLE_CHECK, files, environment)])
+        current = [finding for failure in output for finding in kept_findings.parse(failure)]
+        is_complete = not any(output) or 0 < len(current) < STYLE_FINDINGS_SHOWN
+
+        if not is_complete:
+            present.update({entry_key: entry for entry_key, entry in recorded.items() if entry["root"] == root})
+
+        for finding in current:
+            finding_key = kept_findings.key(root, finding.file, finding.rule, kept_findings.line_text(root, finding.file, finding.number))
+
+            if finding_key in recorded:
+                present[finding_key] = {**recorded[finding_key], "location": finding.location, "strict": finding.is_strict}
+
+    return present
+
+
+def kept_findings_report(config: Config, hook_event: dict[str, Any]) -> str:
+    store = kept_findings.store(event.session_name(hook_event))
+    recorded = store.load().get("findings", {})
+
+    if not recorded:
+        return ""
+
+    message = hook_event.get("last_assistant_message") or ""
+    reasons = kept_findings.listed(message)
+    is_handoff = bool(message) and bool(andon.completion_claims(message))
+
+    if not is_handoff and not any(entry["strict"] for entry in recorded.values()):
+        store.update(lambda stored: stored.update({"findings": kept_findings.with_reasons(recorded, reasons)}))
+        return ""
+
+    present = kept_findings.with_reasons(present_findings(config, recorded), reasons)
+    store.update(lambda stored: stored.update({"findings": present}))
+    strict = [entry for entry in present.values() if entry["strict"]]
+    unlisted = [entry for entry in present.values() if not entry["strict"] and not kept_findings.listed_reason(reasons, entry["location"])]
+
+    if hook_event.get("stop_hook_active"):
+        return ""
+
+    if strict:
+        return kept_findings.strict_report(strict)
+
+    return kept_findings.handoff_report(unlisted) if is_handoff and unlisted else ""
 
 
 def file_digest(path: str) -> str:
@@ -671,7 +733,12 @@ def run_turn(settings: Settings, hook_event: dict[str, Any]) -> None:
 
     state.clear()
     background_report = background_tasks.report(hook_event)
-    found_reports = [turn_style_report(settings.config, hook_event), *completion_reports(settings, hook_event, bool(changes)), background_report]
+    found_reports = [
+        turn_style_report(settings.config, hook_event),
+        kept_findings_report(settings.config, hook_event),
+        *completion_reports(settings, hook_event, bool(changes)),
+        background_report,
+    ]
     reports = joined(*found_reports)
 
     if reports:

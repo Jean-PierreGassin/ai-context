@@ -122,7 +122,14 @@ Each script also runs on its own with the same arguments. To check constant casi
 
 ```text
 camel-case-constants my-frontend
+strict new file without declare(strict_types=1)
 ```
+
+A `strict` line names a rule by the start of its finding text. Its findings cannot be kept: they block at every turn end except a retried stop, and every handoff, until fixed.
+
+### Kept findings
+
+The agent keeps any other finding by listing it under a `Kept findings` heading in its reply, one line per finding as `` `path:line`: why the rule does not apply ``. The hook records each reported finding with its rule, location and that reason in the session's state. When a reply hands off the work ("Done", "ready for review") while a reported finding is still in the code, that reply must list it, with the reasons given earlier shown in the request, or the turn is sent back once. A fixed finding drops out. `write-pr` carries the list into the PR body.
 
 ### PHPStan rules
 
