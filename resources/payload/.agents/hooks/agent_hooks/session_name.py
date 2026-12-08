@@ -38,8 +38,8 @@ def problem(name: str) -> str:
     if any(not part or part != part.strip() for part in parts):
         return "a part is empty or has extra spaces"
 
-    if any("/" in part or SLUG.fullmatch(part) for part in parts):
-        return "a part is a path or a lowercase-hyphen slug"
+    if any("/" in part or SLUG.fullmatch(part) for part in parts[:-1]):
+        return "the area or kind is a path or a lowercase-hyphen slug"
 
     area = parts[1] if TICKET_KEY.fullmatch(parts[0]) else parts[0]
 
@@ -96,27 +96,50 @@ def rename_job(session_id: str, name: str) -> bool:
     return True
 
 
-def run_rex(*arguments: str) -> bool:
+def run_rex(*arguments: str) -> subprocess.CompletedProcess[str] | None:
     try:
-        completed = subprocess.run(
+        return subprocess.run(
             ["rex", *arguments],
             capture_output=True,
+            text=True,
             timeout=REX_TIMEOUT_SECONDS,
             stdin=subprocess.DEVNULL,
             check=False,
         )
     except (OSError, subprocess.TimeoutExpired):
-        return False
+        return None
 
-    return completed.returncode == 0
+
+def rex_location() -> dict[str, Any]:
+    completed = run_rex("whoami", "--json")
+
+    try:
+        location = json.loads(completed.stdout) if completed and completed.returncode == 0 else {}
+    except ValueError:
+        return {}
+
+    return location if isinstance(location, dict) else {}
+
+
+def renamed(*arguments: str) -> bool:
+    completed = run_rex(*arguments)
+
+    return bool(completed) and completed.returncode == 0
 
 
 def rename_rex(name: str) -> str:
     if not os.environ.get("REX_BLOCK") or not shutil.which("rex"):
         return ""
 
-    renamed_session = run_rex("session", "rename", name)
-    renamed_tab = run_rex("window", "rename", tab_label(name))
+    location = rex_location()
+    session_id = str(location.get("session_id") or "")
+    window_id = str(location.get("window_id") or "")
+
+    if not session_id or not window_id:
+        return " Rex could not find this terminal, so its labels are unchanged."
+
+    renamed_session = renamed("session", "rename", session_id, name)
+    renamed_tab = renamed("window", "rename", window_id, tab_label(name))
 
     if renamed_session and renamed_tab:
         return " Renamed the Rex session and tab."
