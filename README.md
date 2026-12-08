@@ -49,16 +49,15 @@ Later installs update packaged skill files and remove only stale files it previo
 
 ## Hooks
 
-Rules a machine can check run as hooks. Rules that need judgement are plain-English instructions in `AGENTS.md`. Two more hooks:
+Rules a machine can check run as hooks. Rules that need judgement are plain-English instructions in `AGENTS.md`. One more hook:
 
 - `migration-generator` refuses a hand-written Laravel migration and points to `php artisan make:migration`.
-- `play-sound` plays a sound when an interactive turn ends.
 
 Long Claude sessions compact automatically: the installer turns auto-compact on with a 400k-token window. A per-model `autoCompactWindow` in `modelSettings` still overrides it for that model.
 
 Claude's agent view and background sessions are off (`disableAgentView`). Subagents are unaffected.
 
-Installing over an earlier version removes the retired `ask-first`, `commit-gate` and `context-handoff` hooks. A retired file you changed is left in place.
+Installing over an earlier version removes the retired `ask-first`, `commit-gate`, `context-handoff` and `play-sound` hooks. A terminal that shows agent status, or a Claude notification channel, replaces `play-sound`. A retired file you changed is left in place.
 
 ## Change checks
 
