@@ -77,14 +77,14 @@ Each check line is `<phase> <repository> <path glob> <command>`:
 - `handoff` runs when the agent calls `verify-changes.sh handoff`, on every file changed since the branch left trunk. Put slow checks here: each gets 10 minutes
 - `<repository>` is the origin repository's name, or `*` for any; `<path glob>` matches from the repository root
 - `$FILES` expands to the matching files
-- `$ADDED_LINES` (in `edit` checks) names a file of `path:line` entries for each line the edit added
+- `$ADDED_LINES` names a file of `path:line` entries for each line the edit added (in `edit` checks) or the branch added since it left trunk, untracked files included (in `handoff` checks)
 - `env` is an optional command run before each check, for example to load a toolchain
 
 Commands run from the repository root, one at a time per repository. A missing command is skipped.
 
 A failed check is reported to the agent once. A failed `turn` check blocks once; after one fix attempt it is shown to you instead. State is per session.
 
-Only the agent's Edit and Write tool changes are checked. `block-shell-edits` keeps agents on those tools.
+`edit` and `turn` checks see only the agent's Edit and Write tool changes. `handoff` checks see every change on the branch, however it was made.
 
 ### Recurring review findings
 
@@ -92,7 +92,7 @@ When a review catches a repeat mistake, `review-code` proposes a deterministic r
 
 ### Style check
 
-`~/.agents/checks/style-check.py` runs as an `edit` check in every repository with no configuration. It judges only `$ADDED_LINES` and picks the rules for each file itself:
+`~/.agents/checks/style-check.py` runs as an `edit` check and a `handoff` check in every repository with no configuration, so edits made from the shell, scripts or by hand are caught at handoff. It judges only `$ADDED_LINES` and picks the rules for each file itself:
 
 - Any file: a new file directly inside a `utils`, `services`, `common` or `helpers` folder
 - PHP (`php-style-check.py`): line layout, Pest helpers or datasets added above a test, new files without `declare(strict_types=1)`, `forceFill`, `array_merge` into itself, a `??=` memo over a pipeline, `Throwable` parameters, more than two Actions injected into an Action, `Log::` calls in an Action's `execute()`, and, in tests, `Mockery::on`, `setTestNow`, hardcoded request paths and additions to `tests/TestCase.php`. Outside Blade views also ternaries, string concatenation with a variable, generic names (`$data`, `$result`, `$item`, `$value`, `$handler`, `$manager`), `bool` names without an `is`, `has`, `can`, `should`, `was` or `will` prefix, `final` on an Eloquent model, and single-line `in_array`/`array_search` calls without `strict: true` or `json_decode`/`json_encode` calls without `JSON_THROW_ON_ERROR`
@@ -126,7 +126,7 @@ Each finding is reported once per session. The agent undoes it or says why it is
 
 ### Finished-work claims
 
-When a turn ends on a claim that the work is finished ("Done.") and handoff checks have not passed since the last edit, the agent is told once to run them or say what is unverified.
+When a turn ends on a claim that the work is finished ("Done.") and the handoff checks you configured have not passed since the last edit, the agent is told once to run them or say what is unverified.
 
 Claims are found by the detector from [Andon](https://github.com/PrimeFoldTools/Andon), copied unchanged under its MIT license into `.agents/hooks/agent_hooks/third_party/andon/`, with its corpus in `tests/third_party/andon/`.
 
@@ -137,16 +137,6 @@ Claims are found by the detector from [Andon](https://github.com/PrimeFoldTools/
 ```text
 em-dash —
 ```
-
-## Shell edits
-
-The `block-shell-edits` hook refuses `sed -i`, `perl -i` and heredocs written to a file in repositories listed in `${XDG_CONFIG_HOME:-$HOME/.config}/agents/block-shell-edits` (one repository name or glob per line), and points to the Edit and Write tools:
-
-```text
-my-app
-```
-
-Files outside those repositories, heredocs fed to a command, and quoted text are allowed. It does nothing without the file.
 
 ## Check and restore
 

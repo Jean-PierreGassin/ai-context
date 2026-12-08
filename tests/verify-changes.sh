@@ -120,7 +120,37 @@ expect 'a passing handoff says so' 'Handoff checks passed' "$(cd "$project" && s
 
 rm "$XDG_CONFIG_HOME/agents/verify-changes"
 expect 'no settings file is silent' '^$' "$(run_hook edit "$(edit_event "$project/src/bad.txt")")"
-expect 'a handoff without settings says so' 'No checks configured' "$(cd "$project" && sh "$hook" handoff)"
+expect 'a handoff without settings runs the bundled checks' 'Handoff checks passed' "$(cd "$project" && sh "$hook" handoff)"
+
+readonly branch_project="$temporary_root/branch-project"
+
+commit_all() {
+  git -C "$branch_project" add -A
+  git -C "$branch_project" -c user.name=test -c user.email=test@example.com -c commit.gpgsign=false commit -q -m "$1"
+}
+
+git init -q -b main "$branch_project"
+printf 'export const legacy = ready ? first : fallback ? second : third;\n' >"$branch_project/legacy.ts"
+commit_all base
+git -C "$branch_project" update-ref refs/remotes/origin/main HEAD
+git -C "$branch_project" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main
+
+git -C "$branch_project" switch -q -c nested-ternary
+printf 'export const pick = ready ? first : fallback ? second : third;\n' >"$branch_project/pick.ts"
+commit_all 'add pick'
+expect 'a handoff style-checks lines committed without a tool event' 'Handoff checks failed.*pick.ts:1 more than one ternary' "$(cd "$branch_project" && sh "$hook" handoff || true)"
+
+git -C "$branch_project" switch -q -c clean-addition main
+printf 'export const ready = true;\n' >>"$branch_project/legacy.ts"
+commit_all 'add ready'
+expect 'a handoff style-checks only the lines the branch added' 'Handoff checks passed on 1 changed file' "$(cd "$branch_project" && sh "$hook" handoff 2>&1 || true)"
+
+printf 'export const late = ready ? first : fallback ? second : third;\n' >>"$branch_project/legacy.ts"
+printf 'export const draft = ready ? first : fallback ? second : third;\n' >"$branch_project/draft.ts"
+uncommitted_output="$(cd "$branch_project" && sh "$hook" handoff || true)"
+expect 'a handoff style-checks uncommitted lines' 'legacy.ts:3 more than one ternary' "$uncommitted_output"
+expect 'a handoff style-checks every line of an untracked file' 'draft.ts:1 more than one ternary' "$uncommitted_output"
+expect 'a handoff leaves trunk lines of a changed file alone' '^0$' "$(printf '%s' "$uncommitted_output" | grep -c 'legacy.ts:1 ' || true)"
 
 timed_out_check() {
   local phase="$1"

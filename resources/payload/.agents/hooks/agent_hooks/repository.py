@@ -7,7 +7,7 @@ import subprocess
 
 def git_output(directory: str, *arguments: str) -> str:
     try:
-        return subprocess.run(["git", "-C", directory, *arguments], capture_output=True, text=True, check=False).stdout
+        return subprocess.run(["git", "-C", directory, *arguments], capture_output=True, text=True, errors="replace", check=False).stdout
     except OSError:
         return ""
 

@@ -8,3 +8,5 @@ e6d0f45942dbbb5dbdb095f491ac6b3c8dc29aa1	.agents/hooks/commit-gate.sh
 0d939c48bdaa95e934218724d1314af75ff54bc1	.agents/hooks/agent_hooks/context_handoff.py
 48aa6cd91a9a8130756b872367132b6f85973000	.agents/hooks/context-handoff.sh
 9e8e8967d583db0b300fcbc23e079173a0f5ae61	.agents/hooks/play-sound.sh
+70664450cb067bdc06d0aba98746eb9fa66920fa	.agents/hooks/agent_hooks/block_shell_edits.py
+34b2dc556a5b051cc69b4563e949928aba6c55b8	.agents/hooks/block-shell-edits.sh

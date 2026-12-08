@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from agent_hooks import (
+    added_lines,
     andon,
     completion,
     edits,
@@ -42,9 +43,11 @@ class Check:
     command: str
 
 
+STYLE_CHECK_COMMAND = "python3 -I " + shlex.quote(str(CHECKS_DIRECTORY / "style-check.py")) + " $FILES"
 BUNDLED_CHECKS = [
-    Check("edit", "*", "*", "python3 -I " + shlex.quote(str(CHECKS_DIRECTORY / "style-check.py")) + " $FILES"),
+    Check("edit", "*", "*", STYLE_CHECK_COMMAND),
     Check("turn", "*", "*.php", "python3 -I " + shlex.quote(str(CHECKS_DIRECTORY / "phpstan" / "check.py")) + " $FILES"),
+    Check("handoff", "*", "*", STYLE_CHECK_COMMAND),
 ]
 
 
@@ -156,13 +159,37 @@ def failures(config: Config, phase: str, changes: dict[str, list[str]], environm
         return [failure for repository_results in results for failure in repository_results]
 
 
-def changed_since_base(root: str) -> list[str]:
+def merge_base(root: str) -> str:
     base_ref = repository.git(root, "symbolic-ref", "--short", "refs/remotes/origin/HEAD") or "origin/main"
-    base = repository.git(root, "merge-base", base_ref, "HEAD")
+
+    return repository.git(root, "merge-base", base_ref, "HEAD")
+
+
+def changed_since(root: str, base: str) -> list[str]:
     tracked = repository.git_fields(root, "diff", "-z", "--name-only", "--diff-filter=d", base) if base else []
     untracked = repository.git_fields(root, "ls-files", "-z", "--others", "--exclude-standard")
 
     return sorted(set(tracked + untracked))
+
+
+def added_since(root: str, base: str, file: str) -> list[added_lines.AddedLine]:
+    diff = repository.git_output(root, "diff", "--no-color", "--no-ext-diff", "-U0", base, "--", file) if base else ""
+
+    if diff:
+        return added_lines.parse_diff(diff).all
+
+    path = os.path.join(root, file)
+
+    return added_lines.between("", path).all if os.path.isfile(path) else []
+
+
+def branch_failures(config: Config, root: str, base: str, files: list[str]) -> list[str]:
+    listing_path = added_lines_file({file: added_since(root, base, file) for file in files})
+
+    try:
+        return failures(config, "handoff", {root: files}, {"ADDED_LINES": listing_path})
+    finally:
+        os.unlink(listing_path)
 
 
 def run_handoff(config: Config) -> int:
@@ -173,8 +200,9 @@ def run_handoff(config: Config) -> int:
         return 1
 
     started_at = time.time()
-    files = changed_since_base(root)
-    handoff_failures = failures(config, "handoff", {root: files}) if files else []
+    base = merge_base(root)
+    files = changed_since(root, base)
+    handoff_failures = branch_failures(config, root, base, files) if files else []
 
     if handoff_failures:
         print("Handoff checks failed:\n\n" + "\n\n".join(handoff_failures))
@@ -205,8 +233,8 @@ def remember_change(hook_event: dict[str, Any], change: FileChange) -> None:
     turn_state(hook_event).update(add_file)
 
 
-def added_lines_file(change: FileChange) -> str:
-    listing = [change.file + ":" + str(added_line.number) for added_line in change.added_lines.all]
+def added_lines_file(added: dict[str, list[added_lines.AddedLine]]) -> str:
+    listing = [file + ":" + str(added_line.number) for file, lines in added.items() for added_line in lines]
     handle, path = tempfile.mkstemp(prefix="added-lines-", suffix=".txt")
 
     with os.fdopen(handle, "w") as output:
@@ -216,7 +244,7 @@ def added_lines_file(change: FileChange) -> str:
 
 
 def edit_report(config: Config, hook_event: dict[str, Any], change: FileChange) -> str:
-    listing_path = added_lines_file(change)
+    listing_path = added_lines_file({change.file: change.added_lines.all})
 
     try:
         all_failures = failures(config, "edit", {change.root: [change.file]}, {"ADDED_LINES": listing_path})
@@ -265,13 +293,14 @@ def existing_changes(stored: dict[str, Any]) -> dict[str, list[str]]:
 
 
 def unverified_edits(config: Config, session: str) -> dict[str, float]:
+    configured = Config(config.environment, [check for check in config.checks if check not in BUNDLED_CHECKS])
     unverified = {}
 
     for root, edited_at in edits.last_edits(session).items():
         if edited_at <= handoff_passes.last_pass(root) or not os.path.isdir(root):
             continue
 
-        if any(matching_checks(config, "handoff", root, changed_since_base(root))):
+        if any(matching_checks(configured, "handoff", root, changed_since(root, merge_base(root)))):
             unverified[root] = edited_at
 
     return unverified
@@ -350,16 +379,6 @@ def report_turn_failures(hook_event: dict[str, Any], state: JsonStore, stored: d
     event.block("Checks on the files changed this turn failed. Fix them, or say why one does not apply:\n\n" + report)
 
 
-def run_handoff_phase() -> int:
-    config_path = locations.config_file("verify-changes")
-
-    if not config_path.is_file():
-        print("No checks configured in " + str(config_path))
-        return 0
-
-    return run_handoff(load_config())
-
-
 HOOK_PHASES: dict[str, Callable[[Settings, dict[str, Any]], None]] = {
     "before-tool": capture_before_tool,
     "edit": run_edit,
@@ -371,7 +390,7 @@ def main(arguments: list[str]) -> int:
     phase = arguments[0]
 
     if phase == "handoff":
-        return run_handoff_phase()
+        return run_handoff(load_config())
 
     hook_event = event.read_event()
     settings = Settings(load_config(), weakening.load_rules(), completion.load_response_rules())

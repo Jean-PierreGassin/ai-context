@@ -94,7 +94,6 @@ tasks:
       - bash ./tests/retired-managed-files.sh
       - bash ./tests/verify-changes.sh
       - bash ./tests/block-no-verify.sh
-      - bash ./tests/block-shell-edits.sh
       - bash ./tests/weakening.sh
       - bash ./tests/php-style-check.sh
       - bash ./tests/script-style-check.sh
