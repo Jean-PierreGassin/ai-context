@@ -12,6 +12,17 @@
             "statusMessage": "Checking migration creation"
           }
         ]
+      },
+      {
+        "matcher": "^Bash$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh \"$(git rev-parse --show-toplevel)/.agents/hooks/public-repo-guard.sh\"",
+            "timeout": 15,
+            "statusMessage": "Checking for private terms"
+          }
+        ]
       }
     ]
   }

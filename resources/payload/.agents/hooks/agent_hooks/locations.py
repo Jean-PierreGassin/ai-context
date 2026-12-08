@@ -14,3 +14,9 @@ def state_directory(hook_name: str) -> pathlib.Path:
     state_home = os.environ.get("XDG_STATE_HOME", pathlib.Path.home() / ".local" / "state")
 
     return pathlib.Path(state_home) / "agents" / hook_name
+
+
+def cache_directory(hook_name: str) -> pathlib.Path:
+    cache_home = os.environ.get("XDG_CACHE_HOME", pathlib.Path.home() / ".cache")
+
+    return pathlib.Path(cache_home) / "agents" / hook_name

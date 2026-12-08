@@ -94,6 +94,7 @@ tasks:
       - bash ./tests/retired-managed-files.sh
       - bash ./tests/verify-changes.sh
       - bash ./tests/block-no-verify.sh
+      - bash ./tests/public-repo-guard.sh
       - bash ./tests/watch-pr.sh
       - bash ./tests/background-tasks.sh
       - bash ./tests/weakening.sh

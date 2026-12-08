@@ -49,9 +49,10 @@ Later installs update packaged skill files and remove only stale files it previo
 
 ## Hooks
 
-Rules a machine can check run as hooks. Rules that need judgement are plain-English instructions in `AGENTS.md`. Two more hooks:
+Rules a machine can check run as hooks. Rules that need judgement are plain-English instructions in `AGENTS.md`. Three more hooks:
 
 - `migration-generator` refuses a hand-written Laravel migration and points to `php artisan make:migration`.
+- `public-repo-guard` keeps private terms out of public repositories. Before `git push`, `gh pr create|edit|comment`, `gh issue create`, `gh release create|edit` or `gh gist create`, it asks `gh repo view` whether the target is public (cached for a day; private and internal repositories pass unchecked, an unknown one is checked). It then scans the pushed commits' added lines, messages, new file names and branch names, or the title, body and body file, and refuses with each match's location. The terms live in `${XDG_CONFIG_HOME:-$HOME/.config}/agents/public-denylist`, one case-insensitive Python regular expression per line, `#` for comments. Without that file it allows everything and says so once per session.
 - `watch-pr` tells Claude to keep watching a pull request with the `watch-pr` skill after it opens one with `gh pr create`, marks one ready with `gh pr ready`, or pushes a branch whose pull request is open. A push counts only once the remote-tracking branch matches the pushed commit, so a rejected push, a tag push or a deletion says nothing. It asks `gh pr view` only after a push, gives it 3 seconds, and stays silent when `gh` is missing or signed out.
 
 Long Claude sessions compact automatically: the installer turns auto-compact on with a 400k-token window. A per-model `autoCompactWindow` in `modelSettings` still overrides it for that model.
