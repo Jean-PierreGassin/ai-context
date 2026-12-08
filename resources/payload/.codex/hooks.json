@@ -18,9 +18,9 @@
         "hooks": [
           {
             "type": "command",
-            "command": "sh \"$(git rev-parse --show-toplevel)/.agents/hooks/portable-sed.sh\" codex",
-            "timeout": 15,
-            "statusMessage": "Checking sed in-place flags"
+            "command": "sh \"$(git rev-parse --show-toplevel)/.agents/hooks/block-sed-in-place.sh\"",
+            "timeout": 5,
+            "statusMessage": "Checking for in-place sed"
           }
         ]
       }

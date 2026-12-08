@@ -72,9 +72,9 @@ expect() {
 }
 
 run() {
-  local command="$1" cwd="${2:-$project}" output
+  local command="$1" cwd="${2:-$project}" executed="${3:-$1}" output
 
-  output="$(cd "$cwd" && bash -c "$command" 2>&1 || true)"
+  output="$(cd "$cwd" && bash -c "$executed" 2>&1 || true)"
   jq -nc --arg cwd "$cwd" --arg command "$command" --arg output "$output" \
     '{session_id: "test", cwd: $cwd, hook_event_name: "PostToolUse", tool_name: "Bash", tool_input: {command: $command}, tool_response: {stdout: $output, stderr: "", interrupted: false}}' \
     | PATH="$stub_bin:$PATH" sh "$hook"
@@ -150,6 +150,15 @@ expect 'marking a pull request ready adds context' 'watch-pr' "$(
 expect 'other commands are silent' '^$' "$(
   jq -nc --arg cwd "$project" '{cwd: $cwd, tool_name: "Bash", tool_input: {command: "gh pr view 8 && git status"}, tool_response: {stdout: "", stderr: ""}}' | sh "$hook"
 )"
+
+commit 'xargs work'
+expect 'a push through xargs -I adds context' 'watch-pr' "$(run 'echo once | xargs -I {} git push')"
+commit 'sudo work'
+expect 'a push through sudo -u adds context' 'watch-pr' "$(run 'sudo -u builder git push' "$project" 'git push')"
+commit 'env work'
+expect 'a push through env -u adds context' 'watch-pr' "$(run 'env -u LANG git push')"
+commit 'command work'
+expect 'a push through command adds context' 'watch-pr' "$(run 'command git push')"
 
 if ((failures > 0)); then
   exit 1

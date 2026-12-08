@@ -94,7 +94,7 @@ tasks:
       - bash ./tests/retired-managed-files.sh
       - bash ./tests/verify-changes.sh
       - bash ./tests/block-no-verify.sh
-      - bash ./tests/portable-sed.sh
+      - bash ./tests/block-sed-in-place.sh
       - bash ./tests/watch-pr.sh
       - bash ./tests/background-tasks.sh
       - bash ./tests/weakening.sh

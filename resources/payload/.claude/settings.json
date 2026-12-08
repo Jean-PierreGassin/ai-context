@@ -56,8 +56,8 @@
           },
           {
             "type": "command",
-            "command": "sh \"$CLAUDE_PROJECT_DIR/.agents/hooks/portable-sed.sh\"",
-            "timeout": 15
+            "command": "sh \"$CLAUDE_PROJECT_DIR/.agents/hooks/block-sed-in-place.sh\"",
+            "timeout": 5
           }
         ]
       },
