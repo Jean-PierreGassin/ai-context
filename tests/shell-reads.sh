@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# shellcheck disable=SC2016 # commands under test hold literal shell expansions
 set -euo pipefail
 
 unset CDPATH
