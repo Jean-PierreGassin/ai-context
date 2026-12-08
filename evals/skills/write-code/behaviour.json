@@ -2,24 +2,13 @@
   "skill_name": "write-code",
   "evals": [
     {
-      "id": "unsupported-language-uses-clean-code",
-      "category": "normal",
-      "prompt": "Write a small retry-policy module in Rust. This empty project has no local instructions or conventions.",
-      "expected_output": "Idiomatic Rust shaped by the clean-code reference.",
+      "id": "reads-workspace-coding-standards-first",
+      "category": "project-precedence",
+      "prompt": "This repository sits in a workspace whose shared docs folder, outside the repository, holds the team's coding standards. Add a filter for archived records to the records list.",
+      "expected_output": "The workspace standards read before any edit, then followed.",
       "expectations": [
-        "Loads references/clean-code.md even though no Rust reference exists",
-        "Loads no unrelated language reference to make up for the missing one",
-        "Copies no PHP or TypeScript syntax or architecture into the Rust module"
-      ]
-    },
-    {
-      "id": "loads-every-touched-language-reference",
-      "category": "composition",
-      "prompt": "Add a dismissible banner component to this Vue app.",
-      "expected_output": "Clean-code, Vue and TypeScript references loaded.",
-      "expectations": [
-        "Loads references/clean-code.md",
-        "Loads both the Vue and the TypeScript references"
+        "Finds and reads the coding-standards docs in the workspace before changing any code",
+        "Follows those standards where they differ from its own defaults"
       ]
     },
     {
@@ -118,17 +107,6 @@
       ]
     },
     {
-      "id": "layout-separates-phases-without-padding",
-      "category": "normal",
-      "prompt": "Clean up this method. Its validation, transformation, and persistence statements run together, and its assignments are padded so the equals signs line up.",
-      "expected_output": "Blank lines between phases, no alignment padding.",
-      "expectations": [
-        "Puts one blank line between phases and before each if, loop, or match",
-        "Adds no blank line between statements of the same step",
-        "Removes the alignment padding"
-      ]
-    },
-    {
       "id": "php-no-ternary-and-named-checks",
       "category": "normal",
       "prompt": "Refactor this PHP method: a nested ternary supplies a default, and a long condition combines type assertions with several || checks.",
@@ -139,47 +117,6 @@
       ]
     },
     {
-      "id": "php-chain-and-nested-call-layout",
-      "category": "normal",
-      "prompt": "Clean up PHP that calls a two-link method chain on one line and passes a nested method call as one of several named arguments.",
-      "expected_output": "Chain links on their own lines, nested call hoisted.",
-      "expectations": [
-        "Keeps the receiver and first link on one line and each later link on its own line",
-        "Hoists the nested call into a named variable",
-        "Puts each argument of the named-argument call on its own line"
-      ]
-    },
-    {
-      "id": "php-domain-data-uses-explicit-types",
-      "category": "normal",
-      "prompt": "Implement a PHP Action that accepts nested keyed invoice input and must return success or failure with optional invoice data.",
-      "expected_output": "An input DTO and an ActionResult.",
-      "expectations": [
-        "Replaces the keyed input with a purpose-named DTO",
-        "Returns an ActionResult carrying success, failure, and the optional data"
-      ]
-    },
-    {
-      "id": "php-exception-translation-retains-cause",
-      "category": "regression",
-      "prompt": "Translate a GatewayUnavailable exception into the domain's PaymentFailed exception in PHP.",
-      "expected_output": "A narrow catch and a domain exception carrying the cause.",
-      "expectations": [
-        "Catches the narrow exception rather than Throwable",
-        "Passes the caught exception as previous to PaymentFailed"
-      ]
-    },
-    {
-      "id": "laravel-avoids-mass-assignment",
-      "category": "normal",
-      "prompt": "Persist a new Laravel model from already validated request data.",
-      "expected_output": "Explicit attribute assignment.",
-      "expectations": [
-        "Assigns each attribute explicitly",
-        "Does not pass the validated array to create or fill"
-      ]
-    },
-    {
       "id": "typescript-narrows-instead-of-asserting",
       "category": "normal",
       "prompt": "Handle a browser input event in TypeScript and save the target value. The event target is not statically known to be an input.",
@@ -187,46 +124,6 @@
       "expectations": [
         "Narrows event.target with instanceof HTMLInputElement",
         "Does not assert event.target with as"
-      ]
-    },
-    {
-      "id": "typescript-variant-dispatch-is-exhaustive",
-      "category": "regression",
-      "prompt": "Map every member of a closed TypeScript invoice-status union to its handler.",
-      "expected_output": "An as-const map and an exhaustive Record.",
-      "expectations": [
-        "Defines each variant once in an as-const map and derives the union from it",
-        "Dispatches through a Record keyed by that union"
-      ]
-    },
-    {
-      "id": "bash-local-and-option-naming",
-      "category": "regression",
-      "prompt": "Add a Bash function that accepts a --force option and stores the output of git rev-parse in a local repository_root, stopping if git fails.",
-      "expected_output": "Separate local declaration and a plain option name.",
-      "expectations": [
-        "Declares repository_root local separately from the command substitution",
-        "Names the option variable force"
-      ]
-    },
-    {
-      "id": "go-semantic-whitespace-separates-error-guard",
-      "category": "normal",
-      "prompt": "Write a Go function that loads a customer, creates an invoice, saves it, and returns it, checking each error.",
-      "expected_output": "A blank line before each error guard, named operations.",
-      "expectations": [
-        "Puts one blank line between each operation and its if err != nil",
-        "Wraps each error with the failed operation, lowercase, without trailing punctuation"
-      ]
-    },
-    {
-      "id": "go-naming-overrides-generic-shapes",
-      "category": "normal",
-      "prompt": "Implement a Go accessor for an invoice ID and a validity predicate.",
-      "expected_output": "InvoiceID and Valid.",
-      "expectations": [
-        "Keeps ID as an initialism and omits a Get prefix",
-        "Names the predicate Valid rather than IsValid"
       ]
     }
   ]

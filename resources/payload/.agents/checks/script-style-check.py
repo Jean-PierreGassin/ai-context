@@ -35,6 +35,12 @@ TOOL_DIRECTIVES = (
 IF_STATEMENT = re.compile(r"^\s*(?:\}\s*else\s+)?if\s*\(")
 SCREAMING_CONSTANT = re.compile(r"^\s*(?:export\s+)?const\s+[A-Z][A-Z0-9_]+\s*[=:]")
 CAMEL_CASE_CONSTANTS_SETTING = "camel-case-constants"
+STRICT_MODE_SHELL_FILES = (".sh", ".bash")
+STRICT_MODE = re.compile(r"^\s*set\s+-(?=[A-Za-z]*e)(?=[A-Za-z]*u)[A-Za-z]*(?:o|\s+-o)\s+pipefail\b", re.MULTILINE)
+TERNARY_LOOKALIKE = re.compile(r"\?\?=?|\?\.|\?(?=:)|(?<=[\w\])])\?(?=\()")
+TYPE_ALIAS = re.compile(r"^\s*(?:export\s+)?type\s+\w")
+REGEX_LITERAL = re.compile(r"(?<=[(,=:\[!&|?{};])\s*/(?![/*])(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\\n])+/[a-z]*")
+BOUND_ATTRIBUTE_VALUE = re.compile(r"\s(?::|@|v-[\w-]+:?)[\w.:-]*=\"([^\"]*)\"")
 
 
 @functools.lru_cache(maxsize=None)
@@ -126,15 +132,70 @@ def braceless_if(code: str) -> bool:
     return False
 
 
+def ternary_count(expression: str) -> int:
+    plain = TERNARY_LOOKALIKE.sub("", REGEX_LITERAL.sub("", expression))
+
+    return min(plain.count("?"), plain.count(":"))
+
+
+def has_several_ternaries(path: str, code: str, line: str) -> bool:
+    if TYPE_ALIAS.match(code):
+        return False
+
+    bound_values = BOUND_ATTRIBUTE_VALUE.findall(line) if path.endswith(".vue") else []
+    expressions = [code] + [SINGLE_LINE_STRING.sub(blank, value) for value in bound_values]
+
+    return any(ternary_count(expression) > 1 for expression in expressions)
+
+
 def line_findings(path: str, code: str, line: str, number: int, camel_case_constants: bool) -> list[str]:
     is_script = path.endswith(SLASH_COMMENT_FILES)
     findings = [
         "comment (none on new code unless asked for)" if is_comment(path, code, line, number) else "",
         "if without braces" if is_script and braceless_if(code) else "",
         "SCREAMING_SNAKE_CASE constant (use camelCase)" if is_script and camel_case_constants and SCREAMING_CONSTANT.match(code) else "",
+        "more than one ternary on a line (use a guard, a lookup or a named variable)" if is_script and has_several_ternaries(path, code, line) else "",
+        "SFC <style> block (use utilities or design-system components)" if path.endswith(".vue") and line.lstrip().startswith("<style") else "",
     ]
 
     return [f"{path}:{number} {finding}: {line.strip()[:100]}" for finding in findings if finding]
+
+
+def is_tracked(path: str) -> bool:
+    directory, name = os.path.split(os.path.abspath(path))
+
+    try:
+        listing = subprocess.run(["git", "-C", directory, "ls-files", "--error-unmatch", "--", name], capture_output=True, check=False)
+    except OSError:
+        return True
+
+    return listing.returncode == 0
+
+
+def is_new_file(path: str, lines: list[str], numbers: set[int]) -> bool:
+    is_whole_file_added = bool(lines) and all(number in numbers for number, line in enumerate(lines, start=1) if line.strip())
+
+    return is_whole_file_added and not is_tracked(path)
+
+
+def template_order_findings(path: str, lines: list[str]) -> list[str]:
+    template = next((number for number, line in enumerate(lines, start=1) if line.startswith("<template")), 0)
+    script = next((number for number, line in enumerate(lines, start=1) if line.startswith("<script")), 0)
+
+    return [f"{path}:{template} template before script (put <script setup> first)"] if 0 < template < script else []
+
+
+def new_file_findings(path: str, source: str, lines: list[str], numbers: set[int]) -> list[str]:
+    if not path.endswith((".vue",) + STRICT_MODE_SHELL_FILES) or not is_new_file(path, lines, numbers):
+        return []
+
+    is_loose_shell = path.endswith(STRICT_MODE_SHELL_FILES) and not STRICT_MODE.search(source)
+    findings = [
+        *template_order_findings(path, lines),
+        f"{path}:1 new shell script without set -euo pipefail" if is_loose_shell else "",
+    ]
+
+    return [finding for finding in findings if finding]
 
 
 @functools.lru_cache(maxsize=None)
@@ -159,7 +220,7 @@ def file_findings(path: str, numbers: set[int]) -> list[str]:
     name = repository_name(os.path.dirname(os.path.abspath(path)))
     camel_case_constants = any(fnmatch.fnmatch(name, pattern) for pattern in repository_settings(CAMEL_CASE_CONSTANTS_SETTING))
 
-    return [
+    return new_file_findings(path, source, lines, numbers) + [
         finding
         for number in sorted(numbers)
         if number <= len(lines)

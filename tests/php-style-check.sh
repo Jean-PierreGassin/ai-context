@@ -152,6 +152,56 @@ output="$(run_check_lines tests/TestCase.php '<?php\n\nabstract class TestCase e
 expect 'an addition to the base TestCase is flagged' 'TestCase.php:8 addition to the base TestCase' "$output"
 expect_absent 'the base TestCase is flagged once per file' 'TestCase.php:9 ' "$output"
 
+output="$(run_check Ternary.php '<?php\n\ndeclare(strict_types=1);\n\n$label = $ready ? "yes" : "no";\n$name = $given ?: "guest";\n$name = $given ?? "guest";\n$this->cache ??= [];\n$city = $user?->address;\n$question = "ready ? yes : no";\n$size = $wide\n    ? "large"\n    : "small";\n\nfunction find(?Order $order): ?Order\n{\n    return $order;\n}\n\n/**\n * @return ($strict is true ? Order : null)\n */\n// fall back ? maybe : no\n')"
+expect 'a ternary is flagged' 'Ternary.php:5 ternary' "$output"
+expect 'a short ternary is flagged' 'Ternary.php:6 ternary' "$output"
+expect 'a wrapped ternary is flagged' 'Ternary.php:12 ternary' "$output"
+expect_absent 'null coalescing, nullsafe and nullable types are not ternaries' 'Ternary.php:(7|8|9|15) ' "$output"
+expect_absent 'a question mark in a string is not a ternary' 'Ternary.php:10 ' "$output"
+expect_absent 'a conditional return type in a docblock is not a ternary' 'Ternary.php:21 ' "$output"
+expect_absent 'a question mark in a comment is not a ternary' 'Ternary.php:23 ternary' "$output"
+
+output="$(run_check Strict.php '<?php\n\ndeclare(strict_types=1);\n\n$found = in_array($status, $allowed);\n$found = in_array($status, $allowed, true);\n$found = in_array($status, $allowed, strict: true);\n$key = array_search($status, $allowed);\n$found = in_array(\n    $status,\n    $allowed,\n);\n$listed = in_array($code, [1, 2, 3]);\n$listed = in_array($code, [1, 2, 3], true);\n')"
+expect 'a loose in_array is flagged' 'Strict.php:5 in_array without strict' "$output"
+expect 'a loose array_search is flagged' 'Strict.php:8 array_search without strict' "$output"
+expect 'commas inside an array are not a third argument' 'Strict.php:13 in_array without strict' "$output"
+expect_absent 'strict calls are silent' 'Strict.php:(6|7|14) ' "$output"
+expect_absent 'a multi-line call is left alone' 'Strict.php:9 ' "$output"
+
+output="$(run_check Json.php '<?php\n\ndeclare(strict_types=1);\n\n$payload = json_decode($body, true);\n$payload = json_decode($body, true, 512, JSON_THROW_ON_ERROR);\n$body = json_encode($payload);\n$body = json_encode($payload, JSON_THROW_ON_ERROR);\n$payload = json_decode(\n    $body,\n    flags: JSON_THROW_ON_ERROR,\n);\n')"
+expect 'json_decode without the throw flag is flagged' 'Json.php:5 json_decode without JSON_THROW_ON_ERROR' "$output"
+expect 'json_encode without the throw flag is flagged' 'Json.php:7 json_encode without JSON_THROW_ON_ERROR' "$output"
+expect_absent 'json calls with the throw flag are silent' 'Json.php:(6|8|9) ' "$output"
+
+output="$(run_check Concat.php '<?php\n\ndeclare(strict_types=1);\n\n$title = "Invoice " . $number;\n$path = $directory . "/index.php";\n$heading = $this->title . ":";\n$url = "https://example.com/" . $path;\n$title = "Invoice $number";\n$joined = "a.b" . "c";\n$message .= "done";\n$total = $count; // "a" . $b\n')"
+expect 'a string then a variable is flagged' 'Concat.php:5 concatenation' "$output"
+expect 'a variable then a string is flagged' 'Concat.php:6 concatenation' "$output"
+expect 'a property then a string is flagged' 'Concat.php:7 concatenation' "$output"
+expect 'a url string then a variable is flagged' 'Concat.php:8 concatenation' "$output"
+expect_absent 'interpolation, literals and appends are silent' 'Concat.php:(9|10|11) ' "$output"
+expect_absent 'concatenation in a trailing comment is silent' 'Concat.php:12 concatenation' "$output"
+
+output="$(run_check Names.php '<?php\n\ndeclare(strict_types=1);\n\n$data = fetchOrders();\n$result = $gateway->charge();\n$orders = fetchOrders();\n$dataset = load();\n$matches = $value === $expected;\n$item = $orders[0];\n$labels = [\n    $value => $label,\n];\n')"
+expect 'a generic data name is flagged' 'Names.php:5 generic name' "$output"
+expect 'a generic result name is flagged' 'Names.php:6 generic name' "$output"
+expect 'a generic item name is flagged' 'Names.php:10 generic name' "$output"
+expect_absent 'specific names, comparisons and array keys are silent' 'Names.php:(7|8|9|12) ' "$output"
+
+output="$(run_check Bools.php '<?php\n\ndeclare(strict_types=1);\n\nfinal class Mailer\n{\n    public function __construct(\n        private readonly bool $force,\n        private readonly bool $isQueued,\n        private readonly bool $issued,\n        private readonly ?bool $hasCopy,\n    ) {\n    }\n\n    /**\n     * @param bool $urgent\n     */\n    public function send(bool $urgent = false): bool\n    {\n        return (bool) $this->force;\n    }\n}\n')"
+expect 'a promoted bool without a prefix is flagged' 'Bools.php:8 boolean name' "$output"
+expect 'a bool starting with is but no question is flagged' 'Bools.php:10 boolean name' "$output"
+expect 'a bool parameter without a prefix is flagged' 'Bools.php:18 boolean name' "$output"
+expect_absent 'prefixed bools, docblocks and casts are silent' 'Bools.php:(9|11|16|20) ' "$output"
+
+output="$(run_check Models.php '<?php\n\ndeclare(strict_types=1);\n\nfinal class Order extends Model\n{\n}\n\nfinal class Membership extends Pivot\n{\n}\n\nfinal class OrderData extends Data\n{\n}\n\nclass Customer extends Authenticatable\n{\n}\n\nfinal class Invoice extends \\Illuminate\\Database\\Eloquent\\Model\n{\n}\n')"
+expect 'a final model is flagged' 'Models.php:5 final on an Eloquent model' "$output"
+expect 'a final pivot is flagged' 'Models.php:9 final on an Eloquent model' "$output"
+expect 'a final model named by its full class is flagged' 'Models.php:21 final on an Eloquent model' "$output"
+expect_absent 'a final data class and a plain model are silent' 'Models.php:(13|17) ' "$output"
+
+output="$(run_check views/badge.blade.php '<span>{{ $active ? "on" : "off" }}</span>\n<p>{{ "Hi " . $name }}</p>\n')"
+expect_absent 'blade views keep their ternaries and concatenation' 'badge.blade.php:[12] ' "$output"
+
 if ((failures > 0)); then
   exit 1
 fi

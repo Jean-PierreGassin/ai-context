@@ -7,6 +7,7 @@ from types import ModuleType
 
 CHECKS_DIRECTORY = Path(__file__).resolve().parent
 MAXIMUM_REPORTED_FINDINGS = 15
+CATCH_ALL_FOLDERS = {"utils", "services", "common", "helpers"}
 
 
 def load_check(name: str) -> ModuleType:
@@ -17,6 +18,20 @@ def load_check(name: str) -> ModuleType:
     return module
 
 
+def catch_all_folder_findings(path: str, numbers: set[int], script_check: ModuleType) -> list[str]:
+    if Path(path).parent.name.lower() not in CATCH_ALL_FOLDERS:
+        return []
+
+    try:
+        lines = Path(path).read_text(errors="replace").splitlines()
+    except OSError:
+        return []
+
+    is_new_file = script_check.is_new_file(path, lines, numbers)
+
+    return [f"{path}:1 new file in a utils/services/common/helpers folder (put it with the feature that owns it)"] if is_new_file else []
+
+
 def findings_for(paths: list[str]) -> list[str]:
     php_check = load_check("php-style-check")
     script_check = load_check("script-style-check")
@@ -24,6 +39,8 @@ def findings_for(paths: list[str]) -> list[str]:
     findings = []
 
     for path in paths:
+        findings += catch_all_folder_findings(path, numbers.get(path, set()), script_check)
+
         if path.endswith(".php"):
             findings += php_check.file_findings(path, numbers.get(path, set()))
         elif path.endswith(script_check.SLASH_COMMENT_FILES + script_check.HASH_COMMENT_FILES):

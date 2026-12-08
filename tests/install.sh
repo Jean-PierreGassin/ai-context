@@ -130,8 +130,8 @@ test_project_install() {
   [[ "$(grep -Fxc '@AGENTS.md' "$project_root/CLAUDE.md")" -eq 1 ]]
   [[ -f "$project_root/.agents/skills/write-code/.gitignore" ]]
   [[ -f "$project_root/.claude/skills/write-code/.gitignore" ]]
-  cmp -s "$payload_root/.agents/skills/write-code/references/php.md" \
-    "$project_root/.agents/skills/write-code/references/php.md"
+  cmp -s "$payload_root/.agents/skills/write-tests/references/php.md" \
+    "$project_root/.agents/skills/write-tests/references/php.md"
   cmp -s "$payload_root/.agents/skills/write-pr/assets/body-template.md" \
     "$project_root/.agents/skills/write-pr/assets/body-template.md"
   cmp -s "$payload_root/.agents/skills/write-code/SKILL.md" \
@@ -326,7 +326,7 @@ test_global_install() {
   force_install=false
 
   local reference_path reference_inode
-  reference_path="$global_root/.agents/skills/write-code/references/bash.md"
+  reference_path="$global_root/.agents/skills/write-tests/references/go.md"
   reference_inode="$(file_inode "$reference_path")"
   LC_ALL=en_US.UTF-8 run_install >/dev/null
   [[ "$(file_inode "$reference_path")" == "$reference_inode" ]] \
