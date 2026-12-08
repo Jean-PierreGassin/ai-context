@@ -263,19 +263,7 @@ test_fresh_install_rolls_back_to_nothing() {
   caller_dir="$project_root"
 }
 
-test_upgrade_updates_unmodified_managed_files() {
-  local hook_path='.agents/hooks/agent_hooks/main.py'
-
-  mkdir -p "$release_root" "$upgrade_root" "$upgrade_home"
-  cp -R "$repository_root/scripts" "$repository_root/resources" "$release_root/"
-  scope=project
-  caller_dir="$upgrade_root"
-  run_release_install
-  printf '# next release\n' >>"$release_root/resources/payload/$hook_path"
-  run_release_install
-  cmp -s "$release_root/resources/payload/$hook_path" "$upgrade_root/$hook_path" \
-    || fail 'upgrade left an unmodified managed file at its previous release'
-
+upgrade_keeps_users_permission_entries() {
   jq '.permissions.allow += ["Bash(release-tool:*)"]' "$release_root/resources/payload/.claude/settings.json" >"$fixture_root/release-settings"
   mv "$fixture_root/release-settings" "$release_root/resources/payload/.claude/settings.json"
   run_release_install
@@ -289,19 +277,27 @@ test_upgrade_updates_unmodified_managed_files() {
   mv "$fixture_root/user-settings" "$upgrade_root/.claude/settings.json"
   run_release_install
   assert_jq '.permissions.ask | index("Bash(aws:*)") != null' "$upgrade_root/.claude/settings.json"
+}
 
+upgrade_installs_no_bytecode() {
   mkdir -p "$release_root/resources/payload/.agents/hooks/agent_hooks/__pycache__"
   printf 'bytecode' >"$release_root/resources/payload/.agents/hooks/agent_hooks/__pycache__/main.cpython-314.pyc"
   printf 'bytecode' >"$release_root/resources/payload/.agents/checks/stray.pyc"
   run_release_install
   [[ -z "$(find "$upgrade_root" -name __pycache__ -o -name '*.pyc')" ]] || fail 'install copied Python bytecode'
+}
+
+upgrade_keeps_hand_edited_files() {
+  local hook_path="$1"
 
   printf '# local edit\n' >>"$upgrade_root/$hook_path"
   printf '# another release\n' >>"$release_root/resources/payload/$hook_path"
   run_release_install
   grep -Fxq '# local edit' "$upgrade_root/$hook_path" \
     || fail 'upgrade replaced a hand-edited managed file without confirmation'
+}
 
+upgrade_updates_global_instructions() {
   scope=global
   HOME="$upgrade_home"
   export HOME
@@ -315,6 +311,25 @@ test_upgrade_updates_unmodified_managed_files() {
   export HOME
   scope=project
   caller_dir="$project_root"
+}
+
+test_upgrade_updates_unmodified_managed_files() {
+  local hook_path='.agents/hooks/agent_hooks/main.py'
+
+  mkdir -p "$release_root" "$upgrade_root" "$upgrade_home"
+  cp -R "$repository_root/scripts" "$repository_root/resources" "$release_root/"
+  scope=project
+  caller_dir="$upgrade_root"
+  run_release_install
+  printf '# next release\n' >>"$release_root/resources/payload/$hook_path"
+  run_release_install
+  cmp -s "$release_root/resources/payload/$hook_path" "$upgrade_root/$hook_path" \
+    || fail 'upgrade left an unmodified managed file at its previous release'
+
+  upgrade_keeps_users_permission_entries
+  upgrade_installs_no_bytecode
+  upgrade_keeps_hand_edited_files "$hook_path"
+  upgrade_updates_global_instructions
 }
 
 # ---------- Global install ----------

@@ -141,14 +141,16 @@ install_project() {
   rm -f "$skill_ignore"
 }
 
-install_global() {
+install_global_instructions() {
   local global_instructions
   global_instructions="$temporary_root/agents"
   absolutise_agents_paths "$payload_root/AGENTS.md" "$global_instructions"
   copy_managed_file "$global_instructions" "$target_root/.agents/AGENTS.md" "$home_display/.agents/AGENTS.md"
   copy_managed_file "$global_instructions" "$target_root/.codex/AGENTS.md" "$home_display/.codex/AGENTS.md"
   rm -f "$global_instructions"
+}
 
+install_global_payload_files() {
   while IFS= read -r -d '' source_path; do
     local relative_path="${source_path#"$payload_root/.agents/"}"
     case "$relative_path" in
@@ -179,7 +181,9 @@ install_global() {
   printf '@~/.agents/AGENTS.md\n' >"$global_claude_instructions"
   copy_managed_file "$global_claude_instructions" "$target_root/.claude/CLAUDE.md" "$home_display/.claude/CLAUDE.md"
   rm -f "$global_claude_instructions"
+}
 
+install_global_configuration() {
   local global_claude_settings global_codex_hooks
   global_claude_settings="$temporary_root/claude-settings"
   global_codex_hooks="$temporary_root/codex-hooks"
@@ -192,6 +196,12 @@ install_global() {
     "$payload_root/.codex/hooks.json" >"$global_codex_hooks"
   install_structured_configuration "$global_claude_settings" "$home_display/" "$global_codex_hooks"
   rm -f "$global_claude_settings" "$global_codex_hooks"
+}
+
+install_global() {
+  install_global_instructions
+  install_global_payload_files
+  install_global_configuration
 }
 
 install_structured_configuration() {
