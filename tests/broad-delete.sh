@@ -13,8 +13,16 @@ trap 'rm -rf "$temporary_root"' EXIT
 readonly hook="$repository_root/resources/payload/.agents/hooks/broad-delete.sh"
 readonly project="$temporary_root/project"
 readonly scratch="$temporary_root/test-session/scratchpad"
+readonly clone="$temporary_root/clone"
+export GIT_CONFIG_GLOBAL="$temporary_root/gitconfig"
+export GIT_AUTHOR_NAME=Test GIT_AUTHOR_EMAIL=test@example.com GIT_COMMITTER_NAME=Test GIT_COMMITTER_EMAIL=test@example.com
 
-mkdir -p "$project/.git" "$project/.claude/worktrees/feature" "$project/build/output" "$scratch/run"
+: >"$GIT_CONFIG_GLOBAL"
+mkdir -p "$project/build/output" "$scratch/run"
+git init -q -b main "$project"
+git -C "$project" commit -q --allow-empty -m start
+git -C "$project" worktree add -q -b feature "$project/.claude/worktrees/feature"
+git clone -q "$project" "$clone"
 
 failures=0
 
@@ -62,6 +70,7 @@ expect 'an explicit temporary path is allowed' '^$' "$(check 'rm -rf /tmp/x/buil
 expect 'an explicit project path is allowed' '^$' "$(check 'rm -rf build/output')"
 expect 'an explicit scratch path is allowed' '^$' "$(check "rm -rf $scratch/run")"
 expect 'an explicit worktree inside the worktrees folder is allowed' '^$' "$(check 'rm -rf .claude/worktrees/feature')"
+expect 'an explicit throwaway clone is allowed' '^$' "$(check "rm -rf $clone")"
 expect 'a non-recursive glob is allowed' '^$' "$(check 'rm -f *.log')"
 expect 'find -delete on an explicit path is allowed' '^$' "$(check 'find /tmp/x/build -type f -delete')"
 expect 'find without -delete is allowed' '^$' "$(check "find . -name '*.pyc'")"

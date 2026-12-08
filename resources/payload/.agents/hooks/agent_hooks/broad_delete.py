@@ -48,18 +48,31 @@ def deleted_targets(command: shell.SimpleCommand) -> list[str] | None:
     return None
 
 
-def protected_directories() -> set[str]:
-    temporary_roots = {os.environ.get("TMPDIR", "/tmp"), "/tmp", "/var/tmp"}
+def repository_root(directory: str) -> str:
+    current = os.path.realpath(directory)
 
-    return {os.path.realpath(directory) for directory in {os.path.expanduser("~"), *temporary_roots} if directory}
+    while not os.path.exists(os.path.join(current, ".git")):
+        parent = os.path.dirname(current)
+
+        if parent == current:
+            return ""
+
+        current = parent
+
+    return current
+
+
+def protected_directories(working_directory: str) -> set[str]:
+    shared = {os.path.expanduser("~"), os.environ.get("TMPDIR", "/tmp"), "/tmp", "/var/tmp", repository_root(working_directory)}
+
+    return {os.path.realpath(directory) for directory in shared if directory}
 
 
 def is_protected(path: str, protected: set[str], session: str) -> bool:
     name = os.path.basename(path)
     is_ancestor = any(directory == path or directory.startswith(path.rstrip(os.sep) + os.sep) for directory in protected)
-    is_shared = name in SCRATCH_NAMES or name in COLLECTION_NAMES or name == session
 
-    return is_ancestor or is_shared or os.path.exists(os.path.join(path, ".git"))
+    return is_ancestor or name in SCRATCH_NAMES or name in COLLECTION_NAMES or name == session
 
 
 def is_broad(command: shell.SimpleCommand, protected: set[str], session: str) -> bool:
@@ -84,7 +97,7 @@ def main(arguments: list[str]) -> int:
     hook_event = event.read_event()
     command = str(hook_event.get("tool_input", {}).get("command", ""))
     working_directory = str(hook_event.get("cwd") or os.getcwd())
-    protected = protected_directories()
+    protected = protected_directories(working_directory)
     session = str(hook_event.get("session_id") or "")
 
     if any(is_broad(simple_command, protected, session) for simple_command in shell.commands(command, working_directory)):
