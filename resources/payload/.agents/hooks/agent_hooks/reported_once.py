@@ -24,6 +24,11 @@ class ReportedOnce:
 
         return self.store.update(take_new)
 
+    def unreported(self, reports: list[str]) -> list[str]:
+        stored = self.store.load()
+
+        return [report for report in reports if fingerprint(report) not in stored]
+
     def is_first(self, report_key: str) -> bool:
         return bool(self.keep_new([report_key], 1))
 

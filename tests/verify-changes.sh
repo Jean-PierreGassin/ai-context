@@ -151,6 +151,24 @@ uncommitted_output="$(cd "$branch_project" && sh "$hook" handoff || true)"
 expect 'a handoff style-checks uncommitted lines' 'legacy.ts:3 more than one ternary' "$uncommitted_output"
 expect 'a handoff style-checks every line of an untracked file' 'draft.ts:1 more than one ternary' "$uncommitted_output"
 expect 'a handoff leaves trunk lines of a changed file alone' '^0$' "$(printf '%s' "$uncommitted_output" | grep -c 'legacy.ts:1 ' || true)"
+git -C "$branch_project" checkout -q -- legacy.ts
+rm "$branch_project/draft.ts"
+
+git -C "$branch_project" switch -q -c renamed main
+git -C "$branch_project" mv legacy.ts moved.ts
+printf 'export const ready = true;\n' >>"$branch_project/moved.ts"
+commit_all 'move legacy'
+expect 'a handoff style-checks only the changed lines of a moved file' 'Handoff checks passed on 1 changed file' "$(cd "$branch_project" && sh "$hook" handoff 2>&1 || true)"
+
+git -C "$branch_project" switch -q -c reported-once main
+printf 'export const once = ready ? first : fallback ? second : third;\n' >"$branch_project/once.ts"
+commit_all 'add once'
+expect 'a handoff style finding fails the first time' 'Handoff checks failed.*once.ts:1 more than one ternary' "$(cd "$branch_project" && sh "$hook" handoff || true)"
+expect 'a kept handoff style finding passes later runs and says so' 'Handoff checks passed.*reported before' "$(cd "$branch_project" && sh "$hook" handoff 2>&1 || true)"
+printf 'export const twice = ready ? first : fallback ? second : third;\n' >>"$branch_project/once.ts"
+second_output="$(cd "$branch_project" && sh "$hook" handoff || true)"
+expect 'a new handoff style finding fails again' 'Handoff checks failed.*once.ts:2 more than one ternary' "$second_output"
+expect 'a new handoff style finding does not repeat the kept one' '^0$' "$(printf '%s' "$second_output" | grep -c 'once.ts:1 ' || true)"
 
 timed_out_check() {
   local phase="$1"

@@ -2,8 +2,10 @@ from __future__ import annotations
 
 import concurrent.futures
 import fnmatch
+import hashlib
 import os
 import pathlib
+import re
 import shlex
 import subprocess
 import tempfile
@@ -47,8 +49,9 @@ STYLE_CHECK_COMMAND = "python3 -I " + shlex.quote(str(CHECKS_DIRECTORY / "style-
 BUNDLED_CHECKS = [
     Check("edit", "*", "*", STYLE_CHECK_COMMAND),
     Check("turn", "*", "*.php", "python3 -I " + shlex.quote(str(CHECKS_DIRECTORY / "phpstan" / "check.py")) + " $FILES"),
-    Check("handoff", "*", "*", STYLE_CHECK_COMMAND),
 ]
+HANDOFF_STYLE_CHECK = Check("handoff", "*", "*", STYLE_CHECK_COMMAND)
+FINDING_LOCATION = re.compile(r"^- (.*?:\d+) ")
 
 
 @dataclass(frozen=True)
@@ -172,8 +175,22 @@ def changed_since(root: str, base: str) -> list[str]:
     return sorted(set(tracked + untracked))
 
 
-def added_since(root: str, base: str, file: str) -> list[added_lines.AddedLine]:
-    diff = repository.git_output(root, "diff", "--no-color", "--no-ext-diff", "-U0", base, "--", file) if base else ""
+def renamed_from(root: str, base: str) -> dict[str, str]:
+    fields = iter(repository.git_fields(root, "diff", "-z", "--name-status", "-M", base) if base else [])
+    renames = {}
+
+    for status in fields:
+        old_path = next(fields, "")
+
+        if status.startswith("R"):
+            renames[next(fields, "")] = old_path
+
+    return renames
+
+
+def added_since(root: str, base: str, file: str, old_path: str) -> list[added_lines.AddedLine]:
+    paths = [old_path, file] if old_path else [file]
+    diff = repository.git_output(root, "diff", "--no-color", "--no-ext-diff", "-U0", "-M", base, "--", *paths) if base else ""
 
     if diff:
         return added_lines.parse_diff(diff).all
@@ -183,13 +200,52 @@ def added_since(root: str, base: str, file: str) -> list[added_lines.AddedLine]:
     return added_lines.between("", path).all if os.path.isfile(path) else []
 
 
-def branch_failures(config: Config, root: str, base: str, files: list[str]) -> list[str]:
-    listing_path = added_lines_file({file: added_since(root, base, file) for file in files})
+def run_with_added_lines(added: dict[str, list[added_lines.AddedLine]], run: Callable[[dict[str, str]], list[str]]) -> list[str]:
+    listing_path = added_lines_file(added)
 
     try:
-        return failures(config, "handoff", {root: files}, {"ADDED_LINES": listing_path})
+        return run({"ADDED_LINES": listing_path})
     finally:
         os.unlink(listing_path)
+
+
+def line_key(file: str, line: added_lines.AddedLine) -> str:
+    return file + "\n" + line.text
+
+
+def handoff_reported(root: str) -> ReportedOnce:
+    return ReportedOnce("verify-changes", "handoff-" + hashlib.sha256(root.encode()).hexdigest()[:16])
+
+
+def reported_line_keys(failure: str, added: dict[str, list[added_lines.AddedLine]]) -> list[str]:
+    keys = {file + ":" + str(line.number): line_key(file, line) for file, lines in added.items() for line in lines}
+    locations_found = [FINDING_LOCATION.match(finding) for finding in failure.splitlines()]
+
+    return [keys[location.group(1)] for location in locations_found if location and location.group(1) in keys]
+
+
+def style_failures(config: Config, root: str, files: list[str], added: dict[str, list[added_lines.AddedLine]]) -> tuple[list[str], int]:
+    reported = handoff_reported(root)
+    unreported_keys = set(reported.unreported([line_key(file, line) for file, lines in added.items() for line in lines]))
+    unreported = {file: [line for line in lines if line_key(file, line) in unreported_keys] for file, lines in added.items()}
+    skipped_count = sum(len(lines) for lines in added.values()) - sum(len(lines) for lines in unreported.values())
+    check_results = run_with_added_lines(unreported, lambda environment: [run_check(config, root, HANDOFF_STYLE_CHECK, files, environment)])
+    new_failures = [failure for failure in check_results if failure]
+
+    for failure in new_failures:
+        keys = reported_line_keys(failure, unreported)
+        reported.keep_new(keys, len(keys))
+
+    return new_failures, skipped_count
+
+
+def branch_failures(config: Config, root: str, base: str, files: list[str]) -> tuple[list[str], int]:
+    renames = renamed_from(root, base)
+    added = {file: added_since(root, base, file, renames.get(file, "")) for file in files}
+    configured_failures = run_with_added_lines(added, lambda environment: failures(config, "handoff", {root: files}, environment))
+    found_style_failures, skipped_count = style_failures(config, root, files, added)
+
+    return configured_failures + found_style_failures, skipped_count
 
 
 def run_handoff(config: Config) -> int:
@@ -202,14 +258,15 @@ def run_handoff(config: Config) -> int:
     started_at = time.time()
     base = merge_base(root)
     files = changed_since(root, base)
-    handoff_failures = branch_failures(config, root, base, files) if files else []
+    handoff_failures, skipped_count = branch_failures(config, root, base, files) if files else ([], 0)
 
     if handoff_failures:
         print("Handoff checks failed:\n\n" + "\n\n".join(handoff_failures))
         return 1
 
     handoff_passes.record(root, started_at)
-    print("Handoff checks passed on " + str(len(files)) + " changed file(s)")
+    skipped_note = "; " + str(skipped_count) + " line(s) with style findings reported before were not checked again" if skipped_count else ""
+    print("Handoff checks passed on " + str(len(files)) + " changed file(s)" + skipped_note)
 
     return 0
 
@@ -293,14 +350,13 @@ def existing_changes(stored: dict[str, Any]) -> dict[str, list[str]]:
 
 
 def unverified_edits(config: Config, session: str) -> dict[str, float]:
-    configured = Config(config.environment, [check for check in config.checks if check not in BUNDLED_CHECKS])
     unverified = {}
 
     for root, edited_at in edits.last_edits(session).items():
         if edited_at <= handoff_passes.last_pass(root) or not os.path.isdir(root):
             continue
 
-        if any(matching_checks(configured, "handoff", root, changed_since(root, merge_base(root)))):
+        if any(matching_checks(config, "handoff", root, changed_since(root, merge_base(root)))):
             unverified[root] = edited_at
 
     return unverified

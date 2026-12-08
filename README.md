@@ -92,7 +92,7 @@ When a review catches a repeat mistake, `review-code` proposes a deterministic r
 
 ### Style check
 
-`~/.agents/checks/style-check.py` runs as an `edit` check and a `handoff` check in every repository with no configuration, so edits made from the shell, scripts or by hand are caught at handoff. It judges only `$ADDED_LINES` and picks the rules for each file itself:
+`~/.agents/checks/style-check.py` runs as an `edit` check and a `handoff` check in every repository with no configuration, so edits made from the shell, scripts or by hand are caught at handoff. At handoff a moved file counts only its changed lines, and a line whose finding was already reported is not checked again until it changes, so a finding kept on purpose fails handoff once. It judges only `$ADDED_LINES` and picks the rules for each file itself:
 
 - Any file: a new file directly inside a `utils`, `services`, `common` or `helpers` folder
 - PHP (`php-style-check.py`): line layout, Pest helpers or datasets added above a test, new files without `declare(strict_types=1)`, `forceFill`, `array_merge` into itself, a `??=` memo over a pipeline, `Throwable` parameters, more than two Actions injected into an Action, `Log::` calls in an Action's `execute()`, and, in tests, `Mockery::on`, `setTestNow`, hardcoded request paths and additions to `tests/TestCase.php`. Outside Blade views also ternaries, string concatenation with a variable, generic names (`$data`, `$result`, `$item`, `$value`, `$handler`, `$manager`), `bool` names without an `is`, `has`, `can`, `should`, `was` or `will` prefix, `final` on an Eloquent model, and single-line `in_array`/`array_search` calls without `strict: true` or `json_decode`/`json_encode` calls without `JSON_THROW_ON_ERROR`
