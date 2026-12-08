@@ -24,6 +24,7 @@ readonly ownership_root="$fixture_root/ownership-target"
 readonly release_root="$fixture_root/release"
 readonly upgrade_root="$fixture_root/upgrade"
 readonly upgrade_home="$fixture_root/upgrade-home"
+readonly bytecode_home="$fixture_root/bytecode-home"
 
 scope=project
 caller_dir=
@@ -334,6 +335,61 @@ test_upgrade_updates_unmodified_managed_files() {
   upgrade_updates_global_instructions
 }
 
+run_installed_entry_points() {
+  local work="$bytecode_home/work" hooks="$bytecode_home/.agents/hooks" checks="$bytecode_home/.agents/checks"
+
+  mkdir -p "$work"
+  git -C "$work" init -q
+  printf 'if (x) return;\n' >"$work/edited.ts"
+  jq -nc --arg path "$work/edited.ts" --arg cwd "$work" '{session_id: "bytecode", cwd: $cwd, tool_name: "Edit", tool_input: {file_path: $path}}' >"$fixture_root/edit-event"
+  jq -nc --arg cwd "$work" '{session_id: "bytecode", cwd: $cwd, tool_input: {command: "git commit --no-verify -m x"}}' >"$fixture_root/bash-event"
+  (
+    cd "$work"
+    sh "$hooks/verify-changes.sh" before-tool <"$fixture_root/edit-event"
+    sh "$hooks/verify-changes.sh" edit <"$fixture_root/edit-event"
+    sh "$hooks/verify-changes.sh" turn <"$fixture_root/edit-event"
+    sh "$hooks/block-no-verify.sh" <"$fixture_root/bash-event"
+    bash "$hooks/migration-generator.sh" claude "$work" <"$fixture_root/edit-event"
+    python3 "$checks/style-check.py" edited.ts
+    python3 "$checks/structure-style-check.py" edited.ts
+  ) >/dev/null 2>&1 || true
+}
+
+test_installed_entry_points_write_no_bytecode() {
+  scope=global
+  HOME="$bytecode_home"
+  export HOME
+  mkdir -p "$bytecode_home"
+  run_install >/dev/null
+  run_installed_entry_points
+  [[ -z "$(find "$bytecode_home/.agents" "$bytecode_home/.claude" -name __pycache__ -o -name '*.pyc')" ]] \
+    || fail 'an installed entry point wrote bytecode beside the installed files'
+  HOME="$previous_home"
+  export HOME
+  scope=project
+  caller_dir="$project_root"
+}
+
+test_install_removes_bytecode_caches() {
+  local output cache
+
+  scope=global
+  HOME="$bytecode_home"
+  export HOME
+  for cache in .agents/checks .agents/hooks/agent_hooks .claude/skills/write-code; do
+    mkdir -p "$bytecode_home/$cache/__pycache__"
+    printf 'bytecode' >"$bytecode_home/$cache/__pycache__/stale.cpython-314.pyc"
+  done
+  output="$(run_install 2>&1)"
+  [[ -z "$(find "$bytecode_home/.agents" "$bytecode_home/.claude" -name __pycache__)" ]] \
+    || fail 'install left bytecode caches in the folders it manages'
+  ! grep -q __pycache__ <<<"$output" || fail 'install reported the bytecode caches it removed'
+  HOME="$previous_home"
+  export HOME
+  scope=project
+  caller_dir="$project_root"
+}
+
 # ---------- Global install ----------
 
 test_global_install() {
@@ -504,6 +560,8 @@ main() {
   test_fresh_install_rolls_back_to_nothing
   test_upgrade_updates_unmodified_managed_files
   test_global_install
+  test_installed_entry_points_write_no_bytecode
+  test_install_removes_bytecode_caches
   test_doctor_passes_on_the_installed_project
   test_version_rollback_removes_new_paths
   test_invalid_json_is_refused

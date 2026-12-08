@@ -100,6 +100,23 @@ remove_stale_owned_skills() {
   rm -f "$previous_paths" "$desired_paths"
 }
 
+managed_directories() {
+  payload_files "$payload_root" \
+    | tr '\0' '\n' \
+    | sed "s|^$payload_root/||" \
+    | awk -F/ 'NF > 2 { print $1 "/" $2 }' \
+    | sed -e 'p' -e 's|^\.agents/skills$|.claude/skills|' \
+    | LC_ALL=C sort -u
+}
+
+remove_bytecode_caches() {
+  local managed_directory
+  while IFS= read -r managed_directory; do
+    [[ -d "$target_root/$managed_directory" && ! -L "$target_root/$managed_directory" ]] || continue
+    find "$target_root/$managed_directory" -name __pycache__ -type d -prune -exec rm -rf -- {} +
+  done < <(managed_directories)
+}
+
 install_claude_skills() {
   local display_prefix="$1" source_path
   while IFS= read -r -d '' source_path; do
@@ -286,6 +303,7 @@ apply_installation() {
 
   render_section 'Applying changes'
   save_pre_install_version
+  remove_bytecode_caches
   run_install
 
   if [[ "$failure_count" -gt 0 ]]; then
