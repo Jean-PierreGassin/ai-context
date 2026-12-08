@@ -188,7 +188,7 @@ EOF
 )"
 expect 'a heredoc body is denied' 'PR body.*acme' "$(run "$heredoc_command")"
 expect 'a heredoc in a substitution is denied' 'PR body.*acme' "$(run "$substituted_command")"
-expect 'a clean pull request is allowed' '^$' "$(run "gh pr create -t 'Fix the importer' -b 'Plain words'")"
+expect 'a clean pull request is allowed' '^$' "$(run "gh pr create -t 'Fix the importer' -b 'Plain words with \`code\`'")"
 expect 'a pull request comment is denied' 'PR comment body.*acme' "$(run "gh pr comment 5 --body 'see acme'")"
 expect 'a release note is denied' 'release notes.*acme' "$(run "gh release create v1 --notes 'acme support'")"
 expect 'an issue in a private repository is allowed' '^$' "$(run "gh issue create -R example/closed-tool -t 'acme bug'")"
@@ -207,6 +207,13 @@ output="$(run "git -C $project push origin feature" "$temporary_root")"
 expect 'a push with -C from elsewhere is denied' 'second\.txt:1' "$output"
 refute 'a match inside a longer match on the same line is not repeated' 'matches \\"ACME\\"' "$output"
 expect 'a push after cd is denied' 'second\.txt:1' "$(run "cd $project && git push origin feature | tail -n 1" "$temporary_root")"
+expect 'a push with redirected output is denied' 'second\.txt:1' "$(run 'git push origin feature 2>&1 | tail -n 1')"
+git -C "$project" config branch.feature.remote origin
+expect 'a bare push with redirected output is denied' 'second\.txt:1' "$(run 'git push 2>&1')"
+expect 'a push whose commits cannot be read is denied' 'deny.*could not read' "$(run 'git push origin missing-branch')"
+expect 'a body file that does not exist yet is denied' 'deny.*does not exist' "$(run "gh pr create -t Fix -F $temporary_root/later.md")"
+expect 'a body built by a command is denied' 'deny.*built by a command' "$(run "gh pr create -t Fix --body \"\$(cat $temporary_root/body.md)\"")"
+expect 'a gh command with redirected output is checked' 'PR body.*acme' "$(run "gh pr create -t Fix -b acme >/dev/null 2>&1")"
 
 use_remote unseen-tool
 expect 'an unknown repository is scanned' 'second\.txt:1' "$(run 'git push origin feature')"

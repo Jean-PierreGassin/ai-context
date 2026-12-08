@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import functools
 import os
 import re
 import shutil
@@ -84,6 +85,7 @@ def asked(name: str) -> str:
     return completed.stdout.strip().upper() if completed.returncode == 0 else ""
 
 
+@functools.cache
 def visibility(name: str) -> str:
     if not name:
         return ""

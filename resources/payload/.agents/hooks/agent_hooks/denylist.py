@@ -19,6 +19,10 @@ class InvalidPatternError(Exception):
         self.line_number = line_number
 
 
+class UnreadableError(Exception):
+    pass
+
+
 def load(list_path: pathlib.Path) -> list[re.Pattern[str]]:
     patterns = []
 

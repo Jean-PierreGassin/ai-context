@@ -6,8 +6,9 @@ from dataclasses import dataclass
 from typing import Any
 
 from agent_hooks import denylist, event, locations, pushed_changes, repository_visibility, shell
-from agent_hooks.denylist import Hit, Text
+from agent_hooks.denylist import Hit, Text, UnreadableError
 from agent_hooks.reported_once import ReportedOnce
+from agent_hooks.watch_pr import without_redirects
 
 HOOK_NAME = "public-repo-guard"
 LIST_NAME = "public-denylist"
@@ -57,7 +58,17 @@ def file_texts(command: shell.SimpleCommand, path: str, area: str, kind: str, co
         with open(resolved or path, errors="replace") as source:
             return denylist.lines(path, source.read())
     except OSError:
-        return []
+        raise UnreadableError(path + " does not exist yet, so it cannot be checked. Write it in an earlier command, then retry.") from None
+
+
+def option_texts(area: str, kind: str, value: str, command_line: str) -> list[Text]:
+    if shell.HEREDOC_WORD in value:
+        return [(area + " " + kind, value), *[(area + " " + kind, body) for body in heredoc_bodies(command_line)]]
+
+    if "$(" in value:
+        raise UnreadableError("The " + area + " " + kind + " is built by a command, so it cannot be checked. Write it to a file in an earlier command, pass the file, then retry.")
+
+    return [(area + " " + kind, value)]
 
 
 def gh_texts(command: shell.SimpleCommand, arguments: shell.Arguments, command_line: str) -> list[Text]:
@@ -66,8 +77,7 @@ def gh_texts(command: shell.SimpleCommand, arguments: shell.Arguments, command_l
 
     for option, kind in text_options.items():
         for value in arguments.values.get(option, []):
-            found.append((area + " " + kind, value))
-            found += [(area + " " + kind, body) for body in heredoc_bodies(command_line) if shell.HEREDOC_WORD in value]
+            found += option_texts(area, kind, value, command_line)
 
     for option, kind in FILE_OPTIONS.items():
         for path in arguments.values.get(option, []):
@@ -93,7 +103,7 @@ def gh_repository(command: shell.SimpleCommand, arguments: shell.Arguments) -> s
 def gh_target(command: shell.SimpleCommand, command_line: str) -> Target:
     _, text_options = GH_COMMANDS[gh_action(command)]
     options_with_values = frozenset({*text_options, *FILE_OPTIONS, *REPOSITORY_OPTIONS, *OTHER_OPTIONS_WITH_VALUES})
-    arguments = shell.parse_arguments(command.words[GH_ACTION_END:], options_with_values)
+    arguments = shell.parse_arguments(without_redirects(command.words)[GH_ACTION_END:], options_with_values)
     is_gist = command.words[1] == "gist"
     repository = "" if is_gist else gh_repository(command, arguments)
 
@@ -101,7 +111,7 @@ def gh_target(command: shell.SimpleCommand, command_line: str) -> Target:
 
 
 def push_target(command: shell.SimpleCommand, working_directory: str, follows_history_change: bool) -> Target | None:
-    global_options, _, push_arguments = shell.git_invocation(command.words)
+    global_options, _, push_arguments = shell.git_invocation(without_redirects(command.words))
     base = command.directory or working_directory
     git_directory = global_options.value("-C")
     directory = shell.resolve(base, git_directory, command.variables) if git_directory else base
@@ -165,7 +175,10 @@ def refusal(found: list[Target], hook_event: dict[str, Any]) -> str:
     if refusals:
         return refusals[0]
 
-    hits = {target: denylist.scan(patterns, target.texts()) for target in exposed}
+    try:
+        hits = {target: denylist.scan(patterns, target.texts()) for target in exposed}
+    except UnreadableError as error:
+        return str(error)
 
     return report({target: found_hits for target, found_hits in hits.items() if found_hits})
 

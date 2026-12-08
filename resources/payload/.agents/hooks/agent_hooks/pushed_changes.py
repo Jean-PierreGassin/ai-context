@@ -1,10 +1,11 @@
 from __future__ import annotations
 
+import subprocess
 from dataclasses import dataclass
 
 from agent_hooks import repository, shell
 from agent_hooks.added_lines import HUNK_HEADER
-from agent_hooks.denylist import Text
+from agent_hooks.denylist import Text, UnreadableError
 from agent_hooks.watch_pr import PUSH_OPTIONS_WITH_VALUES
 
 PUBLISHES_NOTHING = {"--delete", "-d", "--dry-run", "-n"}
@@ -95,9 +96,18 @@ def patch_texts(patch: str) -> list[Text]:
     return texts
 
 
+def checked_git(directory: str, *arguments: str) -> str:
+    completed = subprocess.run(["git", "-C", directory, *arguments], capture_output=True, text=True, errors="replace", check=False)
+
+    if completed.returncode != 0:
+        raise UnreadableError("The public repository check could not read the commits this push publishes. Check the remote and branch, then retry.")
+
+    return completed.stdout
+
+
 def texts(pushed: Push) -> list[Text]:
     exclusions = ["--remotes=" + pushed.remote] if pushed.url else ["--remotes"]
-    log = repository.git_output(
+    log = checked_git(
         pushed.directory,
         "-c",
         "core.quotePath=false",
