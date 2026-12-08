@@ -13,17 +13,6 @@
           }
         ]
       }
-    ],
-    "Stop": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "bash \"$(git rev-parse --show-toplevel)/.agents/hooks/play-sound.sh\"",
-            "timeout": 10
-          }
-        ]
-      }
     ]
   }
 }

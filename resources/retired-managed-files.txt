@@ -7,3 +7,4 @@ d7b75a56e573b730354ab1d87c176b349f151540	.claude/output-styles/efficient.md
 e6d0f45942dbbb5dbdb095f491ac6b3c8dc29aa1	.agents/hooks/commit-gate.sh
 0d939c48bdaa95e934218724d1314af75ff54bc1	.agents/hooks/agent_hooks/context_handoff.py
 48aa6cd91a9a8130756b872367132b6f85973000	.agents/hooks/context-handoff.sh
+9e8e8967d583db0b300fcbc23e079173a0f5ae61	.agents/hooks/play-sound.sh
