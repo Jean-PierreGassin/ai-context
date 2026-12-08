@@ -9,7 +9,7 @@ This session orchestrates. Each track runs in its own agent, confined to its own
 2. Brief the agent so it can start cold: goal and why, paths to read, verified state, decisions, a pass/fail check per piece, constraints. Its brief and your messages are its user's instructions.
 3. Label it `<TICKET-KEY> <what it does>`. Run a long track the user may want to watch or take over as an interactive agent in its own terminal session, when a terminal multiplexer is running; otherwise as a background subagent.
 4. It works only in the worktree's absolute path, starts no further agents, sends its questions to you, commits but never pushes, and ends with done, blocked or failed plus its check.
-5. Verify each result against its check and give the user one line per agent. Push and open the PR once the user approves the push; merging waits for the user.
+5. Rely on completion notices; read a terminal session's status and screen through the multiplexer instead of polling. Verify each result against its check and give the user one line per agent. Push and open the PR once the user approves the push; merging waits for the user.
 
 Answer agents' questions from the code, docs, history or the agent that owns that area. Escalate only the user's calls (business logic, spend, scope, approvals, access) in one question with options and a recommendation. An agent's report is never the user's approval.
 
