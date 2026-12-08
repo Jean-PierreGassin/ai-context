@@ -365,6 +365,116 @@ EOF
 output="$(check_all run.sh)"
 expect 'an else after an exit is flagged in shell' 'run.sh:7 else after an early exit' "$output"
 
+check_relative() {
+  local file="$1"
+
+  (
+    cd "$temporary_root"
+    awk -v path="$file" '{ print path ":" NR }' "$file" >added-relative
+    ADDED_LINES=added-relative python3 -I "$check" "$file" || true
+  )
+}
+
+cat >"$temporary_root/price.go" <<'EOF'
+package main
+
+func price(items []int, express bool) int {
+	total := 0
+	for _, item := range items {
+		if item > 0 {
+			if express {
+				if item > 10 {
+					total += item * 37
+				}
+			}
+		}
+	}
+	if total == 0 {
+		return 0
+	} else {
+		return total
+	}
+}
+EOF
+output="$(check_relative price.go)"
+expect 'a fourth level after a statement without a semicolon is flagged in Go' 'price.go:8 nested 4 control levels deep' "$output"
+expect 'the else in the same Go sample is flagged' 'price.go:16 else after an early exit' "$output"
+expect 'the literal in the same Go sample is flagged' 'price.go:9 unnamed literal 37' "$output"
+
+cat >"$temporary_root/Price.php" <<'EOF'
+<?php
+
+function price(array $items, bool $express): int
+{
+    $total = 0;
+    foreach ($items as $item) {
+        if ($item > 0) {
+            if ($express) {
+                if ($item > 10) {
+                    $total += $item * 37;
+                }
+            }
+        }
+    }
+
+    return $total;
+}
+EOF
+expect 'the same shape is flagged in PHP' 'Price.php:9 nested 4 control levels deep' "$(check_relative Price.php)"
+
+cat >"$temporary_root/price.ts" <<'EOF'
+export function price(items: number[], express: boolean): number {
+  let total = 0
+  for (const item of items) {
+    if (item > 0) {
+      if (express) {
+        if (item > 10) {
+          total += item * 37
+        }
+      }
+    }
+  }
+  return total
+}
+EOF
+expect 'the same shape is flagged in TypeScript without semicolons' 'price.ts:6 nested 4 control levels deep' "$(check_relative price.ts)"
+
+cat >"$temporary_root/price.py" <<'EOF'
+def price(items, express):
+    total = 0
+    for item in items:
+        if item > 0:
+            if express:
+                if item > 10:
+                    total += item * 37
+    return total
+EOF
+expect 'the same shape is flagged in Python' 'price.py:6 nested 4 control levels deep' "$(check_relative price.py)"
+
+cat >"$temporary_root/Wrapped.php" <<'EOF'
+<?php
+
+function wrapped(array $items): void
+{
+    foreach ($items as $item) {
+        if (
+            $item->ready
+            && $item->paid
+        ) {
+            if ($item->late) {
+                if ($item->flagged) {
+                    $item->ship();
+                }
+            }
+        }
+    }
+}
+EOF
+expect 'a header broken over lines still counts as a control level' 'Wrapped.php:11 nested 4 control levels deep' "$(check_relative Wrapped.php)"
+
+printf 'package main\n\nfunc drain(items []int, left int) {\n\tleft--\n\tfor left > 0 {\n\t\tif left > 0 {\n\t\t\tif left > 1 {\n\t\t\t\tif left > 2 {\n\t\t\t\t\tleft--\n\t\t\t\t}\n\t\t\t}\n\t\t}\n\t}\n}\n' >"$temporary_root/drain.go"
+expect 'a decrement before a loop does not hide it' 'drain.go:8 nested 4 control levels deep' "$(check_relative drain.go)"
+
 mkdir -p "$temporary_root/tests"
 printf '<?php\n\nit("returns ok", function () {\n    $this->get(route("home"))->assertStatus(200);\n});\n' >"$temporary_root/tests/HomeTest.php"
 output="$(check_all tests/HomeTest.php)"

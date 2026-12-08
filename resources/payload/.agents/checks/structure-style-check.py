@@ -55,6 +55,7 @@ CASE_LABEL = re.compile(r"\s*(?:(?:case\b[^:]*|default)\s*:(?!:)\s*)+")
 ELSE_AFTER_BRACE =re.compile(r"\}\s*(else\b|elseif\b)")
 EXIT_STATEMENT = re.compile(r"^(return|throw|continue|break|exit|die|panic!?|raise)\b")
 CONTINUATION_START = re.compile(r"^(->|\?->|\.|\?\.|&&|\|\||\?\?|\+|-|\*|/|:|\?)")
+CONTINUED_LINE_ENDINGS = ("&&", "||", ",", "(", "[", "+", "-", "*", "/", "=", ".", "?", "??", "->", "=>", "|", "&")
 SLASH_COMMENT = re.compile(r"(?<!:)//[^\n]*")
 BLOCK_COMMENT = re.compile(r"/\*.*?\*/", re.DOTALL)
 MARKUP_COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
@@ -145,8 +146,27 @@ def line_number_at(line_starts: list[int], offset: int) -> int:
     return low + 1
 
 
+def statement_start(raw: str) -> int:
+    lines = raw.split("\n")
+    first = len(lines) - 1
+
+    while first > 0:
+        suffix = "\n".join(lines[first:]).strip()
+        is_balanced = sum(suffix.count(opening) for opening in "([") >= sum(suffix.count(closing) for closing in ")]")
+        previous_line = lines[first - 1].rstrip()
+        is_continued = CONTINUATION_START.match(suffix) or (previous_line.endswith(CONTINUED_LINE_ENDINGS) and not previous_line.endswith(("++", "--")))
+
+        if suffix and is_balanced and not is_continued:
+            break
+
+        first -= 1
+
+    return sum(len(line) + 1 for line in lines[:first])
+
+
 def header_of(code: str, opening: int) -> tuple[str, int]:
     boundary = max(code.rfind(";", 0, opening), code.rfind("{", 0, opening), code.rfind("}", 0, opening))
+    boundary += statement_start(code[boundary + 1 : opening])
     raw = code[boundary + 1 : opening]
     label = CASE_LABEL.match(raw)
     label_end = label.end() if label else 0
