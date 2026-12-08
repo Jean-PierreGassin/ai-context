@@ -9,6 +9,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
 HOOK_MODULES = {
     "block-no-verify": "agent_hooks.block_no_verify",
     "keep-cwd": "agent_hooks.keep_cwd",
+    "missing-module": "agent_hooks.missing_module",
     "shell-reads": "agent_hooks.shell_reads",
     "verify-changes": "agent_hooks.verify_changes",
     "watch-pr": "agent_hooks.watch_pr",
