@@ -1,0 +1,242 @@
+from __future__ import annotations
+
+import json
+import os
+import pathlib
+import re
+import shutil
+import subprocess
+from dataclasses import dataclass
+from typing import Any
+
+from agent_hooks import event
+from agent_hooks.reported_once import ReportedOnce
+from agent_hooks.state import JsonStore
+
+MARKERS = (b'"run_in_background":true', b'"backgroundTaskId"', b"<task-notification>", b'"name":"TaskStop"', b'"name":"KillShell"')
+NOTIFIED_TASK = re.compile(r"\A<task-notification>\s*<task-id>([\w-]+)</task-id>")
+STOPPING_TOOLS = {"TaskStop": "task_id", "KillShell": "shell_id"}
+LSOF_TIMEOUT_SECONDS = 5
+LABEL_LENGTH = 80
+
+
+@dataclass(frozen=True)
+class RunningTask:
+    task: str
+    label: str
+    processes: list[str]
+    ports: list[str]
+
+
+def transcript_files(transcript: pathlib.Path) -> list[pathlib.Path]:
+    subagents = transcript.with_suffix("") / "subagents"
+
+    return [transcript, *sorted(subagents.glob("agent-*.jsonl"))]
+
+
+def new_lines(path: pathlib.Path, offset: int) -> tuple[list[bytes], int]:
+    try:
+        with open(path, "rb") as transcript:
+            size = transcript.seek(0, os.SEEK_END)
+            start = offset if offset <= size else 0
+            transcript.seek(start)
+            data = transcript.read()
+    except OSError:
+        return [], offset
+
+    end = data.rfind(b"\n") + 1
+    spans = set()
+
+    for marker in MARKERS:
+        position = data.find(marker, 0, end)
+
+        while position >= 0:
+            line_start = data.rfind(b"\n", 0, position) + 1
+            line_end = data.find(b"\n", position, end)
+            spans.add((line_start, line_end))
+            position = data.find(marker, line_end, end)
+
+    return [data[line_start:line_end] for line_start, line_end in sorted(spans)], start + end
+
+
+def label(tool_input: dict[str, Any]) -> str:
+    text = str(tool_input.get("description") or tool_input.get("command") or "").strip()
+    first_line = text.splitlines()[0] if text else ""
+
+    return first_line[:LABEL_LENGTH]
+
+
+def read_tool_uses(record: dict[str, Any], stored: dict[str, Any]) -> None:
+    content = record.get("message", {}).get("content")
+
+    for block in content if isinstance(content, list) else []:
+        if not isinstance(block, dict) or block.get("type") != "tool_use":
+            continue
+
+        name, tool_input = block.get("name"), block.get("input") or {}
+
+        if name == "Bash" and tool_input.get("run_in_background"):
+            stored["labels"][block.get("id", "")] = label(tool_input)
+        elif name in STOPPING_TOOLS:
+            stored["ended"].append(str(tool_input.get(STOPPING_TOOLS[name], "")))
+
+
+def read_launch(record: dict[str, Any], stored: dict[str, Any]) -> None:
+    result = record.get("toolUseResult")
+
+    if not isinstance(result, dict) or not result.get("backgroundTaskId") or not result.get("backgroundOutputPath"):
+        return
+
+    content = record.get("message", {}).get("content")
+    tool_use_ids = [block.get("tool_use_id") for block in content if isinstance(block, dict)] if isinstance(content, list) else []
+    labels = [stored["labels"].pop(tool_use_id, "") for tool_use_id in tool_use_ids if tool_use_id]
+    known_labels = [known_label for known_label in labels if known_label]
+    stored["started"][result["backgroundTaskId"]] = {"path": result["backgroundOutputPath"], "label": known_labels[0] if known_labels else ""}
+
+
+def read_notification(record: dict[str, Any], stored: dict[str, Any]) -> None:
+    content = record.get("content") if record.get("type") == "queue-operation" else record.get("message", {}).get("content")
+    notified = NOTIFIED_TASK.match(content) if isinstance(content, str) else None
+
+    if notified:
+        stored["ended"].append(notified.group(1))
+
+
+def read_record(line: bytes, stored: dict[str, Any]) -> None:
+    try:
+        record = json.loads(line)
+    except ValueError:
+        return
+
+    if not isinstance(record, dict):
+        return
+
+    read_tool_uses(record, stored)
+    read_launch(record, stored)
+    read_notification(record, stored)
+
+
+def open_tasks(hook_event: dict[str, Any]) -> dict[str, dict[str, str]]:
+    transcript = pathlib.Path(str(hook_event.get("transcript_path") or ""))
+
+    if not transcript.is_file():
+        return {}
+
+    def scan(stored: dict[str, Any]) -> dict[str, dict[str, str]]:
+        offsets = stored.setdefault("offsets", {})
+        stored.setdefault("labels", {})
+        stored.setdefault("started", {})
+        ended = set(stored.get("ended", []))
+        stored["ended"] = []
+
+        for path in transcript_files(transcript):
+            lines, offsets[str(path)] = new_lines(path, offsets.get(str(path), 0))
+
+            for line in lines:
+                read_record(line, stored)
+
+        ended.update(stored["ended"])
+        stored["started"] = {task: details for task, details in stored["started"].items() if task not in ended}
+        stored["ended"] = sorted(ended)
+
+        return dict(stored["started"])
+
+    return JsonStore("verify-changes", event.session_name(hook_event) + "-background").update(scan)
+
+
+def lsof(*arguments: str) -> str:
+    try:
+        completed = subprocess.run(
+            ["lsof", *arguments],
+            capture_output=True,
+            text=True,
+            timeout=LSOF_TIMEOUT_SECONDS,
+            stdin=subprocess.DEVNULL,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+
+    return completed.stdout
+
+
+def fields(output: str) -> list[tuple[str, str]]:
+    return [(line[0], line[1:]) for line in output.splitlines() if line]
+
+
+def holders(paths: list[str]) -> dict[str, dict[str, str]]:
+    held: dict[str, dict[str, str]] = {}
+    pid, command = "", ""
+    output = lsof("-F", "pcn", "--", *paths)
+
+    for field, value in fields(output):
+        if field == "p":
+            pid = value
+        elif field == "c":
+            command = value
+        elif field == "n":
+            held.setdefault(value, {})[pid] = command
+
+    return held
+
+
+def listening_ports(pids: list[str]) -> dict[str, list[str]]:
+    ports: dict[str, list[str]] = {}
+    pid = ""
+    output = lsof("-a", "-p", ",".join(pids), "-iTCP", "-sTCP:LISTEN", "-P", "-n", "-F", "pn")
+
+    for field, value in fields(output):
+        if field == "p":
+            pid = value
+        elif field == "n":
+            ports.setdefault(pid, []).append(value.rpartition(":")[2])
+
+    return ports
+
+
+def running_tasks(tasks: dict[str, dict[str, str]]) -> list[RunningTask]:
+    paths = {os.path.realpath(details["path"]): task for task, details in tasks.items() if os.path.isfile(details["path"])}
+
+    if not paths or not shutil.which("lsof"):
+        return []
+
+    held_paths = holders(sorted(paths))
+    held = {paths[path]: processes for path, processes in held_paths.items() if path in paths}
+    pids = sorted({pid for processes in held.values() for pid in processes})
+    ports = listening_ports(pids) if held else {}
+
+    return [
+        RunningTask(
+            task,
+            tasks[task]["label"],
+            [command + " " + pid for pid, command in sorted(processes.items())],
+            sorted({port for pid in processes for port in ports.get(pid, [])}),
+        )
+        for task, processes in sorted(held.items())
+    ]
+
+
+def describe(running: RunningTask) -> str:
+    listening = ", listening on " + ", ".join(running.ports) if running.ports else ""
+    name = running.label + " (task " + running.task + ")" if running.label else "task " + running.task
+
+    return "- " + name + ": " + ", ".join(running.processes) + listening
+
+
+def report(hook_event: dict[str, Any]) -> str:
+    reported = ReportedOnce("verify-changes", event.session_name(hook_event))
+    tasks = open_tasks(hook_event)
+    unreported_keys = set(reported.unreported(["background " + task for task in tasks]))
+    candidates = {task: details for task, details in tasks.items() if "background " + task in unreported_keys}
+    running = running_tasks(candidates) if candidates else []
+
+    if not running:
+        return ""
+
+    reported.keep_new(["background " + item.task for item in running], len(running))
+
+    return (
+        "These background commands you started are still running:\n"
+        + "\n".join(describe(item) for item in running)
+        + "\nStop each one before you finish, or say in one line why it keeps running."
+    )
