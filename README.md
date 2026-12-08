@@ -83,7 +83,7 @@ Each check line is `<phase> <repository> <path glob> <command>`:
 
 Commands run from the repository root. `edit` checks run side by side; `turn` and `handoff` checks run one at a time per repository. A missing command is skipped.
 
-A failed check is reported to the agent once. A finding that names a `path:line` is remembered by its file, rule and line text, so moving the line does not report it again. A failed `turn` check blocks once; after one fix attempt it is shown to you instead. State is per session, and a subagent's edits are its own: they never fail its parent's configured `turn` checks. The bundled style check at the end of a turn does cover repositories a subagent edited, naming the repository when it is not the working directory's.
+A failed check is reported to the agent once. A finding that names a `path:line` is remembered by its file, rule and line text, so moving the line does not report it again. A failed `turn` check blocks once; after one fix attempt it is shown to you instead. State is per session, and a subagent's edits are its own: they never fail its parent's configured `turn` checks. The bundled style check at the end of a turn covers repositories a subagent edited once that subagent has finished, naming the repository when it is not the working directory's.
 
 `edit` and `turn` checks you configure see only the agent's Edit and Write tool changes. `handoff` checks see every change on the branch, however it was made.
 
@@ -93,7 +93,7 @@ When a review catches a repeat mistake, `review-code` proposes a deterministic r
 
 ### Style check
 
-`~/.agents/checks/style-check.py` runs as an `edit` check, at the end of every turn and as a `handoff` check in every repository with no configuration. At the end of a turn it checks the lines added in the repositories of the session's working directory and edited files, so edits made from the shell, by scripts or by hand are caught without a handoff:
+`~/.agents/checks/style-check.py` runs as an `edit` check, at the end of every turn and as a `handoff` check in every repository with no configuration. At the end of a turn it checks the lines added in the repositories of the session's working directory and edited files (a subagent's once it has finished), so edits made from the shell, by scripts or by hand are caught without a handoff:
 
 - Lines come from the branch's diff against trunk (untracked files count fully, a moved file only its changed lines), limited to files changed since the session's first turn check, so a commit made during the session counts and lines merged in from trunk do not
 - Without a trunk to compare against, the session's first turn check is the baseline

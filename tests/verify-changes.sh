@@ -331,6 +331,27 @@ expect 'a turn names an edited repository outside the working directory' '"decis
 
 expect 'a turn outside any repository the session touched is silent' '^$' "$(run_hook turn '{"session_id":"elsewhere","cwd":"'"$temporary_root"'"}')"
 
+readonly helper_project="$temporary_root/helper-project"
+readonly family_transcript="$temporary_root/family.jsonl"
+readonly helper_transcript="$temporary_root/family/subagents/agent-helper.jsonl"
+
+family_turn() {
+  run_hook turn '{"session_id":"family","cwd":"'"$temporary_root"'","transcript_path":"'"$family_transcript"'"}'
+}
+
+git init -q -b main "$helper_project"
+printf 'export const ready = true;\n' >"$helper_project/clean.ts"
+git -C "$helper_project" add -A
+git -C "$helper_project" -c user.name=test -c user.email=test@example.com -c commit.gpgsign=false commit -q -m base
+mkdir -p "$(dirname "$helper_transcript")"
+printf '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"toolu_helper","name":"Edit","input":{}}]}}\n' >"$helper_transcript"
+: >"$family_transcript"
+run_hook edit '{"session_id":"family","agent_id":"helper","agent_type":"general-purpose","tool_name":"Edit","tool_input":{"file_path":"'"$helper_project"'/clean.ts"}}' >/dev/null
+printf 'if (helper) return;\n' >"$helper_project/late.ts"
+expect 'a running subagent'"'"'s repository is left to it at the parent'"'"'s turn' '^$' "$(family_turn)"
+printf '{"agentType":"general-purpose","finished":true}' >"${helper_transcript%.jsonl}.meta.json"
+expect 'a finished subagent'"'"'s repository is checked at the parent'"'"'s turn' '"decision": "block".*In [^"]*helper-project, python3 on[^"]*late.ts:1 if without braces' "$(family_turn)"
+
 if ((failures > 0)); then
   exit 1
 fi

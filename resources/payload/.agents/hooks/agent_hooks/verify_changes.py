@@ -328,8 +328,24 @@ def is_watched(settings: Settings, root: str) -> bool:
     return has_checks or settings.weakening_rules.covers(name)
 
 
+def edited_roots_store(hook_event: dict[str, Any]) -> JsonStore:
+    return JsonStore("verify-changes", event.session_name(hook_event) + "-edited-roots")
+
+
+def editing_agent(hook_event: dict[str, Any]) -> str:
+    return event.file_safe(str(hook_event.get("agent_id") or ""))
+
+
 def remember_change(hook_event: dict[str, Any], change: FileChange) -> None:
     edits.record(event.session_name(hook_event), change.root)
+
+    def add_root(stored: dict[str, Any]) -> None:
+        roots = stored.setdefault(editing_agent(hook_event), [])
+
+        if change.root not in roots:
+            roots.append(change.root)
+
+    edited_roots_store(hook_event).update(add_root)
 
     def add_file(stored: dict[str, Any]) -> None:
         files = stored.setdefault("changes", {}).setdefault(change.root, [])
@@ -460,10 +476,19 @@ def turn_style_store(hook_event: dict[str, Any]) -> JsonStore:
     return JsonStore("verify-changes", event.agent_name(hook_event) + "-turn-style")
 
 
-def session_roots(hook_event: dict[str, Any]) -> list[str]:
+def finished_subagents(hook_event: dict[str, Any], edited_roots: dict[str, list[str]]) -> list[str]:
+    transcript = pathlib.Path(str(hook_event.get("transcript_path") or ""))
+    ended = set(background_tasks.task_store(hook_event).load().get("ended", []))
+    own_agent = editing_agent(hook_event)
+
+    return sorted(agent for agent in edited_roots if agent and agent != own_agent and background_tasks.has_finished(transcript, agent, ended))
+
+
+def session_roots(hook_event: dict[str, Any], edited_roots: dict[str, list[str]], finished: list[str]) -> list[str]:
     cwd = str(hook_event.get("cwd") or "")
     roots = {repository.toplevel(cwd)} if cwd and os.path.isdir(cwd) else set()
-    roots.update(root for root in edits.last_edits(event.session_name(hook_event)) if os.path.isdir(root))
+    agents = [editing_agent(hook_event), *finished]
+    roots.update(root for agent in agents for root in edited_roots.get(agent, []) if os.path.isdir(root))
 
     return sorted(root for root in roots if root)
 
@@ -574,14 +599,17 @@ def turn_style_report(config: Config, hook_event: dict[str, Any]) -> str:
     store = turn_style_store(hook_event)
     checked = store.load()
     sizes = transcript_sizes(hook_event)
+    edited_roots = edited_roots_store(hook_event).load()
+    finished = finished_subagents(hook_event, edited_roots)
+    is_unchanged = checked.get("complete") and checked.get("finished", []) == finished
 
-    if checked.get("complete") and not ran_tools_since(checked.get("transcripts", {}), sizes):
+    if is_unchanged and not ran_tools_since(checked.get("transcripts", {}), sizes):
         return ""
 
     checked_roots = checked.get("roots", {})
     found = []
 
-    for root in session_roots(hook_event):
+    for root in session_roots(hook_event, edited_roots, finished):
         fingerprint = worktree_fingerprint(root)
         previous = checked_roots.get(root, {})
 
@@ -594,7 +622,7 @@ def turn_style_report(config: Config, hook_event: dict[str, Any]) -> str:
         found += [located(hook_event, root, failure) for failure in root_failures]
 
     is_complete = all(checked_root.get("fingerprint") for checked_root in checked_roots.values())
-    store.update(lambda stored: stored.update({"roots": checked_roots, "transcripts": sizes, "complete": is_complete}))
+    store.update(lambda stored: stored.update({"roots": checked_roots, "transcripts": sizes, "complete": is_complete, "finished": finished}))
 
     if not found:
         return ""
@@ -621,7 +649,8 @@ def run_turn(settings: Settings, hook_event: dict[str, Any]) -> None:
         return
 
     state.clear()
-    found_reports = [turn_style_report(settings.config, hook_event), *completion_reports(settings, hook_event), background_tasks.report(hook_event)]
+    background_report = background_tasks.report(hook_event)
+    found_reports = [turn_style_report(settings.config, hook_event), *completion_reports(settings, hook_event), background_report]
     reports = [report for report in found_reports if report]
 
     if reports:
