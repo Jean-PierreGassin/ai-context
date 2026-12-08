@@ -87,6 +87,10 @@ A failed check is reported to the agent once. A finding that names a `path:line`
 
 `edit` and `turn` checks you configure see only the agent's Edit and Write tool changes. `handoff` checks see every change on the branch, however it was made.
 
+### Review findings caused by the change
+
+The reviewer returns findings as JSON, and `review-code` runs them through `attribute-findings.py` before reporting. A finding counts only when its code is on a line the branch added and occurs more often than at the merge base. Code the branch left as it was is listed under "Not caused by this change", and code it reduced is noted as an improvement. A finding with a test reproduction is rerun in temporary base and head worktrees, and one that fails on base too is not caused by the change.
+
 ### Recurring review findings
 
 When a review catches a repeat mistake, `review-code` proposes a deterministic rule instead of a Markdown instruction: a project lint rule, then an `edit` check, then a `weakening` pattern. It adds the rule only once you approve.

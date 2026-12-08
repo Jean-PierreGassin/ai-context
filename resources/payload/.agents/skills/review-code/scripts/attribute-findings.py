@@ -61,6 +61,7 @@ class ReviewRange:
     merge_base: str
     head: str | None
     changes: list[FileChange] = field(default_factory=list)
+    untracked: list[str] = field(default_factory=list)
     texts: dict[tuple[str, str], str] = field(default_factory=dict)
 
     def git(self, *arguments: str) -> subprocess.CompletedProcess[str]:
@@ -85,7 +86,7 @@ class ReviewRange:
         return shown.stdout if shown.returncode == 0 else ""
 
     def change_at(self, path: str) -> FileChange | None:
-        return next((change for change in self.changes if change.head_path == path), None)
+        return next((change for change in self.changes if path in (change.head_path, change.base_path)), None)
 
 
 def read_file(path: pathlib.Path) -> str:
@@ -125,7 +126,7 @@ def added_lines(review: ReviewRange) -> dict[str, set[int]]:
 
     for row in patch.stdout.splitlines():
         if row.startswith("+++ "):
-            current = row[len("+++ b/"):] if row.startswith("+++ b/") else None
+            current = row[len("+++ b/"):].rstrip("\t") if row.startswith("+++ b/") else None
             continue
 
         hunk = HUNK.match(row)
@@ -147,9 +148,9 @@ def collect_changes(review: ReviewRange) -> None:
     if review.head is not None:
         return
 
-    untracked = review.git("ls-files", "--others", "--exclude-standard", "-z").stdout.split("\0")
+    review.untracked = [path for path in review.git("ls-files", "--others", "--exclude-standard", "-z").stdout.split("\0") if path]
 
-    for path in filter(None, untracked):
+    for path in review.untracked:
         line_count = len(review.text("head", path).splitlines())
         review.changes.append(FileChange(None, path, frozenset(range(1, line_count + 1))))
 
@@ -219,28 +220,36 @@ def without_wrapper(arguments: list[str]) -> list[str]:
     return arguments
 
 
+def is_test_file_argument(argument: str) -> bool:
+    path = pathlib.PurePosixPath(argument)
+
+    return not path.is_absolute() and ".." not in path.parts and prove_tests.is_test_path(argument)
+
+
 def is_test_command(command: str) -> bool:
     if SHELL_SYNTAX.search(command):
         return False
 
     arguments = without_wrapper(shlex.split(command))
 
-    if not arguments:
+    if not arguments or ".." in pathlib.PurePosixPath(arguments[0]).parts:
         return False
 
-    program, rest = pathlib.Path(arguments[0]).name, arguments[1:]
-    operands = [argument for argument in rest if not argument.startswith("-")]
+    program, rest = pathlib.PurePosixPath(arguments[0]).name, arguments[1:]
 
-    if program in TEST_RUNNERS or prove_tests.is_test_path(arguments[0]):
+    if program in TEST_RUNNERS or is_test_file_argument(arguments[0]):
         return True
 
     if program in TEST_SUBCOMMAND_TOOLS:
-        return operands[:1] == ["test"] or operands[:2] == ["run", "test"]
+        return rest[:1] == ["test"] or rest[:2] == ["run", "test"]
 
-    if program in INTERPRETERS and rest[:1] == ["-m"]:
+    if program not in INTERPRETERS:
+        return False
+
+    if rest[:1] == ["-m"]:
         return rest[1:2] != [] and rest[1] in TEST_MODULES
 
-    return program in INTERPRETERS and bool(operands) and (prove_tests.is_test_path(operands[0]) or operands[:2] == ["artisan", "test"])
+    return rest[:2] == ["artisan", "test"] or (rest != [] and is_test_file_argument(rest[0]))
 
 
 def run_status(command: str, tree: pathlib.Path) -> int | None:
@@ -284,19 +293,24 @@ def add_worktree(review: ReviewRange, tree: pathlib.Path, revision: str) -> None
 
 def link_ignored_entries(review: ReviewRange, trees: list[pathlib.Path]) -> None:
     ignored = review.git("ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z").stdout.split("\0")
-    top_level = {pathlib.PurePath(path).parts[0] for path in ignored if path}
+    top_level = sorted(path.rstrip("/") for path in ignored if path and "/" not in path.rstrip("/"))
 
-    for name in sorted(top_level):
+    for name in top_level:
         for tree in trees:
             if not os.path.lexists(tree / name):
                 (tree / name).symlink_to(review.root / name)
 
 
-def copy_from_head(review: ReviewRange, paths: list[str], tree: pathlib.Path) -> None:
+def copy_untracked(review: ReviewRange, paths: list[str], tree: pathlib.Path) -> None:
     for path in paths:
         target = tree / path
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(review.text("head", path))
+        shutil.copy2(review.root / path, target)
+
+
+def check_out_into(tree: pathlib.Path, revision: str, paths: list[str]) -> None:
+    if paths:
+        diff_context.git(tree, "checkout", revision, "--", *paths)
 
 
 def unlink_symlinks(tree: pathlib.Path) -> None:
@@ -309,15 +323,18 @@ def unlink_symlinks(tree: pathlib.Path) -> None:
 def checkouts(review: ReviewRange) -> Iterator[tuple[pathlib.Path, pathlib.Path]]:
     scratch = pathlib.Path(tempfile.mkdtemp(prefix="attribute-findings-"))
     head_tree, base_tree = scratch / "head", scratch / "base"
-    head_revision = review.head or review.git("stash", "create").stdout.strip() or "HEAD"
-    untracked = [change.head_path for change in review.changes if change.base_path is None and review.head is None]
+    head_reference = review.head or review.git("stash", "create").stdout.strip() or "HEAD"
+    head_revision = review.git("rev-parse", "--verify", f"{head_reference}^{{commit}}").stdout.strip()
     head_tests = [change.head_path for change in review.changes if change.head_path and prove_tests.is_test_path(change.head_path)]
+    tracked_tests = [path for path in head_tests if path not in review.untracked]
+    untracked_tests = [path for path in head_tests if path in review.untracked]
 
     try:
         add_worktree(review, head_tree, head_revision)
         add_worktree(review, base_tree, review.merge_base)
-        copy_from_head(review, untracked, head_tree)
-        copy_from_head(review, head_tests, base_tree)
+        copy_untracked(review, review.untracked, head_tree)
+        check_out_into(base_tree, head_revision, tracked_tests)
+        copy_untracked(review, untracked_tests, base_tree)
         link_ignored_entries(review, [head_tree, base_tree])
         yield head_tree, base_tree
     finally:
@@ -354,7 +371,7 @@ def attribute(findings: list[dict], review: ReviewRange) -> None:
         finding["attribution"], finding["evidence"] = classify(finding, review)
         result = finding.get("reproduction_result")
 
-        if result == "fails on base too":
+        if result == "fails on base too" and finding["evidence"]["base_count"] > 0:
             finding["attribution"] = "pre-existing"
         elif result == "passes on base":
             finding["attribution"] = "introduced"

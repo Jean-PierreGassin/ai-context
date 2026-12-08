@@ -14,6 +14,8 @@ FIXTURE = REPO_ROOT / "evals" / "skills" / "review-code" / "fixtures" / "improve
 ROUNDED_LINE_TOTAL = 'round(item["price"] * item["quantity"], 2)'
 VALUE_TEST = "import unittest\n\nimport app\n\n\nclass AppTest(unittest.TestCase):\n    def test_value(self):\n        self.assertEqual(app.VALUE, 2)\n"
 RUN_VALUE_TEST = "python3 -m unittest tests/test_app.py"
+NEW_PACKAGE_TEST = "import unittest\n\nfrom newpkg import VALUE\n\n\nclass NewPackageTest(unittest.TestCase):\n    def test_value(self):\n        self.assertEqual(VALUE, 2)\n"
+TREE_TEST = "import pathlib\nimport unittest\n\n\nclass TreeTest(unittest.TestCase):\n    def test_package_is_absent(self):\n        self.assertFalse(pathlib.Path(\"newpkg\").exists())\n"
 
 
 def git(repo: pathlib.Path, *arguments: str) -> str:
@@ -82,20 +84,21 @@ class AttributeFindingsTests(unittest.TestCase):
 
     def test_added_lines_with_a_new_problem_are_introduced(self) -> None:
         self.commit_base({"app.py": "VALUE = 1\n"})
-        self.commit_head({"app.py": "VALUE = 1\nSECRET = \"hunter2\"\n", "new.py": "eval(source)\n"})
+        self.commit_head({"app.py": "VALUE = 1\nSECRET = \"hunter2\"\n", "new.py": "eval(source)\n", "spaced name.py": "compile(source)\n"})
         write(self.repo, {"untracked.py": "exec(source)\n"})
 
         report = self.attribute([
             finding("app.py", 2, 'SECRET = "hunter2"'),
             finding("new.py", 1, "eval(source)"),
+            finding("spaced name.py", 1, "compile(source)"),
             finding("untracked.py", 1, "exec(source)"),
         ])
 
         self.assertEqual(
             self.attributions(report),
-            {"app.py:2": "introduced", "new.py:1": "introduced", "untracked.py:1": "introduced"},
+            {"app.py:2": "introduced", "new.py:1": "introduced", "spaced name.py:1": "introduced", "untracked.py:1": "introduced"},
         )
-        self.assertEqual(len(report["findings"]), 3)
+        self.assertEqual(len(report["findings"]), 4)
 
     def test_untouched_problem_in_a_touched_file_is_pre_existing(self) -> None:
         self.commit_base({"app.py": "result = eval(user_input)\nVALUE = 1\n"})
@@ -121,9 +124,10 @@ class AttributeFindingsTests(unittest.TestCase):
         git(self.repo, "rm", "-q", "b.py")
         git(self.repo, "commit", "-m", "head")
 
-        report = self.attribute([finding("a.py", 1, "eval(source)")])
+        report = self.attribute([finding("a.py", 1, "eval(source)"), finding("b.py", 1, "eval(source)")])
 
-        self.assertEqual(self.attributions(report), {"a.py:1": "improved"})
+        self.assertEqual(self.attributions(report), {"a.py:1": "improved", "b.py:1": "improved"})
+        self.assertEqual([item["evidence"]["base_count"] for item in report["improvements"]], [2, 1])
 
     def test_renamed_file_keeps_its_old_code_pre_existing(self) -> None:
         body = "".join(f"def step_{number}():\n    return {number}\n\n" for number in range(10))
@@ -139,31 +143,65 @@ class AttributeFindingsTests(unittest.TestCase):
         self.assertEqual(self.attributions(report), {"new_name.py:1": "pre-existing", "new_name.py:32": "introduced"})
 
     def test_reproduction_that_fails_on_base_too_is_pre_existing(self) -> None:
-        self.commit_base({"app.py": "VALUE = 1\n", "tests/test_app.py": VALUE_TEST})
-        self.commit_head({"app.py": "VALUE = 1\nOTHER = 3\n"})
         marker = self.tmp / "unsafe-command-ran"
+        self.commit_base({"app.py": "VALUE = 1\n", "tests/test_app.py": VALUE_TEST})
+        self.commit_head({"app.py": "VALUE = 1\nOTHER = 3\nVALUE = 1\n", "make_marker.py": f"open({str(marker)!r}, 'w')\n"})
+        unsafe_commands = [
+            f"{RUN_VALUE_TEST}; touch {marker}",
+            f"bash -c 'touch {marker} tests/'",
+            "python3 tests/../make_marker.py",
+            f"python3 {self.repo / 'tests' / '..' / 'make_marker.py'}",
+        ]
 
         report = self.attribute([
-            finding("app.py", 2, "OTHER = 3", reproduction=RUN_VALUE_TEST),
-            finding("app.py", 2, "OTHER = 3", reproduction=f"{RUN_VALUE_TEST}; touch {marker}"),
+            finding("app.py", 3, "VALUE = 1", reproduction=RUN_VALUE_TEST),
+            *[finding("app.py", 2, "OTHER = 3", reproduction=command) for command in unsafe_commands],
         ])
 
         reproduced, unsafe = report["not_caused_by_this_change"], report["findings"]
         self.assertEqual([item["reproduction_result"] for item in reproduced], ["fails on base too"])
-        self.assertEqual([item["reproduction_result"] for item in unsafe], ["unverified: not a test command"])
-        self.assertEqual(unsafe[0]["attribution"], "introduced")
+        self.assertEqual({item["reproduction_result"] for item in unsafe}, {"unverified: not a test command"})
+        self.assertEqual({item["attribution"] for item in unsafe}, {"introduced"})
+        self.assertEqual(len(unsafe), len(unsafe_commands))
         self.assertFalse(marker.exists())
         self.assertEqual(len(git(self.repo, "worktree", "list").splitlines()), 1)
         self.assertEqual(git(self.repo, "status", "--porcelain"), "")
 
     def test_reproduction_that_passes_on_base_is_introduced(self) -> None:
         self.commit_base({"app.py": "VALUE = 2\n"})
-        self.commit_head({"app.py": "OFFSET = 1\nVALUE = 2 + OFFSET\n", "tests/test_app.py": VALUE_TEST})
+        self.commit_head({
+            "app.py": "OFFSET = 1\nVALUE = 2 + OFFSET\n",
+            "tests/test_app.py": VALUE_TEST,
+            "tests/check.sh": "#!/bin/sh\ngrep -qx 'VALUE = 2' app.py\n",
+        })
+        (self.repo / "tests" / "check.sh").chmod(0o755)
+        git(self.repo, "commit", "-qam", "make the check executable")
 
-        report = self.attribute([finding("app.py", 2, "VALUE = 2", reproduction=RUN_VALUE_TEST)])
+        report = self.attribute([
+            finding("app.py", 2, "VALUE = 2", reproduction=RUN_VALUE_TEST),
+            finding("app.py", 2, "VALUE = 2", reproduction="./tests/check.sh"),
+        ])
+
+        self.assertEqual([item["reproduction_result"] for item in report["findings"]], ["passes on base", "passes on base"])
+        self.assertEqual({item["attribution"] for item in report["findings"]}, {"introduced"})
+
+    def test_failing_on_base_does_not_hide_code_the_branch_adds(self) -> None:
+        self.commit_base({"app.py": "VALUE = 2\n"})
+        self.commit_head({"newpkg/__init__.py": "VALUE = 3\n", "tests/test_new.py": NEW_PACKAGE_TEST})
+
+        report = self.attribute([finding("newpkg/__init__.py", 1, "VALUE = 3", reproduction="python3 -m unittest tests/test_new.py")])
+
+        self.assertEqual(report["findings"][0]["reproduction_result"], "fails on base too")
+        self.assertEqual(report["findings"][0]["attribution"], "introduced")
+
+    def test_base_checkout_never_holds_head_only_paths(self) -> None:
+        self.commit_base({".gitignore": "__pycache__/\n", "app.py": "VALUE = 2\n"})
+        self.commit_head({"newpkg/__init__.py": "VALUE = 3\n", "tests/test_tree.py": TREE_TEST})
+        write(self.repo, {"newpkg/__pycache__/cached.txt": "cached\n"})
+
+        report = self.attribute([finding("newpkg/__init__.py", 1, "VALUE = 3", reproduction="python3 -m unittest tests/test_tree.py")])
 
         self.assertEqual(report["findings"][0]["reproduction_result"], "passes on base")
-        self.assertEqual(report["findings"][0]["attribution"], "introduced")
 
 
 if __name__ == "__main__":
