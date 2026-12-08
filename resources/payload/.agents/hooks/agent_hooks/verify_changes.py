@@ -446,14 +446,14 @@ def claims_reports(config: Config, hook_event: dict[str, Any], message: str) -> 
     return [completion.claims_report(claims, repository_names)]
 
 
-def response_rules_reports(settings: Settings, hook_event: dict[str, Any], message: str) -> list[str]:
+def response_rules_reports(settings: Settings, hook_event: dict[str, Any], message: str, has_edits: bool) -> list[str]:
     retry = response_retry(hook_event)
 
     if hook_event.get("stop_hook_active") and retry.load():
         retry.clear()
         return []
 
-    report = completion.response_rules_report(message, settings.response_rules)
+    report = completion.response_rules_report(message, settings.response_rules, has_edits)
 
     if not report:
         return []
@@ -463,13 +463,13 @@ def response_rules_reports(settings: Settings, hook_event: dict[str, Any], messa
     return [report]
 
 
-def completion_reports(settings: Settings, hook_event: dict[str, Any]) -> list[str]:
+def completion_reports(settings: Settings, hook_event: dict[str, Any], has_edits: bool) -> list[str]:
     message = hook_event.get("last_assistant_message") or ""
 
     if not message:
         return []
 
-    return claims_reports(settings.config, hook_event, message) + response_rules_reports(settings, hook_event, message)
+    return claims_reports(settings.config, hook_event, message) + response_rules_reports(settings, hook_event, message, has_edits)
 
 
 def turn_style_store(hook_event: dict[str, Any]) -> JsonStore:
@@ -650,7 +650,7 @@ def run_turn(settings: Settings, hook_event: dict[str, Any]) -> None:
 
     state.clear()
     background_report = background_tasks.report(hook_event)
-    found_reports = [turn_style_report(settings.config, hook_event), *completion_reports(settings, hook_event), background_report]
+    found_reports = [turn_style_report(settings.config, hook_event), *completion_reports(settings, hook_event, bool(changes)), background_report]
     reports = [report for report in found_reports if report]
 
     if reports:

@@ -151,10 +151,11 @@ When a turn ends while a background command Claude started, or one of its subage
 
 ### Response rules
 
-`${XDG_CONFIG_HOME:-$HOME/.config}/agents/response-rules` lists patterns a reply must not contain, one `<name> <pattern>` per line. A reply that breaks one is sent back once to be rewritten.
+`${XDG_CONFIG_HOME:-$HOME/.config}/agents/response-rules` lists patterns a reply must not contain, one `<name> <pattern>` per line. A reply that breaks one is sent back once to be rewritten. A line starting with `after-edits` applies only to a reply ending a turn that edited files. Patterns are Python regular expressions searched in the reply's prose, outside code and quotes.
 
 ```text
 em-dash —
+after-edits permission-question (?i)\bwant me to\b[^?\n]*\?\W*\Z
 ```
 
 ## Check and restore
