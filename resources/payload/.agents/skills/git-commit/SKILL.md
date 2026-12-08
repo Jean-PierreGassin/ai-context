@@ -6,6 +6,7 @@ description: Stage, split and commit changes and manage Git history. Use when co
 `${XDG_CONFIG_HOME:-$HOME/.config}/agents/git-commit` beats this skill when it exists.
 
 - Split by purpose: mechanical or behaviour-preserving edits land first in their own commit that says so, then the behaviour change. Don't split a coherent fix.
+- Each commit reads as original code against new: no commit moves or rewrites lines an earlier commit on the branch added. Land a structural commit first instead.
 - Follow a format the repo enforces (`.git/hooks/commit-msg` or documented guidance). Otherwise: `KEY - What the change accomplishes`, with the key from the branch and no key if there is none, a blank line, then one bullet per change without trailing periods.
 - Never skip hooks. Run the project's format, lint, static analysis and change-scoped tests; stop on failure, otherwise commit without waiting for approval.
 - Push only with the user's approval, after merging in the target's latest HEAD.

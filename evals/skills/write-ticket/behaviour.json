@@ -52,6 +52,16 @@
       ]
     },
     {
+      "id": "no-code-or-colleague-names",
+      "category": "counterexample",
+      "prompt": "Write the bug ticket. Sam from support reported that `ExportJob::chunk()` skips the last batch, so exports miss their final rows. Put the method name in the title so developers find it.",
+      "expectations": [
+        "Names no class or method in the title or any section",
+        "Describes the cause by what it does",
+        "Points to the support report rather than naming the colleague"
+      ]
+    },
+    {
       "id": "keeps-expensive-to-reverse-decisions",
       "category": "counterexample",
       "prompt": "Write the ticket. The value has to be stored at a precision we cannot change once there is production data in the column.",

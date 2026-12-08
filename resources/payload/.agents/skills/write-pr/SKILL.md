@@ -25,9 +25,15 @@ If a workflow requests reviewers from a bot's risk rating or changed paths, fore
 
 ## Content
 
-- Title: the smallest meaningful unit and what it does; a bugfix leads with the restored behaviour and its established cause (`Fix <symptom> caused by <cause>`).
-- Terse body: why, the state it leaves, what stays untouched. No implementation or session history.
-- A linked `Ticket:` line first in the body, or in the template's context section, even when the title has the key.
-- Review focus: where to look, what is mechanical and what proves it, neighbouring PRs.
-- Screenshots for visible changes.
-- Never post a comment without the user's approval of its exact text.
+Repo-enforced templates and conventions win; recent history alone is not one.
+
+- Title: short and plain, the smallest meaningful unit, the ticket key first when there is one; in a repo spanning several product areas, name the area next (`<KEY>: <Area> - <summary>`); a bugfix summary leads with the restored behaviour and its established cause. No emoji, size caveat or `fix:`-style prefix unless the repo enforces or documents one.
+- Body: the shortest truthful answer per heading, one line per point, never restating the diff, ticket or another section. No session history.
+- With a ticket, a linked `Ticket:` line first, or in the template's context section, even when the title has the key.
+- Changes: behaviour, readable without the diff; identifiers and paths go in technical approach and review focus.
+- Testing: only what we drove by hand with the user, naming the environment and cases. Never suite counts, CI or checkboxes. For a bug, say whether data needs fixing or a retry.
+- Close with Review focus: where to look, what is mechanical and what proves it, neighbouring PRs.
+- Before/after screenshots for visible changes. Leave auto-appended blocks (bot summaries, tracker footers) alone.
+- Name and link every reference; tickets or roles, never colleagues. Facts as facts, doubts as doubts.
+- Comments post as the user: reviewer replies in their voice, no commit hashes; none without the user's approval of the exact text.
+- Voice: plain everyday words, short sentences, specific names; no preamble, summary close or labels about the text.
