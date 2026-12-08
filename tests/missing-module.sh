@@ -61,7 +61,7 @@ expect 'a missing PIL submodule names pillow' 'uv run --with pillow python' "$(f
 from PIL import Image
 EOF' PIL.Image)"
 expect 'the advice warns off the shared interpreter' "uv run --with opencv-python python.*Don't pip install into the shared interpreter" "$(failure 'python3 -c "import cv2"' cv2)"
-expect 'an unmapped module does not guess a package' 'uv run --with <package> python.*openpyxl' "$(failure 'python3 report.py' openpyxl)"
+expect 'an unmapped module is offered as a same-name package' 'uv run --with openpyxl python \.\.\.` if openpyxl is the package' "$(failure 'python3 report.py' openpyxl)"
 expect 'without uv a throwaway environment is suggested' 'python3 -m venv.*pyyaml' "$(failure 'python3 script.py' yaml "$without_uv")"
 reject 'without uv the advice does not mention uv' 'uv run' "$(failure 'python3 script.py' yaml "$without_uv")"
 expect 'a module missing inside a container is silent' '^$' "$(failure 'docker exec api python -c "import evaluate"' evaluate)"

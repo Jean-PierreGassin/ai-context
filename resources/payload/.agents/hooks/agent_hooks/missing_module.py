@@ -36,9 +36,8 @@ def runs_python(command_line: str) -> bool:
 
 
 def advice(module: str, has_uv: bool) -> str:
-    package = PACKAGES.get(module)
-    name = package or "<package>"
-    provider = "" if package else " (the package that provides " + module + ")"
+    name = PACKAGES.get(module, module)
+    provider = "" if module in PACKAGES else " if " + module + " is the package that provides it"
 
     if has_uv:
         return "Python has no " + module + " module here. Run the script with `uv run --with " + name + " python ...`" + provider + ", which uses a throwaway environment. " + SHARED_INTERPRETER
