@@ -20,10 +20,20 @@ from types import ModuleType
 
 SCRIPTS_DIRECTORY = pathlib.Path(__file__).resolve().parent
 PROVE_TESTS = SCRIPTS_DIRECTORY.parent.parent / "verify" / "scripts" / "prove-tests.py"
+DIFF_OPTIONS = ("-M", "--no-color", "--no-ext-diff", "--src-prefix=a/", "--dst-prefix=b/")
 HUNK = re.compile(r"^@@ -\S+ \+(\d+)(?:,(\d+))? @@")
+CONTEXT_LINES = 3
 WHITESPACE = re.compile(r"\s+")
 SHELL_SYNTAX = re.compile(r"[;&|<>`$()\n]")
+FAILURE_LINE = re.compile(r"\b(FAIL(ED|URE)?|ERROR|Error|Exception|[Aa]ssert\w*|not ok)\b|✕|×")
+LOAD_ERROR = re.compile(
+    r"ModuleNotFoundError|ImportError|No module named|Cannot find module|Could not open input file|No such file|not found|collection error|Failed to resolve import",
+    re.IGNORECASE,
+)
+DURATION = re.compile(r"\b\d+(\.\d+)?\s*(ms|s|sec|seconds)\b")
+ADDRESS = re.compile(r"0x[0-9a-fA-F]+")
 REPRODUCTION_TIMEOUT_SECONDS = 600
+SCRATCH_DIRECTORY = "attribution-tmp"
 CLONE_NOFOLLOW = 1
 UNCLONABLE = "unverified: ignored folders cannot be cloned copy-on-write here"
 GROUPS = {
@@ -31,6 +41,7 @@ GROUPS = {
     "pre-existing": "not_caused_by_this_change",
     "improved": "improvements",
     "unverified": "unverified",
+    "unattributed": "unattributed",
 }
 TEST_RUNNERS = {"pytest", "phpunit", "pest", "paratest", "vitest", "jest", "mocha", "rspec", "playwright"}
 TEST_SUBCOMMAND_TOOLS = {"go", "cargo", "npm", "pnpm", "yarn", "bun", "deno", "dotnet", "mix", "composer"}
@@ -51,11 +62,18 @@ diff_context = load_sibling("diff_context", SCRIPTS_DIRECTORY / "diff-context.py
 prove_tests = load_sibling("prove_tests", PROVE_TESTS)
 
 
+@dataclass
+class FileDiff:
+    added: set[int] = field(default_factory=set)
+    removed: list[str] = field(default_factory=list)
+    regions: list[range] = field(default_factory=list)
+
+
 @dataclass(frozen=True)
 class FileChange:
     base_path: str | None
     head_path: str | None
-    added_lines: frozenset[int]
+    diff: FileDiff
 
 
 @dataclass
@@ -92,6 +110,19 @@ class ReviewRange:
         return next((change for change in self.changes if path in (change.head_path, change.base_path)), None)
 
 
+@dataclass(frozen=True)
+class Checkouts:
+    head_tree: pathlib.Path
+    base_tree: pathlib.Path
+    head_only_tests: list[str]
+
+
+@dataclass(frozen=True)
+class Run:
+    status: int | None
+    output: str
+
+
 def read_file(path: pathlib.Path) -> str:
     try:
         return path.read_text(errors="replace")
@@ -103,50 +134,63 @@ def head_arguments(review: ReviewRange) -> list[str]:
     return [review.merge_base] if review.head is None else [review.merge_base, review.head]
 
 
-def renamed_paths(review: ReviewRange) -> dict[str, str | None]:
-    fields = review.git("diff", "-M", "--name-status", "-z", *head_arguments(review)).stdout.split("\0")
-    base_paths: dict[str, str | None] = {}
+def changed_paths(review: ReviewRange) -> list[tuple[str | None, str | None]]:
+    fields = review.git("diff", *DIFF_OPTIONS, "--name-status", "-z", *head_arguments(review)).stdout.split("\0")
+    paths: list[tuple[str | None, str | None]] = []
     index = 0
 
     while index < len(fields) - 1:
-        status = fields[index]
+        status = fields[index][:1]
 
-        if status[:1] in ("R", "C"):
-            base_paths[fields[index + 2]] = fields[index + 1]
+        if status in ("R", "C"):
+            paths.append((fields[index + 1], fields[index + 2]))
             index += 3
             continue
 
-        base_paths[fields[index + 1]] = None if status == "A" else fields[index + 1]
+        path = fields[index + 1]
+        paths.append((None if status == "A" else path, None if status == "D" else path))
         index += 2
 
-    return base_paths
+    return paths
 
 
-def added_lines(review: ReviewRange) -> dict[str, set[int]]:
-    patch = review.git("-c", "core.quotePath=false", "diff", "-M", "-U0", "--no-color", "--no-ext-diff", *head_arguments(review))
-    lines: dict[str, set[int]] = {}
-    current = None
+def header_path(row: str, prefix: str) -> str | None:
+    return row[len(prefix):].rstrip("\t") if row.startswith(prefix) else None
 
-    for row in patch.stdout.splitlines():
-        if row.startswith("+++ "):
-            current = row[len("+++ b/"):].rstrip("\t") if row.startswith("+++ b/") else None
-            continue
 
+def add_hunk(diff: FileDiff, start: int, count: int) -> None:
+    diff.added.update(range(start, start + count))
+    diff.regions.append(range(max(1, start - CONTEXT_LINES), start + max(count, 1) + CONTEXT_LINES))
+
+
+def parse_patch(patch: str) -> dict[str, FileDiff]:
+    diffs: dict[str, FileDiff] = {}
+    base_path, current = None, None
+
+    for row in patch.splitlines():
         hunk = HUNK.match(row)
 
-        if current and hunk:
-            start, count = int(hunk[1]), int(hunk[2] or 1)
-            lines.setdefault(current, set()).update(range(start, start + count))
+        if row.startswith("diff --git "):
+            base_path, current = None, None
+        elif current is None and row.startswith("--- "):
+            base_path = header_path(row, "--- a/")
+        elif current is None and row.startswith("+++ "):
+            current = diffs.setdefault(header_path(row, "+++ b/") or base_path or "", FileDiff())
+        elif current is not None and hunk:
+            add_hunk(current, int(hunk[1]), int(hunk[2] or 1))
+        elif current is not None and row.startswith("-"):
+            current.removed.append(row[1:])
 
-    return lines
+    return diffs
 
 
 def collect_changes(review: ReviewRange) -> None:
-    lines = added_lines(review)
+    patch = review.git("-c", "core.quotePath=false", "diff", *DIFF_OPTIONS, "-U0", *head_arguments(review)).stdout
+    diffs = parse_patch(patch)
 
-    for head_path, base_path in renamed_paths(review).items():
-        exists_at_head = bool(review.text("head", head_path)) or head_path in lines
-        review.changes.append(FileChange(base_path, head_path if exists_at_head else None, frozenset(lines.get(head_path, ()))))
+    for base_path, head_path in changed_paths(review):
+        diff = diffs.get(head_path or "") or diffs.get(base_path or "") or FileDiff()
+        review.changes.append(FileChange(base_path, head_path, diff))
 
     if review.head is not None:
         return
@@ -154,8 +198,9 @@ def collect_changes(review: ReviewRange) -> None:
     review.untracked = [path for path in review.git("ls-files", "--others", "--exclude-standard", "-z").stdout.split("\0") if path]
 
     for path in review.untracked:
-        line_count = len(review.text("head", path).splitlines())
-        review.changes.append(FileChange(None, path, frozenset(range(1, line_count + 1))))
+        diff = FileDiff()
+        add_hunk(diff, 1, len(review.text("head", path).splitlines()))
+        review.changes.append(FileChange(None, path, diff))
 
 
 def normalise(text: str) -> str:
@@ -176,37 +221,76 @@ def occurrences(text: str, snippet: str) -> list[range]:
     ]
 
 
-def cited_snippet(finding: dict, review: ReviewRange, path: str) -> str:
-    if finding.get("snippet"):
-        return finding["snippet"]
+def cited_line(finding: dict) -> int | None:
+    line = finding.get("line")
 
-    lines = review.text("head", path).splitlines()
-    line = int(finding.get("line") or 0)
-
-    return lines[line - 1] if 0 < line <= len(lines) else ""
+    return None if line in (None, "") else int(line)
 
 
-def classify(finding: dict, review: ReviewRange) -> tuple[str, dict]:
+def cited_snippet(finding: dict, head_text: str, line: int | None) -> str:
+    snippet = finding.get("snippet") or ""
+
+    if not isinstance(snippet, str):
+        raise TypeError("snippet is not text")
+
+    lines = head_text.splitlines()
+
+    return snippet or (lines[line - 1] if line and 0 < line <= len(lines) else "")
+
+
+def cited_spans(spans: list[range], line: int | None) -> list[range]:
+    matching = [span for span in spans if line in span]
+    cited = [range(line, line + 1)] if line else []
+
+    return (matching or spans) + cited
+
+
+def overlaps(first: range, second: range) -> bool:
+    return first.start < second.stop and second.start < first.stop
+
+
+def evidence_for(finding: dict, review: ReviewRange) -> dict[str, object]:
     path = relative_path(finding["file"], review.root)
-    snippet = cited_snippet(finding, review, path)
+    line = cited_line(finding)
     change = review.change_at(path)
-    compared = review.changes if change else [*review.changes, FileChange(path, path, frozenset())]
-    base_count = sum(len(occurrences(review.text("base", item.base_path), snippet)) for item in compared)
-    head_count = sum(len(occurrences(review.text("head", item.head_path), snippet)) for item in compared)
-    added = change.added_lines if change else frozenset()
-    on_added_line = any(added.intersection(span) for span in occurrences(review.text("head", path), snippet))
-    evidence = {"base_count": base_count, "head_count": head_count, "on_added_line": on_added_line}
+    diff = change.diff if change else FileDiff()
+    head_text = review.text("head", change.head_path if change else path)
+    snippet = cited_snippet(finding, head_text, line)
+    head_spans = occurrences(head_text, snippet)
+    spans = cited_spans(head_spans, line)
 
-    if base_count == 0 and head_count == 0:
-        return "unverified", evidence
+    return {
+        "base_count": len(occurrences(review.text("base", change.base_path if change else path), snippet)),
+        "head_count": len(head_spans),
+        "on_added_line": any(diff.added.intersection(span) for span in head_spans + spans),
+        "near_change": any(overlaps(region, span) for region in diff.regions for span in spans),
+        "removed_by_change": not head_spans and bool(snippet) and bool(occurrences("\n".join(diff.removed), snippet)),
+    }
 
-    if head_count < base_count:
-        return "improved", evidence
 
-    if on_added_line and head_count > base_count:
-        return "introduced", evidence
+def decide(evidence: dict[str, object]) -> str:
+    if evidence["on_added_line"] or evidence["near_change"] or evidence["removed_by_change"]:
+        return "introduced"
 
-    return "pre-existing", evidence
+    if evidence["base_count"] == 0 and evidence["head_count"] == 0:
+        return "unverified"
+
+    if evidence["head_count"] < evidence["base_count"]:
+        return "improved"
+
+    if evidence["head_count"] > evidence["base_count"]:
+        return "introduced"
+
+    return "pre-existing"
+
+
+def classify(finding: dict, review: ReviewRange) -> tuple[str, dict[str, object]]:
+    if finding.get("file") in (None, ""):
+        return "introduced", {"reason": "not tied to a file"}
+
+    evidence = evidence_for(finding, review)
+
+    return decide(evidence), evidence
 
 
 def relative_path(file: str, root: pathlib.Path) -> str:
@@ -226,11 +310,11 @@ def without_wrapper(arguments: list[str]) -> list[str]:
 def is_test_file_argument(argument: str) -> bool:
     path = pathlib.PurePosixPath(argument)
 
-    return not path.is_absolute() and ".." not in path.parts and prove_tests.is_test_path(argument)
+    return argument != "" and not path.is_absolute() and ".." not in path.parts and prove_tests.is_test_path(argument)
 
 
-def is_test_command(command: str) -> bool:
-    if SHELL_SYNTAX.search(command):
+def is_test_command(command: object) -> bool:
+    if not isinstance(command, str) or SHELL_SYNTAX.search(command):
         return False
 
     arguments = without_wrapper(shlex.split(command))
@@ -255,39 +339,62 @@ def is_test_command(command: str) -> bool:
     return rest[:2] == ["artisan", "test"] or (rest != [] and is_test_file_argument(rest[0]))
 
 
-def run_status(command: str, tree: pathlib.Path) -> int | None:
+def run_reproduction(command: str, tree: pathlib.Path) -> Run:
     try:
         completed = subprocess.run(
             shlex.split(command),
             cwd=tree,
             capture_output=True,
+            text=True,
+            errors="replace",
             timeout=REPRODUCTION_TIMEOUT_SECONDS,
             check=False,
         )
-    except (OSError, subprocess.TimeoutExpired):
-        return None
+    except subprocess.TimeoutExpired:
+        return Run(None, "")
+    except OSError as error:
+        return Run(None, str(error))
 
-    return completed.returncode
+    return Run(completed.returncode, completed.stdout + completed.stderr)
 
 
-def reproduction_result(command: str, head_tree: pathlib.Path, base_tree: pathlib.Path) -> str:
-    head_status = run_status(command, head_tree)
+def failure_signature(run: Run, tree: pathlib.Path) -> frozenset[str]:
+    output = run.output.replace(str(tree.resolve()), "<tree>").replace(str(tree), "<tree>")
+    failure_lines = [line for line in output.splitlines() if FAILURE_LINE.search(line)]
 
-    if head_status is None:
-        return "unverified: did not finish on head"
+    return frozenset(normalise(ADDRESS.sub("<address>", DURATION.sub("<time>", line))) for line in failure_lines)
 
-    if head_status == 0:
-        return "unverified: passes on head"
 
-    base_status = run_status(command, base_tree)
+def compare_failures(head: Run, base: Run, checkouts: Checkouts) -> str:
+    if base.status is None or LOAD_ERROR.search(base.output):
+        return "unverified: base could not load the test"
 
-    if base_status == 0:
-        return "passes on base"
+    if checkouts.head_only_tests:
+        return "unverified: test file is new on this branch"
 
-    if base_status == head_status:
+    head_signature = failure_signature(head, checkouts.head_tree)
+
+    if head_signature and head_signature == failure_signature(base, checkouts.base_tree):
         return "fails on base too"
 
     return "unverified: fails differently on base"
+
+
+def reproduction_result(command: str, checkouts: Checkouts) -> str:
+    head = run_reproduction(command, checkouts.head_tree)
+
+    if head.status is None:
+        return "unverified: did not run on head"
+
+    if head.status == 0:
+        return "unverified: passes on head"
+
+    base = run_reproduction(command, checkouts.base_tree)
+
+    if base.status == 0:
+        return "passes on base"
+
+    return compare_failures(head, base, checkouts)
 
 
 def add_worktree(review: ReviewRange, tree: pathlib.Path, revision: str) -> None:
@@ -306,9 +413,14 @@ def clone_copy_on_write(source: pathlib.Path, target: pathlib.Path) -> bool:
 
 
 def clone_ignored_entries(review: ReviewRange, trees: list[pathlib.Path]) -> bool:
-    ignored = review.git("ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z").stdout.split("\0")
-    top_level = sorted(path.rstrip("/") for path in ignored if path and "/" not in path.rstrip("/"))
-    targets = [(review.root / name, tree / name) for name in top_level for tree in trees if not os.path.lexists(tree / name)]
+    listing = review.git("ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z").stdout.split("\0")
+    ignored = [path.rstrip("/") for path in listing if path]
+    targets = [
+        (review.root / path, tree / path)
+        for path in ignored
+        for tree in trees
+        if (tree / path).parent.is_dir() and not os.path.lexists(tree / path)
+    ]
 
     return all(clone_copy_on_write(source, target) for source, target in targets)
 
@@ -325,24 +437,78 @@ def check_out_into(tree: pathlib.Path, revision: str, paths: list[str]) -> None:
         diff_context.git(tree, "checkout", revision, "--", *paths)
 
 
-@contextlib.contextmanager
-def checkouts(review: ReviewRange) -> Iterator[tuple[pathlib.Path, pathlib.Path] | None]:
-    scratch = pathlib.Path(tempfile.mkdtemp(prefix="attribute-findings-"))
-    head_tree, base_tree = scratch / "head", scratch / "base"
+def scratch_root(review: ReviewRange) -> pathlib.Path:
+    common_directory = pathlib.Path(review.git("rev-parse", "--git-common-dir").stdout.strip())
+
+    return (review.root / common_directory).resolve() / SCRATCH_DIRECTORY
+
+
+def owner_is_running(name: str) -> bool:
+    process_id = name.split("-", 1)[0]
+
+    if not process_id.isdigit():
+        return False
+
+    try:
+        os.kill(int(process_id), 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+
+    return True
+
+
+def remove_if_empty(directory: pathlib.Path) -> None:
+    with contextlib.suppress(OSError):
+        directory.rmdir()
+
+
+def clear_stale_scratch(review: ReviewRange) -> None:
+    root = scratch_root(review)
+
+    if not root.is_dir():
+        return
+
+    stale = [entry for entry in root.iterdir() if not owner_is_running(entry.name)]
+
+    for entry in stale:
+        shutil.rmtree(entry, ignore_errors=True)
+
+    if stale:
+        review.git("worktree", "prune")
+
+    remove_if_empty(root)
+
+
+def prepare_trees(review: ReviewRange, head_tree: pathlib.Path, base_tree: pathlib.Path) -> Checkouts | None:
     head_reference = review.head or review.git("stash", "create").stdout.strip() or "HEAD"
     head_revision = review.git("rev-parse", "--verify", f"{head_reference}^{{commit}}").stdout.strip()
     head_tests = [change.head_path for change in review.changes if change.head_path and prove_tests.is_test_path(change.head_path)]
-    tracked_tests = [path for path in head_tests if path not in review.untracked]
     untracked_tests = [path for path in head_tests if path in review.untracked]
+    head_only_tests = [change.head_path for change in review.changes if change.base_path is None and change.head_path in head_tests]
+
+    add_worktree(review, head_tree, head_revision)
+    add_worktree(review, base_tree, review.merge_base)
+    copy_untracked(review, review.untracked, head_tree)
+    check_out_into(base_tree, head_revision, [path for path in head_tests if path not in untracked_tests])
+    copy_untracked(review, untracked_tests, base_tree)
+
+    if not clone_ignored_entries(review, [head_tree, base_tree]):
+        return None
+
+    return Checkouts(head_tree, base_tree, head_only_tests)
+
+
+@contextlib.contextmanager
+def checkouts_for(review: ReviewRange) -> Iterator[Checkouts | None]:
+    root = scratch_root(review)
+    root.mkdir(parents=True, exist_ok=True)
+    scratch = pathlib.Path(tempfile.mkdtemp(prefix=f"{os.getpid()}-", dir=root))
+    head_tree, base_tree = scratch / "head", scratch / "base"
 
     try:
-        add_worktree(review, head_tree, head_revision)
-        add_worktree(review, base_tree, review.merge_base)
-        copy_untracked(review, review.untracked, head_tree)
-        check_out_into(base_tree, head_revision, tracked_tests)
-        copy_untracked(review, untracked_tests, base_tree)
-        cloned = clone_ignored_entries(review, [head_tree, base_tree])
-        yield (head_tree, base_tree) if cloned else None
+        yield prepare_trees(review, head_tree, base_tree)
     finally:
         for tree in (head_tree, base_tree):
             if tree.exists():
@@ -350,6 +516,7 @@ def checkouts(review: ReviewRange) -> Iterator[tuple[pathlib.Path, pathlib.Path]
 
         review.git("worktree", "prune")
         shutil.rmtree(scratch, ignore_errors=True)
+        remove_if_empty(root)
 
 
 def reproduce(findings: list[dict], review: ReviewRange) -> None:
@@ -364,42 +531,57 @@ def reproduce(findings: list[dict], review: ReviewRange) -> None:
     if not safe:
         return
 
-    with checkouts(review) as trees:
+    with checkouts_for(review) as checkouts:
         for finding in safe:
-            finding["reproduction_result"] = reproduction_result(finding["reproduction"], *trees) if trees else UNCLONABLE
+            finding["reproduction_result"] = reproduction_result(finding["reproduction"], checkouts) if checkouts else UNCLONABLE
 
 
-def attribute(findings: list[dict], review: ReviewRange) -> None:
-    reproduce(findings, review)
+def apply_reproduction(finding: dict) -> None:
+    result = finding.get("reproduction_result")
 
-    for finding in findings:
+    if result == "passes on base":
+        finding["attribution"] = "introduced"
+    elif result == "fails on base too" and finding["evidence"].get("base_count", 0) > 0:
+        finding["attribution"] = "pre-existing"
+
+
+def attribute_one(finding: object, review: ReviewRange) -> dict:
+    if not isinstance(finding, dict):
+        return {"finding": finding, "attribution": "unattributed", "error": "not an object"}
+
+    try:
         finding["attribution"], finding["evidence"] = classify(finding, review)
-        result = finding.get("reproduction_result")
+    except (TypeError, ValueError) as error:
+        return {**finding, "attribution": "unattributed", "error": str(error)}
 
-        if result == "fails on base too" and finding["evidence"]["base_count"] > 0:
-            finding["attribution"] = "pre-existing"
-        elif result == "passes on base":
-            finding["attribution"] = "introduced"
+    apply_reproduction(finding)
+
+    return finding
 
 
-def read_findings(source: str) -> list[dict]:
+def attribute(findings: list[object], review: ReviewRange) -> list[dict]:
+    reproduce([finding for finding in findings if isinstance(finding, dict)], review)
+
+    return [attribute_one(finding, review) for finding in findings]
+
+
+def read_findings(source: str) -> list[object]:
     try:
         data = json.loads(source)
     except json.JSONDecodeError as error:
         raise SystemExit(f"attribute-findings: findings are not JSON: {error}")
 
     findings = data.get("findings", []) if isinstance(data, dict) else data
-    incomplete = [finding for finding in findings if not isinstance(finding, dict) or not finding.get("file")]
 
-    if not isinstance(findings, list) or incomplete:
-        raise SystemExit("attribute-findings: expected a list of findings, each with a file")
+    if not isinstance(findings, list):
+        raise SystemExit("attribute-findings: expected a list of findings")
 
     return findings
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Sort review findings into introduced, pre-existing and improved by the diff range.")
-    parser.add_argument("base", nargs="?", help="Base ref (defaults to the detected trunk)")
+    parser.add_argument("base", nargs="?", help="Branch base ref (defaults to the detected trunk)")
     parser.add_argument("--head", help="Head ref (defaults to the working tree, uncommitted and untracked files included)")
     parser.add_argument("--findings", type=argparse.FileType(), default=sys.stdin, help="Findings JSON file (defaults to stdin)")
     arguments = parser.parse_args(argv)
@@ -413,11 +595,12 @@ def main(argv: list[str] | None = None) -> int:
 
     findings = read_findings(arguments.findings.read())
     review = ReviewRange(root, merge_base, arguments.head)
+    clear_stale_scratch(review)
     collect_changes(review)
-    attribute(findings, review)
+    attributed = attribute(findings, review)
 
     report: dict[str, object] = {"base": base, "merge_base": merge_base, "head": arguments.head or "working tree"}
-    report.update({group: [finding for finding in findings if GROUPS[finding["attribution"]] == group] for group in GROUPS.values()})
+    report.update({group: [finding for finding in attributed if GROUPS[finding["attribution"]] == group] for group in GROUPS.values()})
     print(json.dumps(report, indent=2))
 
     return 0

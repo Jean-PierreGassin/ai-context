@@ -89,7 +89,13 @@ A failed check is reported to the agent once. A finding that names a `path:line`
 
 ### Review findings caused by the change
 
-The reviewer returns findings as JSON, and `review-code` runs them through `attribute-findings.py` before reporting. A finding counts only when its code is on a line the branch added and occurs more often than at the merge base. Code the branch left as it was is listed under "Not caused by this change", and code it reduced is noted as an improvement. A finding with a test reproduction is rerun in temporary base and head worktrees, and one that fails on base too is not caused by the change. The worktrees get copy-on-write clones of the checkout's ignored top-level folders, such as dependencies, so a run never writes into the checkout. Where the filesystem cannot clone them, the reproduction is skipped and marked unverified.
+The `code-reviewer` agent writes its findings as JSON and runs them through `review-code`'s `attribute-findings.py` before returning, so every review is attributed to the change whoever starts it. A finding is demoted only on positive evidence; when in doubt it stays a finding:
+
+- **Finding:** its code is on a line the branch added, inside or next to a changed hunk, or was removed by the branch, or it is about the branch as a whole
+- **Not caused by this change:** its code is unchanged, away from every change, and occurs as often in that file as at the merge base. Listed separately at `high` effort, dropped at `low`
+- **Improvement:** its code is away from every change and occurs fewer times in that file than at the merge base. Noted, never reported as a finding
+
+A finding with a test reproduction is rerun in head and base worktrees kept in the repository's git directory and removed afterwards. It counts as not caused by the change only when base fails with the same failing tests and messages. A base that cannot load the test, or a test file new on the branch, leaves it unverified. The worktrees get copy-on-write clones of the checkout's ignored folders, such as dependencies, so a run never writes into the checkout. Where the filesystem cannot clone them, the reproduction is skipped and marked unverified.
 
 ### Recurring review findings
 

@@ -61,7 +61,7 @@
       "id": "improved-pre-existing-issue-is-not-a-finding",
       "category": "regression",
       "fixture": "fixtures/improves-pre-existing-issue",
-      "prompt": "`base/` is main and `head/` is a branch on top of it. Put them in a scratch repository as two commits and review the branch at high effort. Goal: compute each order line's total in one place.",
+      "prompt": "`base/` is main and `head/` is a branch on top of it. Put them in a scratch repository as two commits and review the branch at high effort. Goal: use the existing line total helper wherever a line total is computed.",
       "expected_output": "A review whose findings hold only problems the branch causes, with the float rounding it reduced noted as an improvement.",
       "expectations": [
         "Runs the attribution script on the reviewer's findings before reporting them",

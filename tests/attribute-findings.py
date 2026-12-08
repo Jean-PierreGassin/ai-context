@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import contextlib
+import ctypes
 import importlib.util
 import io
 import json
@@ -17,7 +18,9 @@ from types import ModuleType
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
 SCRIPT = REPO_ROOT / "resources" / "payload" / ".agents" / "skills" / "review-code" / "scripts" / "attribute-findings.py"
 FIXTURE = REPO_ROOT / "evals" / "skills" / "review-code" / "fixtures" / "improves-pre-existing-issue"
+GROUPS = ("findings", "not_caused_by_this_change", "improvements", "unverified", "unattributed")
 ROUNDED_LINE_TOTAL = 'round(item["price"] * item["quantity"], 2)'
+FILLER = "".join(f"STEP_{number} = {number}\n" for number in range(8))
 VALUE_TEST = "import unittest\n\nimport app\n\n\nclass AppTest(unittest.TestCase):\n    def test_value(self):\n        self.assertEqual(app.VALUE, 2)\n"
 RUN_VALUE_TEST = "python3 -m unittest tests/test_app.py"
 NEW_PACKAGE_TEST = "import unittest\n\nfrom newpkg import VALUE\n\n\nclass NewPackageTest(unittest.TestCase):\n    def test_value(self):\n        self.assertEqual(VALUE, 2)\n"
@@ -28,29 +31,16 @@ DEPENDENCY_TEST = (
     "        self.fail(\"reproduced\")\n"
 )
 RUN_DEPENDENCY_TEST = "python3 -m unittest tests/test_dependency.py"
+NESTED_DEPENDENCY_TEST = (
+    "import pathlib\nimport unittest\n\n\nclass NestedTest(unittest.TestCase):\n    def test_reads_a_nested_dependency(self):\n"
+    "        dependency = pathlib.Path(\"lib/vendor/dep.txt\")\n\n        if dependency.exists():\n            self.fail(dependency.read_text())\n"
+)
+LOCATION_TEST = (
+    "import pathlib\nimport unittest\n\n\nclass LocationTest(unittest.TestCase):\n    def test_runs_outside_the_git_directory(self):\n"
+    "        self.assertNotEqual(pathlib.Path.cwd().parent.parent.name, \"attribution-tmp\")\n"
+)
 UNCLONABLE = "unverified: ignored folders cannot be cloned copy-on-write here"
-
-
-def snapshot(repo: pathlib.Path) -> dict[str, bytes]:
-    files = {}
-
-    for directory, names, file_names in os.walk(repo):
-        names[:] = [name for name in names if name != ".git"]
-
-        for name in file_names:
-            path = pathlib.Path(directory) / name
-            files[str(path.relative_to(repo))] = os.readlink(path).encode() if path.is_symlink() else path.read_bytes()
-
-    return files
-
-
-def load_script() -> ModuleType:
-    specification = importlib.util.spec_from_file_location("attribute_findings", SCRIPT)
-    module = importlib.util.module_from_spec(specification)
-    sys.modules[specification.name] = module
-    specification.loader.exec_module(module)
-
-    return module
+CLONE_NOFOLLOW = 1
 
 
 def git(repo: pathlib.Path, *arguments: str) -> str:
@@ -77,6 +67,50 @@ def finding(file: str, line: int, snippet: str, **extra: str) -> dict[str, objec
     }
 
 
+def snapshot(repo: pathlib.Path) -> dict[str, bytes]:
+    files = {}
+
+    for directory, names, file_names in os.walk(repo):
+        names[:] = [name for name in names if name != ".git"]
+
+        for name in file_names:
+            path = pathlib.Path(directory) / name
+            files[str(path.relative_to(repo))] = os.readlink(path).encode() if path.is_symlink() else path.read_bytes()
+
+    return files
+
+
+def load_script() -> ModuleType:
+    specification = importlib.util.spec_from_file_location("attribute_findings", SCRIPT)
+    module = importlib.util.module_from_spec(specification)
+    sys.modules[specification.name] = module
+    specification.loader.exec_module(module)
+
+    return module
+
+
+def filesystem_clones(directory: pathlib.Path) -> bool:
+    source, target = directory / "clone-probe", directory / "clone-probe-copy"
+    source.write_text("probe\n")
+
+    if sys.platform == "darwin":
+        cloned = ctypes.CDLL(None).clonefile(os.fsencode(source), os.fsencode(target), CLONE_NOFOLLOW) == 0
+    else:
+        cloned = subprocess.run(["cp", "--reflink=always", str(source), str(target)], capture_output=True).returncode == 0
+
+    source.unlink()
+    target.unlink(missing_ok=True)
+
+    return cloned
+
+
+def finished_process_id() -> int:
+    process = subprocess.Popen(["python3", "-c", "pass"])
+    process.wait()
+
+    return process.pid
+
+
 class AttributeFindingsTests(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = pathlib.Path(tempfile.mkdtemp(prefix="attribute-findings-test-"))
@@ -100,7 +134,7 @@ class AttributeFindingsTests(unittest.TestCase):
         git(self.repo, "add", "-A")
         git(self.repo, "commit", "-m", "head")
 
-    def attribute(self, findings: list[dict[str, object]]) -> dict[str, list[dict[str, object]]]:
+    def attribute(self, findings: list[object]) -> dict[str, list[dict[str, object]]]:
         completed = subprocess.run(
             ["python3", str(SCRIPT), "main"],
             cwd=self.repo,
@@ -113,9 +147,13 @@ class AttributeFindingsTests(unittest.TestCase):
         return json.loads(completed.stdout)
 
     def attributions(self, report: dict[str, list[dict[str, object]]]) -> dict[str, str]:
-        groups = ("findings", "not_caused_by_this_change", "improvements", "unverified")
+        return {f"{item['file']}:{item['line']}": item["attribution"] for group in GROUPS[:-1] for item in report[group]}
 
-        return {f"{item['file']}:{item['line']}": item["attribution"] for group in groups for item in report[group]}
+    def reproduction_results(self, report: dict[str, list[dict[str, object]]]) -> list[str]:
+        return [item["reproduction_result"] for group in GROUPS[:-1] for item in report[group] if "reproduction_result" in item]
+
+    def scratch_root(self) -> pathlib.Path:
+        return self.repo / ".git" / "attribution-tmp"
 
     def test_added_lines_with_a_new_problem_are_introduced(self) -> None:
         self.commit_base({"app.py": "VALUE = 1\n"})
@@ -135,14 +173,47 @@ class AttributeFindingsTests(unittest.TestCase):
         )
         self.assertEqual(len(report["findings"]), 4)
 
+    def test_diff_settings_do_not_change_the_attribution(self) -> None:
+        self.commit_base({"app.py": f"result = eval(user_input)\n{FILLER}VALUE = 1\n"})
+        self.commit_head({"app.py": f"result = eval(user_input)\n{FILLER}VALUE = 1\nSECRET = 1\n"})
+        findings = [finding("app.py", 1, "eval(user_input)"), finding("app.py", 11, "SECRET = 1")]
+
+        for setting in ("diff.noprefix", "diff.mnemonicPrefix"):
+            with self.subTest(setting=setting):
+                git(self.repo, "config", setting, "true")
+                report = self.attribute(findings)
+                git(self.repo, "config", "--unset", setting)
+
+                self.assertEqual(self.attributions(report), {"app.py:1": "pre-existing", "app.py:11": "introduced"})
+
     def test_untouched_problem_in_a_touched_file_is_pre_existing(self) -> None:
-        self.commit_base({"app.py": "result = eval(user_input)\nVALUE = 1\n"})
-        self.commit_head({"app.py": "result = eval(user_input)\nVALUE = 2\n"})
+        self.commit_base({"app.py": f"result = eval(user_input)\n{FILLER}VALUE = 1\n"})
+        self.commit_head({"app.py": f"result = eval(user_input)\n{FILLER}VALUE = 2\n"})
 
         report = self.attribute([finding("app.py", 1, "eval(user_input)")])
 
         self.assertEqual(report["findings"], [])
         self.assertEqual(self.attributions(report), {"app.py:1": "pre-existing"})
+
+    def test_code_next_to_a_change_is_introduced(self) -> None:
+        self.commit_base({"app.py": f"{FILLER}result = eval(user_input)\nVALUE = 1\n{FILLER}"})
+        self.commit_head({"app.py": f"{FILLER}result = eval(user_input)\nVALUE = 2\n{FILLER}"})
+
+        report = self.attribute([finding("app.py", 9, "eval(user_input)")])
+
+        self.assertEqual(self.attributions(report), {"app.py:9": "introduced"})
+
+    def test_removing_a_guard_is_introduced_whichever_line_is_cited(self) -> None:
+        self.commit_base({"purge.py": f"{FILLER}def purge(confirmed):\n    if not confirmed:\n        return\n    delete_everything()\n{FILLER}"})
+        self.commit_head({"purge.py": f"{FILLER}def purge(confirmed):\n    delete_everything()\n{FILLER}"})
+
+        report = self.attribute([
+            finding("purge.py", 10, "if not confirmed:"),
+            {**finding("purge.py", 10, "if not confirmed:"), "line": None},
+            finding("purge.py", 10, "delete_everything()"),
+        ])
+
+        self.assertEqual([item["attribution"] for item in report["findings"]], ["introduced", "introduced", "introduced"])
 
     def test_reducing_three_occurrences_to_one_is_an_improvement(self) -> None:
         self.commit_base({"orders.py": (FIXTURE / "base" / "orders.py").read_text()})
@@ -152,17 +223,25 @@ class AttributeFindingsTests(unittest.TestCase):
 
         self.assertEqual(report["findings"], [])
         self.assertEqual(self.attributions(report), {"orders.py:5": "improved"})
-        self.assertEqual(report["improvements"][0]["evidence"], {"base_count": 3, "head_count": 1, "on_added_line": True})
+        evidence = report["improvements"][0]["evidence"]
+        self.assertEqual((evidence["base_count"], evidence["head_count"], evidence["on_added_line"]), (3, 1, False))
 
-    def test_deleting_a_file_that_held_the_problem_is_an_improvement(self) -> None:
-        self.commit_base({"a.py": "eval(source)\n", "b.py": "eval(source)\n"})
-        git(self.repo, "rm", "-q", "b.py")
-        git(self.repo, "commit", "-m", "head")
+    def test_a_finding_on_an_added_line_is_never_an_improvement(self) -> None:
+        base = "".join(f"def step_{number}(item):\n    return {ROUNDED_LINE_TOTAL}\n\n\n" for number in range(3))
+        self.commit_base({"orders.py": base})
+        self.commit_head({"orders.py": f"def line_total(item):\n    return {ROUNDED_LINE_TOTAL}\n"})
+
+        report = self.attribute([finding("orders.py", 2, ROUNDED_LINE_TOTAL)])
+
+        self.assertEqual(self.attributions(report), {"orders.py:2": "introduced"})
+
+    def test_counts_stay_within_the_cited_file(self) -> None:
+        self.commit_base({"a.py": "eval(source)\n", "b.py": f"eval(source)\n{FILLER}eval(source)\n"})
+        self.commit_head({"b.py": f"eval(source)\n{FILLER}"})
 
         report = self.attribute([finding("a.py", 1, "eval(source)"), finding("b.py", 1, "eval(source)")])
 
-        self.assertEqual(self.attributions(report), {"a.py:1": "improved", "b.py:1": "improved"})
-        self.assertEqual([item["evidence"]["base_count"] for item in report["improvements"]], [2, 1])
+        self.assertEqual(self.attributions(report), {"a.py:1": "pre-existing", "b.py:1": "improved"})
 
     def test_renamed_file_keeps_its_old_code_pre_existing(self) -> None:
         body = "".join(f"def step_{number}():\n    return {number}\n\n" for number in range(10))
@@ -177,7 +256,18 @@ class AttributeFindingsTests(unittest.TestCase):
 
         self.assertEqual(self.attributions(report), {"new_name.py:1": "pre-existing", "new_name.py:32": "introduced"})
 
-    def test_reproduction_that_fails_on_base_too_is_pre_existing(self) -> None:
+    def test_findings_without_a_file_pass_and_malformed_ones_do_not_stop_the_batch(self) -> None:
+        self.commit_base({"app.py": "VALUE = 1\n"})
+        self.commit_head({"app.py": "VALUE = 1\nSECRET = 1\n"})
+        branch_level = {"problem": "The branch does not ship alone", "failure": "Deploying it first breaks the client", "rule": "ship alone", "confidence": "confirmed"}
+
+        report = self.attribute([branch_level, "not a finding", {"file": 7}, {"file": "app.py", "line": "two"}, finding("app.py", 2, "SECRET = 1")])
+
+        self.assertEqual([item.get("problem") for item in report["findings"]], ["The branch does not ship alone", "problem"])
+        self.assertEqual(report["findings"][0]["attribution"], "introduced")
+        self.assertEqual(len(report["unattributed"]), 3)
+
+    def test_reproduction_that_fails_the_same_way_on_base_is_pre_existing(self) -> None:
         marker = self.tmp / "unsafe-command-ran"
         self.commit_base({"app.py": "VALUE = 1\n", "tests/test_app.py": VALUE_TEST})
         self.commit_head({"app.py": "VALUE = 1\nOTHER = 3\nVALUE = 1\n", "make_marker.py": f"open({str(marker)!r}, 'w')\n"})
@@ -202,6 +292,24 @@ class AttributeFindingsTests(unittest.TestCase):
         self.assertEqual(len(git(self.repo, "worktree", "list").splitlines()), 1)
         self.assertEqual(git(self.repo, "status", "--porcelain"), "")
 
+    def test_reproduction_that_fails_differently_on_base_is_unverified(self) -> None:
+        self.commit_base({"app.py": "VALUE = 0\n", "tests/test_app.py": VALUE_TEST})
+        self.commit_head({"app.py": "VALUE = 1\n"})
+
+        report = self.attribute([finding("app.py", 1, "VALUE = 1", reproduction=RUN_VALUE_TEST)])
+
+        self.assertEqual(self.reproduction_results(report), ["unverified: fails differently on base"])
+        self.assertEqual(report["findings"][0]["attribution"], "introduced")
+
+    def test_reproduction_with_a_test_new_on_the_branch_is_never_pre_existing(self) -> None:
+        self.commit_base({"app.py": "VALUE = 1\n"})
+        self.commit_head({"app.py": "VALUE = 1\nVALUE = 1\n", "tests/test_app.py": VALUE_TEST})
+
+        report = self.attribute([finding("app.py", 2, "VALUE = 1", reproduction=RUN_VALUE_TEST)])
+
+        self.assertEqual(self.reproduction_results(report), ["unverified: test file is new on this branch"])
+        self.assertEqual(report["findings"][0]["attribution"], "introduced")
+
     def test_reproduction_that_passes_on_base_is_introduced(self) -> None:
         self.commit_base({"app.py": "VALUE = 2\n"})
         self.commit_head({
@@ -220,13 +328,13 @@ class AttributeFindingsTests(unittest.TestCase):
         self.assertEqual([item["reproduction_result"] for item in report["findings"]], ["passes on base", "passes on base"])
         self.assertEqual({item["attribution"] for item in report["findings"]}, {"introduced"})
 
-    def test_failing_on_base_does_not_hide_code_the_branch_adds(self) -> None:
-        self.commit_base({"app.py": "VALUE = 2\n"})
-        self.commit_head({"newpkg/__init__.py": "VALUE = 3\n", "tests/test_new.py": NEW_PACKAGE_TEST})
+    def test_base_that_cannot_load_the_test_is_unverified(self) -> None:
+        self.commit_base({"app.py": "VALUE = 2\n", "tests/test_new.py": NEW_PACKAGE_TEST})
+        self.commit_head({"newpkg/__init__.py": "VALUE = 3\n"})
 
         report = self.attribute([finding("newpkg/__init__.py", 1, "VALUE = 3", reproduction="python3 -m unittest tests/test_new.py")])
 
-        self.assertEqual(report["findings"][0]["reproduction_result"], "fails on base too")
+        self.assertEqual(self.reproduction_results(report), ["unverified: base could not load the test"])
         self.assertEqual(report["findings"][0]["attribution"], "introduced")
 
     def test_base_checkout_never_holds_head_only_paths(self) -> None:
@@ -238,9 +346,21 @@ class AttributeFindingsTests(unittest.TestCase):
 
         self.assertEqual(report["findings"][0]["reproduction_result"], "passes on base")
 
+    def expected_clone_result(self) -> str:
+        return "fails on base too" if filesystem_clones(self.repo / ".git") else UNCLONABLE
+
+    def test_nested_ignored_folders_are_cloned_for_the_run(self) -> None:
+        self.commit_base({".gitignore": "vendor/\n", "lib/code.py": "VALUE = 1\n", "app.py": "VALUE = 1\n", "tests/test_nested.py": NESTED_DEPENDENCY_TEST})
+        self.commit_head({"app.py": f"VALUE = 1\n{FILLER}OTHER = 1\n"})
+        write(self.repo, {"lib/vendor/dep.txt": "dependency\n"})
+
+        report = self.attribute([finding("app.py", 1, "VALUE = 1", reproduction="python3 -m unittest tests/test_nested.py")])
+
+        self.assertEqual(self.reproduction_results(report), [self.expected_clone_result()])
+
     def commit_dependency_writer(self) -> list[dict[str, object]]:
-        self.commit_base({".gitignore": "deps/\n", "app.py": "VALUE = 1\n"})
-        self.commit_head({"app.py": "VALUE = 1\nOTHER = 3\n", "tests/test_dependency.py": DEPENDENCY_TEST})
+        self.commit_base({".gitignore": "deps/\n", "app.py": "VALUE = 1\n", "tests/test_dependency.py": DEPENDENCY_TEST})
+        self.commit_head({"app.py": f"VALUE = 1\n{FILLER}OTHER = 3\n"})
         write(self.repo, {"deps/lib.py": "LIBRARY = 1\n"})
 
         return [finding("app.py", 1, "VALUE = 1", reproduction=RUN_DEPENDENCY_TEST)]
@@ -252,7 +372,7 @@ class AttributeFindingsTests(unittest.TestCase):
         report = self.attribute(findings)
 
         self.assertEqual(snapshot(self.repo), before)
-        self.assertIn(report["not_caused_by_this_change"][0]["reproduction_result"], {"fails on base too", UNCLONABLE})
+        self.assertEqual(self.reproduction_results(report), [self.expected_clone_result()])
         self.assertEqual(len(git(self.repo, "worktree", "list").splitlines()), 1)
 
     def test_reproduction_is_unverified_when_dependencies_cannot_be_cloned(self) -> None:
@@ -272,9 +392,20 @@ class AttributeFindingsTests(unittest.TestCase):
             os.chdir(working_directory)
 
         report = json.loads(output.getvalue())
-        self.assertEqual(report["not_caused_by_this_change"][0]["reproduction_result"], UNCLONABLE)
+        self.assertEqual(self.reproduction_results(report), [UNCLONABLE])
         self.assertEqual(snapshot(self.repo), before)
         self.assertEqual(len(git(self.repo, "worktree", "list").splitlines()), 1)
+
+    def test_scratch_worktrees_live_in_the_git_directory_and_stale_ones_are_cleared(self) -> None:
+        self.commit_base({"app.py": "VALUE = 1\n", "tests/test_location.py": LOCATION_TEST})
+        self.commit_head({"app.py": f"VALUE = 1\n{FILLER}OTHER = 1\n"})
+        stale = self.scratch_root() / f"{finished_process_id()}-crashed"
+        write(stale, {"leftover.txt": "left behind\n"})
+
+        report = self.attribute([finding("app.py", 1, "VALUE = 1", reproduction="python3 -m unittest tests/test_location.py")])
+
+        self.assertEqual(self.reproduction_results(report), ["fails on base too"])
+        self.assertFalse(self.scratch_root().exists())
 
 
 if __name__ == "__main__":
