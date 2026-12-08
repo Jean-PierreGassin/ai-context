@@ -96,6 +96,18 @@ install_stub_tools() {
   export XDG_STATE_HOME="$state_home"
 }
 
+assert_posting_gates() {
+  local settings_path="$1"
+  # shellcheck disable=SC2016 # $ask and $rule are jq variables, not shell expansions
+  assert_jq '.permissions.ask as $ask | ["Bash(gh pr comment *)", "Bash(gh pr review *)", "Bash(gh issue comment *)",
+    "Bash(gh pr edit *--add-reviewer*)", "Bash(gh api *comments*POST*)", "Bash(gh api *POST*reviews*)",
+    "Bash(gh api *requested_reviewers*PATCH*)", "Bash(gh api *repos/*comments* -f *)", "Bash(gh api *repos/*reviews* --input *)",
+    "mcp__*slack*__*send*", "mcp__*slack*__*schedule_message*"] | all(. as $rule | $ask | index($rule) != null)' "$settings_path"
+  assert_jq '[.permissions.ask[] | select(test("^Bash[(]gh (pr|issue|api) |^mcp__") | not)] | length == 0' "$settings_path"
+  assert_jq '.permissions.allow == ["EnterWorktree", "Bash(git push:*)", "Bash(gh pr create:*)", "Bash(gh pr merge:*)"]' "$settings_path"
+  assert_jq '.permissions.deny == ["Edit(.env)", "Edit(**/.env)"] and .permissions.defaultMode == "auto"' "$settings_path"
+}
+
 # ---------- Project install ----------
 
 create_project_fixture() {
@@ -141,6 +153,7 @@ test_project_install() {
   assert_jq '.enabledPlugins["custom@example"] == true' "$project_root/.claude/settings.json"
   assert_jq '.permissions.deny | index("Read(private.txt)") == null' "$project_root/.claude/settings.json"
   assert_jq '.permissions.deny | index("Edit(.env)") != null' "$project_root/.claude/settings.json"
+  assert_posting_gates "$project_root/.claude/settings.json"
   assert_toml 'data["model"] == "custom"' "$project_root/.codex/config.toml"
   assert_toml 'data["marketplaces"]["team"]["source"] == "private"' "$project_root/.codex/config.toml"
   assert_toml 'data["approval_policy"] == "never"' "$project_root/.codex/config.toml"
@@ -352,6 +365,7 @@ test_global_install() {
 
   assert_jq '.enabledPlugins["personal@example"] == true' "$global_root/.claude/settings.json"
   assert_jq '.syncClaudeAiPlugins == false' "$global_root/.claude/settings.json"
+  assert_posting_gates "$global_root/.claude/settings.json"
   # shellcheck disable=SC2016 # $defaults is a literal autoMode token, not a shell expansion
   assert_jq '.autoMode.environment == ["$defaults", "mine"]' "$global_root/.claude/settings.json"
   # shellcheck disable=SC2016 # $defaults is a literal autoMode token, not a shell expansion
