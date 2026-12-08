@@ -1,7 +1,9 @@
 import { createRequire } from "node:module";
 import path from "node:path";
 import bracelessIf from "./braceless-if.mjs";
+import controlDepth from "./control-depth.mjs";
 import elseAfterExit from "./else-after-exit.mjs";
+import unnamedLiteral from "./unnamed-literal.mjs";
 
 const resolvers = [path.join(process.cwd(), "package.json"), process.argv[1]].map((origin) => createRequire(origin));
 
@@ -39,24 +41,6 @@ const testAndConfigFiles = [
   "**/factories/**",
   "**/*.config.*",
 ];
-const namedLiterals = {
-  ignore: [-2, -1, 0, 1, 2],
-  ignoreArrayIndexes: true,
-  ignoreDefaultValues: true,
-  ignoreClassFieldInitialValues: true,
-};
-const magicNumbers = typescript
-  ? [
-      "@typescript-eslint/no-magic-numbers",
-      {
-        ...namedLiterals,
-        ignoreEnums: true,
-        ignoreNumericLiteralTypes: true,
-        ignoreReadonlyClassProperties: true,
-        ignoreTypeIndexes: true,
-      },
-    ]
-  : ["no-magic-numbers", namedLiterals];
 
 export default [
   {
@@ -78,19 +62,25 @@ export default [
     files: [...scriptFiles, ...typescriptFiles, ...vueFiles],
     linterOptions: { reportUnusedDisableDirectives: "off" },
     plugins: {
-      personal: { rules: { "braceless-if": bracelessIf, "else-after-exit": elseAfterExit } },
-      ...(typescript && { "@typescript-eslint": typescript.plugin }),
+      personal: {
+        rules: {
+          "braceless-if": bracelessIf,
+          "control-depth": controlDepth,
+          "else-after-exit": elseAfterExit,
+          "unnamed-literal": unnamedLiteral,
+        },
+      },
     },
     rules: {
-      "max-depth": ["error", { max: 3 }],
       "max-lines-per-function": ["error", { max: 50, skipBlankLines: false, skipComments: false }],
       "personal/braceless-if": "error",
+      "personal/control-depth": ["error", { max: 3 }],
       "personal/else-after-exit": "error",
-      [magicNumbers[0]]: ["error", magicNumbers[1]],
+      "personal/unnamed-literal": "error",
     },
   },
   {
     files: testAndConfigFiles,
-    rules: { [magicNumbers[0]]: "off" },
+    rules: { "personal/unnamed-literal": "off" },
   },
 ].filter(Boolean);

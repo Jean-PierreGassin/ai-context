@@ -22,8 +22,11 @@ final class TernaryRule implements Rule
 
     public function processNode(Node $node, Scope $scope): array
     {
+        $branch = $node->if ?? $node->else;
+
         return [
             RuleErrorBuilder::message('Ternary operator.')
+                ->line($branch->getStartLine())
                 ->identifier('personal.ternary')
                 ->build(),
         ];

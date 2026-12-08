@@ -8,6 +8,8 @@ use PhpParser\Node;
 use PhpParser\Node\Expr;
 use PhpParser\Node\Expr\ArrayDimFetch;
 use PhpParser\Node\Expr\BinaryOp\Concat;
+use PhpParser\Node\Expr\MethodCall;
+use PhpParser\Node\Expr\NullsafeMethodCall;
 use PhpParser\Node\Expr\NullsafePropertyFetch;
 use PhpParser\Node\Expr\PropertyFetch;
 use PhpParser\Node\Expr\StaticPropertyFetch;
@@ -59,8 +61,14 @@ final class ConcatenationRule implements Rule
 
     private function isVariable(Expr $expression): bool
     {
+        $receiver = $expression;
+
+        while ($receiver instanceof MethodCall || $receiver instanceof NullsafeMethodCall) {
+            $receiver = $receiver->var;
+        }
+
         foreach (self::VARIABLE_NODES as $variableNode) {
-            if ($expression instanceof $variableNode) {
+            if ($receiver instanceof $variableNode) {
                 return true;
             }
         }

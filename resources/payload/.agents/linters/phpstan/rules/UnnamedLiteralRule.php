@@ -122,19 +122,7 @@ final class UnnamedLiteralRule implements Rule
 
     private function isDataRow(?Node $array): bool
     {
-        if (! $array instanceof Array_) {
-            return false;
-        }
-
-        foreach ($array->items as $item) {
-            $isNumber = $item->value instanceof Int_ || $item->value instanceof Float_;
-
-            if ($item->key !== null || ! $isNumber) {
-                return false;
-            }
-        }
-
-        return true;
+        return $array instanceof Array_ && $array->getStartLine() !== $array->getEndLine();
     }
 
     private function raw(Int_|Float_ $literal): string
