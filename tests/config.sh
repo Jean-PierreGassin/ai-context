@@ -80,4 +80,14 @@ jq -e '[.hooks[][].hooks[].command | select(test("context-handoff"))] | length =
 jq -e '.permissions.allow | index("Bash(git push:*)") != null' "$target" >/dev/null
 jq -e '.model == "opus" and .effortLevel == "high"' "$target" >/dev/null
 jq -e '.disableAgentView == true' "$target" >/dev/null
-jq -e '.env.CLAUDE_CODE_EXPERIMENTAL_CODE_MODE == "1" and .env.MY_TOOL_HOME == "/opt/mine"' "$target" >/dev/null
+jq -e '.env.MY_TOOL_HOME == "/opt/mine"' "$target" >/dev/null
+
+printf '{"env":{"CLAUDE_CODE_EXPERIMENTAL_CODE_MODE":"1","MY_TOOL_HOME":"/opt/mine"}}\n' >"$target"
+merge_json_file "$repository_root/resources/payload/.claude/settings.json" "$target" '.claude/settings.json'
+jq -e '(.env | has("CLAUDE_CODE_EXPERIMENTAL_CODE_MODE") | not) and .env.MY_TOOL_HOME == "/opt/mine"' "$target" >/dev/null
+printf '{"env":{"CLAUDE_CODE_EXPERIMENTAL_CODE_MODE":"0"}}\n' >"$target"
+merge_json_file "$repository_root/resources/payload/.claude/settings.json" "$target" '.claude/settings.json'
+jq -e '.env.CLAUDE_CODE_EXPERIMENTAL_CODE_MODE == "0"' "$target" >/dev/null
+printf '{"env":{"CLAUDE_CODE_EXPERIMENTAL_CODE_MODE":"1"}}\n' >"$target"
+merge_json_file "$desired" "$target" '.claude/settings.json'
+jq -e 'has("env") | not' "$target" >/dev/null

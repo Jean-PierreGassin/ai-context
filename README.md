@@ -58,7 +58,7 @@ Rules a machine can check run as hooks. Rules that need judgement are plain-Engl
 
 Long Claude sessions compact automatically: the installer turns auto-compact on with a 400k-token window. A per-model `autoCompactWindow` in `modelSettings` still overrides it for that model.
 
-Claude's agent view and background sessions are off (`disableAgentView`). Subagents are unaffected. Code Mode is on (`CLAUDE_CODE_EXPERIMENTAL_CODE_MODE`); hooks fire for the tool calls its scripts make.
+Claude's agent view and background sessions are off (`disableAgentView`). Subagents are unaffected. Code Mode is off: an install removes the `CLAUDE_CODE_EXPERIMENTAL_CODE_MODE` setting earlier releases added, unless you changed its value.
 
 Installing over an earlier version removes the retired `ask-first`, `commit-gate`, `context-handoff` and `play-sound` hooks. A terminal that shows agent status, or a Claude notification channel, replaces `play-sound`. A retired file you changed is left in place.
 
@@ -88,6 +88,16 @@ Commands run from the repository root. `edit` checks run side by side; `turn` an
 A failed check is reported to the agent once. A finding that names a `path:line` is remembered by its file, rule and line text, so moving the line does not report it again. A failed `turn` check blocks once; after one fix attempt it is shown to you instead. State is per session, and a subagent's edits are its own: they never fail its parent's configured `turn` checks. The bundled style check at the end of a turn covers repositories a subagent edited once that subagent has finished, naming the repository when it is not the working directory's.
 
 `edit` and `turn` checks you configure see only the agent's Edit and Write tool changes. `handoff` checks see every change on the branch, however it was made.
+
+### Review findings caused by the change
+
+The `code-reviewer` agent writes its findings as JSON and runs them through `review-code`'s `attribute-findings.py` before returning, so every review is attributed to the change whoever starts it. A finding is demoted only on positive evidence; when in doubt it stays a finding:
+
+- **Finding:** its code is on a line the branch added, inside or next to a changed hunk, or was removed by the branch, or it is about the branch as a whole
+- **Not caused by this change:** its code is unchanged, away from every change, and occurs as often in that file as at the merge base. Listed separately at `high` effort, dropped at `low`
+- **Improvement:** its code is away from every change and occurs fewer times in that file than at the merge base. Noted, never reported as a finding
+
+A finding with a test reproduction is rerun in head and base worktrees kept in a hidden folder next to the checkout (`.<checkout>.attribution-tmp`) and removed afterwards; without a writable folder there it stays unverified. It counts as not caused by the change only when base fails with the same failing tests and messages. A base that cannot load the test, or a test file new on the branch that the command names or would collect, leaves it unverified. The worktrees get copy-on-write clones of the checkout's ignored folders, such as dependencies, so a run never writes into the checkout. Where the filesystem cannot clone them, the reproduction is skipped and marked unverified.
 
 ### Recurring review findings
 
