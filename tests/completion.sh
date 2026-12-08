@@ -55,7 +55,9 @@ stop() {
 }
 
 edit "$project/src/app.txt"
-expect 'a claim without a handoff pass blocks' '"decision": "block".*\\"Done.\\".*my-app' "$(stop 'Done.')"
+claim_block="$(stop 'Done.')"
+expect 'a claim without a handoff pass blocks' '"decision": "block".*\\"Done.\\".*my-app' "$claim_block"
+expect 'the claim block names the handoff command by its full path' "Run sh $hook handoff from" "$claim_block"
 expect 'the same claim on the same files is let through' '^$' "$(stop 'Done.' true)"
 expect 'a claim in a later turn on the same files is let through' '^$' "$(stop 'All set.')"
 

@@ -17,6 +17,12 @@ def session_name(event: dict[str, Any]) -> str:
     return file_safe(str(event.get("session_id", "default")))
 
 
+def agent_name(event: dict[str, Any]) -> str:
+    agent_id = file_safe(str(event.get("agent_id") or ""))
+
+    return session_name(event) + ("-agent-" + agent_id if agent_id else "")
+
+
 def decide(permission: str, reason: str) -> None:
     decision = {"hookEventName": "PreToolUse", "permissionDecision": permission, "permissionDecisionReason": reason}
 

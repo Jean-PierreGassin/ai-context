@@ -18,8 +18,34 @@ def check_adapter() -> None:
     assert andon.markdown_code_spans("see `x`") == [(4, 7)]
 
 
+def check_ready() -> None:
+    claims = {
+        "It's ready for review.": ["It's ready for review"],
+        "The PR is ready to merge.": ["is ready"],
+        "Ready for review.": ["Ready for review."],
+        "Done and verified.": ["Done and verified."],
+    }
+    statuses = [
+        "The worktree is ready.",
+        "The worktree is ready at /tmp/work, so I'll start there.",
+        "The dev server is ready on port 8000.",
+        "Your branch is ready. Next I write the test.",
+        "Is it ready for review?",
+        "Run `echo it's ready for review` to see it.",
+    ]
+
+    for message, expected in claims.items():
+        found = andon.completion_claims(message)
+        assert found == expected, message + " found " + str(found)
+
+    for message in statuses:
+        found = andon.completion_claims(message)
+        assert not found, message + " found " + str(found)
+
+
 def main() -> int:
     check_adapter()
+    check_ready()
 
     claim_corpus = importlib.import_module("test_claim_corpus")
     tests = [getattr(claim_corpus, name) for name in dir(claim_corpus) if name.startswith("test_")]

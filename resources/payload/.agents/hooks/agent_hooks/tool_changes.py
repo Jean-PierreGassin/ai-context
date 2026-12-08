@@ -5,7 +5,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
-from agent_hooks import added_lines, edits, event
+from agent_hooks import added_lines, edits, event, repository
 from agent_hooks.added_lines import AddedLines
 from agent_hooks.state import JsonStore
 
@@ -30,7 +30,8 @@ def capture_before_edit(hook_event: dict[str, Any], is_watched: Callable[[str], 
         return
 
     before = added_lines.read_text(os.path.realpath(edits.edited_path(hook_event)))
-    pending_capture(hook_event).update(lambda stored: stored.update({"before": before}))
+    capture = {"before": before, "root": root, "repository": repository.repository_name(root)}
+    pending_capture(hook_event).update(lambda stored: stored.update(capture))
 
 
 def take_capture(hook_event: dict[str, Any]) -> dict[str, Any]:
@@ -43,12 +44,15 @@ def take_capture(hook_event: dict[str, Any]) -> dict[str, Any]:
 
 def change_after_edit(hook_event: dict[str, Any]) -> FileChange | None:
     path = os.path.realpath(edits.edited_path(hook_event))
-    root = edits.edited_root(hook_event)
+    capture = take_capture(hook_event)
+    root = capture.get("root") or edits.edited_root(hook_event)
 
     if not root or not os.path.isfile(path):
         return None
 
-    capture = take_capture(hook_event)
+    if "repository" in capture:
+        repository.remember(root, capture["repository"])
+
     relative_path = os.path.relpath(path, os.path.realpath(root))
     new_lines = added_lines.between(capture["before"], path) if "before" in capture else AddedLines([], [])
 

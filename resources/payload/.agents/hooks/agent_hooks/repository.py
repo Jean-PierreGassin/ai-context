@@ -4,6 +4,8 @@ import functools
 import os
 import subprocess
 
+KNOWN_NAMES: dict[str, str] = {}
+
 
 def git_output(directory: str, *arguments: str) -> str:
     try:
@@ -25,8 +27,18 @@ def toplevel(directory: str) -> str:
     return git(directory, "rev-parse", "--show-toplevel")
 
 
-@functools.cache
 def repository_name(root: str) -> str:
+    if root not in KNOWN_NAMES:
+        KNOWN_NAMES[root] = name_from_remote(root)
+
+    return KNOWN_NAMES[root]
+
+
+def remember(root: str, name: str) -> None:
+    KNOWN_NAMES[root] = name
+
+
+def name_from_remote(root: str) -> str:
     remote = git(root, "remote", "get-url", "origin")
 
     if not remote:
