@@ -95,6 +95,7 @@ tasks:
       - ./tests/cli.sh
       - ./tests/evals.sh
       - python3 ./tests/skill-scripts.py
+      - python3 ./tests/attribute-findings.py
       - bash ./tests/config.sh
       - bash ./tests/retired-managed-files.sh
       - bash ./tests/verify-changes.sh

@@ -5,24 +5,26 @@ from __future__ import annotations
 import argparse
 import os
 import pathlib
+import re
 import shutil
 import subprocess
 import sys
 import tempfile
 
 
-TEST_SEGMENTS = ("tests/", "test/", "__tests__/", "spec/")
-TEST_SUFFIXES = ("Test.php", ".test.ts", ".test.tsx", ".test.js", ".spec.ts", ".spec.js", "_test.go", "_test.py")
+TEST_DIRECTORIES = {"tests", "test", "__tests__", "spec", "specs"}
+TEST_SUFFIXES = ("Test.php", "_test.go", "_test.py", "_spec.rb")
+SCRIPT_TEST_NAME = re.compile(r"\.(test|spec)\.(js|jsx|ts|tsx|mjs|cjs)$")
 
 
 def is_test_path(path: str) -> bool:
-    name = pathlib.Path(path).name
+    *directories, name = pathlib.PurePosixPath(path).parts
+
     return (
-        any(seg in path for seg in TEST_SEGMENTS)
-        or path.startswith("tests/")
-        or path.startswith("test/")
+        any(directory in TEST_DIRECTORIES for directory in directories)
         or name.startswith("test_")
         or name.endswith(TEST_SUFFIXES)
+        or SCRIPT_TEST_NAME.search(name) is not None
     )
 
 

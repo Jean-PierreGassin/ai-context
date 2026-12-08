@@ -16,6 +16,11 @@ retired_hook_scripts() {
     "$repository_root/resources/retired-managed-files.txt" | jq -Rsc 'split("\n") | map(select(length > 0))'
 }
 
+retired_settings_env() {
+  awk -F '\t' '!/^#/ && NF == 2' "$repository_root/resources/retired-settings-env.txt" \
+    | jq -Rsc 'split("\n") | map(select(length > 0) | split("\t") | {(.[0]): .[1]}) | add // {}'
+}
+
 merge_json_file() {
   local desired_path="$1" target_path="$2" display_path="$3" owned_permissions_path="${4:-}" merged_path owned_permissions='{}'
   merged_path="$temporary_root/merged-json"
@@ -30,7 +35,7 @@ merge_json_file() {
   fi
   if [[ -n "$owned_permissions_path" ]]; then owned_permissions="$(cat "$owned_permissions_path")"; fi
   if [[ -f "$target_path" ]]; then
-    jq -s --argjson retired "$(retired_hook_scripts)" --argjson owned "$owned_permissions" '
+    jq -s --argjson retired "$(retired_hook_scripts)" --argjson retired_env "$(retired_settings_env)" --argjson owned "$owned_permissions" '
       def hook_scripts:
         [(.hooks // [])[]? | (.command // "") | scan("[A-Za-z0-9_.-]+[.]sh")] | unique;
       def managed_hook_scripts:
@@ -72,6 +77,11 @@ merge_json_file() {
         else . end
       | if (.hooks | type) == "object" then
           .hooks |= with_entries(.value |= drop_retired_hooks | select(.value | length > 0))
+        else . end
+      | if (.env | type) == "object" then
+          .env |= with_entries(.key as $name
+            | select(.value != $retired_env[$name] or ($desired.env // {} | has($name))))
+          | if .env == {} then del(.env) else . end
         else . end
     ' "$target_path" "$desired_path" >"$merged_path"
   else
