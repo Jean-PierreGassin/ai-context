@@ -97,6 +97,7 @@ tasks:
       - bash ./tests/block-no-verify.sh
       - bash ./tests/watch-pr.sh
       - bash ./tests/shell-reads.sh
+      - bash ./tests/keep-cwd.sh
       - bash ./tests/background-tasks.sh
       - bash ./tests/weakening.sh
       - bash ./tests/php-style-check.sh
