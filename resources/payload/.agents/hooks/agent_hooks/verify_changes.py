@@ -154,9 +154,13 @@ def run_check(config: Config, root: str, check: Check, files: list[str], environ
 
 def in_parallel(run: Callable[[Item], list[str]], items: list[Item]) -> list[str]:
     results: list[list[str]] = [[] for _item in items]
+    errors: list[BaseException] = []
 
     def run_into(index: int, item: Item) -> None:
-        results[index] = run(item)
+        try:
+            results[index] = run(item)
+        except BaseException as error:
+            errors.append(error)
 
     threads = [threading.Thread(target=run_into, args=(index, item)) for index, item in enumerate(items)]
 
@@ -165,6 +169,9 @@ def in_parallel(run: Callable[[Item], list[str]], items: list[Item]) -> list[str
 
     for thread in threads:
         thread.join()
+
+    if errors:
+        raise errors[0]
 
     return [result for item_results in results for result in item_results]
 
@@ -306,7 +313,7 @@ def is_watched(settings: Settings, root: str) -> bool:
 
 
 def remember_change(hook_event: dict[str, Any], change: FileChange) -> None:
-    edits.record(event.agent_name(hook_event), change.root)
+    edits.record(event.session_name(hook_event), change.root)
 
     def add_file(stored: dict[str, Any]) -> None:
         files = stored.setdefault("changes", {}).setdefault(change.root, [])
@@ -390,7 +397,7 @@ def unverified_edits(config: Config, session: str) -> dict[str, float]:
 
 
 def claims_reports(config: Config, hook_event: dict[str, Any], message: str) -> list[str]:
-    session = event.agent_name(hook_event)
+    session = event.session_name(hook_event)
     unverified = unverified_edits(config, session)
 
     if not unverified:

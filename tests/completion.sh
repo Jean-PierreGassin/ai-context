@@ -86,6 +86,11 @@ printf 'changed by the user or a shell command\n' >"$project/src/app.txt"
 run_hook edit "{\"session_id\":\"test\",\"tool_name\":\"Bash\",\"cwd\":\"$project\",\"tool_input\":{\"command\":\"git pull\"}}" >/dev/null
 expect 'a claim after changes the agent did not edit is silent' '^$' "$(stop 'Done.')"
 
+printf 'changed by a subagent\n' >"$project/src/app.txt"
+run_hook edit "{\"session_id\":\"test\",\"agent_id\":\"helper\",\"tool_name\":\"Edit\",\"tool_input\":{\"file_path\":\"$project/src/app.txt\"}}" >/dev/null
+expect 'a claim after a subagent edit blocks' '"decision": "block".*my-app' "$(stop 'Merged.')"
+(cd "$project" && sh "$hook" handoff >/dev/null)
+
 cat >"$XDG_CONFIG_HOME/agents/response-rules" <<'EOF'
 em-dash —
 unclosed [
