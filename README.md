@@ -56,6 +56,8 @@ Rules a machine can check run as hooks. Rules that need judgement are plain-Engl
 
 Long Claude sessions compact automatically: the installer turns auto-compact on with a 400k-token window. A per-model `autoCompactWindow` in `modelSettings` still overrides it for that model.
 
+Claude's agent view and background sessions are off (`disableAgentView`). Subagents are unaffected.
+
 Installing over an earlier version removes the retired `ask-first`, `commit-gate` and `context-handoff` hooks. A retired file you changed is left in place.
 
 ## Change checks
