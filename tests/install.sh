@@ -285,6 +285,10 @@ test_upgrade_updates_unmodified_managed_files() {
   mv "$fixture_root/release-settings" "$release_root/resources/payload/.claude/settings.json"
   run_release_install
   assert_jq '.permissions.allow | index("Bash(release-tool:*)") == null and index("Bash(foo:*)") != null' "$upgrade_root/.claude/settings.json"
+  jq '.permissions.ask += ["Bash(aws:*)"]' "$upgrade_root/.claude/settings.json" >"$fixture_root/user-settings"
+  mv "$fixture_root/user-settings" "$upgrade_root/.claude/settings.json"
+  run_release_install
+  assert_jq '.permissions.ask | index("Bash(aws:*)") != null' "$upgrade_root/.claude/settings.json"
 
   mkdir -p "$release_root/resources/payload/.agents/hooks/agent_hooks/__pycache__"
   printf 'bytecode' >"$release_root/resources/payload/.agents/hooks/agent_hooks/__pycache__/main.cpython-314.pyc"

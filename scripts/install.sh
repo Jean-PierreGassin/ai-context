@@ -253,7 +253,8 @@ save_pre_install_version() {
     --target "$target_root" \
     --payload "$snapshot_payload_root" \
     --state-root "$state_root" \
-    --legacy-ownership "$legacy_ownership")"
+    --legacy-ownership "$legacy_ownership" \
+    --legacy-permissions "$legacy_permissions")"
   snapshot_state="$(python3 "$repository_root/scripts/state.py" history \
     --scope "$scope" \
     --target "$target_root" \

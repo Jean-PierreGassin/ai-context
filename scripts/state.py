@@ -145,17 +145,15 @@ def load_legacy_permissions(path: pathlib.Path | None) -> dict[str, list[str]]:
 
 def load_owned_permissions(history_root: pathlib.Path, legacy_path: pathlib.Path | None) -> dict[str, list[str]]:
     ledger_path = ownership_path(history_root)
-    recorded = json.loads(ledger_path.read_text()).get("owned_permissions", {}) if ledger_path.exists() else {}
-    return combine_permissions(load_legacy_permissions(legacy_path), validate_permissions(recorded, ledger_path))
+    recorded = json.loads(ledger_path.read_text()).get("owned_permissions") if ledger_path.exists() else None
+    if recorded is None:
+        return load_legacy_permissions(legacy_path)
+    return validate_permissions(recorded, ledger_path)
 
 
 def desired_permissions(payload_root: pathlib.Path) -> dict[str, list[str]]:
     settings_path = payload_root / ".claude" / "settings.json"
     return validate_permissions(json.loads(settings_path.read_text()).get("permissions", {}), settings_path)
-
-
-def combine_permissions(*sources: dict[str, list[str]]) -> dict[str, list[str]]:
-    return {name: list(dict.fromkeys(entry for source in sources for entry in source[name])) for name in PERMISSION_LISTS}
 
 
 def calculate_git_blob_sha(path: pathlib.Path) -> str:
@@ -239,6 +237,7 @@ def create_snapshot(
     action: str,
     extra_paths: list[pathlib.Path] | None = None,
     legacy_ownership: pathlib.Path | None = None,
+    legacy_permissions: pathlib.Path | None = None,
 ) -> str:
     history_root = resolve_history_root(state_root, scope, target_root)
     snapshots_root = history_root / "snapshots"
@@ -268,6 +267,7 @@ def create_snapshot(
         "payload_version": calculate_payload_version(payload_root),
         "entries": entries,
         "owned_skill_paths": [str(path) for path in owned_paths],
+        "owned_permissions": load_owned_permissions(history_root, legacy_permissions),
     }
     (temporary_root / "metadata.json").write_text(json.dumps(metadata, indent=2) + "\n")
     temporary_root.rename(snapshot_root)
@@ -370,7 +370,7 @@ def main() -> int:
             arguments.scope,
             target_root,
             hash_installed_files(target_root, arguments.installed_paths),
-            combine_permissions(load_owned_permissions(history_root, arguments.legacy_permissions), desired_permissions(arguments.payload)),
+            desired_permissions(arguments.payload),
         )
         return 0
     if arguments.command == "snapshot":
@@ -382,6 +382,7 @@ def main() -> int:
                 arguments.payload,
                 arguments.action,
                 legacy_ownership=arguments.legacy_ownership,
+                legacy_permissions=arguments.legacy_permissions,
             )
         )
         return 0
@@ -425,19 +426,26 @@ def main() -> int:
         f'rollback:{selected_metadata["id"]}',
         extra_paths,
         arguments.legacy_ownership,
+        arguments.legacy_permissions,
     )
     restore_snapshot(selected_root, selected_metadata, target_root, paths_to_remove)
     restored_ownership = [
         validate_owned_skill_path(value)
         for value in selected_metadata.get("owned_skill_paths", [str(path) for path in current_owned_paths])
     ]
+    recorded_permissions = selected_metadata.get("owned_permissions")
+    restored_permissions = (
+        validate_permissions(recorded_permissions, selected_root / "metadata.json")
+        if recorded_permissions is not None
+        else load_owned_permissions(history_root, arguments.legacy_permissions)
+    )
     write_ownership(
         history_root,
         restored_ownership,
         arguments.scope,
         target_root,
         load_installed_file_hashes(history_root),
-        load_owned_permissions(history_root, arguments.legacy_permissions),
+        restored_permissions,
     )
     print(f'{selected_metadata["id"]}\t{safety_snapshot}')
     return 0
