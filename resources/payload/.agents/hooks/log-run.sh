@@ -5,20 +5,26 @@ log_run() {
   log_run_directory="${XDG_STATE_HOME:-$HOME/.local/state}/agents/hook-health"
   log_run_extra=
 
-  log_run_session="${log_run_input#*\"session_id\":\"}"
-  [ "$log_run_session" != "$log_run_input" ] || log_run_session="${log_run_input#*\"session_id\": \"}"
-  [ "$log_run_session" != "$log_run_input" ] || log_run_session=
-  log_run_session="${log_run_session%%\"*}"
+  log_run_session=
+  log_run_cwd=
+  log_run_fields="$(printf '%s' "$log_run_input" | grep -o -E '"(session_id|cwd)": ?"[^"\\]*"' 2>/dev/null)"
+
+  while IFS= read -r log_run_field; do
+    log_run_value="${log_run_field#\"*\":}"
+    log_run_value="${log_run_value# }"
+    log_run_value="${log_run_value#\"}"
+    log_run_value="${log_run_value%\"}"
+
+    case "$log_run_field" in
+      \"session_id\"*) [ -n "$log_run_session" ] || log_run_session="$log_run_value" ;;
+      \"cwd\"*) [ -n "$log_run_cwd" ] || log_run_cwd="$log_run_value" ;;
+    esac
+  done <<EOF
+$log_run_fields
+EOF
+
   case "$log_run_session" in
     *[!A-Za-z0-9_-]*) log_run_session= ;;
-  esac
-
-  log_run_cwd="${log_run_input#*\"cwd\":\"}"
-  [ "$log_run_cwd" != "$log_run_input" ] || log_run_cwd="${log_run_input#*\"cwd\": \"}"
-  [ "$log_run_cwd" != "$log_run_input" ] || log_run_cwd=
-  log_run_cwd="${log_run_cwd%%\"*}"
-  case "$log_run_cwd" in
-    *\\*) log_run_cwd= ;;
   esac
 
   if [ -n "${CLAUDE_PROJECT_DIR:-}" ] || [ -z "$log_run_cwd" ]; then

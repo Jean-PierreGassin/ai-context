@@ -112,6 +112,23 @@ expect 'a command the no-verify guard ignores is logged as skipped' '^true$' \
   "$(last_run | jq --arg project "$project" '.hook == "block-no-verify" and .outcome == "skipped" and .session == "five" and .repository == $project and (.time | test("Z$"))')"
 bash_event five 'git status' | sh "$hooks/watch-pr.sh" >/dev/null
 expect 'a command watch-pr ignores is logged as skipped' '"hook":"watch-pr".*"outcome":"skipped"' "$(last_run)"
+large_event="$temporary_root/large-event.json"
+python3 -c 'import json, sys; json.dump({"session_id": "large", "cwd": sys.argv[1], "tool_input": {"command": "ls " + "x" * 1024 * 1024}}, sys.stdout)' "$project" >"$large_event"
+large_ms="$(python3 -c '
+import subprocess, sys, time
+started = time.monotonic()
+try:
+    subprocess.run(["sh", sys.argv[1]], stdin=open(sys.argv[2]), stdout=subprocess.DEVNULL, timeout=5, check=False)
+except subprocess.TimeoutExpired:
+    print("timeout")
+else:
+    print(round((time.monotonic() - started) * 1000))
+' "$hooks/block-no-verify.sh" "$large_event")"
+expect 'a skipped run on a 1 MB event finishes within a second' '^[0-9]{1,3}$' "$large_ms"
+expect 'a skipped run on a 1 MB event is logged with its session and cwd' '^true$' \
+  "$(last_run | jq --arg project "$project" '.session == "large" and .repository == $project and .outcome == "skipped"')"
+printf '%s' '{"session_id":"nine","cwd":"/work/a: b","tool_input":{"command":"ls \"cwd\":\"/elsewhere\""}}' | sh "$hooks/block-no-verify.sh"
+expect 'a skipped run logs the event'"'"'s own cwd, colon and all' '^"/work/a: b"$' "$(last_run | jq -c .repository)"
 if command -v dash >/dev/null 2>&1; then
   printf '%s' '{"session_id":"eight","cwd":"/work/a \"b\"","tool_input":{"command":"ls"}}' | dash "$hooks/block-no-verify.sh"
   expect 'a skipped run logged by dash with an escaped path is valid JSON' '"session":"eight"' "$(last_run | jq -c . 2>&1)"
