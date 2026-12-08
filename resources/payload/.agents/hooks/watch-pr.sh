@@ -3,7 +3,11 @@ input="$(cat)"
 
 case "$input" in
   *push* | *"pr create"* | *"pr ready"*) ;;
-  *) exit 0 ;;
+  *)
+    . "${0%/*}/log-run.sh"
+    log_run watch-pr skipped "$input"
+    exit 0
+    ;;
 esac
 
 if ! command -v python3 >/dev/null 2>&1; then

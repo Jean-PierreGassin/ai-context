@@ -4,9 +4,30 @@
 
 set -uo pipefail
 
+started="${EPOCHREALTIME:-}"
 harness="${1:-}"
 project_dir="${2:-}"
 payload=$(cat)
+outcome=skipped
+
+. "${BASH_SOURCE[0]%/*}/log-run.sh"
+
+log_finish() {
+    local status=$? duration_ms='' error=''
+
+    if [ -n "$started" ] && [ -n "${EPOCHREALTIME:-}" ]; then
+        duration_ms=$(((${EPOCHREALTIME/[.,]/} - ${started/[.,]/}) / 1000))
+    fi
+
+    if [ "$status" -ne 0 ]; then
+        outcome=crashed
+        error="exit $status"
+    fi
+
+    log_run migration-generator "$outcome" "$payload" "$duration_ms" "$error"
+}
+
+trap log_finish EXIT
 
 [ -n "$project_dir" ] && [ -f "$project_dir/artisan" ] || exit 0
 
@@ -23,6 +44,8 @@ case "$harness" in
         exit 0
         ;;
 esac
+
+outcome=pass
 
 while IFS= read -r migration_path; do
     [ -n "$migration_path" ] || continue
@@ -56,6 +79,7 @@ while IFS= read -r migration_path; do
             ;;
     esac
 
+    outcome=blocked
     cat <<JSON
 {
   "hookSpecificOutput": {

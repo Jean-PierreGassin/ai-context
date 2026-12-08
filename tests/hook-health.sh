@@ -107,17 +107,48 @@ expect 'the rotated log is kept once' '^runs.1.jsonl runs.jsonl$' "$(cd "$XDG_ST
 
 expect 'handoff still runs without an event' 'Handoff checks' "$(cd "$project" && sh "$hooks/verify-changes.sh" handoff </dev/null || true)"
 
+bash_event five 'ls -la' | sh "$hooks/block-no-verify.sh" >/dev/null
+expect 'a command the no-verify guard ignores is logged as skipped' '^true$' \
+  "$(last_run | jq --arg project "$project" '.hook == "block-no-verify" and .outcome == "skipped" and .session == "five" and .repository == $project and (.time | test("Z$"))')"
+bash_event five 'git status' | sh "$hooks/watch-pr.sh" >/dev/null
+expect 'a command watch-pr ignores is logged as skipped' '"hook":"watch-pr".*"outcome":"skipped"' "$(last_run)"
+
+readonly laravel="$temporary_root/laravel"
+mkdir -p "$laravel/database/migrations"
+: >"$laravel/artisan"
+: >"$laravel/database/migrations/2024_01_01_000000_create_orders_table.php"
+
+migration_event() {
+  jq -nc --arg session "$1" --arg path "$2" --arg cwd "$laravel" '{session_id: $session, cwd: $cwd, tool_input: {file_path: $path}}'
+}
+
+expect 'a new migration is still refused' '"permissionDecision": "deny"' \
+  "$(migration_event six "$laravel/database/migrations/2025_01_01_000000_create_items_table.php" | bash "$hooks/migration-generator.sh" claude "$laravel")"
+expect 'a refused migration is logged as blocked' '"hook":"migration-generator","session":"six","repository":"[^"]*laravel".*"outcome":"blocked"' "$(last_run)"
+migration_event six "$laravel/database/migrations/2024_01_01_000000_create_orders_table.php" | bash "$hooks/migration-generator.sh" claude "$laravel" >/dev/null
+expect 'an edit to an existing migration is logged as a pass' '"hook":"migration-generator".*"outcome":"pass"' "$(last_run)"
+migration_event six "$project/notes.md" | bash "$hooks/migration-generator.sh" claude "$project" >/dev/null
+expect 'a project without migrations is logged as skipped' '"hook":"migration-generator".*"outcome":"skipped"' "$(last_run)"
+
 cat >"$project/.claude/settings.json" <<'EOF'
 {"hooks":{
   "PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"sh \"$CLAUDE_PROJECT_DIR/.agents/hooks/block-no-verify.sh\""}]},
     {"matcher":"Write","hooks":[{"type":"command","command":"bash \"$CLAUDE_PROJECT_DIR/.agents/hooks/migration-generator.sh\" claude \"$CLAUDE_PROJECT_DIR\""}]}],
   "Stop":[{"matcher":"","hooks":[{"type":"command","command":"sh \"$CLAUDE_PROJECT_DIR/.agents/hooks/verify-changes.sh\" turn"}]}]}}
 EOF
+
+readonly skip_state="$temporary_root/skip-state"
+bash_event six 'ls' | XDG_STATE_HOME="$skip_state" sh "$hooks/block-no-verify.sh" >/dev/null
+skip_status="$(cd "$project" && XDG_STATE_HOME="$skip_state" HOME="$temporary_root/home" "$repository_root/bin/ai-context" hooks status)"
+expect 'a hook that only skipped commands has still run' 'block-no-verify +1 +1 +1 ' "$skip_status"
+expect 'a hook that only skipped commands is not reported as silent' '^0$' "$(grep -c 'No runs.*block-no-verify' <<<"$skip_status" || true)"
+
 status_output="$(cd "$project" && HOME="$temporary_root/home" "$repository_root/bin/ai-context" hooks status)"
-expect 'status lists each logged hook' 'watch-pr +[0-9]+ +[0-9]+ +4 +2 ' "$status_output"
-expect 'status shows durations' 'block-no-verify( +[0-9]+){8}' "$status_output"
+expect 'status lists each logged hook' 'watch-pr +[0-9]+ +[0-9]+ +1 +4 +2 ' "$status_output"
+expect 'status shows durations' 'block-no-verify( +[0-9]+){9}' "$status_output"
+expect 'status lists the migration hook' 'migration-generator +3 +3 +1 +0 +0 +1 +0 ' "$status_output"
 expect 'status names configured hooks with no runs' 'No runs in the last 7 days: verify-changes turn' "$status_output"
-expect 'status names configured hooks it cannot see' 'Not logged: migration-generator' "$status_output"
+expect 'status logs every configured hook' '^0$' "$(grep -c 'Not logged' <<<"$status_output" || true)"
 expect 'status has a help topic' 'hooks status' "$("$repository_root/bin/ai-context" help hooks)"
 
 readonly no_python="$temporary_root/no-python"

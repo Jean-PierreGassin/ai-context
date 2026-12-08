@@ -22,7 +22,9 @@ WEEK_DAYS = 7
 MEDIAN = 0.5
 HIGH_PERCENTILE = 0.95
 CONFIGURED_HOOK = re.compile(r"\.agents/hooks/([A-Za-z0-9_.-]+)\.sh\"?(?:[ \t]+([a-z][a-z-]*)(?=\s|$))?")
-COLUMNS = ["HOOK", "DAY", "WEEK", "CRASHED", "TIMED OUT", "BLOCKED", "FINDINGS", "P50 MS", "P95 MS"]
+COUNTED_OUTCOMES = ("skipped", "crashed", "timed out", "blocked", "findings")
+UNTIMED_OUTCOMES = {"skipped", "timed out"}
+COLUMNS = ["HOOK", "DAY", "WEEK", "SKIPPED", "CRASHED", "TIMED OUT", "BLOCKED", "FINDINGS", "P50 MS", "P95 MS"]
 
 
 def log_entries(paths: list[pathlib.Path]) -> list[dict[str, Any]]:
@@ -79,17 +81,11 @@ def hook_commands(path: pathlib.Path) -> list[str]:
     return [str(command.get("command", "")) for command in commands if isinstance(command, dict)]
 
 
-def configured_hooks(settings_paths: list[pathlib.Path]) -> dict[str, str]:
-    configured: dict[str, str] = {}
+def configured_hooks(settings_paths: list[pathlib.Path]) -> set[str]:
+    found_hooks = (CONFIGURED_HOOK.search(command) for path in settings_paths for command in hook_commands(path))
+    named = [found.groups() for found in found_hooks if found]
 
-    for found in (CONFIGURED_HOOK.search(command) for path in settings_paths for command in hook_commands(path)):
-        if not found:
-            continue
-
-        name, phase = found.groups()
-        configured.setdefault(hooks.label(name, [phase] if phase and name in hooks.HOOK_MODULES else []), name)
-
-    return configured
+    return {hooks.label(name, [phase] if phase and name in hooks.HOOK_MODULES else []) for name, phase in named}
 
 
 def summary_rows(entries: list[dict[str, Any]], now: float) -> list[list[str]]:
@@ -105,8 +101,8 @@ def summary_rows(entries: list[dict[str, Any]], now: float) -> list[list[str]]:
 
     for hook_label, runs in sorted(by_hook.items()):
         outcomes = [run.get("outcome") for run in runs]
-        durations = [run["duration_ms"] for run in runs if run.get("outcome") != "timed out" and isinstance(run.get("duration_ms"), int)]
-        counts = [outcomes.count(outcome) for outcome in ("crashed", "timed out", "blocked", "findings")]
+        durations = [run["duration_ms"] for run in runs if run.get("outcome") not in UNTIMED_OUTCOMES and isinstance(run.get("duration_ms"), int)]
+        counts = [outcomes.count(outcome) for outcome in COUNTED_OUTCOMES]
         day_runs = sum(1 for run in runs if run["age"] <= DAY_SECONDS)
         rows.append([hook_label, str(day_runs), str(len(runs)), *map(str, counts), percentile(durations, MEDIAN), percentile(durations, HIGH_PERCENTILE)])
 
@@ -122,18 +118,12 @@ def table(rows: list[list[str]]) -> str:
 def report(settings_paths: list[pathlib.Path], now: float) -> str:
     entries = log_entries([health.previous_log_path(), health.log_path()]) + unreaped_runs()
     rows = summary_rows(entries, now)
-    configured = configured_hooks(settings_paths)
-    seen = {row[0] for row in rows}
-    silent = [hook_label for hook_label, name in configured.items() if name in hooks.HOOK_MODULES and hook_label not in seen]
-    unlogged = sorted({name for name in configured.values() if name not in hooks.HOOK_MODULES})
+    silent = configured_hooks(settings_paths) - {row[0] for row in rows}
     lines = ["Hook runs in " + str(health.log_path()), ""]
     lines.append(table(rows) if rows else "No runs logged in the last " + str(WEEK_DAYS) + " days.")
 
     if silent:
         lines += ["", "No runs in the last " + str(WEEK_DAYS) + " days: " + ", ".join(sorted(silent)) + ". Check that it is installed and reachable, or that it had nothing to check."]
-
-    if unlogged:
-        lines += ["", "Not logged: " + ", ".join(unlogged) + " (runs outside the logged hook dispatcher)."]
 
     return "\n".join(lines)
 
