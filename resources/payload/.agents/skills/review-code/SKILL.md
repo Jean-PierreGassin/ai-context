@@ -3,27 +3,16 @@ name: review-code
 description: Review a code diff independently against its goal and project standards. Use for self-review before approval or a PR, or when asked to review a diff or branch.
 ---
 
-Judge the diff on its own merits using only the goal, the diff, and any user preference files, not the backstory behind how it was written.
+Judge only from the goal, the diff and the user's preference files, never the author's reasoning or conclusions.
 
-Before starting, run `python3 scripts/diff-context.py` (in this skill's directory; optionally pass `<base-ref>`) to get the diff range, and gather the goal and effort level (`low` for a single change, `high` for a branch going up for a PR) from the request, ticket, and branch.
+Caller:
 
-## How to run it
+- Get the range with `python3 scripts/diff-context.py [<base-ref>]` from this skill's directory, and goal and effort (`low` for one change, `high` for a PR branch) from the request, ticket and branch.
+- Spawn one fresh, read-only `code-reviewer` agent, passing only goal, range, effort and the preference-file paths the user's instructions list.
+- Fix confirmed findings, then offer `review-in-plannotator`.
+- If a mistake recurs (elsewhere in the diff, in `git log -S` fixes, or per the user), propose the most deterministic check instead of a Markdown rule (the project's linter, then a `verify-changes` `edit` check or script, then a `weakening` pattern), prove it flags the mistake and passes the fix, and show the exact rule and file for approval.
 
-Spawn one fresh, read-only `code-reviewer` subagent with no shared context. Pass it only the goal, diff range, effort, and the paths of any preference files listed in the user's instructions.
+Reviewer:
 
-## What to check
-
-1. Check the diff against `write-code`, letting conventions the project enforces win.
-2. Check that it delivers the goal and nothing outside it, and that ownership, naming, and dependency direction make sense.
-3. On a `high` review, also check how files and commits interact, missing tests, whether it can ship on its own, and the user's written standards (agent docs, `${XDG_CONFIG_HOME:-$HOME/.config}/agents/write-code`, nearby code).
-4. Check IDE or language-server diagnostics on the changed files if available.
-
-## Reporting
-
-List findings from most severe to least: file, line, what's wrong, and a concrete failure case. Standards findings cite the rule. Mark each confirmed or plausible (`low` only reports confirmed ones). Don't edit anything; say "no findings" when nothing holds up.
-
-## After the review
-
-Fix confirmed findings, then offer the user a Plannotator review (`review-in-plannotator`).
-
-If the same mistake is caught twice (elsewhere in the diff, in past fixes via `git log -S`, or the user says so), propose the most deterministic check that catches it instead of another Markdown rule: the project's linter first, then a `verify-changes` `edit` check or existing script, then a `weakening` pattern for changes that make checks easier to pass. Prove it flags the mistake and passes the fix, then show the exact rule and file for the user's approval.
+- Check against `write-code` (enforced project conventions win), the goal and nothing beyond it, and IDE diagnostics on changed files. At `high`, add cross-file and cross-commit interactions, missing tests, shipping alone, and the user's standards (agent docs, `${XDG_CONFIG_HOME:-$HOME/.config}/agents/write-code`).
+- Report most severe first: file, line, problem, failure case, the rule broken, confirmed or plausible (`low`: confirmed only). Edit nothing; say "no findings" if none hold.

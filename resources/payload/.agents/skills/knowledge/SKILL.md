@@ -4,36 +4,13 @@ description: "Search the user's Obsidian vault, then code history, Slack and Not
 argument-hint: "<question or topic>"
 ---
 
-Find out what was decided and why across the places decisions live: vault, code history, Slack, and Notion, then pull them into one clear answer.
+- Read-only: raw notes change only by an exact diff the user approves; never write to Slack or Notion.
+- Cite a source for every claim. Stop reading any hit with customer names, contact details, health or financial data; cite its link or path.
+- `${XDG_CONFIG_HOME:-$HOME/.config}/agents/knowledge` holds `key=value` lines run in POSIX sh: `vault` prints the vault directory, `clones` is the clones directory, `ticket` prints a ticket with comments given `$KEY`. Ask for and save missing keys.
 
-## Rules
-
-- Everything is read-only. The user's own raw notes only change through an exact diff they approve. Leave Slack and Notion untouched.
-- Back every claim with its source.
-- If a hit contains customer names, contact details, health, or financial data, cite its link or path and stop reading it.
-
-## Settings
-
-`${XDG_CONFIG_HOME:-$HOME/.config}/agents/knowledge` holds `key=value` lines whose values run in POSIX sh: `vault` prints the vault directory, `clones` is the directory of the user's clones, and `ticket` prints a ticket with comments given `$KEY`. Ask for any missing key and save it.
-
-## Steps
-
-1. **Frame.** `$ARGUMENTS` is the question. List your search terms: ticket keys, PR numbers, component and table names, people, meetings, dates, and spelling variants.
-2. **Vault.** Start each vault command with `V="$(sh -c "$vault")"`. Read `$V/AGENTS.md` (the vault's schema) and follow its layers and traversal. Wiki pages are synthesis, not evidence: use the index and decisions page for a quick answer, read the relevant pages with their History and Open threads, then open the raw notes they cite and cite those. Any claim not backed by its raw note goes under Gaps. Also `grep -rilF` the raw notes for each term (skipping schema and wiki files) so nothing the wiki missed gets lost, scan their `summary:` and `tags:` lines, read hits in full, and follow `[[links]]` one level. If the vault isn't mounted, say so in the report.
-3. **Code history** (for code questions). Find the matching clone and check `origin/<trunk>` with `git log -S`, `git blame`, and `gh pr list --search <sha>`. Read the PR body, review threads, and ticket (`KEY=<KEY> sh -c "$ticket"`), and add the PR number and ticket key to your search terms.
-4. **Slack.** Search each term with the Slack tools and read the full thread of every relevant hit.
-5. **Notion.** Search each term with the Notion tools and read every relevant page. If Notion needs authentication, report it as skipped so the user can connect it.
-6. **Reconcile.** Order what you found by date and tag each point: Decided (an outcome, or shipped in a merged PR), Proposed, Discussed, or Superseded (name what replaced it). The latest decided point wins; flag conflicts nothing supersedes.
-7. **Report.** Use one `•` bullet per finding: a short title, a colon, one or two plain sentences, then status, date, and source. Start with the bullet that answers the question and end with `Gaps` (skipped sources, open questions). If nothing turns up, start with `No Record Found:` listing the sources checked and terms tried.
-
-```markdown
-• Archiving Instead of Soft Deletes: Customer records are archived, not soft-deleted. The March proposal was replaced
-  when archiving shipped. (Decided, 2026-05-12, acme/crm#412)
-• Soft Deletes Proposed: The billing sync proposed a `deleted_at` column on customers. (Superseded by archiving,
-  2026-03-04, `Meetings/2026-03-04 Billing Sync.md#Customers`)
-• Gaps: Notion was skipped because it is unauthenticated.
-```
-
-Cite sources as vault path plus heading, Slack permalink, Notion URL, or `owner/repo#n`.
-
-8. **Write back.** If the search turned up something worth keeping that isn't in the vault yet, offer to save it in one line and wait for the user's yes. For an existing raw note, show the exact diff and apply only what's approved. For a new note, use that raw folder's `Template.md` and the schema's naming and frontmatter rules in the user's voice (first person, short plain sentences, no em dashes, specific evidence). Then run the vault's ingest if `$V/AGENTS.md` defines one (the yes covers it, and raw note bodies stay untouched) and report which wiki pages, `index.md`, and `log.md` entries changed.
+1. Vault: `V="$(sh -c "$vault")"`, then follow `$V/AGENTS.md`. Find raw notes via the wiki index and decisions page and cite them, not the wiki; unbacked wiki claims are Gaps. Then `grep -rilF` raw notes per term, following `[[links]]` one level. If unmounted, note it under Gaps and continue.
+2. Code: in the matching clone, trace the lines on `origin/<trunk>` to their PR, reviews and ticket (`KEY=<KEY> sh -c "$ticket"`), adding their keys to the terms.
+3. Slack, then Notion: read full threads and pages; unauthenticated Notion is a Gap.
+4. Tag each point by date as Decided (outcome or merged PR), Proposed, Discussed, or Superseded (by what). The latest decided point wins; flag unresolved conflicts.
+5. Report `• Short Title: one or two sentences. (Status, date, source)`, answer first, ending with `• Gaps:`; or start with `No Record Found:` and the sources and terms tried.
+6. Offer in one line to save new findings, and wait for yes. Existing raw note: exact diff, apply only what's approved. New note: the folder's `Template.md` and the schema's naming and frontmatter, first person and plain. Then run the schema's ingest if defined (the yes covers it; raw bodies stay untouched) and report the wiki pages, `index.md` and `log.md` entries changed.
