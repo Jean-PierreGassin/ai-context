@@ -23,11 +23,16 @@ readonly session="session-one"
 readonly transcript="$temporary_root/projects/app/$session.jsonl"
 readonly subagent_transcript="$temporary_root/projects/app/$session/subagents/agent-one.jsonl"
 readonly tasks="$temporary_root/tasks/$session/tasks"
+readonly lsof_stub="$temporary_root/lsof-stub"
+readonly lsof_calls="$temporary_root/lsof-calls"
 export XDG_CONFIG_HOME="$temporary_root/config"
 export XDG_STATE_HOME="$temporary_root/state"
 
-mkdir -p "$XDG_CONFIG_HOME/agents" "$(dirname "$subagent_transcript")" "$tasks"
+mkdir -p "$XDG_CONFIG_HOME/agents" "$(dirname "$subagent_transcript")" "$tasks" "$lsof_stub"
 : >"$transcript"
+: >"$lsof_calls"
+printf '#!/bin/sh\nprintf "%%s\\n" "$*" >>"%s"\nexec "%s" "$@"\n' "$lsof_calls" "$(command -v lsof)" >"$lsof_stub/lsof"
+chmod +x "$lsof_stub/lsof"
 
 failures=0
 
@@ -100,6 +105,8 @@ expect 'a finished background command is silent' '^$' "$(stop)"
 launch "$transcript" bexited "Build the assets"
 : >"$tasks/bexited.output"
 expect 'a background command whose processes exited is silent' '^$' "$(stop)"
+PATH="$lsof_stub:$PATH" stop >/dev/null
+expect 'a background command whose processes exited is not checked again' '^0$' "$(grep -c bexited "$lsof_calls" || true)"
 
 launch "$transcript" bstopped "Tail the logs"
 keep_running bstopped

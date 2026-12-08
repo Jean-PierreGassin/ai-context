@@ -141,7 +141,19 @@ def open_tasks(hook_event: dict[str, Any]) -> dict[str, dict[str, str]]:
 
         return dict(stored["started"])
 
-    return JsonStore("verify-changes", event.session_name(hook_event) + "-background").update(scan)
+    return task_store(hook_event).update(scan)
+
+
+def task_store(hook_event: dict[str, Any]) -> JsonStore:
+    return JsonStore("verify-changes", event.session_name(hook_event) + "-background")
+
+
+def forget(hook_event: dict[str, Any], finished_tasks: list[str]) -> None:
+    def end(stored: dict[str, Any]) -> None:
+        stored["ended"] = sorted({*stored.get("ended", []), *finished_tasks})
+        stored["started"] = {task: details for task, details in stored.get("started", {}).items() if task not in finished_tasks}
+
+    task_store(hook_event).update(end)
 
 
 def lsof(*arguments: str) -> str:
@@ -229,6 +241,11 @@ def report(hook_event: dict[str, Any]) -> str:
     unreported_keys = set(reported.unreported(["background " + task for task in tasks]))
     candidates = {task: details for task, details in tasks.items() if "background " + task in unreported_keys}
     running = running_tasks(candidates) if candidates else []
+    running_ids = {item.task for item in running}
+    finished_tasks = [task for task in candidates if task not in running_ids]
+
+    if finished_tasks:
+        forget(hook_event, finished_tasks)
 
     if not running:
         return ""
