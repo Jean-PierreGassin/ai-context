@@ -296,7 +296,6 @@ def parse_arguments() -> argparse.Namespace:
     parser.add_argument("--snapshot-id")
     parser.add_argument("--legacy-ownership", type=pathlib.Path)
     parser.add_argument("--installed-paths", type=pathlib.Path)
-    parser.add_argument("--extra-path", dest="extra_paths", action="append", type=validate_relative_path, default=[])
     return parser.parse_args()
 
 
@@ -329,8 +328,7 @@ def main() -> int:
                 target_root,
                 arguments.payload,
                 arguments.action,
-                arguments.extra_paths,
-                arguments.legacy_ownership,
+                legacy_ownership=arguments.legacy_ownership,
             )
         )
         return 0

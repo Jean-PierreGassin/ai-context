@@ -8,26 +8,31 @@ temporary_root="$(mktemp -d "${TMPDIR:-/tmp}/ai-context-session-name-test.XXXXXX
 readonly temporary_root
 trap 'rm -rf "$temporary_root"' EXIT
 
-readonly hook="$repository_root/resources/payload/.agents/hooks/session-name.sh"
+readonly hooks_copy="$temporary_root/hooks with space"
+readonly hook="$hooks_copy/session-name.sh"
 readonly stub_bin="$temporary_root/stub-bin"
 readonly bare_bin="$temporary_root/bare-bin"
 readonly rex_calls="$temporary_root/rex-calls"
-readonly transcript="$temporary_root/transcript.jsonl"
+readonly transcripts="$temporary_root/transcripts"
 export XDG_STATE_HOME="$temporary_root/state"
 export XDG_CACHE_HOME="$temporary_root/cache"
 export CLAUDE_CONFIG_DIR="$temporary_root/claude"
+export CLAUDE_CODE_ENTRYPOINT=cli
+export CLAUDE_PID="$$"
 export REX_STUB_CALLS="$rex_calls"
-export REX_STUB_STATUS=0
+export REX_STUB_FAIL=
 export REX_STUB_WHOAMI=live
+export REX_STUB_LABEL=Website
+export REX_STUB_WINDOWS=1
 unset REX_BLOCK
 hook_path="$bare_bin"
 
-mkdir -p "$stub_bin" "$bare_bin" "$CLAUDE_CONFIG_DIR"
+mkdir -p "$hooks_copy" "$stub_bin" "$bare_bin" "$CLAUDE_CONFIG_DIR" "$transcripts"
+cp -R "$repository_root/resources/payload/.agents/hooks/." "$hooks_copy/"
 for tool in sh python3 dirname; do
   ln -s "$(command -v "$tool")" "$bare_bin/$tool"
 done
 : >"$rex_calls"
-: >"$transcript"
 
 cat >"$stub_bin/rex" <<'EOF'
 #!/bin/sh
@@ -39,8 +44,19 @@ if [ "$1" = whoami ]; then
   fi
   exit 0
 fi
+if [ "$1 $2" = "session inspect" ]; then
+  printf '{"label":"%s","windows":[' "$REX_STUB_LABEL"
+  index=1
+  while [ "$index" -le "$REX_STUB_WINDOWS" ]; do
+    [ "$index" -gt 1 ] && printf ','
+    printf '{"window_id":"window:w%s"}' "$index"
+    index=$((index + 1))
+  done
+  printf ']}\n'
+  exit 0
+fi
 printf '%s\n' "$*" >>"$REX_STUB_CALLS"
-exit "$REX_STUB_STATUS"
+[ "$1" != "$REX_STUB_FAIL" ]
 EOF
 chmod +x "$stub_bin/rex"
 
@@ -57,10 +73,23 @@ expect() {
   failures=$((failures + 1))
 }
 
+transcript() {
+  printf '%s/%s.jsonl' "$transcripts" "$1"
+}
+
+hook_event() {
+  local session="$1" event_name="$2" source="${3:-startup}"
+  [[ -f "$(transcript "$session")" ]] || : >"$(transcript "$session")"
+  jq -nc --arg session "$session" --arg transcript "$(transcript "$session")" --arg event "$event_name" --arg source "$source" \
+    '{session_id: $session, transcript_path: $transcript, hook_event_name: $event, source: $source, prompt: "hello"}'
+}
+
 prompt() {
-  jq -nc --arg session "$1" --arg transcript "$transcript" \
-    '{session_id: $session, transcript_path: $transcript, hook_event_name: "UserPromptSubmit", prompt: "Fix the checkout rounding bug"}' \
-    | PATH="$hook_path" sh "$hook" prompt
+  hook_event "$1" UserPromptSubmit | PATH="$hook_path" sh "$hook" prompt
+}
+
+start() {
+  hook_event "$1" SessionStart "${2:-startup}" | PATH="$hook_path" sh "$hook" start
 }
 
 name() {
@@ -70,11 +99,13 @@ name() {
   printf '%s\n%s' "$status" "$output"
 }
 
+record_title() {
+  jq -nc --arg session "$1" --arg title "$2" '{type: "custom-title", customTitle: $title, sessionId: $session}' >>"$(transcript "$1")"
+}
+
 for valid in \
   'ABC-140 - Event resolution - adjusting the gate' \
   'Tooling - Agent setup - hardening foundations' \
-  'Billing - fixing rounding' \
-  'ABC-7 - Checkout' \
   'ABC-140 - Search - re-indexing' \
   'Checkout - Bugfix - fixing the read/write split'; do
   expect "accepts '$valid'" $'^0\n' "$(name "valid-$RANDOM" "$valid")"
@@ -83,84 +114,172 @@ done
 for invalid in \
   'fix-login-redirect' \
   'Single' \
+  'Billing - fixing rounding' \
+  'ABC-7 - Checkout' \
   'One - Two - Three - Four' \
   'ABC-140 - event-resolution - adjusting the gate' \
+  'Checkout - bug-fix - fixing rounding' \
   'tooling - Agent setup - hardening foundations' \
   'ABC-140 - event resolution - adjusting the gate' \
+  '2026 - Review - planning the year' \
   'ABC-140 -  - adjusting the gate' \
   'workspace/app - Bugfix - fixing rounding' \
-  'Checkout - bug-fix - fixing rounding' \
   'ABC-140 - Event resolution - adjusting the gate ' \
   $'ABC-140 - Event resolution - adjusting\nthe gate'; do
   expect "rejects '$invalid'" $'^1\n' "$(name "invalid-$RANDOM" "$invalid")"
 done
 
-expect 'the first prompt asks for a name in the format with an example and the command' \
-  '"hookEventName": "UserPromptSubmit".*"additionalContext".*<TICKET-KEY> - <Area> - <what it does>.*ABC-140 - Event resolution - adjusting the gate.*session-name[.]sh.* set .*asked-session' \
-  "$(prompt asked-session)"
-expect 'the ask comes once' '^$' "$(prompt asked-session)"
+expect 'an empty session id is refused' $'^2\n.*session id' "$(name '' 'Tooling - Agent setup - hardening foundations')"
+
+ask="$(prompt asked)"
+expect 'the first prompt asks for a name in the format with an example' \
+  '"hookEventName": "UserPromptSubmit".*"additionalContext".*<TICKET-KEY> - <Area> - <what it does>.*ABC-140 - Event resolution - adjusting the gate' "$ask"
+expect 'the ask asks again on later prompts' '"additionalContext"' "$(prompt asked)"
+expect 'the ask comes a third time' '"additionalContext"' "$(prompt asked)"
+expect 'the ask stops after three prompts' '^$' "$(prompt asked)"
+expect 'compaction brings the ask back' '"hookEventName": "SessionStart".*"additionalContext".*<TICKET-KEY>' "$(start asked compact)"
+expect 'a plain start does not ask' '^$' "$(start fresh-start)"
+
+# shellcheck disable=SC2016 # the backticks delimit Markdown code in the ask, not command substitution
+command="$(jq -r '.hookSpecificOutput.additionalContext' <<<"$ask" | sed -n 's/.*`\(sh .* set .*\)`.*/\1/p')"
+apostrophe_name="Billing - Bugfix - fixing O'Brien's invoice"
+quoted_name="$(python3 -c 'import shlex, sys; print(shlex.quote(sys.argv[1]))' "$apostrophe_name")"
+example_name="'ABC-140 - Event resolution - adjusting the gate'"
+expect 'the suggested command quotes the path with a space and the session id' "^sh '[^']*hooks with space/session-name[.]sh' set asked " "$command"
+expect 'the suggested command runs with an apostrophe in the name' 'Named the session' \
+  "$(PATH="$hook_path" sh -c "${command/"$example_name"/"$quoted_name"}" 2>&1)"
+expect 'the name with an apostrophe becomes the title' "\"sessionTitle\": \"Billing - Bugfix - fixing O'Brien's invoice\"" "$(prompt asked)"
+
+expect 'a session is named only once' $'^1\n.*already named' "$(name asked 'Tooling - Agent setup - another name')"
 
 expect 'an invalid name is rejected and asked again' $'^1\n.*Try once more.*<TICKET-KEY> - <Area> - <what it does>' \
-  "$(name asked-session 'fix-checkout-rounding')"
-expect 'a second invalid name stops asking' $'^1\n.*unnamed' "$(name asked-session 'fix-rounding')"
-expect 'a rejected session has no title to set' '^$' "$(prompt asked-session)"
+  "$(name rejected 'fix-checkout-rounding')"
+expect 'a second invalid name stops asking' $'^1\n.*unnamed' "$(name rejected 'fix-rounding')"
+expect 'a rejected session is not asked again' '^$' "$(prompt rejected)"
 
-expect 'naming without Rex sets only the title' '^0.*title' "$(name titled 'ABC-140 - Event resolution - adjusting the gate')"
+prompt titled >/dev/null
+expect 'naming without Rex sets only the title' $'^0\n[^\n]*title changes at the next prompt[.]$' \
+  "$(name titled 'ABC-140 - Event resolution - adjusting the gate')"
 expect 'the next prompt sets the Claude Code title' \
   '"hookEventName": "UserPromptSubmit", "sessionTitle": "ABC-140 - Event resolution - adjusting the gate"' "$(prompt titled)"
-expect 'the title is set once' '^$' "$(prompt titled)"
-expect 'without REX_BLOCK, rex is never called' '^$' "$(
-  hook_path="$stub_bin:$bare_bin" name no-block 'Billing - fixing rounding' >/dev/null
-  cat "$rex_calls"
-)"
-expect 'with REX_BLOCK but no rex on PATH, naming sets only the title' $'^0\n[^\n]*title changes at the next prompt[.]$' \
-  "$(REX_BLOCK=block:test name no-rex 'Billing - fixing rounding')"
-expect 'a block Rex no longer knows is left alone' $'^0\n.*Rex could not find' \
-  "$(REX_STUB_WHOAMI=stale REX_BLOCK=block:gone hook_path="$stub_bin:$bare_bin" name stale-block 'Billing - fixing rounding')"
-expect 'a block Rex no longer knows renames nothing' '^$' "$(cat "$rex_calls")"
+record_title titled 'ABC-140 - Event resolution - adjusting the gate'
+expect 'a confirmed title is not set again' '^$' "$(prompt titled)"
 
-: >"$rex_calls"
-expect 'naming inside Rex succeeds' '^0.*Rex' \
-  "$(REX_BLOCK=block:test hook_path="$stub_bin:$bare_bin" name in-rex 'Tooling - Agent setup - hardening foundations')"
-expect 'inside Rex, the session and tab are renamed' \
-  $'^session rename session:s1 Tooling - Agent setup - hardening foundations\nwindow rename window:w1 Tooling - hardening foundations$' "$(cat "$rex_calls")"
+prompt unconfirmed >/dev/null
+name unconfirmed 'Tooling - Agent setup - hardening foundations' >/dev/null
+expect 'the title is set at the next prompt' '"sessionTitle"' "$(prompt unconfirmed)"
+expect 'an unconfirmed title is retried once' '"sessionTitle"' "$(prompt unconfirmed)"
+expect 'an unconfirmed title is not retried twice' '^$' "$(prompt unconfirmed)"
 
-: >"$rex_calls"
-REX_BLOCK=block:test hook_path="$stub_bin:$bare_bin" name ticket-tab 'ABC-140 - Event resolution - adjusting the gate' >/dev/null
-expect 'a ticket name drops the key from the tab' 'window rename window:w1 Event resolution - adjusting the gate$' "$(cat "$rex_calls")"
+printf '{"type":"user","message":{"content":"what is a \\"custom-title\\" record?"}}\n' >"$(transcript mentions)"
+expect 'a transcript that only mentions custom-title is still asked' '"additionalContext"' "$(prompt mentions)"
 
-: >"$rex_calls"
-REX_BLOCK=block:test hook_path="$stub_bin:$bare_bin" name ticket-area-tab 'ABC-7 - Checkout' >/dev/null
-expect 'a ticket and area name is the area in the tab' 'window rename window:w1 Checkout$' "$(cat "$rex_calls")"
-
-: >"$rex_calls"
-REX_BLOCK=block:test hook_path="$stub_bin:$bare_bin" name short-tab 'Billing - fixing rounding' >/dev/null
-expect 'a two-part name is the tab label as it is' 'window rename window:w1 Billing - fixing rounding$' "$(cat "$rex_calls")"
-
-expect 'a failing rex does not fail naming' '^0' \
-  "$(REX_STUB_STATUS=1 REX_BLOCK=block:test hook_path="$stub_bin:$bare_bin" name rex-fails 'Billing - fixing rounding')"
-
-job_session='abcdef12-0000-4000-8000-000000000001'
-mkdir -p "$CLAUDE_CONFIG_DIR/jobs/abcdef12"
-jq -n --arg session "$job_session" '{sessionId: $session, state: "working", name: "fix-rounding", nameSource: "auto"}' \
-  >"$CLAUDE_CONFIG_DIR/jobs/abcdef12/state.json"
-name "$job_session" 'Billing - fixing rounding' >/dev/null
-expect 'a background job is renamed in its state file' '"Billing - fixing rounding" "user" "working"' \
-  "$(jq -r '[.name, .nameSource, .state] | map(@json) | join(" ")' "$CLAUDE_CONFIG_DIR/jobs/abcdef12/state.json")"
-name 'abcdef12-0000-4000-8000-000000000002' 'Billing - fixing rounding' >/dev/null
-expect 'a job file for another session is left alone' '"Billing - fixing rounding"' \
-  "$(jq -c '.name' "$CLAUDE_CONFIG_DIR/jobs/abcdef12/state.json")"
-expect 'no job file is created for a session without one' '^1$' \
-  "$(find "$CLAUDE_CONFIG_DIR/jobs" -name state.json | wc -l | tr -d ' ')"
+record_title user-renamed 'Search - Spike - ranking'
+expect 'a session the user renamed is not asked' '^$' "$(prompt user-renamed)"
+expect 'a session the user renamed is not renamed' $'^1\n.*user' "$(name user-renamed 'Search - Spike - other words')"
 
 named_job='0011aabb-0000-4000-8000-000000000003'
 mkdir -p "$CLAUDE_CONFIG_DIR/jobs/0011aabb"
 jq -n --arg session "$named_job" '{sessionId: $session, name: "ABC-9 - Search - tuning", nameSource: "user"}' \
   >"$CLAUDE_CONFIG_DIR/jobs/0011aabb/state.json"
-expect 'a session the user already named is not asked' '^$' "$(prompt "$named_job")"
+expect 'a job the user named is not asked' '^$' "$(prompt "$named_job")"
+expect 'a job the user named is not renamed' $'^1\n.*user' "$(name "$named_job" 'ABC-9 - Search - other words')"
 
-printf '{"type":"custom-title","customTitle":"Search - Spike - ranking","sessionId":"titled-before"}\n' >"$transcript"
-expect 'a session that already has a custom title is not asked' '^$' "$(prompt titled-before)"
+running_job='abcdef12-0000-4000-8000-000000000001'
+stopped_job='abcdef34-0000-4000-8000-000000000002'
+for job in "$running_job:working" "$stopped_job:stopped"; do
+  mkdir -p "$CLAUDE_CONFIG_DIR/jobs/${job:0:8}"
+  jq -n --arg session "${job%%:*}" --arg state "${job##*:}" '{sessionId: $session, state: $state, name: "auto words", nameSource: "auto"}' \
+    >"$CLAUDE_CONFIG_DIR/jobs/${job:0:8}/state.json"
+  prompt "${job%%:*}" >/dev/null
+  name "${job%%:*}" 'Billing - Bugfix - fixing rounding' >/dev/null
+  prompt "${job%%:*}" >/dev/null
+  prompt "${job%%:*}" >/dev/null
+  expect "the hook never writes the state file of a ${job##*:} job before the title is retried" '"auto words"' \
+    "$(jq -c '.name' "$CLAUDE_CONFIG_DIR/jobs/${job:0:8}/state.json")"
+  prompt "${job%%:*}" >/dev/null
+done
+expect 'a running job keeps its state file when the title is unconfirmed' '"auto words" "auto"' \
+  "$(jq -r '[.name, .nameSource] | map(@json) | join(" ")' "$CLAUDE_CONFIG_DIR/jobs/abcdef12/state.json")"
+expect 'a stopped job is renamed in its state file when the title is unconfirmed' '"Billing - Bugfix - fixing rounding" "user" "stopped"' \
+  "$(jq -r '[.name, .nameSource, .state] | map(@json) | join(" ")' "$CLAUDE_CONFIG_DIR/jobs/abcdef34/state.json")"
+
+for headless in sdk-cli sdk-ts mcp; do
+  expect "a $headless run is never asked" '^$' "$(CLAUDE_CODE_ENTRYPOINT=$headless prompt "headless-$headless")"
+  expect "a $headless run cannot be named" $'^1\n.*[Hh]eadless' \
+    "$(CLAUDE_CODE_ENTRYPOINT=$headless name "headless-$headless" 'Billing - Bugfix - fixing rounding')"
+done
+
+rex_name() {
+  REX_BLOCK="$1" hook_path="$stub_bin:$bare_bin" name "$2" "$3"
+}
+
+rex_start() {
+  REX_BLOCK="$1" hook_path="$stub_bin:$bare_bin" start "$2" >/dev/null
+}
+
+: >"$rex_calls"
+expect 'without REX_BLOCK, rex is never called' '^$' "$(
+  hook_path="$stub_bin:$bare_bin" name no-block 'Billing - Bugfix - fixing rounding' >/dev/null
+  cat "$rex_calls"
+)"
+expect 'with REX_BLOCK but no rex on PATH, naming sets only the title' $'^0\n[^\n]*title changes at the next prompt[.]$' \
+  "$(REX_BLOCK=block:test name no-rex 'Billing - Bugfix - fixing rounding')"
+
+rex_start block:owned owner
+: >"$rex_calls"
+expect 'the only agent tab of a session it started in renames the session and its tab' $'^0\n.*Renamed the Rex session and tab' \
+  "$(rex_name block:owned owner 'Tooling - Agent setup - hardening foundations')"
+expect 'the Rex session gets the name and the tab gets the area and description' \
+  $'^window rename window:w1 Tooling - hardening foundations\nsession rename session:s1 Tooling - Agent setup - hardening foundations$' "$(cat "$rex_calls")"
+
+REX_STUB_WINDOWS=2 rex_start block:second-tab second-tab
+: >"$rex_calls"
+expect 'an agent tab in a session with other tabs names only its tab' $'^0\n.*Renamed the Rex tab; the session label stays' \
+  "$(REX_STUB_WINDOWS=2 rex_name block:second-tab second-tab 'Website - Bugfix - fixing the seat map')"
+expect 'an agent tab in a session with other tabs leaves the session label alone' $'^window rename window:w1 Website - fixing the seat map$' \
+  "$(cat "$rex_calls")"
+
+rex_start block:user-renamed user-renamed-session
+: >"$rex_calls"
+expect 'a session the user renamed after the agent started keeps its label' $'^0\n.*Renamed the Rex tab; the session label stays' \
+  "$(REX_STUB_LABEL='Website work' rex_name block:user-renamed user-renamed-session 'Website - Bugfix - fixing checkout')"
+expect 'a session the user renamed gets only the tab label' $'^window rename window:w1 Website - fixing checkout$' "$(cat "$rex_calls")"
+
+CLAUDE_PID="$PPID" rex_start block:owned child
+: >"$rex_calls"
+expect 'another session in a terminal a live session owns leaves Rex alone' $'^0\n.*another session' \
+  "$(rex_name block:owned child 'Billing - Bugfix - fixing rounding')"
+expect 'another session in an owned terminal renames nothing' '^$' "$(cat "$rex_calls")"
+
+CLAUDE_CODE_ENTRYPOINT=sdk-cli rex_start block:headless headless-owner
+: >"$rex_calls"
+CLAUDE_CODE_ENTRYPOINT=cli REX_BLOCK=block:headless hook_path="$stub_bin:$bare_bin" name headless-owner 'Billing - Bugfix - fixing rounding' >/dev/null
+expect 'a headless start never claims the terminal' '^$' "$(cat "$rex_calls")"
+
+expect 'a session that did not start in the terminal leaves Rex alone' $'^0\n.*another session' \
+  "$(rex_name block:unclaimed stranger 'Billing - Bugfix - fixing rounding')"
+
+sleep 0 &
+dead_pid=$!
+wait "$dead_pid"
+CLAUDE_PID="$dead_pid" rex_start block:reused first-owner
+rex_start block:reused second-owner
+: >"$rex_calls"
+rex_name block:reused second-owner 'ABC-140 - Event resolution - adjusting the gate' >/dev/null
+expect 'a later session takes over a terminal whose owner exited, and the ticket key leaves the tab' \
+  $'^window rename window:w1 Event resolution - adjusting the gate\n' "$(cat "$rex_calls")"
+
+rex_start block:gone stale
+expect 'a block Rex no longer knows is left alone' $'^0\n.*Rex could not find' \
+  "$(REX_STUB_WHOAMI=stale rex_name block:gone stale 'Billing - Bugfix - fixing rounding')"
+
+rex_start block:partial partial
+expect 'a refused tab label is reported on its own' $'^0\n.*Renamed the Rex session, but Rex refused the tab label' \
+  "$(REX_STUB_FAIL=window rex_name block:partial partial 'Billing - Bugfix - fixing rounding')"
+rex_start block:partial-session partial-session
+expect 'a refused session label is reported on its own' $'^0\n.*Renamed the Rex tab, but Rex refused the session label' \
+  "$(REX_STUB_FAIL=session rex_name block:partial-session partial-session 'Billing - Bugfix - fixing rounding')"
 
 if ((failures > 0)); then
   exit 1

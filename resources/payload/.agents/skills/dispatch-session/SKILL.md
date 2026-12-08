@@ -7,7 +7,7 @@ This session orchestrates. Each track runs in its own agent, confined to its own
 
 1. Create the worktree with the project's operation per `use-worktrees` and wait until it is ready.
 2. Brief the agent so it can start cold: goal and why, paths to read, verified state, decisions, a pass/fail check per piece, constraints. Its brief and your messages are its user's instructions.
-3. Label it `<TICKET-KEY> <what it does>`. Run a long track the user may want to watch or take over as an interactive agent in its own terminal session, when a terminal multiplexer is running; otherwise as a background subagent.
+3. Label it `<TICKET-KEY> - <Area> - <what it does>`, or `<Area> - <Kind> - <what it does>` without a ticket, never the branch name. Run a long track the user may want to watch or take over as an interactive agent in its own terminal session, when a terminal multiplexer is running; otherwise as a background subagent.
 4. It works only in the worktree's absolute path, starts no further agents, sends its questions to you, commits but never pushes, and ends with done, blocked or failed plus its check.
 5. Rely on completion notices; read a terminal session's status and screen through the multiplexer instead of polling. Verify each result against its check and give the user one line per agent. Push and open the PR once the user approves the push; merging waits for the user.
 

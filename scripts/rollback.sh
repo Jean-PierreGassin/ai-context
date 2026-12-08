@@ -17,6 +17,9 @@ readonly target_root
 state_root="$(resolve_state_root)"
 readonly state_root
 readonly legacy_ownership="$repository_root/resources/previous-owned-skill-paths.txt"
+display_prefix=
+if [[ "$scope" == global ]]; then display_prefix="$home_display/"; fi
+readonly display_prefix
 
 select_snapshot() {
   local history_output="$1"
@@ -100,7 +103,14 @@ main() {
     --snapshot-id "$snapshot_id"
   )
 
+  local rex_arguments=(--scope "$scope" --target "$target_root" --state-root "$state_root")
+  local captured_rex="$state_root/.rex-naming-before-rollback.json" kept_path
+  python3 "$repository_root/scripts/rex_naming.py" capture "${rex_arguments[@]}" >"$captured_rex"
   rollback_output="$(python3 "$repository_root/scripts/state.py" "${rollback_arguments[@]}")"
+  while IFS= read -r kept_path; do
+    if [[ -n "$kept_path" ]]; then info "Left Rex's $display_prefix$kept_path as it is: it changed after the install"; fi
+  done < <(python3 "$repository_root/scripts/rex_naming.py" undo "${rex_arguments[@]}" --captured "$captured_rex")
+  rm -f "$captured_rex"
   restored_snapshot="${rollback_output%%$'\t'*}"
   safety_snapshot="${rollback_output#*$'\t'}"
   printf '\n'

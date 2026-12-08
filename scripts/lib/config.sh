@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# shellcheck disable=SC2154 # set by the sourcing script: is_dry_run, repository_root
+# shellcheck disable=SC2154 # set by the sourcing script: is_dry_run, repository_root, dropped_hook_scripts
 
 replace_config_file() {
   local source_path="$1" target_path="$2" display_path="$3"
@@ -13,7 +13,8 @@ replace_config_file() {
 # Names of hook scripts removed from the payload. Merged settings drop the entries that still run them.
 retired_hook_scripts() {
   awk -F '\t' '$2 ~ /^[.](agents|claude|codex)\/hooks\/[A-Za-z0-9_.-]+[.]sh$/ { sub(/.*\//, "", $2); print $2 }' \
-    "$repository_root/resources/retired-managed-files.txt" | jq -Rsc 'split("\n") | map(select(length > 0))'
+    "$repository_root/resources/retired-managed-files.txt" \
+    | jq -Rsc --argjson dropped "${dropped_hook_scripts:-[]}" 'split("\n") | map(select(length > 0)) + $dropped'
 }
 
 merge_json_file() {
@@ -45,17 +46,6 @@ merge_json_file() {
       def runs_retired_script:
         (.command // "") | [scan("[.](?:claude|codex|agents)/hooks/([A-Za-z0-9_.-]+[.]sh)")[0]]
         | any(. as $script | $retired | index($script));
-      def rex_naming_off:
-        if test("rex __internal session-start --agent[ =]claude([^A-Za-z0-9_-]|$)") | not then .
-        elif test("--feature-session-naming(=[A-Za-z]+)?") then
-          sub("--feature-session-naming(=[A-Za-z]+)?"; "--feature-session-naming=false")
-        else sub("(?<head>rex __internal session-start --agent[ =]claude)"; "\(.head) --feature-session-naming=false") end;
-      def turn_off_rex_naming:
-        if type == "array" then
-          map(if (.hooks | type) == "array" then
-                .hooks |= map(if (.command | type) == "string" then .command |= rex_naming_off else . end)
-              else . end)
-        else . end;
       def drop_retired_hooks:
         if type == "array" then
           map(if (.hooks | type) == "array" then .hooks |= map(select(runs_retired_script | not)) else . end)
@@ -69,7 +59,7 @@ merge_json_file() {
                                          ($desired.hooks[$event] // [])))
         else . end
       | if (.hooks | type) == "object" then
-          .hooks |= with_entries(.value |= (drop_retired_hooks | turn_off_rex_naming) | select(.value | length > 0))
+          .hooks |= with_entries(.value |= drop_retired_hooks | select(.value | length > 0))
         else . end
     ' "$target_path" "$desired_path" >"$merged_path"
   else

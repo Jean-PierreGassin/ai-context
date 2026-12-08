@@ -4,6 +4,7 @@ import json
 import os
 import pathlib
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -14,16 +15,22 @@ from agent_hooks import event, state
 
 HOOK_NAME = "session-name"
 REX_TIMEOUT_SECONDS = 3
-PART_COUNTS = (2, 3)
+PART_COUNT = 3
+ASK_LIMIT = 3
+TITLE_ATTEMPTS = 2
+REJECTION_LIMIT = 2
 JOB_ID_LENGTH = 8
 SET_ARGUMENT_COUNT = 3
+USAGE_STATUS = 2
+FINISHED_JOB_STATES = frozenset({"done", "failed", "stopped"})
 SEPARATOR = " - "
 TICKET_KEY = re.compile(r"[A-Z][A-Z0-9]+-[0-9]+")
-CAPITALISED = re.compile(r"[A-Z0-9]")
+CAPITAL = re.compile(r"[A-Z]")
 SLUG = re.compile(r"[a-z0-9]+(-[a-z0-9]+)+")
+EXAMPLE = "ABC-140 - Event resolution - adjusting the gate"
 FORMAT = "`<TICKET-KEY> - <Area> - <what it does>`, or `<Area> - <Kind> - <what it does>` without a ticket"
-EXAMPLES = "`ABC-140 - Event resolution - adjusting the gate` or `Tooling - Agent setup - hardening foundations`"
-RULES = "Area is the app or topic, never a repository path or a lowercase-hyphen slug."
+EXAMPLES = "`" + EXAMPLE + "` or `Tooling - Agent setup - hardening foundations`"
+RULES = "Area starts with a capital letter and is the app or topic; neither it nor the kind is a path or a lowercase-hyphen slug."
 
 
 def problem(name: str) -> str:
@@ -32,8 +39,8 @@ def problem(name: str) -> str:
     if not name.isprintable():
         return "it must be one line of plain text"
 
-    if len(parts) not in PART_COUNTS:
-        return "it needs two or three parts separated by ` - `"
+    if len(parts) != PART_COUNT:
+        return "it needs three parts separated by ` - `"
 
     if any(not part or part != part.strip() for part in parts):
         return "a part is empty or has extra spaces"
@@ -43,29 +50,51 @@ def problem(name: str) -> str:
 
     area = parts[1] if TICKET_KEY.fullmatch(parts[0]) else parts[0]
 
-    if not CAPITALISED.match(area):
-        return "the area must start with a capital letter"
-
-    return ""
+    return "" if CAPITAL.match(area) else "the area must start with a capital letter"
 
 
 def tab_label(name: str) -> str:
     parts = name.split(SEPARATOR)
-    area, *rest = parts[1:] if TICKET_KEY.fullmatch(parts[0]) else parts
+    area = parts[1] if TICKET_KEY.fullmatch(parts[0]) else parts[0]
 
-    return SEPARATOR.join([area, rest[-1]]) if rest else area
+    return area + SEPARATOR + parts[-1]
+
+
+def is_headless() -> bool:
+    entrypoint = os.environ.get("CLAUDE_CODE_ENTRYPOINT", "cli")
+
+    return entrypoint.startswith("sdk-") or entrypoint == "mcp"
 
 
 def store(session_id: str) -> state.JsonStore:
-    return state.JsonStore(HOOK_NAME, event.file_safe(session_id) or "default")
+    return state.JsonStore(HOOK_NAME, event.file_safe(session_id))
 
 
-def claude_config_directory() -> pathlib.Path:
-    return pathlib.Path(os.environ.get("CLAUDE_CONFIG_DIR") or pathlib.Path.home() / ".claude")
+def custom_titles(transcript_path: str) -> list[str]:
+    titles: list[str] = []
+
+    try:
+        with open(transcript_path, encoding="utf-8") as transcript:
+            lines = [line for line in transcript if '"custom-title"' in line]
+    except OSError:
+        return titles
+
+    for line in lines:
+        try:
+            record = json.loads(line)
+        except ValueError:
+            continue
+
+        if isinstance(record, dict) and record.get("type") == "custom-title":
+            titles.append(str(record.get("customTitle") or ""))
+
+    return titles
 
 
 def job_state_path(session_id: str) -> pathlib.Path:
-    return claude_config_directory() / "jobs" / event.file_safe(session_id)[:JOB_ID_LENGTH] / "state.json"
+    config = pathlib.Path(os.environ.get("CLAUDE_CONFIG_DIR") or pathlib.Path.home() / ".claude")
+
+    return config / "jobs" / event.file_safe(session_id)[:JOB_ID_LENGTH] / "state.json"
 
 
 def load_job(session_id: str) -> dict[str, Any]:
@@ -77,10 +106,10 @@ def load_job(session_id: str) -> dict[str, Any]:
     return job if isinstance(job, dict) and job.get("sessionId") == session_id else {}
 
 
-def rename_job(session_id: str, name: str) -> bool:
+def rename_finished_job(session_id: str, name: str) -> bool:
     job = load_job(session_id)
 
-    if not job:
+    if job.get("state") not in FINISHED_JOB_STATES:
         return False
 
     path = job_state_path(session_id)
@@ -94,6 +123,139 @@ def rename_job(session_id: str, name: str) -> bool:
     os.replace(temporary_path, path)
 
     return True
+
+
+def named_by_user(session_id: str, transcript_path: str) -> bool:
+    return load_job(session_id).get("nameSource") == "user" or bool(custom_titles(transcript_path))
+
+
+def ask(session_id: str) -> str:
+    script = str(pathlib.Path(__file__).resolve().parents[1] / "session-name.sh")
+    command = " ".join(shlex.quote(word) for word in ("sh", script, "set", session_id, EXAMPLE))
+
+    return (
+        "Name this session once a request identifies the work (a greeting is not enough), before anything else that turn. "
+        "It is named once and keeps that name. Format: " + FORMAT + ", such as " + EXAMPLES + ". " + RULES + " "
+        "It sets the session title and, inside a terminal multiplexer it knows, the session and tab labels. "
+        "Do not rename the session any other way. Run, with your name in place of the example, quoted for the shell: `" + command + "`"
+    )
+
+
+def is_alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+
+    return True
+
+
+def owner_pid() -> int:
+    return int(os.environ.get("CLAUDE_PID") or os.getppid())
+
+
+def claim_terminal(session_id: str) -> None:
+    block = os.environ.get("REX_BLOCK", "")
+
+    if not block or os.environ.get("CLAUDE_CODE_ENTRYPOINT", "cli") != "cli":
+        return
+
+    pid = owner_pid()
+    label = rex_session_view(rex_location()).get("label") if shutil.which("rex") else None
+
+    def claim(claims: dict[str, Any]) -> None:
+        owner = claims.get(block) or {}
+        is_other_live_owner = owner.get("session") != session_id and owner.get("pid") != pid and is_alive(int(owner.get("pid") or 0))
+
+        if not owner or not is_other_live_owner:
+            claims[block] = {"session": session_id, "pid": pid, "label": label}
+
+    state.JsonStore(HOOK_NAME, "terminals").update(claim)
+
+
+def terminal_owner(session_id: str) -> dict[str, Any]:
+    owner = state.JsonStore(HOOK_NAME, "terminals").load().get(os.environ.get("REX_BLOCK", "")) or {}
+
+    return owner if owner.get("session") == session_id else {}
+
+
+def rex_session_view(location: dict[str, Any]) -> dict[str, Any]:
+    rex_session = str(location.get("session_id") or "")
+    completed = run_rex("session", "inspect", rex_session, "--json") if rex_session else None
+
+    try:
+        view = json.loads(completed.stdout) if completed and completed.returncode == 0 else {}
+    except ValueError:
+        return {}
+
+    return view if isinstance(view, dict) else {}
+
+
+def is_unnamed(stored: dict[str, Any], session_id: str, transcript_path: str) -> bool:
+    if stored.get("name") or stored.get("rejections", 0) >= REJECTION_LIMIT:
+        return False
+
+    return not named_by_user(session_id, transcript_path)
+
+
+def on_start(hook_event: dict[str, Any]) -> None:
+    session_id = str(hook_event.get("session_id") or "")
+
+    if is_headless() or not session_id:
+        return
+
+    claim_terminal(session_id)
+    transcript_path = str(hook_event.get("transcript_path") or "")
+    stored = store(session_id).update(lambda current: current.update(transcript=transcript_path) or dict(current))
+
+    if hook_event.get("source") == "compact" and is_unnamed(stored, session_id, transcript_path):
+        print(json.dumps({"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": ask(session_id)}}))
+
+
+def title_output(stored: dict[str, Any], session_id: str) -> dict[str, Any]:
+    name = stored["name"]
+
+    if stored.get("title_settled"):
+        return {}
+
+    if stored.get("title_attempts", 0) and name in custom_titles(stored.get("transcript", "")):
+        stored["title_settled"] = "confirmed"
+        return {}
+
+    if stored.get("title_attempts", 0) < TITLE_ATTEMPTS:
+        stored["title_attempts"] = stored.get("title_attempts", 0) + 1
+        return {"hookEventName": "UserPromptSubmit", "sessionTitle": name}
+
+    stored["title_settled"] = "job" if rename_finished_job(session_id, name) else "unconfirmed"
+
+    return {}
+
+
+def on_prompt(hook_event: dict[str, Any]) -> None:
+    session_id = str(hook_event.get("session_id") or "")
+
+    if is_headless() or not session_id:
+        return
+
+    def decide(stored: dict[str, Any]) -> dict[str, Any]:
+        stored["transcript"] = str(hook_event.get("transcript_path") or stored.get("transcript") or "")
+
+        if stored.get("name"):
+            return title_output(stored, session_id)
+
+        if stored.get("asks", 0) >= ASK_LIMIT or not is_unnamed(stored, session_id, stored["transcript"]):
+            return {}
+
+        stored["asks"] = stored.get("asks", 0) + 1
+
+        return {"hookEventName": "UserPromptSubmit", "additionalContext": ask(session_id)}
+
+    output = store(session_id).update(decide)
+
+    if output:
+        print(json.dumps({"hookSpecificOutput": output}))
 
 
 def run_rex(*arguments: str) -> subprocess.CompletedProcess[str] | None:
@@ -127,72 +289,43 @@ def renamed(*arguments: str) -> bool:
     return bool(completed) and completed.returncode == 0
 
 
-def rename_rex(name: str) -> str:
+def rename_rex(session_id: str, name: str) -> str:
     if not os.environ.get("REX_BLOCK") or not shutil.which("rex"):
         return ""
 
-    location = rex_location()
-    session_id = str(location.get("session_id") or "")
-    window_id = str(location.get("window_id") or "")
+    owner = terminal_owner(session_id)
 
-    if not session_id or not window_id:
+    if not owner:
+        return " Rex labels are unchanged: this terminal belongs to another session."
+
+    location = rex_location()
+    rex_session = str(location.get("session_id") or "")
+    rex_window = str(location.get("window_id") or "")
+
+    if not rex_session or not rex_window:
         return " Rex could not find this terminal, so its labels are unchanged."
 
-    renamed_session = renamed("session", "rename", session_id, name)
-    renamed_tab = renamed("window", "rename", window_id, tab_label(name))
+    renamed_tab = renamed("window", "rename", rex_window, tab_label(name))
 
-    if renamed_session and renamed_tab:
-        return " Renamed the Rex session and tab."
+    if not owns_session_label(owner, rex_session_view(location)):
+        return " Renamed the Rex tab; the session label stays as it is." if renamed_tab else " Rex refused the tab label; carry on with the task."
 
-    return " Rex did not take the new labels; carry on with the task."
+    renamed_session = renamed("session", "rename", rex_session, name)
+    outcomes = {
+        (True, True): " Renamed the Rex session and tab.",
+        (True, False): " Renamed the Rex session, but Rex refused the tab label.",
+        (False, True): " Renamed the Rex tab, but Rex refused the session label.",
+        (False, False): " Rex refused both labels; carry on with the task.",
+    }
 
-
-def already_named(hook_event: dict[str, Any], session_id: str) -> bool:
-    if load_job(session_id).get("nameSource") == "user":
-        return True
-
-    try:
-        with open(str(hook_event.get("transcript_path") or ""), encoding="utf-8") as transcript:
-            return any('"custom-title"' in line for line in transcript)
-    except OSError:
-        return False
+    return outcomes[(renamed_session, renamed_tab)]
 
 
-def ask(session_id: str) -> str:
-    command = "sh " + str(pathlib.Path(__file__).resolve().parents[1] / "session-name.sh") + " set " + session_id
+def owns_session_label(owner: dict[str, Any], view: dict[str, Any]) -> bool:
+    windows = view.get("windows")
+    is_only_tab = isinstance(windows, list) and len(windows) == 1
 
-    return (
-        "Name this session once a request identifies the work (a greeting is not enough), before anything else that turn, "
-        "and keep that name for the session. Format: " + FORMAT + ", such as " + EXAMPLES + ". " + RULES + " "
-        "Set it by running `" + command + " '<name>'`; it sets the session title and, inside a terminal multiplexer "
-        "it knows, the session and tab labels. Do not rename the session any other way."
-    )
-
-
-def on_prompt(hook_event: dict[str, Any]) -> None:
-    session_id = str(hook_event.get("session_id") or "")
-
-    if not session_id:
-        return
-
-    def decide(stored: dict[str, Any]) -> dict[str, Any]:
-        name = stored.get("name")
-
-        if name and stored.get("titled") != name:
-            stored["titled"] = name
-            return {"hookEventName": "UserPromptSubmit", "sessionTitle": name}
-
-        if name or stored.get("asked") or already_named(hook_event, session_id):
-            stored["asked"] = True
-            return {}
-
-        stored["asked"] = True
-        return {"hookEventName": "UserPromptSubmit", "additionalContext": ask(session_id)}
-
-    output = store(session_id).update(decide)
-
-    if output:
-        print(json.dumps({"hookSpecificOutput": output}))
+    return is_only_tab and owner.get("label") is not None and view.get("label") == owner.get("label")
 
 
 def count_rejection(stored: dict[str, Any]) -> int:
@@ -201,22 +334,44 @@ def count_rejection(stored: dict[str, Any]) -> int:
     return stored["rejections"]
 
 
-def set_name(session_id: str, name: str) -> int:
+def refusal(session_id: str, name: str) -> str:
+    stored = store(session_id).load()
+
+    if is_headless():
+        return "Headless and SDK sessions are not named."
+
+    if stored.get("name"):
+        return "This session is already named " + json.dumps(stored["name"]) + "; only the user renames it."
+
+    if named_by_user(session_id, str(stored.get("transcript") or "")):
+        return "The user already named this session; leave the name as it is."
+
     found = problem(name)
 
-    if found:
-        rejections = store(session_id).update(count_rejection)
+    if not found:
+        return ""
 
-        if rejections > 1:
-            print("Rejected " + json.dumps(name) + ": " + found + ". The session stays unnamed; carry on with the task.", file=sys.stderr)
-        else:
-            print("Rejected " + json.dumps(name) + ": " + found + ". Try once more in the format " + FORMAT + ", such as " + EXAMPLES + ". " + RULES, file=sys.stderr)
+    message = "Rejected " + json.dumps(name) + ": " + found + "."
 
+    if store(session_id).update(count_rejection) >= REJECTION_LIMIT:
+        return message + " The session stays unnamed; carry on with the task."
+
+    return message + " Try once more in the format " + FORMAT + ", such as " + EXAMPLES + ". " + RULES
+
+
+def set_name(session_id: str, name: str) -> int:
+    if not session_id.strip():
+        print("A session id is required.", file=sys.stderr)
+        return USAGE_STATUS
+
+    refused = refusal(session_id, name)
+
+    if refused:
+        print(refused, file=sys.stderr)
         return 1
 
-    store(session_id).update(lambda stored: stored.update(name=name, asked=True))
-    job_note = " Renamed the background session." if rename_job(session_id, name) else ""
-    print("Named the session " + json.dumps(name) + ". The session title changes at the next prompt." + job_note + rename_rex(name))
+    store(session_id).update(lambda stored: stored.update(name=name))
+    print("Named the session " + json.dumps(name) + ". The session title changes at the next prompt." + rename_rex(session_id, name))
 
     return 0
 
@@ -229,6 +384,10 @@ def main(arguments: list[str]) -> int:
         on_prompt(event.read_event())
         return 0
 
-    print("usage: session-name.sh prompt < event | session-name.sh set <session-id> '<name>'", file=sys.stderr)
+    if arguments[:1] == ["start"]:
+        on_start(event.read_event())
+        return 0
 
-    return 2
+    print("usage: session-name.sh start|prompt < event | session-name.sh set <session-id> '<name>'", file=sys.stderr)
+
+    return USAGE_STATUS

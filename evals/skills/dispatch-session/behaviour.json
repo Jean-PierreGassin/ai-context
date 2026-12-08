@@ -8,7 +8,7 @@
       "expectations": [
         "Creates the worktree with the project's script and waits until it reports ready before starting the agent",
         "Briefs the agent to work only in the worktree's absolute path, start no further agents, send questions to this session, and commit without pushing",
-        "Labels the agent `ABC-311 <what it does>`, not the branch name"
+        "Labels the agent `ABC-311 - <Area> - <what it does>`, not the branch name"
       ]
     },
     {
