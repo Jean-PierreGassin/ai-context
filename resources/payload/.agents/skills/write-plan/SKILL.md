@@ -10,4 +10,4 @@ description: Plan work as small, independent shippable changes (or a sequence wh
 - Show the code shape (classes, signatures, enums, placement) with file and line references to existing patterns. TL;DR first, then short bullets with evidence.
 - Record the ticket or why there is none; choose where to work with `use-worktrees`.
 - Persist plans that span sessions or form a stack. Stop for approval.
-- Take changes to requirements, architecture or stack shape back to the user with the smallest alternative, and wait for approval.
+- Take changes to requirements, architecture or stack shape back to the user with what shifts and the smallest alternative, and wait for approval.

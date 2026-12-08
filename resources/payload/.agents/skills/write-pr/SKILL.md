@@ -25,9 +25,9 @@ If a workflow requests reviewers from a bot's risk rating or changed paths, fore
 
 ## Content
 
-- Title: the smallest meaningful unit and what it does; a bugfix reads `Fix <symptom> caused by <cause>`.
+- Title: the smallest meaningful unit and what it does; a bugfix leads with the restored behaviour and its established cause (`Fix <symptom> caused by <cause>`).
 - Terse body: why, the state it leaves, what stays untouched. No implementation or session history.
-- A linked `Ticket:` line first, even when the title has the key.
-- Review focus: where to look, what is mechanical and what proves it.
+- A linked `Ticket:` line first in the body, or in the template's context section, even when the title has the key.
+- Review focus: where to look, what is mechanical and what proves it, neighbouring PRs.
 - Screenshots for visible changes.
 - Never post a comment without the user's approval of its exact text.
