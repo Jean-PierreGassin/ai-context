@@ -2,8 +2,10 @@ from __future__ import annotations
 
 import concurrent.futures
 import fnmatch
+import hashlib
 import os
 import pathlib
+import re
 import shlex
 import subprocess
 import tempfile
@@ -13,6 +15,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from agent_hooks import (
+    added_lines,
     andon,
     completion,
     edits,
@@ -42,10 +45,13 @@ class Check:
     command: str
 
 
+STYLE_CHECK_COMMAND = "python3 -I " + shlex.quote(str(CHECKS_DIRECTORY / "style-check.py")) + " $FILES"
 BUNDLED_CHECKS = [
-    Check("edit", "*", "*", "python3 -I " + shlex.quote(str(CHECKS_DIRECTORY / "style-check.py")) + " $FILES"),
+    Check("edit", "*", "*", STYLE_CHECK_COMMAND),
     Check("turn", "*", "*.php", "python3 -I " + shlex.quote(str(CHECKS_DIRECTORY / "phpstan" / "check.py")) + " $FILES"),
 ]
+HANDOFF_STYLE_CHECK = Check("handoff", "*", "*", STYLE_CHECK_COMMAND)
+FINDING_LOCATION = re.compile(r"^- (.*?:\d+) ")
 
 
 @dataclass(frozen=True)
@@ -156,13 +162,90 @@ def failures(config: Config, phase: str, changes: dict[str, list[str]], environm
         return [failure for repository_results in results for failure in repository_results]
 
 
-def changed_since_base(root: str) -> list[str]:
+def merge_base(root: str) -> str:
     base_ref = repository.git(root, "symbolic-ref", "--short", "refs/remotes/origin/HEAD") or "origin/main"
-    base = repository.git(root, "merge-base", base_ref, "HEAD")
+
+    return repository.git(root, "merge-base", base_ref, "HEAD")
+
+
+def changed_since(root: str, base: str) -> list[str]:
     tracked = repository.git_fields(root, "diff", "-z", "--name-only", "--diff-filter=d", base) if base else []
     untracked = repository.git_fields(root, "ls-files", "-z", "--others", "--exclude-standard")
 
     return sorted(set(tracked + untracked))
+
+
+def renamed_from(root: str, base: str) -> dict[str, str]:
+    fields = iter(repository.git_fields(root, "diff", "-z", "--name-status", "-M", base) if base else [])
+    renames = {}
+
+    for status in fields:
+        old_path = next(fields, "")
+
+        if status.startswith("R"):
+            renames[next(fields, "")] = old_path
+
+    return renames
+
+
+def added_since(root: str, base: str, file: str, old_path: str) -> list[added_lines.AddedLine]:
+    paths = [old_path, file] if old_path else [file]
+    diff = repository.git_output(root, "diff", "--no-color", "--no-ext-diff", "-U0", "-M", base, "--", *paths) if base else ""
+
+    if diff:
+        return added_lines.parse_diff(diff).all
+
+    path = os.path.join(root, file)
+
+    return added_lines.between("", path).all if os.path.isfile(path) else []
+
+
+def run_with_added_lines(added: dict[str, list[added_lines.AddedLine]], run: Callable[[dict[str, str]], list[str]]) -> list[str]:
+    listing_path = added_lines_file(added)
+
+    try:
+        return run({"ADDED_LINES": listing_path})
+    finally:
+        os.unlink(listing_path)
+
+
+def line_key(file: str, line: added_lines.AddedLine) -> str:
+    return file + "\n" + line.text
+
+
+def handoff_reported(root: str) -> ReportedOnce:
+    return ReportedOnce("verify-changes", "handoff-" + hashlib.sha256(root.encode()).hexdigest()[:16])
+
+
+def reported_line_keys(failure: str, added: dict[str, list[added_lines.AddedLine]]) -> list[str]:
+    keys = {file + ":" + str(line.number): line_key(file, line) for file, lines in added.items() for line in lines}
+    locations_found = [FINDING_LOCATION.match(finding) for finding in failure.splitlines()]
+
+    return [keys[location.group(1)] for location in locations_found if location and location.group(1) in keys]
+
+
+def style_failures(config: Config, root: str, files: list[str], added: dict[str, list[added_lines.AddedLine]]) -> tuple[list[str], int]:
+    reported = handoff_reported(root)
+    unreported_keys = set(reported.unreported([line_key(file, line) for file, lines in added.items() for line in lines]))
+    unreported = {file: [line for line in lines if line_key(file, line) in unreported_keys] for file, lines in added.items()}
+    skipped_count = sum(len(lines) for lines in added.values()) - sum(len(lines) for lines in unreported.values())
+    check_results = run_with_added_lines(unreported, lambda environment: [run_check(config, root, HANDOFF_STYLE_CHECK, files, environment)])
+    new_failures = [failure for failure in check_results if failure]
+
+    for failure in new_failures:
+        keys = reported_line_keys(failure, unreported)
+        reported.keep_new(keys, len(keys))
+
+    return new_failures, skipped_count
+
+
+def branch_failures(config: Config, root: str, base: str, files: list[str]) -> tuple[list[str], int]:
+    renames = renamed_from(root, base)
+    added = {file: added_since(root, base, file, renames.get(file, "")) for file in files}
+    configured_failures = run_with_added_lines(added, lambda environment: failures(config, "handoff", {root: files}, environment))
+    found_style_failures, skipped_count = style_failures(config, root, files, added)
+
+    return configured_failures + found_style_failures, skipped_count
 
 
 def run_handoff(config: Config) -> int:
@@ -173,15 +256,17 @@ def run_handoff(config: Config) -> int:
         return 1
 
     started_at = time.time()
-    files = changed_since_base(root)
-    handoff_failures = failures(config, "handoff", {root: files}) if files else []
+    base = merge_base(root)
+    files = changed_since(root, base)
+    handoff_failures, skipped_count = branch_failures(config, root, base, files) if files else ([], 0)
 
     if handoff_failures:
         print("Handoff checks failed:\n\n" + "\n\n".join(handoff_failures))
         return 1
 
     handoff_passes.record(root, started_at)
-    print("Handoff checks passed on " + str(len(files)) + " changed file(s)")
+    skipped_note = "; " + str(skipped_count) + " line(s) with style findings reported before were not checked again" if skipped_count else ""
+    print("Handoff checks passed on " + str(len(files)) + " changed file(s)" + skipped_note)
 
     return 0
 
@@ -205,8 +290,8 @@ def remember_change(hook_event: dict[str, Any], change: FileChange) -> None:
     turn_state(hook_event).update(add_file)
 
 
-def added_lines_file(change: FileChange) -> str:
-    listing = [change.file + ":" + str(added_line.number) for added_line in change.added_lines.all]
+def added_lines_file(added: dict[str, list[added_lines.AddedLine]]) -> str:
+    listing = [file + ":" + str(added_line.number) for file, lines in added.items() for added_line in lines]
     handle, path = tempfile.mkstemp(prefix="added-lines-", suffix=".txt")
 
     with os.fdopen(handle, "w") as output:
@@ -216,7 +301,7 @@ def added_lines_file(change: FileChange) -> str:
 
 
 def edit_report(config: Config, hook_event: dict[str, Any], change: FileChange) -> str:
-    listing_path = added_lines_file(change)
+    listing_path = added_lines_file({change.file: change.added_lines.all})
 
     try:
         all_failures = failures(config, "edit", {change.root: [change.file]}, {"ADDED_LINES": listing_path})
@@ -271,7 +356,7 @@ def unverified_edits(config: Config, session: str) -> dict[str, float]:
         if edited_at <= handoff_passes.last_pass(root) or not os.path.isdir(root):
             continue
 
-        if any(matching_checks(config, "handoff", root, changed_since_base(root))):
+        if any(matching_checks(config, "handoff", root, changed_since(root, merge_base(root)))):
             unverified[root] = edited_at
 
     return unverified
@@ -350,16 +435,6 @@ def report_turn_failures(hook_event: dict[str, Any], state: JsonStore, stored: d
     event.block("Checks on the files changed this turn failed. Fix them, or say why one does not apply:\n\n" + report)
 
 
-def run_handoff_phase() -> int:
-    config_path = locations.config_file("verify-changes")
-
-    if not config_path.is_file():
-        print("No checks configured in " + str(config_path))
-        return 0
-
-    return run_handoff(load_config())
-
-
 HOOK_PHASES: dict[str, Callable[[Settings, dict[str, Any]], None]] = {
     "before-tool": capture_before_tool,
     "edit": run_edit,
@@ -371,7 +446,7 @@ def main(arguments: list[str]) -> int:
     phase = arguments[0]
 
     if phase == "handoff":
-        return run_handoff_phase()
+        return run_handoff(load_config())
 
     hook_event = event.read_event()
     settings = Settings(load_config(), weakening.load_rules(), completion.load_response_rules())
