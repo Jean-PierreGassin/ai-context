@@ -1,0 +1,29 @@
+language = "JavaScript"
+extensions = [".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs", ".vue"]
+shebangs = ["node", "deno", "bun"]
+
+[linter]
+name = "eslint"
+format = "eslint-json"
+project = ["node_modules/.bin/eslint"]
+version = { file = "node_modules/eslint/package.json", minimum = 9 }
+root = ["package.json"]
+arguments = ["--config", "{personal}/eslint/eslint.config.mjs", "--format", "json", "--no-warn-ignored", "{files}"]
+
+[provision]
+installer = "npm"
+manifest = "eslint/package.json"
+executable = "node_modules/eslint/bin/eslint.js"
+runner = "node"
+
+[rules]
+"personal/control-depth" = "nesting"
+"personal/else-after-exit" = "else-after-exit"
+"max-lines-per-function" = "function-length"
+"personal/unnamed-literal" = "unnamed-literal"
+"personal/braceless-if" = "braceless-if"
+
+[patterns]
+depth = 'too deeply \((\d+)\)'
+length = 'too many lines \((\d+)'
+literal = 'Unnamed literal (.+?)\.?$'

@@ -130,7 +130,7 @@ The style check runs real linters as your own layer on top of each repository's 
 | --- | --- | --- | --- | --- |
 | PHP, not Blade | PHPStan with the rules in `phpstan/rules/`, on top of the repository's `phpstan.neon`, `phpstan.neon.dist` or `phpstan.dist.neon` | `vendor/bin/phpstan` | nesting, else after an exit, function length, unnamed literals, more than 3 returns, ternaries, concatenation, loose `in_array`/`array_search`, JSON without `JSON_THROW_ON_ERROR`, `final` models, counter methods on models | turn, handoff |
 | TypeScript, JavaScript, Vue scripts | ESLint with `eslint/eslint.config.mjs` | `node_modules/.bin/eslint` (ESLint 9 or later), else the pinned `eslint/package.json` installed with npm | function length (`max-lines-per-function`), and own rules in `eslint/` for nesting (counted through callbacks), else after an exit, an `if` without braces and unnamed literals (with the regex rule's exclusions) | edit, turn, handoff |
-| Python | Ruff with `ruff/ruff.toml` | `.venv/bin/ruff`, else `uvx ruff` at a pinned version | else after an exit (`RET505` to `RET508`, the first in a chain at a time) | edit, turn, handoff |
+| Python | Ruff with `ruff/ruff.toml` | `.venv/bin/ruff`, else `uvx ruff` at the pinned version | else after an exit (`RET505` to `RET508`, the first in a chain at a time) | edit, turn, handoff |
 | Rust, in a crate with a `Cargo.lock` | Clippy with `clippy/clippy.toml` | `cargo clippy --locked` | else after an exit (`redundant_else`), function length (`too_many_lines`, counting code lines) | turn, handoff |
 
 - A linter gets 2 seconds on an edit. PHPStan and Clippy, a pinned linter not yet installed or measured, and one last measured over the budget wait for the end of the turn; the rules they cover wait with them. At a turn a linter gets 100 seconds, at a handoff 400
@@ -138,12 +138,26 @@ The style check runs real linters as your own layer on top of each repository's 
 - Caches, the pinned ESLint install and measured timings live in `${XDG_CACHE_HOME:-$HOME/.cache}/agents/linters/`. Set `AGENTS_LINTERS=off` to run only the regex rules
 - Rules that stay regex: comments (linters cannot tell a new comment from an old one), line layout and chains, `forceFill`, `array_merge` into itself, the `??=` memo, `Throwable` parameters, Actions injected into an Action, `Log::` in `execute()`, the test-only PHP rules, generic and boolean names, new-file rules, SFC `<style>` blocks and block order, `SCREAMING_SNAKE_CASE`, more than one ternary on a line in scripts (ESLint only catches nesting), the folder rule, and every rule in Go, shell, Ruby and the other languages. Python keeps regex nesting, function length and literals: Ruff reports nesting at the outer block, counts statements rather than lines, and only flags literals in comparisons. Rust keeps regex nesting and literals: Clippy counts `impl` and `mod` blocks as nesting and has no literal lint
 
+Languages are data. Each one is an entry in `registry/<language>.toml`, and an entry of the same name in `${XDG_CONFIG_HOME:-$HOME/.config}/agents/linters/` replaces or adds one. An entry holds:
+
+- `language`, `extensions`, `shebangs` and `excluded`: which files it covers
+- `[linter]`:
+  - `name`, and `slow = true` to keep it off edits
+  - `project`: paths of the project's own copy, searched upward from the file, with an optional `version = { file, minimum }` gate
+  - `path`: the binary to look for on `PATH`
+  - `root` and `requires`: marker files for the directory it runs in
+  - `arguments`, with `{files}`, `{personal}` (this folder), `{cache}`, `{root}` and `{root_hash}`, plus `environment`
+  - `format`: how its output is read. Generic: `sarif`, and `pattern`, a regular expression with `path`, `line`, `rule` and `message` groups. Specific: `eslint-json`, `ruff-json`, `phpstan-json`, `cargo-json`
+  - `exit_codes`, and `passthrough`: rule prefixes reported in the linter's own words
+- `[provision]`: the pinned copy installed when neither the project nor `PATH` has one
+- `[rules]`: linter rule to rule name, with each rule's wording in `rules.toml`
+- `[patterns]`: how to read values such as `{length}` out of the linter's message
+
 To add a rule:
 
-1. Write it for the linter: a PHPStan rule class in `phpstan/rules/` (namespace `PersonalPHPStan\Rules`, identifier `personal.<name>`, registered automatically), an ESLint rule in `eslint/` registered under the `personal` plugin in `eslint.config.mjs`, or a code selected in `ruff/ruff.toml`
-2. Map its identifier to a rule name in `linters.py` (`PHPSTAN_RULES`, `ESLINT_RULES`, `RUFF_RULES` or `CLIPPY_RULES`), with its wording in `MESSAGES` and the linter's rule set. A PHPStan rule without a mapping reports its own message
-3. If it replaces a regex rule, add that rule's wording to `REGEX_PREFIXES` so the regex finding gives way when the linter ran
-4. Add a failing and a clean fixture to `tests/linters.sh`
+1. Write it for the linter: a PHPStan rule class in `phpstan/rules/` (namespace `PersonalPHPStan\Rules`, identifier `personal.<name>`, registered automatically), an ESLint rule in `eslint/` registered under the `personal` plugin in `eslint.config.mjs`, or a code the linter's arguments select
+2. Map the linter's rule id to a rule name under `[rules]` in its registry entry. A new rule name needs its wording in `rules.toml`; its `regex` prefixes make the matching regex finding give way when the linter checked the file
+3. Add a failing and a clean fixture to `tests/linters.sh`
 
 ### Weakened verification
 

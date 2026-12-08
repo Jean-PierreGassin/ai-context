@@ -256,6 +256,69 @@ added_all "$stub_scripts/src/wait.ts" "$stub_scripts/src/ignored.ts"
 output="$(run_in "$stub_scripts" edit "$style_check" "$stub_scripts/src/wait.ts" "$stub_scripts/src/ignored.ts")"
 expect 'a file ESLint did not report on falls back to the regex rules' 'ignored.ts:2 if without braces' "$output"
 
+readonly user_registry="$XDG_CONFIG_HOME/agents/linters"
+readonly toy_project="$temporary_root/toy"
+new_project "$toy_project"
+mkdir -p "$user_registry" "$toy_project/tools" "$toy_project/src"
+cat >"$user_registry/toy.toml" <<'EOF'
+language = "Toy"
+extensions = [".toy"]
+
+[linter]
+name = "toylint"
+format = "pattern"
+pattern = '^(?P<path>[^:]+):(?P<line>\d+):\d+: (?P<message>.+) \[(?P<rule>[\w-]+)\]$'
+project = ["tools/toylint"]
+arguments = ["--strict", "{files}"]
+
+[rules]
+TOY1 = "else-after-exit"
+toy-length = "function-length"
+TOY9 = "passthrough"
+
+[patterns]
+length = 'is (\d+) lines'
+EOF
+cat >"$toy_project/tools/toylint" <<'EOF'
+#!/usr/bin/env bash
+[[ "$1" == --strict ]] || exit 3
+printf '%s:2:5: else is redundant [TOY1]\n' "$2"
+printf '%s:1:1: function is 52 lines long [toy-length]\n' "$2"
+printf '%s:3:1: something the team cares about [TEAM]\n' "$2"
+printf '%s:4:1: custom check said hi [TOY9]\n' "$2"
+exit 1
+EOF
+chmod +x "$toy_project/tools/toylint"
+printf 'fn main\n  else\n  team\n  custom\n' >"$toy_project/src/main.toy"
+cat >"$user_registry/brick.toml" <<'EOF'
+language = "Brick"
+extensions = [".brick"]
+
+[linter]
+name = "bricklint"
+format = "sarif"
+path = "bricklint"
+arguments = ["{files}"]
+
+[rules]
+"brick/braces" = "braceless-if"
+EOF
+mkdir -p "$temporary_root/bin"
+cat >"$temporary_root/bin/bricklint" <<'EOF'
+#!/usr/bin/env bash
+printf '{"runs":[{"results":[{"ruleId":"brick/braces","message":{"text":"Add braces."},"locations":[{"physicalLocation":{"artifactLocation":{"uri":"%s"},"region":{"startLine":3}}}]},{"ruleId":"brick/team","message":{"text":"Team rule."},"locations":[{"physicalLocation":{"artifactLocation":{"uri":"%s"},"region":{"startLine":1}}}]}]}]}\n' "$1" "$1"
+exit 1
+EOF
+chmod +x "$temporary_root/bin/bricklint"
+printf 'wall\nif ready\n  stack\n' >"$toy_project/src/shape.brick"
+added_all "$toy_project/src/main.toy" "$toy_project/src/shape.brick"
+output="$(PATH="$temporary_root/bin:$PATH" run_in "$toy_project" turn "$style_check" "$toy_project/src/main.toy" "$toy_project/src/shape.brick")"
+expect 'a language added as one entry reports its mapped rules' 'main.toy:2 else after an early exit \(drop the else and dedent its body\): else' "$output"
+expect 'an entry'"'"'s own message patterns fill in the rule wording' 'main.toy:1 function of 52 lines, more than 50' "$output"
+expect 'an entry can pass a linter message through' 'main.toy:4 custom check said hi' "$output"
+expect_absent 'unmapped linter rules are left out' 'team cares|Team rule' "$output"
+expect 'a SARIF linter found on PATH reports its mapped rules' 'shape.brick:3 if without braces: stack' "$output"
+
 readonly hook="$repository_root/resources/payload/.agents/hooks/verify-changes.sh"
 readonly hook_project="$temporary_root/hook-php"
 git init -q -b main "$hook_project"

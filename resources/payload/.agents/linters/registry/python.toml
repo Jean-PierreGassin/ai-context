@@ -1,0 +1,20 @@
+language = "Python"
+extensions = [".py"]
+shebangs = ["python", "python3"]
+
+[linter]
+name = "ruff"
+format = "ruff-json"
+project = [".venv/bin/ruff"]
+arguments = ["check", "--config", "{personal}/ruff/ruff.toml", "--cache-dir", "{cache}/ruff", "--output-format", "json", "--no-fix", "{files}"]
+
+[provision]
+installer = "uvx"
+package = "ruff"
+version = "0.14.10"
+
+[rules]
+RET505 = "else-after-exit"
+RET506 = "else-after-exit"
+RET507 = "else-after-exit"
+RET508 = "else-after-exit"

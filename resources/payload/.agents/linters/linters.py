@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import fcntl
+import functools
 import hashlib
 import json
 import os
@@ -10,13 +11,17 @@ import subprocess
 import sys
 import threading
 import time
+import tomllib
 from collections import defaultdict
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 LINTERS_DIRECTORY = Path(__file__).resolve().parent
+REGISTRY_DIRECTORY = LINTERS_DIRECTORY / "registry"
+RULES_PATH = LINTERS_DIRECTORY / "rules.toml"
 SWITCH_VARIABLE = "AGENTS_LINTERS"
 PHASE_VARIABLE = "VERIFY_CHANGES_PHASE"
 DEFAULT_PHASE = "handoff"
@@ -25,91 +30,68 @@ PHASE_TIMEOUT_SECONDS = {"edit": EDIT_BUDGET_SECONDS, "turn": 100.0, "handoff": 
 PROVISION_TIMEOUT_SECONDS = 30.0
 PROVISION_RETRY_SECONDS = 3600
 LINTER_FAILED = 2
-MAXIMUM_FUNCTION_LINES = 50
 MAXIMUM_REPORTED_FINDINGS = 15
 EXCERPT_LENGTH = 100
 HASH_LENGTH = 16
 TIMING_DECIMALS = 3
-RUFF_VERSION = "0.14.10"
-MINIMUM_ESLINT_MAJOR = 9
-MESSAGES = {
-    "nesting": "nested {depth} control levels deep, more than 3 (return early or extract a function)",
-    "else-after-exit": "else after an early exit (drop the else and dedent its body)",
-    "function-length": "function of {length} lines, more than 50 (split it into named steps)",
-    "unnamed-literal": "unnamed literal {literal} (name it with a local variable or constant)",
-    "braceless-if": "if without braces",
-    "return-count": "function with {count} returns, more than 3",
-    "ternary": "ternary (use ??, match or a guard)",
-    "concatenation": "concatenation (interpolate)",
-    "loose-search": "{function} without strict: true",
-    "json-without-throw": "{function} without JSON_THROW_ON_ERROR",
-    "final-model": "final on an Eloquent model (models stay extendable)",
-    "passthrough": "{message}",
-}
-WITHOUT_EXCERPT = {"return-count", "passthrough"}
-SPAN_RULES = {"function-length", "return-count"}
-REGEX_PREFIXES = {
-    "nesting": ("nested ",),
-    "else-after-exit": ("else after an early exit",),
-    "function-length": ("function of ",),
-    "unnamed-literal": ("unnamed literal ",),
-    "braceless-if": ("if without braces",),
-    "return-count": ("function with ",),
-    "ternary": ("ternary (",),
-    "concatenation": ("concatenation (",),
-    "loose-search": ("in_array without", "array_search without"),
-    "json-without-throw": ("json_decode without", "json_encode without"),
-    "final-model": ("final on an Eloquent model",),
-}
-STRUCTURE_RULES = frozenset({"nesting", "else-after-exit", "function-length", "unnamed-literal"})
-PHP_RULES = STRUCTURE_RULES | {"return-count", "ternary", "concatenation", "loose-search", "json-without-throw", "final-model"}
-SCRIPT_RULES = STRUCTURE_RULES | {"braceless-if"}
-RUST_RULES = frozenset({"else-after-exit", "function-length"})
-PYTHON_RULES = frozenset({"else-after-exit"})
-DATA_PATTERNS = {
-    "depth": re.compile(r"nested (\d+) levels|too deeply \((\d+)\)"),
-    "length": re.compile(r"has (\d+) lines|its (\d+) lines|too many lines \((\d+)"),
-    "count": re.compile(r"(\d+) returns"),
-    "literal": re.compile(r"Unnamed literal (.+?)\.?$"),
-    "function": re.compile(r"^(\w+)\(\)"),
-    "message": re.compile(r"(.+)"),
-}
-RULE_DATA = {
-    "nesting": ("depth",),
-    "function-length": ("length",),
-    "return-count": ("count", "length"),
-    "unnamed-literal": ("literal",),
-    "loose-search": ("function",),
-    "json-without-throw": ("function",),
-    "passthrough": ("message",),
-}
-ESLINT_RULES = {
-    "personal/control-depth": "nesting",
-    "personal/else-after-exit": "else-after-exit",
-    "max-lines-per-function": "function-length",
-    "personal/unnamed-literal": "unnamed-literal",
-    "personal/braceless-if": "braceless-if",
-}
-RUFF_RULES = {"RET505": "else-after-exit", "RET506": "else-after-exit", "RET507": "else-after-exit", "RET508": "else-after-exit"}
-RUFF_SYNTAX_ERRORS = {None, "invalid-syntax", "E999"}
-PHPSTAN_RULES = {
-    "personal.controlNesting": "nesting",
-    "personal.elseAfterExit": "else-after-exit",
-    "personal.functionLength": "function-length",
-    "personal.unnamedLiteral": "unnamed-literal",
-    "personal.returnCount": "return-count",
-    "personal.looseSearch": "loose-search",
-    "personal.jsonWithoutThrow": "json-without-throw",
-    "personal.finalModel": "final-model",
-    "personal.ternary": "ternary",
-    "personal.concatenation": "concatenation",
-}
-PHPSTAN_PERSONAL_PREFIX = "personal."
-PHPSTAN_PARSE_ERROR = "phpstan.parse"
-PHPSTAN_ANALYSED = "personal.analysed"
-PHPSTAN_CONFIGURATIONS = ("phpstan.neon", "phpstan.neon.dist", "phpstan.dist.neon")
-CLIPPY_RULES = {"clippy::redundant_else": "else-after-exit", "clippy::too_many_lines": "function-length"}
 REPORTED_OUTPUT_LENGTH = 400
+FILES_PLACEHOLDER = "{files}"
+LAYER_PLACEHOLDER = "{layer}"
+PASSTHROUGH = "passthrough"
+VERSION_PATTERN = re.compile(r'"version"\s*:\s*"v?(\d+)')
+SHEBANG = re.compile(r"^#!\s*(\S+)(?:\s+(?:-\S+\s+)*(\S+))?")
+
+
+@dataclass(frozen=True)
+class Rule:
+    name: str
+    message: str
+    regex: tuple[str, ...]
+    data: tuple[str, ...]
+    patterns: dict[str, str]
+    select: str
+    limit: int
+    has_excerpt: bool
+
+
+@dataclass(frozen=True, eq=False)
+class Entry:
+    key: str
+    language: str
+    extensions: tuple[str, ...]
+    shebangs: tuple[str, ...]
+    excluded: tuple[str, ...]
+    name: str
+    is_slow: bool
+    format: str
+    project: tuple[str, ...]
+    version_file: str
+    minimum_version: int
+    path: str
+    root: tuple[str, ...]
+    requires: tuple[str, ...]
+    layer: str
+    arguments: tuple[str, ...]
+    environment: dict[str, str]
+    pattern: str
+    exit_codes: tuple[int, ...]
+    passthrough: tuple[str, ...]
+    provision: dict[str, str]
+    rules: dict[str, str]
+    patterns: dict[str, str]
+
+    @property
+    def covered_rules(self) -> frozenset[str]:
+        return frozenset(rule for rule in self.rules.values() if rule != PASSTHROUGH)
+
+    def matches(self, path: str) -> bool:
+        return path.endswith(self.extensions) and not path.endswith(self.excluded)
+
+    def rule_for(self, linter_rule: str) -> str:
+        if linter_rule in self.rules:
+            return self.rules[linter_rule]
+
+        return PASSTHROUGH if linter_rule.startswith(self.passthrough) and self.passthrough else ""
 
 
 @dataclass(frozen=True)
@@ -137,21 +119,6 @@ class Outcome:
 
 
 @dataclass(frozen=True)
-class Linter:
-    name: str
-    extensions: tuple[str, ...]
-    rules: frozenset[str]
-    is_slow: bool
-    locate: Callable[[Path], Invocation | None]
-    arguments: Callable[[Invocation, list[str]], list[str]]
-    parse: Callable[[subprocess.CompletedProcess[str], Invocation, set[str]], Outcome]
-    environment: Callable[[Invocation], dict[str, str]] = lambda invocation: {}
-    excluded: tuple[str, ...] = ()
-    provision: Callable[[], bool] = lambda: True
-    is_provisioned: Callable[[], bool] = lambda: True
-
-
-@dataclass(frozen=True)
 class Invocation:
     linter: str
     root: Path
@@ -170,9 +137,9 @@ class Report:
     failures: list[str] = field(default_factory=list)
 
     def is_covered(self, path: str, finding: str) -> bool:
-        rules = self.covered.get(path, frozenset())
+        rules = load_rules()
         location = re.match(re.escape(path) + r":\d+ ", finding)
-        prefixes = tuple(prefix for rule in rules for prefix in REGEX_PREFIXES.get(rule, ()))
+        prefixes = tuple(prefix for rule in self.covered.get(path, frozenset()) for prefix in rules[rule].regex)
 
         return bool(location) and bool(prefixes) and finding[location.end() :].startswith(prefixes)
 
@@ -181,8 +148,109 @@ def cache_home() -> Path:
     return Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "agents" / "linters"
 
 
+def user_registry_directory() -> Path:
+    return Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "agents" / "linters"
+
+
 def root_hash(root: Path) -> str:
     return hashlib.sha256(str(root).encode()).hexdigest()[:HASH_LENGTH]
+
+
+@functools.cache
+def load_rules() -> dict[str, Rule]:
+    rules = {}
+
+    for name, settings in tomllib.loads(RULES_PATH.read_text()).items():
+        rules[name] = Rule(
+            name,
+            settings["message"],
+            tuple(settings.get("regex", ())),
+            tuple(settings.get("data", ())),
+            dict(settings.get("patterns", {})),
+            settings.get("select", "line"),
+            int(settings.get("limit", 0)),
+            bool(settings.get("excerpt", True)),
+        )
+
+    return rules
+
+
+def entry_from(key: str, settings: dict[str, Any]) -> Entry:
+    linter = settings.get("linter", {})
+    version = linter.get("version", {})
+
+    return Entry(
+        key=key,
+        language=settings["language"],
+        extensions=tuple(settings.get("extensions", ())),
+        shebangs=tuple(settings.get("shebangs", ())),
+        excluded=tuple(settings.get("excluded", ())),
+        name=linter["name"],
+        is_slow=bool(linter.get("slow", False)),
+        format=linter["format"],
+        project=tuple(linter.get("project", ())),
+        version_file=version.get("file", ""),
+        minimum_version=int(version.get("minimum", 0)),
+        path=linter.get("path", ""),
+        root=tuple(linter.get("root", ())),
+        requires=tuple(linter.get("requires", ())),
+        layer=linter.get("layer", ""),
+        arguments=tuple(linter.get("arguments", (FILES_PLACEHOLDER,))),
+        environment=dict(linter.get("environment", {})),
+        pattern=linter.get("pattern", ""),
+        exit_codes=tuple(linter.get("exit_codes", (0, 1))),
+        passthrough=tuple(linter.get("passthrough", ())),
+        provision=dict(settings.get("provision", {})),
+        rules=dict(settings.get("rules", {})),
+        patterns=dict(settings.get("patterns", {})),
+    )
+
+
+def registry_files() -> dict[str, Path]:
+    files = {path.stem: path for path in sorted(REGISTRY_DIRECTORY.glob("*.toml"))}
+    files.update({path.stem: path for path in sorted(user_registry_directory().glob("*.toml"))})
+
+    return files
+
+
+def load_registry() -> list[Entry]:
+    entries = []
+
+    for key, path in registry_files().items():
+        try:
+            entries.append(entry_from(key, tomllib.loads(path.read_text())))
+        except (OSError, ValueError, KeyError) as error:
+            print(f"linter registry entry {path} is invalid: {error}", file=sys.stderr)
+
+    return entries
+
+
+def interpreter(path: str) -> str:
+    try:
+        with open(path, "rb") as source:
+            first_line = source.readline(EXCERPT_LENGTH).decode(errors="replace")
+    except OSError:
+        return ""
+
+    match = SHEBANG.match(first_line)
+
+    if not match:
+        return ""
+
+    program = os.path.basename(match.group(1))
+
+    return os.path.basename(match.group(2) or "") if program == "env" else program
+
+
+def entry_for(path: str, entries: list[Entry]) -> Entry | None:
+    by_extension = next((entry for entry in entries if entry.matches(path)), None)
+
+    if by_extension or Path(path).suffix:
+        return by_extension
+
+    program = interpreter(path)
+
+    return next((entry for entry in entries if program and program in entry.shebangs), None)
 
 
 def ancestors(path: Path) -> Iterator[Path]:
@@ -218,7 +286,7 @@ def added_line_numbers() -> dict[str, set[int]]:
     return numbers
 
 
-def parsed_json(text: str, opening: str) -> object:
+def parsed_json(text: str, opening: str) -> Any:
     start = text.find(opening)
 
     if start == -1:
@@ -231,22 +299,29 @@ def output_tail(completed: subprocess.CompletedProcess[str]) -> str:
     return (completed.stderr or completed.stdout).strip()[-REPORTED_OUTPUT_LENGTH:]
 
 
-def message_value(name: str, text: str) -> str:
-    match = DATA_PATTERNS[name].search(text)
+def message_value(pattern: str, text: str) -> str:
+    match = re.search(pattern, text) if pattern else None
 
     return next((group for group in match.groups() if group), "") if match else ""
 
 
-def finding_from(path: str, line: int, rule: str, text: str, end: int = 0) -> Finding | None:
-    data = tuple((name, message_value(name, text)) for name in RULE_DATA.get(rule, ()))
+def finding_from(entry: Entry, path: str, line: int, linter_rule: str, text: str) -> Finding | None:
+    rule_name = entry.rule_for(linter_rule)
+    rule = load_rules().get(rule_name)
 
-    if not line or not all(value for _name, value in data):
+    if not rule or not line:
         return None
 
-    if rule in SPAN_RULES and not end:
-        end = line + int(dict(data)["length"]) - 1
+    patterns = {**rule.patterns, **entry.patterns}
+    data = tuple((name, message_value(patterns.get(name, ""), text)) for name in rule.data)
 
-    return Finding(path, line, rule, data, end)
+    if not all(value for _name, value in data):
+        return None
+
+    length = dict(data).get("length", "")
+    end = line + int(length) - 1 if length.isdigit() else line
+
+    return Finding(path, line, rule_name, data, end)
 
 
 @contextmanager
@@ -280,33 +355,57 @@ def record_timing(invocation: Invocation, seconds: float) -> None:
         timings_path().write_text(json.dumps(timings, indent=2, sort_keys=True) + "\n")
 
 
-def eslint_major(directory: Path) -> int:
+def major_version(path: Path) -> int:
     try:
-        version = json.loads((directory / "node_modules" / "eslint" / "package.json").read_text())["version"]
-    except (OSError, ValueError, KeyError):
+        match = VERSION_PATTERN.search(path.read_text(errors="replace"))
+    except OSError:
         return 0
 
-    major = str(version).split(".")[0]
-
-    return int(major) if major.isdigit() else 0
+    return int(match.group(1)) if match else 0
 
 
-def pinned_eslint_directory() -> Path:
-    return cache_home() / "eslint"
+def project_copy(entry: Entry, path: Path) -> Invocation | None:
+    for directory in ancestors(path):
+        for relative in entry.project:
+            binary = directory / relative
+            is_recent = not entry.version_file or major_version(directory / entry.version_file) >= entry.minimum_version
+
+            if binary.exists() and is_recent:
+                return Invocation(entry.name, directory, (str(binary),), "project")
+
+    return None
 
 
-def pinned_eslint() -> Path:
-    return pinned_eslint_directory() / "node_modules" / "eslint" / "bin" / "eslint.js"
+def invocation_root(entry: Entry, path: Path) -> Path | None:
+    root = next((found for found in (nearest(path, marker) for marker in entry.root) if found), None)
+
+    if entry.root and entry.requires and not root:
+        return None
+
+    root = root or project_root(path)
+    is_complete = all(any((directory / required).exists() for directory in (root, *ancestors(root))) for required in entry.requires)
+
+    return root if is_complete else None
 
 
-def is_eslint_installed() -> bool:
-    manifest = LINTERS_DIRECTORY / "eslint" / "package.json"
-    installed = pinned_eslint_directory() / "package.json"
-
-    return pinned_eslint().is_file() and installed.is_file() and installed.read_bytes() == manifest.read_bytes()
+def pinned_directory(entry: Entry) -> Path:
+    return cache_home() / entry.name
 
 
-def install_eslint(directory: Path) -> bool:
+def pinned_executable(entry: Entry) -> Path:
+    return pinned_directory(entry) / entry.provision.get("executable", "")
+
+
+def is_npm_installed(entry: Entry) -> bool:
+    manifest = LINTERS_DIRECTORY / entry.provision["manifest"]
+    installed = pinned_directory(entry) / "package.json"
+
+    return pinned_executable(entry).is_file() and installed.is_file() and installed.read_bytes() == manifest.read_bytes()
+
+
+def install_npm(entry: Entry) -> bool:
+    directory = pinned_directory(entry)
+    shutil.copyfile(LINTERS_DIRECTORY / entry.provision["manifest"], directory / "package.json")
     npm = shutil.which("npm") or "npm"
     command = [npm, "install", "--no-audit", "--no-fund", "--ignore-scripts", "--omit=dev", "--no-package-lock", "--loglevel=error"]
 
@@ -315,23 +414,47 @@ def install_eslint(directory: Path) -> bool:
     except (OSError, subprocess.TimeoutExpired):
         return False
 
-    return completed.returncode == 0 and pinned_eslint().is_file()
+    return completed.returncode == 0 and is_npm_installed(entry)
 
 
-def provision_eslint() -> bool:
-    directory = pinned_eslint_directory()
-    manifest = LINTERS_DIRECTORY / "eslint" / "package.json"
+def npm_executable(entry: Entry) -> tuple[str, ...] | None:
+    runner = shutil.which(entry.provision.get("runner", "node"))
+
+    return (runner, str(pinned_executable(entry))) if runner and shutil.which("npm") else None
+
+
+def uvx_executable(entry: Entry) -> tuple[str, ...] | None:
+    uvx = shutil.which("uvx")
+
+    return (uvx, f"{entry.provision['package']}@{entry.provision['version']}") if uvx else None
+
+
+@dataclass(frozen=True)
+class Installer:
+    executable: Callable[[Entry], tuple[str, ...] | None]
+    is_installed: Callable[[Entry], bool] = lambda entry: True
+    install: Callable[[Entry], bool] = lambda entry: True
+
+
+INSTALLERS = {
+    "npm": Installer(npm_executable, is_npm_installed, install_npm),
+    "uvx": Installer(uvx_executable),
+}
+
+
+def provision(entry: Entry) -> bool:
+    installer = INSTALLERS[entry.provision["installer"]]
+    directory = pinned_directory(entry)
     failed_marker = directory / ".install-failed"
 
     with locked(directory / ".install.lock"):
-        if is_eslint_installed():
+        if installer.is_installed(entry):
             return True
 
         if failed_marker.exists() and time.time() - failed_marker.stat().st_mtime < PROVISION_RETRY_SECONDS:
             return False
 
-        shutil.copyfile(manifest, directory / "package.json")
-        is_installed = install_eslint(directory)
+        is_installed = installer.install(entry)
         failed_marker.unlink(missing_ok=True)
 
         if not is_installed:
@@ -340,101 +463,45 @@ def provision_eslint() -> bool:
         return is_installed
 
 
-def locate_eslint(path: Path) -> Invocation | None:
-    for directory in ancestors(path):
-        binary = directory / "node_modules" / ".bin" / "eslint"
+def is_provisioned(entry: Entry) -> bool:
+    installer = INSTALLERS.get(entry.provision.get("installer", ""))
 
-        if binary.exists() and eslint_major(directory) >= MINIMUM_ESLINT_MAJOR:
-            return Invocation("eslint", directory, (str(binary),), "project")
-
-    node = shutil.which("node")
-
-    if not node or not shutil.which("npm"):
-        return None
-
-    root = nearest(path, "package.json") or project_root(path)
-
-    return Invocation("eslint", root, (node, str(pinned_eslint())), "pinned")
+    return bool(installer) and installer.is_installed(entry)
 
 
-def eslint_arguments(invocation: Invocation, files: list[str]) -> list[str]:
-    return ["--config", str(LINTERS_DIRECTORY / "eslint" / "eslint.config.mjs"), "--format", "json", "--no-warn-ignored", *files]
+def locate(entry: Entry, path: Path) -> Invocation | None:
+    found = project_copy(entry, path)
+
+    if found:
+        return found
+
+    root = invocation_root(entry, path)
+    on_path = shutil.which(entry.path) if entry.path else None
+
+    if root and on_path:
+        return Invocation(entry.name, root, (on_path,), "path")
+
+    installer = INSTALLERS.get(entry.provision.get("installer", ""))
+    executable = installer.executable(entry) if installer and root else None
+
+    return Invocation(entry.name, root, executable, "pinned") if executable and root else None
 
 
-def eslint_parse(completed: subprocess.CompletedProcess[str], invocation: Invocation, files: set[str]) -> Outcome:
-    try:
-        results = parsed_json(completed.stdout, "[") if completed.returncode in (0, 1) else None
-    except ValueError:
-        results = None
-
-    if not isinstance(results, list):
-        return Outcome(failure=f"eslint did not report: {output_tail(completed)}")
-
-    outcome = Outcome(checked={os.path.realpath(result.get("filePath", "")) for result in results})
-
-    for result in results:
-        path = os.path.realpath(result.get("filePath", ""))
-
-        for message in result.get("messages", []):
-            if message.get("fatal"):
-                outcome.unchecked.add(path)
-
-            rule = ESLINT_RULES.get(message.get("ruleId") or "", "")
-            finding = finding_from(path, int(message.get("line") or 0), rule, str(message.get("message", ""))) if rule else None
-            outcome.findings += [finding] if finding else []
-
-    return outcome
+def placeholders(entry: Entry, invocation: Invocation) -> dict[str, str]:
+    return {"personal": str(LINTERS_DIRECTORY), "cache": str(cache_home()), "root": str(invocation.root), "root_hash": root_hash(invocation.root)}
 
 
-def locate_ruff(path: Path) -> Invocation | None:
-    root = project_root(path)
-    project_ruff = next((directory / ".venv" / "bin" / "ruff" for directory in ancestors(path) if (directory / ".venv" / "bin" / "ruff").exists()), None)
+def environment_for(entry: Entry, invocation: Invocation) -> dict[str, str]:
+    values = placeholders(entry, invocation)
 
-    if project_ruff:
-        return Invocation("ruff", root, (str(project_ruff),), "project")
-
-    uvx = shutil.which("uvx")
-
-    return Invocation("ruff", root, (uvx, f"ruff@{RUFF_VERSION}"), "pinned") if uvx else None
+    return {name: value.format(**values) for name, value in entry.environment.items()}
 
 
-def ruff_arguments(invocation: Invocation, files: list[str]) -> list[str]:
-    configuration = str(LINTERS_DIRECTORY / "ruff" / "ruff.toml")
-
-    return ["check", "--config", configuration, "--cache-dir", str(cache_home() / "ruff"), "--output-format", "json", "--no-fix", *files]
+PHPSTAN_CONFIGURATIONS = ("phpstan.neon", "phpstan.neon.dist", "phpstan.dist.neon")
 
 
-def ruff_parse(completed: subprocess.CompletedProcess[str], invocation: Invocation, files: set[str]) -> Outcome:
-    try:
-        results = parsed_json(completed.stdout, "[") if completed.returncode in (0, 1) else None
-    except ValueError:
-        results = None
-
-    if not isinstance(results, list):
-        return Outcome(failure=f"ruff did not report: {output_tail(completed)}")
-
-    outcome = Outcome()
-
-    for result in results:
-        path = os.path.realpath(result.get("filename", ""))
-        code = result.get("code")
-
-        if code in RUFF_SYNTAX_ERRORS:
-            outcome.unchecked.add(path)
-
-        finding = finding_from(path, int(result.get("location", {}).get("row") or 0), RUFF_RULES.get(code or "", ""), "")
-        outcome.findings += [finding] if finding and code in RUFF_RULES else []
-
-    return outcome
-
-
-def locate_phpstan(path: Path) -> Invocation | None:
-    root = nearest(path, "vendor/bin/phpstan")
-
-    return Invocation("phpstan", root, (str(root / "vendor" / "bin" / "phpstan"),), "project") if root else None
-
-
-def phpstan_configuration(root: Path) -> Path:
+def phpstan_neon(entry: Entry, invocation: Invocation) -> Path:
+    root = invocation.root
     directory = cache_home() / "phpstan" / root_hash(root)
     directory.mkdir(parents=True, exist_ok=True)
     included = [f"    - {root / name}" for name in PHPSTAN_CONFIGURATIONS if (root / name).is_file()][:1]
@@ -448,104 +515,138 @@ def phpstan_configuration(root: Path) -> Path:
     return configuration
 
 
-def phpstan_arguments(invocation: Invocation, files: list[str]) -> list[str]:
-    configuration = str(phpstan_configuration(invocation.root))
-    autoload = str(LINTERS_DIRECTORY / "phpstan" / "autoload.php")
-
-    return ["analyse", "-c", configuration, "-a", autoload, "--error-format=json", "--no-progress", "--memory-limit=2G", *files]
+LAYERS: dict[str, Callable[[Entry, Invocation], Path]] = {"phpstan-neon": phpstan_neon}
 
 
-def phpstan_finding(path: str, message: dict[str, object]) -> Finding | None:
-    identifier = str(message.get("identifier", ""))
-    rule = PHPSTAN_RULES.get(identifier, "passthrough")
+def arguments_for(entry: Entry, invocation: Invocation, files: list[str]) -> list[str]:
+    values = placeholders(entry, invocation)
 
-    if identifier == PHPSTAN_ANALYSED:
-        return None
+    if LAYER_PLACEHOLDER in entry.arguments:
+        values["layer"] = str(LAYERS[entry.layer](entry, invocation))
 
-    return finding_from(path, int(str(message.get("line") or 0)), rule, str(message.get("message", "")))
+    expanded = []
+
+    for argument in entry.arguments:
+        expanded += files if argument == FILES_PLACEHOLDER else [argument.format(**values)]
+
+    return expanded
 
 
-def phpstan_parse(completed: subprocess.CompletedProcess[str], invocation: Invocation, files: set[str]) -> Outcome:
+def resolved(invocation: Invocation, reported_path: str) -> str:
+    return os.path.realpath(invocation.root / reported_path)
+
+
+def collected(findings: list[Finding | None]) -> list[Finding]:
+    return [finding for finding in findings if finding]
+
+
+def eslint_json(entry: Entry, completed: subprocess.CompletedProcess[str], invocation: Invocation, files: set[str]) -> Outcome:
+    try:
+        results = parsed_json(completed.stdout, "[") if completed.returncode in entry.exit_codes else None
+    except ValueError:
+        results = None
+
+    if not isinstance(results, list):
+        return Outcome(failure=f"{entry.name} did not report: {output_tail(completed)}")
+
+    outcome = Outcome(checked={resolved(invocation, result.get("filePath", "")) for result in results})
+
+    for result in results:
+        path = resolved(invocation, result.get("filePath", ""))
+        messages = result.get("messages", [])
+        outcome.unchecked |= {path} if any(message.get("fatal") for message in messages) else set()
+        found = [finding_from(entry, path, int(message.get("line") or 0), message.get("ruleId") or "", str(message.get("message", ""))) for message in messages]
+        outcome.findings += collected(found)
+
+    return outcome
+
+
+RUFF_SYNTAX_ERRORS = {None, "invalid-syntax", "E999"}
+
+
+def ruff_json(entry: Entry, completed: subprocess.CompletedProcess[str], invocation: Invocation, files: set[str]) -> Outcome:
+    try:
+        results = parsed_json(completed.stdout, "[") if completed.returncode in entry.exit_codes else None
+    except ValueError:
+        results = None
+
+    if not isinstance(results, list):
+        return Outcome(failure=f"{entry.name} did not report: {output_tail(completed)}")
+
+    outcome = Outcome()
+
+    for result in results:
+        path = resolved(invocation, result.get("filename", ""))
+        code = result.get("code")
+        outcome.unchecked |= {path} if code in RUFF_SYNTAX_ERRORS else set()
+        row = int(result.get("location", {}).get("row") or 0)
+        outcome.findings += collected([finding_from(entry, path, row, code or "", str(result.get("message", "")))])
+
+    return outcome
+
+
+PHPSTAN_PARSE_ERROR = "phpstan.parse"
+PHPSTAN_ANALYSED = "personal.analysed"
+
+
+def phpstan_json(entry: Entry, completed: subprocess.CompletedProcess[str], invocation: Invocation, files: set[str]) -> Outcome:
     try:
         report = parsed_json(completed.stdout, '{"totals"')
     except ValueError:
-        return Outcome(failure=f"phpstan did not report: {output_tail(completed)}")
+        return Outcome(failure=f"{entry.name} did not report: {output_tail(completed)}")
 
     outcome = Outcome(checked=set())
 
     for reported_path, result in report.get("files", {}).items():
-        path = os.path.realpath(reported_path)
-        messages = result.get("messages", [])
-        identifiers = {str(message.get("identifier", "")) for message in messages}
+        path = resolved(invocation, reported_path)
+        messages = [message for message in result.get("messages", []) if message.get("identifier") != PHPSTAN_ANALYSED]
+        identifiers = {str(message.get("identifier", "")) for message in result.get("messages", [])}
         outcome.unchecked |= {path} if PHPSTAN_PARSE_ERROR in identifiers else set()
         outcome.checked |= {path} if PHPSTAN_ANALYSED in identifiers else set()
-        personal = [message for message in messages if str(message.get("identifier", "")).startswith(PHPSTAN_PERSONAL_PREFIX)]
-        outcome.findings += [finding for finding in (phpstan_finding(path, message) for message in personal) if finding]
+        found = [finding_from(entry, path, int(str(message.get("line") or 0)), str(message.get("identifier", "")), str(message.get("message", ""))) for message in messages]
+        outcome.findings += collected(found)
 
     for error in report.get("errors", []):
         named = {path for path in files if path in str(error) or os.path.relpath(path, invocation.root) in str(error)}
 
         if not named:
-            return Outcome(failure=f"phpstan: {str(error)[:REPORTED_OUTPUT_LENGTH]}")
+            return Outcome(failure=f"{entry.name}: {str(error)[:REPORTED_OUTPUT_LENGTH]}")
 
         outcome.unchecked |= named
 
     return outcome
 
 
-def locate_clippy(path: Path) -> Invocation | None:
-    manifest_directory = nearest(path, "Cargo.toml")
-    cargo = shutil.which("cargo")
-
-    if not manifest_directory or not cargo or not nearest(manifest_directory / "Cargo.toml", "Cargo.lock"):
-        return None
-
-    return Invocation("clippy", manifest_directory, (cargo, "clippy"), "project")
-
-
-def clippy_arguments(invocation: Invocation, files: list[str]) -> list[str]:
-    lints = [argument for code in CLIPPY_RULES for argument in ("-W", code)]
-
-    return ["--locked", "--quiet", "--all-targets", "--message-format=json", "--", *lints]
-
-
-def clippy_target(invocation: Invocation) -> Path:
-    return cache_home() / "cargo" / root_hash(invocation.root)
-
-
-def clippy_environment(invocation: Invocation) -> dict[str, str]:
-    return {"CARGO_TARGET_DIR": str(clippy_target(invocation)), "CLIPPY_CONF_DIR": str(LINTERS_DIRECTORY / "clippy")}
-
-
-def clippy_compiled_sources(invocation: Invocation) -> set[str]:
-    sources = set()
-
-    for dependency_file in clippy_target(invocation).rglob("*.d"):
-        for row in dependency_file.read_text(errors="replace").splitlines():
-            _target, _separator, dependencies = row.replace("\\ ", "\0").partition(": ")
-            sources |= {clippy_path(invocation.root, dependency.replace("\0", " ")) for dependency in dependencies.split()}
-
-    return sources
-
-
-def clippy_path(root: Path, file_name: str) -> str:
+def cargo_path(root: Path, file_name: str) -> str:
     candidates = [root / file_name, *(directory / file_name for directory in ancestors(root / file_name))]
 
     return os.path.realpath(next((candidate for candidate in candidates if candidate.is_file()), root / file_name))
 
 
-def clippy_finding(root: Path, message: dict[str, object]) -> Finding | None:
-    rule = CLIPPY_RULES.get(str((message.get("code") or {}).get("code")), "")
+def cargo_compiled_sources(target: Path, root: Path) -> set[str]:
+    sources = set()
+
+    for dependency_file in target.rglob("*.d"):
+        for row in dependency_file.read_text(errors="replace").splitlines():
+            _target, _separator, dependencies = row.replace("\\ ", "\0").partition(": ")
+            sources |= {cargo_path(root, dependency.replace("\0", " ")) for dependency in dependencies.split()}
+
+    return sources
+
+
+def cargo_finding(entry: Entry, root: Path, message: dict[str, Any]) -> Finding | None:
+    code = str((message.get("code") or {}).get("code"))
     span = next((span for span in message.get("spans", []) if span.get("is_primary")), None)
 
-    if not rule or not span:
+    if not span:
         return None
 
-    return finding_from(clippy_path(root, span["file_name"]), span["line_start"], rule, str(message.get("message", "")))
+    return finding_from(entry, cargo_path(root, span["file_name"]), span["line_start"], code, str(message.get("message", "")))
 
 
-def clippy_parse(completed: subprocess.CompletedProcess[str], invocation: Invocation, files: set[str]) -> Outcome:
-    outcome = Outcome(checked=clippy_compiled_sources(invocation) & files)
+def cargo_json(entry: Entry, completed: subprocess.CompletedProcess[str], invocation: Invocation, files: set[str]) -> Outcome:
+    target = Path(environment_for(entry, invocation).get("CARGO_TARGET_DIR", str(invocation.root / "target")))
+    outcome = Outcome(checked=cargo_compiled_sources(target, invocation.root) & files)
     is_built = False
 
     for row in completed.stdout.splitlines():
@@ -555,62 +656,94 @@ def clippy_parse(completed: subprocess.CompletedProcess[str], invocation: Invoca
             continue
 
         is_built = is_built or (event.get("reason") == "build-finished" and event.get("success") is True)
-        finding = clippy_finding(invocation.root, event["message"]) if event.get("reason") == "compiler-message" else None
-        outcome.findings += [finding] if finding else []
+        finding = cargo_finding(entry, invocation.root, event["message"]) if event.get("reason") == "compiler-message" else None
+        outcome.findings += collected([finding])
 
-    return outcome if is_built else Outcome(failure=f"clippy did not build: {output_tail(completed)}")
-
-
-LINTERS = (
-    Linter("phpstan", (".php",), PHP_RULES, True, locate_phpstan, phpstan_arguments, phpstan_parse, excluded=(".blade.php",)),
-    Linter(
-        "eslint",
-        (".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs", ".vue"),
-        SCRIPT_RULES,
-        False,
-        locate_eslint,
-        eslint_arguments,
-        eslint_parse,
-        provision=provision_eslint,
-        is_provisioned=is_eslint_installed,
-    ),
-    Linter("ruff", (".py",), PYTHON_RULES, False, locate_ruff, ruff_arguments, ruff_parse),
-    Linter("clippy", (".rs",), RUST_RULES, True, locate_clippy, clippy_arguments, clippy_parse, environment=clippy_environment),
-)
+    return outcome if is_built else Outcome(failure=f"{entry.name} did not build: {output_tail(completed)}")
 
 
-def linter_for(path: str) -> Linter | None:
-    return next((linter for linter in LINTERS if path.endswith(linter.extensions) and not path.endswith(linter.excluded)), None)
+def pattern_lines(entry: Entry, completed: subprocess.CompletedProcess[str], invocation: Invocation, files: set[str]) -> Outcome:
+    if completed.returncode not in entry.exit_codes:
+        return Outcome(failure=f"{entry.name} failed: {output_tail(completed)}")
+
+    outcome = Outcome()
+    pattern = re.compile(entry.pattern)
+
+    for row in completed.stdout.splitlines():
+        match = pattern.match(row)
+
+        if match:
+            path = resolved(invocation, match.group("path"))
+            outcome.findings += collected([finding_from(entry, path, int(match.group("line")), match.group("rule"), match.group("message"))])
+
+    return outcome
 
 
-def planned_timeout(linter: Linter, invocation: Invocation, phase: str, timings: dict[str, float]) -> float | None:
+def sarif_location(result: dict[str, Any]) -> tuple[str, int]:
+    physical = (result.get("locations") or [{}])[0].get("physicalLocation", {})
+    uri = str(physical.get("artifactLocation", {}).get("uri", "")).removeprefix("file://")
+
+    return uri, int(physical.get("region", {}).get("startLine") or 0)
+
+
+def sarif(entry: Entry, completed: subprocess.CompletedProcess[str], invocation: Invocation, files: set[str]) -> Outcome:
+    try:
+        report = parsed_json(completed.stdout, "{") if completed.returncode in entry.exit_codes else None
+    except ValueError:
+        report = None
+
+    if not isinstance(report, dict):
+        return Outcome(failure=f"{entry.name} did not report: {output_tail(completed)}")
+
+    outcome = Outcome()
+
+    for result in (result for run in report.get("runs", []) for result in run.get("results", [])):
+        uri, line = sarif_location(result)
+        text = str(result.get("message", {}).get("text", ""))
+        outcome.findings += collected([finding_from(entry, resolved(invocation, uri), line, str(result.get("ruleId", "")), text)])
+
+    return outcome
+
+
+Parser = Callable[[Entry, subprocess.CompletedProcess[str], Invocation, set[str]], Outcome]
+FORMATS: dict[str, Parser] = {
+    "eslint-json": eslint_json,
+    "ruff-json": ruff_json,
+    "phpstan-json": phpstan_json,
+    "cargo-json": cargo_json,
+    "pattern": pattern_lines,
+    "sarif": sarif,
+}
+
+
+def planned_timeout(entry: Entry, invocation: Invocation, phase: str, timings: dict[str, float]) -> float | None:
     if phase != "edit":
         return PHASE_TIMEOUT_SECONDS.get(phase, PHASE_TIMEOUT_SECONDS[DEFAULT_PHASE])
 
     recorded = timings.get(invocation.key)
-    is_pending_download = invocation.source == "pinned" and (recorded is None or not linter.is_provisioned())
+    is_pending_download = invocation.source == "pinned" and (recorded is None or not is_provisioned(entry))
     is_over_budget = recorded is not None and recorded > EDIT_BUDGET_SECONDS
 
-    return None if linter.is_slow or is_pending_download or is_over_budget else EDIT_BUDGET_SECONDS
+    return None if entry.is_slow or is_pending_download or is_over_budget else EDIT_BUDGET_SECONDS
 
 
-def run_invocation(linter: Linter, invocation: Invocation, files: list[str], phase: str, timings: dict[str, float]) -> Outcome:
-    timeout = planned_timeout(linter, invocation, phase, timings)
+def run_invocation(entry: Entry, invocation: Invocation, files: list[str], phase: str, timings: dict[str, float]) -> Outcome:
+    timeout = planned_timeout(entry, invocation, phase, timings)
 
     if timeout is None:
         return Outcome(is_deferred=True)
 
-    if invocation.source == "pinned" and not linter.provision():
-        return Outcome(failure=f"{linter.name} could not be installed")
+    if invocation.source == "pinned" and not provision(entry):
+        return Outcome(failure=f"{entry.name} could not be installed")
 
-    command = [*invocation.executable, *linter.arguments(invocation, [os.path.relpath(file, invocation.root) for file in files])]
+    command = [*invocation.executable, *arguments_for(entry, invocation, [os.path.relpath(file, invocation.root) for file in files])]
     started_at = time.monotonic()
 
     try:
         completed = subprocess.run(
             command,
             cwd=invocation.root,
-            env={**os.environ, **linter.environment(invocation)},
+            env={**os.environ, **environment_for(entry, invocation)},
             capture_output=True,
             text=True,
             timeout=timeout,
@@ -619,13 +752,13 @@ def run_invocation(linter: Linter, invocation: Invocation, files: list[str], pha
         )
     except subprocess.TimeoutExpired:
         record_timing(invocation, timeout)
-        return Outcome(is_deferred=phase == "edit", failure="" if phase == "edit" else f"{linter.name} timed out after {timeout:.0f}s")
+        return Outcome(is_deferred=phase == "edit", failure="" if phase == "edit" else f"{entry.name} timed out after {timeout:.0f}s")
     except OSError as error:
-        return Outcome(failure=f"{linter.name} did not start: {error}")
+        return Outcome(failure=f"{entry.name} did not start: {error}")
 
     record_timing(invocation, time.monotonic() - started_at)
 
-    return linter.parse(completed, invocation, set(files))
+    return FORMATS[entry.format](entry, completed, invocation, set(files))
 
 
 def in_parallel(run: Callable[[int], Outcome], count: int) -> list[Outcome]:
@@ -648,22 +781,23 @@ def in_parallel(run: Callable[[int], Outcome], count: int) -> list[Outcome]:
     return outcomes
 
 
-def grouped(paths: list[str], report: Report) -> dict[tuple[Linter, Invocation], dict[str, str]]:
-    groups: dict[tuple[Linter, Invocation], dict[str, str]] = defaultdict(dict)
+def grouped(paths: list[str], report: Report) -> dict[tuple[Entry, Invocation], dict[str, str]]:
+    entries = load_registry()
+    groups: dict[tuple[Entry, Invocation], dict[str, str]] = defaultdict(dict)
 
     for path in paths:
         real_path = os.path.realpath(path)
-        linter = linter_for(path)
+        entry = entry_for(path, entries) if os.path.isfile(real_path) else None
 
-        if not linter or not os.path.isfile(real_path):
+        if not entry:
             continue
 
-        invocation = linter.locate(Path(real_path))
+        invocation = locate(entry, Path(real_path))
 
         if invocation:
-            groups[(linter, invocation)][real_path] = path
+            groups[(entry, invocation)][real_path] = path
         else:
-            report.failures.append(f"{linter.name} is not available for {path}")
+            report.failures.append(f"{entry.name} is not available for {path}")
 
     return groups
 
@@ -680,24 +814,27 @@ def nesting_kept(stack: list[tuple[int, bool]], finding: Finding, added: set[int
     return is_flagged
 
 
-def span_kept(finding: Finding, added: set[int]) -> bool:
+def span_kept(finding: Finding, rule: Rule, added: set[int]) -> bool:
     added_inside = sum(finding.line <= number <= finding.end for number in added)
 
-    if finding.rule == "return-count":
+    if rule.select == "touched":
         return added_inside > 0
 
-    return added_inside > 0 and int(finding.value("length")) - added_inside <= MAXIMUM_FUNCTION_LINES
+    return added_inside > 0 and int(finding.value("length")) - added_inside <= rule.limit
 
 
 def selected(findings: list[Finding], added: set[int]) -> list[Finding]:
+    rules = load_rules()
     nesting: list[tuple[int, bool]] = []
     kept: dict[tuple[int, str], Finding] = {}
 
     for finding in sorted(findings, key=lambda finding: finding.line):
-        if finding.rule == "nesting":
+        rule = rules[finding.rule]
+
+        if rule.select == "outermost":
             is_kept = nesting_kept(nesting, finding, added)
-        elif finding.rule in SPAN_RULES:
-            is_kept = span_kept(finding, added)
+        elif rule.select in ("grown", "touched"):
+            is_kept = span_kept(finding, rule, added)
         else:
             is_kept = finding.line in added
 
@@ -708,9 +845,10 @@ def selected(findings: list[Finding], added: set[int]) -> list[Finding]:
 
 
 def formatted(finding: Finding, path: str, lines: list[str]) -> str:
-    location = f"{path}:{finding.line} {MESSAGES[finding.rule].format(**dict(finding.data))}"
+    rule = load_rules()[finding.rule]
+    location = f"{path}:{finding.line} {rule.message.format(**dict(finding.data))}"
 
-    if finding.rule in WITHOUT_EXCERPT:
+    if not rule.has_excerpt:
         return location
 
     excerpt = lines[finding.line - 1].strip()[:EXCERPT_LENGTH] if finding.line <= len(lines) else ""
@@ -725,16 +863,16 @@ def source_lines(path: str) -> list[str]:
         return []
 
 
-def collect(report: Report, linter: Linter, outcome: Outcome, given: dict[str, str], numbers: dict[str, set[int]]) -> None:
+def collect(report: Report, entry: Entry, outcome: Outcome, given: dict[str, str], numbers: dict[str, set[int]]) -> None:
     if outcome.failure:
         report.failures.append(outcome.failure)
         return
 
     for real_path, path in given.items():
         if outcome.has_checked(real_path):
-            report.covered[path] = linter.rules
+            report.covered[path] = entry.covered_rules
         else:
-            report.failures.append(f"{linter.name} could not check {path}")
+            report.failures.append(f"{entry.name} could not check {path}")
 
     by_path: dict[str, list[Finding]] = defaultdict(list)
 
