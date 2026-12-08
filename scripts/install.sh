@@ -205,6 +205,7 @@ install_structured_configuration() {
     merge_toml_file "$payload_root/.codex/config.toml" "$target_root/.codex/config.toml" "${display_prefix}.codex/config.toml"
     merge_json_file "$codex_hooks_source" "$target_root/.codex/hooks.json" "${display_prefix}.codex/hooks.json"
   fi
+  disable_rex_skill_naming "$display_prefix"
 }
 
 run_install() {
@@ -245,12 +246,15 @@ save_pre_install_version() {
   build_snapshot_payload "$payload_root" "$retired_managed_files" "$snapshot_payload_root"
   if [[ "$failure_count" -gt 0 ]]; then return 1; fi
 
+  local extra_paths=()
+  if [[ -f "$target_root/$rex_skill_stub" ]]; then extra_paths+=(--extra-path "$rex_skill_stub"); fi
   snapshot_id="$(python3 "$repository_root/scripts/state.py" snapshot \
     --scope "$scope" \
     --target "$target_root" \
     --payload "$snapshot_payload_root" \
     --state-root "$state_root" \
-    --legacy-ownership "$legacy_ownership")"
+    --legacy-ownership "$legacy_ownership" \
+    ${extra_paths[@]+"${extra_paths[@]}"})"
   snapshot_state="$(python3 "$repository_root/scripts/state.py" history \
     --scope "$scope" \
     --target "$target_root" \

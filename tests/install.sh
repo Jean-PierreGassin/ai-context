@@ -24,6 +24,7 @@ readonly ownership_root="$fixture_root/ownership-target"
 readonly release_root="$fixture_root/release"
 readonly upgrade_root="$fixture_root/upgrade"
 readonly upgrade_home="$fixture_root/upgrade-home"
+readonly rex_root="$fixture_root/rex-home"
 
 scope=project
 caller_dir=
@@ -376,6 +377,82 @@ test_global_install() {
     "$global_root/.codex/hooks.json" >/dev/null
 }
 
+rex_hook_command() {
+  printf "/bin/sh -c 'rex __internal session-start --agent claude%s 2>/dev/null || true'" "$1"
+}
+
+write_rex_fixture() {
+  local naming_flag="$1"
+  mkdir -p "$rex_root/.claude/skills/rex"
+  jq -n --arg command "$(rex_hook_command "$naming_flag")" \
+    '{hooks: {SessionStart: [{matcher: "", hooks: [{type: "command", command: "mine/start.sh"}]}, {hooks: [{type: "command", command: $command, timeout: 5}]}]}}' \
+    >"$rex_root/.claude/settings.json"
+  # shellcheck disable=SC2016 # the backticks are Markdown in the stub, not command substitution
+  printf -- '---\nname: rex\nmetadata:\n  rex-stub: "2"\n---\n\nRun `rex __internal skill%s` and follow the guide it prints.\n' "$naming_flag" \
+    >"$rex_root/.claude/skills/rex/SKILL.md"
+}
+
+rex_commands() {
+  jq -r '[.hooks.SessionStart[].hooks[].command] | join("\n")' "$rex_root/.claude/settings.json"
+}
+
+assert_rex_stub_naming_off() {
+  # shellcheck disable=SC2016 # the backticks are Markdown in the stub, not command substitution
+  grep -Fq 'Run `rex __internal skill --feature-session-naming=false` and follow' "$rex_root/.claude/skills/rex/SKILL.md" \
+    || fail "$1"
+}
+
+test_rex_session_naming_is_turned_off() {
+  local original_settings original_stub expected_hook first_snapshot
+
+  scope=global
+  HOME="$rex_root"
+  export HOME
+  expected_hook="$(rex_hook_command ' --feature-session-naming=false')"
+
+  write_rex_fixture ''
+  original_settings="$(file_hash "$rex_root/.claude/settings.json")"
+  original_stub="$(file_hash "$rex_root/.claude/skills/rex/SKILL.md")"
+  run_install >/dev/null
+  grep -Fxq "$expected_hook" <(rex_commands) || fail "Rex's session naming was left on in its hook: $(rex_commands)"
+  grep -Fxq 'mine/start.sh' <(rex_commands) || fail 'turning off Rex naming changed another SessionStart hook'
+  assert_rex_stub_naming_off "Rex's skill stub still asks for its session naming"
+  assert_jq '[.hooks.UserPromptSubmit[].hooks[].command | select(test("session-name[.]sh"))] | length == 1' \
+    "$rex_root/.claude/settings.json"
+
+  run_install >/dev/null
+  [[ "$(grep -o -- '--feature-session-naming' <(rex_commands) | wc -l | tr -d ' ')" == 1 ]] \
+    || fail "a second install repeated Rex's naming flag"
+
+  first_snapshot="$(python3 "$repository_root/scripts/state.py" history \
+    --scope global --target "$rex_root" --payload "$payload_root" --state-root "$state_root" | tail -n 1 | cut -f 1)"
+  run_rollback "$first_snapshot" >/dev/null
+  [[ "$(file_hash "$rex_root/.claude/settings.json")" == "$original_settings" ]] \
+    || fail "rollback left Rex's hook changed"
+  [[ "$(file_hash "$rex_root/.claude/skills/rex/SKILL.md")" == "$original_stub" ]] \
+    || fail "rollback left Rex's skill stub changed"
+
+  write_rex_fixture ' --feature-session-naming=true'
+  run_install >/dev/null
+  grep -Fxq "$expected_hook" <(rex_commands) || fail "Rex's naming flag set to true was kept: $(rex_commands)"
+  assert_rex_stub_naming_off "Rex's skill stub kept naming set to true"
+
+  write_rex_fixture ' --feature-session-naming=false'
+  run_install >/dev/null
+  grep -Fxq "$expected_hook" <(rex_commands) || fail "Rex's hook with naming already off was changed: $(rex_commands)"
+
+  rm -rf "$rex_root"
+  mkdir -p "$rex_root/.claude"
+  printf '{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"mine/start.sh"}]}]}}\n' >"$rex_root/.claude/settings.json"
+  run_install >/dev/null
+  ! grep -Fq 'feature-session-naming' "$rex_root/.claude/settings.json" || fail 'the naming flag was added without a Rex hook'
+  [[ ! -e "$rex_root/.claude/skills/rex" ]] || fail 'a Rex skill stub was created without Rex'
+
+  HOME="$previous_home"
+  export HOME
+  scope=project
+}
+
 test_doctor_passes_on_the_installed_project() {
   scope=project
   caller_dir="$project_root"
@@ -461,6 +538,7 @@ main() {
   test_fresh_install_rolls_back_to_nothing
   test_upgrade_updates_unmodified_managed_files
   test_global_install
+  test_rex_session_naming_is_turned_off
   test_doctor_passes_on_the_installed_project
   test_version_rollback_removes_new_paths
   test_invalid_json_is_refused

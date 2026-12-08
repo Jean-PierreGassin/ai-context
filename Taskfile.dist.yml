@@ -95,6 +95,7 @@ tasks:
       - bash ./tests/verify-changes.sh
       - bash ./tests/block-no-verify.sh
       - bash ./tests/watch-pr.sh
+      - bash ./tests/session-name.sh
       - bash ./tests/background-tasks.sh
       - bash ./tests/weakening.sh
       - bash ./tests/php-style-check.sh

@@ -49,10 +49,13 @@ Later installs update packaged skill files and remove only stale files it previo
 
 ## Hooks
 
-Rules a machine can check run as hooks. Rules that need judgement are plain-English instructions in `AGENTS.md`. Two more hooks:
+Rules a machine can check run as hooks. Rules that need judgement are plain-English instructions in `AGENTS.md`. Three more hooks:
 
 - `migration-generator` refuses a hand-written Laravel migration and points to `php artisan make:migration`.
 - `watch-pr` tells Claude to keep watching a pull request with the `watch-pr` skill after it opens one with `gh pr create`, marks one ready with `gh pr ready`, or pushes a branch whose pull request is open. A push counts only once the remote-tracking branch matches the pushed commit, so a rejected push, a tag push or a deletion says nothing. It asks `gh pr view` only after a push, gives it 3 seconds, and stays silent when `gh` is missing or signed out.
+- `session-name` asks Claude once, at its first prompt, to name the session when a request identifies the work, as `<TICKET-KEY> - <Area> - <what it does>` or `<Area> - <Kind> - <what it does>`. Claude names it with `session-name.sh set <session-id> '<name>'`, which refuses a name that is not two or three ` - `-separated parts led by a ticket key or a capitalised area, or that holds a path or a lowercase-hyphen slug, and asks once more. The Claude Code title changes at the next prompt (hooks can set it only then), and a background session's name changes at once. Inside the Rex terminal multiplexer (`REX_BLOCK` set and `rex` on the path) it also renames the Rex session, and the tab to `<Area> - <what it does>`. A session already given a title is not asked.
+
+The installer turns off Rex's own session naming, which asks for lowercase-hyphen labels, by adding `--feature-session-naming=false` to Rex's `SessionStart` hook and its skill stub, as `rex skill setup --session-naming=false` would. Rollback restores both.
 
 Long Claude sessions compact automatically: the installer turns auto-compact on with a 400k-token window. A per-model `autoCompactWindow` in `modelSettings` still overrides it for that model.
 

@@ -8,6 +8,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
 HOOK_MODULES = {
     "block-no-verify": "agent_hooks.block_no_verify",
+    "session-name": "agent_hooks.session_name",
     "verify-changes": "agent_hooks.verify_changes",
     "watch-pr": "agent_hooks.watch_pr",
 }
