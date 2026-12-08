@@ -42,7 +42,7 @@ const testAndConfigFiles = [
   "**/*.config.*",
 ];
 
-export default [
+export const languages = [
   {
     files: scriptFiles,
     languageOptions: { parserOptions: { ecmaFeatures: { jsx: true } } },
@@ -58,6 +58,9 @@ export default [
       parserOptions: { parser: typescript?.parser, extraFileExtensions: [".vue"] },
     },
   },
+].filter(Boolean);
+
+export const personal = [
   {
     files: [...scriptFiles, ...typescriptFiles, ...vueFiles],
     linterOptions: { reportUnusedDisableDirectives: "off" },
@@ -83,4 +86,25 @@ export default [
     files: testAndConfigFiles,
     rules: { "personal/unnamed-literal": "off" },
   },
-].filter(Boolean);
+];
+
+function silenced(object) {
+  if (!object.rules) {
+    return object;
+  }
+
+  return { ...object, rules: Object.fromEntries(Object.keys(object.rules).map((rule) => [rule, "off"])) };
+}
+
+async function loaded(locations) {
+  const modules = await Promise.all(locations.map((location) => import(location)));
+  const configurations = await Promise.all(modules.map((module) => module.default));
+
+  return configurations.flat(Infinity).filter(Boolean);
+}
+
+export async function layered(projects, extras) {
+  return [...languages, ...(await loaded(projects)).map(silenced), ...personal, ...(await loaded(extras))];
+}
+
+export default [...languages, ...personal];

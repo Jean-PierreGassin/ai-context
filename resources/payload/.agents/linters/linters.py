@@ -39,7 +39,6 @@ HASH_LENGTH = 16
 TIMING_DECIMALS = 3
 REPORTED_OUTPUT_LENGTH = 400
 FILES_PLACEHOLDER = "{files}"
-LAYER_PLACEHOLDER = "{layer}"
 PASSTHROUGH = "passthrough"
 VERSION_PATTERN = re.compile(r'"version"\s*:\s*"v?(\d+)')
 SHEBANG = re.compile(r"^#!\s*(\S+)(?:\s+(?:-\S+\s+)*(\S+))?")
@@ -80,6 +79,7 @@ class Entry:
     pattern: str
     exit_codes: tuple[int, ...]
     passthrough: tuple[str, ...]
+    listing: tuple[str, ...]
     provision: dict[str, Any]
     rules: dict[str, str]
     patterns: dict[str, str]
@@ -211,6 +211,7 @@ def entry_from(key: str, settings: dict[str, Any]) -> Entry:
         pattern=linter.get("pattern", ""),
         exit_codes=tuple(linter.get("exit_codes", (0, 1))),
         passthrough=tuple(linter.get("passthrough", ())),
+        listing=tuple(linter.get("listing", ())),
         provision=dict(settings.get("provision", {})),
         rules=dict(settings.get("rules", {})),
         patterns=dict(settings.get("patterns", {})),
@@ -598,7 +599,12 @@ def locate(entry: Entry, path: Path) -> Invocation | None:
 
 
 def placeholders(entry: Entry, invocation: Invocation) -> dict[str, str]:
-    return {"personal": str(LINTERS_DIRECTORY), "cache": str(cache_home()), "root": str(invocation.root), "root_hash": root_hash(invocation.root)}
+    values = {"personal": str(LINTERS_DIRECTORY), "cache": str(cache_home()), "root": str(invocation.root), "root_hash": root_hash(invocation.root)}
+
+    if entry.layer:
+        values["layer"] = str(layered(entry, invocation))
+
+    return values
 
 
 def environment_for(entry: Entry, invocation: Invocation) -> dict[str, str]:
@@ -607,13 +613,19 @@ def environment_for(entry: Entry, invocation: Invocation) -> dict[str, str]:
     return {name: value.format(**values) for name, value in entry.environment.items()}
 
 
+def layer_directory(linter: str, invocation: Invocation) -> Path:
+    directory = cache_home() / linter / root_hash(invocation.root)
+    directory.mkdir(parents=True, exist_ok=True)
+
+    return directory
+
+
 PHPSTAN_CONFIGURATIONS = ("phpstan.neon", "phpstan.neon.dist", "phpstan.dist.neon")
 
 
 def phpstan_neon(entry: Entry, invocation: Invocation) -> Path:
     root = invocation.root
-    directory = cache_home() / "phpstan" / root_hash(root)
-    directory.mkdir(parents=True, exist_ok=True)
+    directory = layer_directory("phpstan", invocation)
     included = [f"    - {root / name}" for name in PHPSTAN_CONFIGURATIONS if (root / name).is_file()][:1]
     rules = [f"    - PersonalPHPStan\\Rules\\{rule.stem}" for rule in sorted((LINTERS_DIRECTORY / "phpstan" / "rules").glob("*.php"))]
     includes = ["includes:", *included, ""] if included else []
@@ -625,21 +637,80 @@ def phpstan_neon(entry: Entry, invocation: Invocation) -> Path:
     return configuration
 
 
-LAYERS: dict[str, Callable[[Entry, Invocation], Path]] = {"phpstan-neon": phpstan_neon}
+ESLINT_CONFIGURATIONS = tuple(f"eslint.config.{extension}" for extension in ("js", "mjs", "cjs", "ts", "mts", "cts"))
+TYPESCRIPT_SUFFIXES = (".ts", ".mts", ".cts")
+
+
+def eslint_flat(entry: Entry, invocation: Invocation) -> Path:
+    personal = LINTERS_DIRECTORY / "eslint" / "eslint.config.mjs"
+    projects = [path for path in (invocation.root / name for name in ESLINT_CONFIGURATIONS) if path.is_file()][:1]
+
+    if not projects:
+        return personal
+
+    suffix = ".mts" if projects[0].suffix in TYPESCRIPT_SUFFIXES else ".mjs"
+    configuration = layer_directory("eslint", invocation) / f"eslint.config{suffix}"
+    locations = json.dumps([path.as_uri() for path in projects])
+    configuration.write_text(f"import {{ layered }} from {json.dumps(personal.as_uri())};\n\nexport default await layered({locations}, []);\n")
+
+    return configuration
+
+
+CLIPPY_CONFIGURATIONS = ("clippy.toml", ".clippy.toml")
+BARE_KEY = re.compile(r"^[A-Za-z0-9_-]+$")
+
+
+def toml_key(key: str) -> str:
+    return key if BARE_KEY.match(key) else json.dumps(key)
+
+
+def toml_value(value: Any) -> str:
+    if isinstance(value, bool):
+        return "true" if value else "false"
+
+    if isinstance(value, list):
+        return "[" + ", ".join(toml_value(item) for item in value) + "]"
+
+    if isinstance(value, dict):
+        return "{ " + ", ".join(f"{toml_key(key)} = {toml_value(item)}" for key, item in value.items()) + " }"
+
+    return str(value) if isinstance(value, (int, float)) else json.dumps(str(value))
+
+
+def clippy_toml(entry: Entry, invocation: Invocation) -> Path:
+    personal = LINTERS_DIRECTORY / "clippy"
+    manifest = invocation.root / "Cargo.toml"
+    found = [directory / name for name in CLIPPY_CONFIGURATIONS for directory in [nearest(manifest, name)] if directory]
+
+    if not found:
+        return personal
+
+    settings = {**tomllib.loads(found[0].read_text()), **tomllib.loads((personal / "clippy.toml").read_text())}
+    directory = layer_directory("clippy", invocation)
+    (directory / "clippy.toml").write_text("".join(f"{toml_key(key)} = {toml_value(value)}\n" for key, value in settings.items()))
+
+    return directory
+
+
+LAYERS: dict[str, Callable[[Entry, Invocation], Path]] = {"phpstan-neon": phpstan_neon, "eslint-flat": eslint_flat, "clippy-toml": clippy_toml}
+
+
+@functools.cache
+def layered(entry: Entry, invocation: Invocation) -> Path:
+    return LAYERS[entry.layer](entry, invocation)
+
+
+def expanded(arguments: tuple[str, ...], values: dict[str, str], files: list[str]) -> list[str]:
+    result = []
+
+    for argument in arguments:
+        result += files if argument == FILES_PLACEHOLDER else [argument.format(**values)]
+
+    return result
 
 
 def arguments_for(entry: Entry, invocation: Invocation, files: list[str]) -> list[str]:
-    values = placeholders(entry, invocation)
-
-    if LAYER_PLACEHOLDER in entry.arguments:
-        values["layer"] = str(LAYERS[entry.layer](entry, invocation))
-
-    expanded = []
-
-    for argument in entry.arguments:
-        expanded += files if argument == FILES_PLACEHOLDER else [argument.format(**values)]
-
-    return expanded
+    return expanded(entry.arguments, placeholders(entry, invocation), files)
 
 
 def resolved(invocation: Invocation, reported_path: str) -> str:
@@ -846,20 +917,12 @@ def run_invocation(entry: Entry, invocation: Invocation, files: list[str], phase
     if invocation.source == "pinned" and not provision(entry):
         return Outcome(failure=f"{entry.name} could not be installed", notice=f"{entry.name} could not be installed for {entry.language}; regex rules only.")
 
-    command = [*invocation.executable, *arguments_for(entry, invocation, [os.path.relpath(file, invocation.root) for file in files])]
+    relative_files = [os.path.relpath(file, invocation.root) for file in files]
     started_at = time.monotonic()
 
     try:
-        completed = subprocess.run(
-            command,
-            cwd=invocation.root,
-            env={**os.environ, **environment_for(entry, invocation)},
-            capture_output=True,
-            text=True,
-            timeout=timeout,
-            stdin=subprocess.DEVNULL,
-            check=False,
-        )
+        completed = executed(entry, invocation, arguments_for(entry, invocation, relative_files), timeout)
+        listing = executed(entry, invocation, expanded(entry.listing, placeholders(entry, invocation), relative_files), timeout) if entry.listing else None
     except subprocess.TimeoutExpired:
         record_timing(invocation, timeout)
         return Outcome(is_deferred=phase == "edit", failure="" if phase == "edit" else f"{entry.name} timed out after {timeout:.0f}s")
@@ -867,8 +930,26 @@ def run_invocation(entry: Entry, invocation: Invocation, files: list[str], phase
         return Outcome(failure=f"{entry.name} did not start: {error}")
 
     record_timing(invocation, time.monotonic() - started_at)
+    outcome = FORMATS[entry.format](entry, completed, invocation, set(files))
 
-    return FORMATS[entry.format](entry, completed, invocation, set(files))
+    if listing and listing.returncode in entry.exit_codes:
+        listed = {resolved(invocation, row.strip()) for row in listing.stdout.splitlines() if row.strip()}
+        outcome.checked = (set(files) if outcome.checked is None else outcome.checked) & listed
+
+    return outcome
+
+
+def executed(entry: Entry, invocation: Invocation, arguments: list[str], timeout: float) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [*invocation.executable, *arguments],
+        cwd=invocation.root,
+        env={**os.environ, **environment_for(entry, invocation)},
+        capture_output=True,
+        text=True,
+        timeout=timeout,
+        stdin=subprocess.DEVNULL,
+        check=False,
+    )
 
 
 def in_parallel(run: Callable[[int], Outcome], count: int) -> list[Outcome]:

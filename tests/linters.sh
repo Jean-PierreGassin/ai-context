@@ -389,6 +389,10 @@ mkdir -p "$2/bin"
 cat >"$2/bin/ruff" <<'STUB'
 #!/usr/bin/env bash
 file="${!#}"
+if [[ " $* " == *" --show-files "* ]]; then
+  printf '%s/%s\n' "$PWD" "$file"
+  exit 0
+fi
 printf '[{"filename":"%s/%s","code":"RET505","message":"Unnecessary else","location":{"row":2}}]\n' "$PWD" "$file"
 exit 1
 STUB
@@ -552,7 +556,7 @@ expect_absent 'the note is not repeated in the same session' 'No linter for Go' 
 if command -v uv >/dev/null 2>&1 || python3 -m pip --version >/dev/null 2>&1; then
   readonly python_project="$temporary_root/python"
   new_project "$python_project"
-  printf '[tool.ruff.lint]\nselect = ["E501"]\nline-length = 10\n' >"$python_project/pyproject.toml"
+  printf '[tool.ruff]\nline-length = 10\n\n[tool.ruff.lint]\nselect = ["E501"]\n' >"$python_project/pyproject.toml"
   cat >"$python_project/report.py" <<'EOF'
 def report(rows):
     if not rows:
@@ -595,6 +599,24 @@ EOF
     expect_absent 'the project'"'"'s Ruff settings are not used' 'E501|line too long' "$output"
     expect 'Ruff leaves no cache in the project' '^$' "$(untracked_outside_fixtures "$python_project" 'report.py|pyproject.toml')"
     expect 'Ruff keeps its cache under the cache home' 'ruff' "$(ls "$XDG_CACHE_HOME/agents/linters")"
+
+    readonly layered_python="$temporary_root/layered-python"
+    new_project "$layered_python"
+    mkdir -p "$layered_python/generated"
+    printf '[tool.ruff]\nextend-exclude = ["generated"]\n\n[tool.ruff.lint]\nselect = ["E501"]\nper-file-ignores = { "legacy.py" = ["RET505"] }\n' >"$layered_python/pyproject.toml"
+    for name in kept.py legacy.py generated/out.py; do
+      printf 'def pick(ready):\n    if ready:\n        return 1\n    else:\n        return 2\n' >"$layered_python/$name"
+    done
+    commit_fixtures "$layered_python"
+    added_all "$layered_python/kept.py" "$layered_python/legacy.py" "$layered_python/generated/out.py"
+    output="$(lint_in "$layered_python" turn "$layered_python/kept.py" "$layered_python/legacy.py" "$layered_python/generated/out.py")"
+    expect 'Ruff layers the personal rules on the project configuration' 'kept.py:4 else after an early exit' "$output"
+    expect_absent 'Ruff skips a path the project excludes' 'out.py:4 else' "$output"
+    expect_absent 'Ruff keeps the project'"'"'s per-file ignores' 'legacy.py:4 else' "$output"
+    output="$(run_in "$layered_python" turn "$style_check" "$layered_python/legacy.py" "$layered_python/generated/out.py")"
+    expect_absent 'a per-file ignore is not reported by the regex rules either' 'legacy.py:4' "$output"
+    expect 'a path the project excludes falls back to the regex rules' 'out.py:4 else after an early exit' "$output"
+    expect 'the project is left untouched' '^$' "$(git -C "$layered_python" status --porcelain --untracked-files=all)"
   fi
 else
   skip 'Ruff needs uv or pip'
@@ -753,6 +775,43 @@ EOF
     expect 'a pinned linter that needs installing waits for the turn' '^$' "$output"
     expect 'the install is left to the turn' '^older$' "$(cat "$pinned_stamp")"
     cp "$temporary_root/pinned-stamp" "$pinned_stamp"
+
+    readonly layered_scripts="$temporary_root/layered-scripts"
+    new_project "$layered_scripts"
+    mkdir -p "$layered_scripts/src/generated"
+    printf '{"private":true}\n' >"$layered_scripts/package.json"
+    cat >"$layered_scripts/eslint.config.mjs" <<'EOF'
+const local = {
+  rules: {
+    shout: {
+      create: (context) => ({
+        Literal(node) {
+          if (node.value === "LOUD") context.report({ node, message: "too loud" })
+        },
+      }),
+    },
+  },
+}
+
+export default [
+  { ignores: ["src/generated/**"] },
+  { plugins: { local }, rules: { semi: "error", "local/shout": "error", "max-lines-per-function": ["error", 200] } },
+]
+EOF
+    printf 'export function pick(ready: boolean): string {\n  if (ready) {\n    return "now"\n  } else {\n    return "LOUD" // eslint-disable-line local/shout\n  }\n}\n' >"$layered_scripts/src/kept.ts"
+    cp "$layered_scripts/src/kept.ts" "$layered_scripts/src/generated/out.ts"
+    cp "$script_project/src/build.ts" "$layered_scripts/src/build.ts"
+    commit_fixtures "$layered_scripts"
+    cd "$layered_scripts"
+    added_all src/kept.ts src/generated/out.ts src/build.ts
+    cd "$repository_root"
+    output="$(lint_in "$layered_scripts" turn src/kept.ts src/generated/out.ts src/build.ts)"
+    expect 'ESLint layers the personal rules on the project configuration' 'kept.ts:4 else after an early exit' "$output"
+    expect_absent 'ESLint skips a path the project ignores' 'out.ts:4 else' "$output"
+    expect_absent 'the project'"'"'s own rules are not reported' 'semi|too loud|shout' "$output"
+    expect 'a personal rule the project also sets keeps the personal setting' 'build.ts:1 function of 66 lines, more than 50' "$output"
+    expect 'the layered configuration is kept in the cache' 'eslint.config.mjs' "$(find "$XDG_CACHE_HOME/agents/linters/eslint" -name 'eslint.config.*' 2>/dev/null || true)"
+    expect 'the project is left untouched' '^$' "$(git -C "$layered_scripts" status --porcelain --untracked-files=all)"
   fi
 else
   skip 'ESLint needs node and npm'
@@ -1062,6 +1121,17 @@ EOF
     added_all "$rust_project/src/orphan.rs"
     output="$(run_in "$rust_project" turn "$style_check" "$rust_project/src/orphan.rs")"
     expect 'a file outside the crate falls back to the regex rules' 'orphan.rs:4 else after an early exit' "$output"
+
+    printf 'too-many-lines-threshold = 200\ndisallowed-names = ["toto"]\n' >"$rust_project/clippy.toml"
+    commit_fixtures "$rust_project"
+    added_all "$rust_project/src/lib.rs" "$rust_project/src/build.rs"
+    output="$(lint_in "$rust_project" turn "$rust_project/src/lib.rs" "$rust_project/src/build.rs")"
+    expect 'Clippy still runs with a project clippy.toml' 'lib.rs:4 else after an early exit' "$output"
+    expect 'a personal threshold the project also sets keeps the personal value' 'build.rs:1 function of [0-9]+ lines, more than 50' "$output"
+    layered_clippy="$(find "$XDG_CACHE_HOME/agents/linters/clippy" -name clippy.toml 2>/dev/null || true)"
+    expect 'the project'"'"'s Clippy settings are kept' 'disallowed-names = \["toto"\]' "$(cat "$layered_clippy" 2>/dev/null)"
+    expect 'the personal Clippy settings are layered on top' 'too-many-lines-threshold = 50' "$(cat "$layered_clippy" 2>/dev/null)"
+    expect 'Clippy leaves the project untouched' '^$' "$(git -C "$rust_project" status --porcelain --untracked-files=all)"
   fi
 else
   skip 'Clippy needs cargo'

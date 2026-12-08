@@ -9,7 +9,8 @@ project = ["node_modules/.bin/eslint"]
 path = "eslint"
 version = { file = "node_modules/eslint/package.json", arguments = ["--version"], minimum = 9 }
 root = ["package.json"]
-arguments = ["--config", "{personal}/eslint/eslint.config.mjs", "--format", "json", "--no-warn-ignored", "{files}"]
+layer = "eslint-flat"
+arguments = ["--config", "{layer}", "--format", "json", "--no-warn-ignored", "{files}"]
 
 [provision]
 installer = "npm"

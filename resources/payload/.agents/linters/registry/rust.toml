@@ -8,8 +8,9 @@ format = "cargo-json"
 path = "cargo"
 root = ["Cargo.toml"]
 requires = ["Cargo.lock"]
+layer = "clippy-toml"
 arguments = ["clippy", "--locked", "--quiet", "--all-targets", "--message-format=json", "--", "-W", "clippy::redundant_else", "-W", "clippy::too_many_lines"]
-environment = { CARGO_TARGET_DIR = "{cache}/cargo/{root_hash}", CLIPPY_CONF_DIR = "{personal}/clippy" }
+environment = { CARGO_TARGET_DIR = "{cache}/cargo/{root_hash}", CLIPPY_CONF_DIR = "{layer}" }
 
 [rules]
 "clippy::redundant_else" = "else-after-exit"
