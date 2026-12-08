@@ -6,7 +6,17 @@ repository_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 readonly repository_root
 temporary_root="$(mktemp -d "${TMPDIR:-/tmp}/ai-context-verify-test.XXXXXX")"
 readonly temporary_root
-trap 'rm -rf "$temporary_root"' EXIT
+background_pid=
+
+cleanup() {
+  if [[ -n "$background_pid" ]]; then
+    kill "$background_pid" 2>/dev/null || true
+  fi
+
+  rm -rf "$temporary_root"
+}
+
+trap cleanup EXIT
 
 readonly hook="$repository_root/resources/payload/.agents/hooks/verify-changes.sh"
 readonly project="$temporary_root/project"
@@ -351,6 +361,27 @@ printf 'if (helper) return;\n' >"$helper_project/late.ts"
 expect 'a running subagent'"'"'s repository is left to it at the parent'"'"'s turn' '^$' "$(family_turn)"
 printf '{"agentType":"general-purpose","finished":true}' >"${helper_transcript%.jsonl}.meta.json"
 expect 'a finished subagent'"'"'s repository is checked at the parent'"'"'s turn' '"decision": "block".*In [^"]*helper-project, python3 on[^"]*late.ts:1 if without braces' "$(family_turn)"
+
+readonly pauser_project="$temporary_root/pauser-project"
+readonly pauser_transcript="$temporary_root/family/subagents/agent-pauser.jsonl"
+readonly pauser_output="$temporary_root/pauser.output"
+
+git init -q -b main "$pauser_project"
+printf 'export const ready = true;\n' >"$pauser_project/clean.ts"
+git -C "$pauser_project" add -A
+git -C "$pauser_project" -c user.name=test -c user.email=test@example.com -c commit.gpgsign=false commit -q -m base
+printf '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"toolu_pauser","name":"Edit","input":{}}]}}\n' >"$pauser_transcript"
+jq -nc '{type: "assistant", message: {content: [{type: "tool_use", id: "toolu_serve", name: "Bash", input: {command: "npm run dev", description: "Serve the app", run_in_background: true}}]}}' >>"$pauser_transcript"
+jq -nc --arg output "$pauser_output" '{type: "user", message: {content: [{tool_use_id: "toolu_serve", type: "tool_result", content: "running"}]}, toolUseResult: {backgroundTaskId: "bpauser", backgroundOutputPath: $output}}' >>"$pauser_transcript"
+sleep 60 >"$pauser_output" 2>&1 &
+background_pid=$!
+run_hook edit '{"session_id":"family","agent_id":"pauser","agent_type":"general-purpose","tool_name":"Edit","tool_input":{"file_path":"'"$pauser_project"'/clean.ts"}}' >/dev/null
+printf 'if (pauser) return;\n' >"$pauser_project/late.ts"
+printf '{"agentType":"general-purpose","finished":true}' >"${pauser_transcript%.jsonl}.meta.json"
+jq -nc '{type: "user", message: {content: "<task-notification>\n<task-id>pauser</task-id>\n<status>completed</status>\n</task-notification>"}}' >>"$family_transcript"
+expect 'a paused subagent'"'"'s repository is left to it at the parent'"'"'s turn' '^$' "$(family_turn)"
+jq -nc '{type: "assistant", message: {content: [{type: "tool_use", id: "toolu_stop", name: "TaskStop", input: {task_id: "pauser"}}]}}' >>"$family_transcript"
+expect 'a stopped subagent'"'"'s repository is checked at the parent'"'"'s turn' '"decision": "block".*In [^"]*pauser-project, python3 on[^"]*late.ts:1 if without braces' "$(family_turn)"
 
 if ((failures > 0)); then
   exit 1

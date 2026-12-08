@@ -95,7 +95,7 @@ Each check line is `<phase> <repository> <path glob> <command>`:
 
 Commands run from the repository root. `edit` checks run side by side; `turn` and `handoff` checks run one at a time per repository. A missing command is skipped.
 
-A failed check is reported to the agent once. A finding that names a `path:line` is remembered by its file, rule and line text, so moving the line does not report it again. A failed `turn` check blocks once; after one fix attempt it is shown to you instead. State is per session, and a subagent's edits are its own: they never fail its parent's configured `turn` checks. The bundled style check at the end of a turn covers repositories a subagent edited once that subagent has finished, naming the repository when it is not the working directory's.
+A failed check is reported to the agent once. A finding that names a `path:line` is remembered by its file, rule and line text, so moving the line does not report it again. A failed `turn` check blocks once; after one fix attempt it is shown to you instead. State is per session, and a subagent's edits are its own: they never fail its parent's configured `turn` checks. The bundled style check at the end of a turn covers repositories a subagent edited once that subagent has finished and has no background command still running, naming the repository when it is not the working directory's.
 
 `edit` and `turn` checks you configure see only the agent's Edit and Write tool changes. `handoff` checks see every change on the branch, however it was made.
 
@@ -159,7 +159,7 @@ Claims are found by the detector from [Andon](https://github.com/PrimeFoldTools/
 
 ### Background commands
 
-When a turn ends while a background command Claude started, or one of its subagents started, is still running, Claude is told once per command to stop it or say why it keeps running. Commands come from the session transcript: a background Bash call that has no completion notice and was not stopped. Each one counts only while a process still holds its output file, and the report lists those processes and any ports they listen on. A command Claude is still waiting on counts too, so it is reported once. A subagent's commands are its own while it runs, and while it is paused waiting on them, since it resumes when they finish. They count once it has ended for good: it was stopped or killed, or it returned, sent its final report or was marked finished without waiting on them. Processes detached from the command's output (`nohup ... &`, terminal panes) are not tracked.
+When a turn ends while a background command Claude started, or one of its subagents started, is still running, Claude is told once per command to stop it or say why it keeps running. Commands come from the session transcript: a background Bash call that has no completion notice and was not stopped. Each one counts only while a process still holds its output file, and the report lists those processes and any ports they listen on. A command Claude is still waiting on counts too, so it is reported once. A subagent whose background commands still have a live process is treated as paused, since it resumes when they finish: its commands, and the repositories it edited, are left to it, whatever its transcript says. Once it is stopped, killed or fails, its live commands count for the parent. Processes detached from the command's output (`nohup ... &`, terminal panes) are not tracked.
 
 ### Response rules
 

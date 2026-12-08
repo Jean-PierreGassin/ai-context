@@ -480,11 +480,12 @@ def turn_style_store(hook_event: dict[str, Any]) -> JsonStore:
 
 def finished_subagents(hook_event: dict[str, Any], edited_roots: dict[str, list[str]]) -> list[str]:
     transcript = pathlib.Path(str(hook_event.get("transcript_path") or ""))
-    stored = background_tasks.task_store(hook_event).load()
-    ended, paused = set(stored.get("ended", [])), set(stored.get("paused", []))
+    paused = background_tasks.paused_agents(hook_event)
+    ended = set(background_tasks.task_store(hook_event).load().get("ended", []))
     own_agent = editing_agent(hook_event)
+    candidates = [agent for agent in edited_roots if agent and agent != own_agent and agent not in paused]
 
-    return sorted(agent for agent in edited_roots if agent and agent != own_agent and background_tasks.has_finished(transcript, agent, ended, paused))
+    return sorted(agent for agent in candidates if background_tasks.has_finished(transcript, agent, ended))
 
 
 def session_roots(hook_event: dict[str, Any], edited_roots: dict[str, list[str]], finished: list[str]) -> list[str]:
