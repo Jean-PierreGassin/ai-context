@@ -178,6 +178,7 @@ expect 'a ternary finding keeps the rule message' 'app/Order.php:12 ternary \(us
 expect 'a personal rule without a regex twin is passed through' 'app/Order.php:5 Counter method Order::bump\(\) on a model' "$output"
 expect_absent 'the project'"'"'s own findings are left to its own checks' 'A project finding' "$output"
 expect 'the project configuration is included' 'phpstan\.neon' "$(cat "$STUB_RECORD/used.neon")"
+expect_absent 'the project sets its own level' 'level:' "$(cat "$STUB_RECORD/used.neon")"
 expect 'the personal rules are registered' 'ControlNestingRule' "$(cat "$STUB_RECORD/used.neon")"
 expect 'the PHPStan cache goes under the cache home' "tmpDir: $XDG_CACHE_HOME/agents/linters/phpstan/" "$(cat "$STUB_RECORD/used.neon")"
 expect 'nothing is written into the project' '^$' "$(untracked_outside_fixtures "$stub_project" 'app/Order.php|phpstan.neon|vendor/bin/phpstan')"
@@ -212,6 +213,12 @@ rm -f "$STUB_RECORD/phpstan-runs"
 output="$(AGENTS_LINTERS=off run_in "$stub_project" turn "$style_check" "$order")"
 expect 'linters can be switched off' '^$' "$(cat "$STUB_RECORD/phpstan-runs" 2>/dev/null || true)"
 expect 'switched off, the regex rules run' 'app/Order.php:10 nested 4 control levels deep' "$output"
+
+mv "$stub_project/phpstan.neon" "$temporary_root/stub-phpstan.neon"
+run_in "$stub_project" turn "$style_check" "$order" >/dev/null
+expect 'without a project configuration the personal rules run at level 0' 'level: 0' "$(cat "$STUB_RECORD/used.neon")"
+expect_absent 'without a project configuration nothing is included' 'includes:' "$(cat "$STUB_RECORD/used.neon")"
+mv "$temporary_root/stub-phpstan.neon" "$stub_project/phpstan.neon"
 
 rm "$stub_project/vendor/bin/phpstan"
 output="$(run_in "$stub_project" turn "$style_check" "$order")"
@@ -265,6 +272,24 @@ commit_fixtures "$hook_project"
 output="$(cd "$hook_project" && XDG_STATE_HOME="$temporary_root/state" sh "$hook" handoff 2>&1 || true)"
 expect 'a handoff reports linter findings in the rule wording' 'Handoff checks failed.*app/Order.php:10 nested 4 control levels deep' "$output"
 expect_absent 'a handoff leaves the project'"'"'s own findings out' 'A project finding' "$output"
+
+readonly turn_project="$temporary_root/turn-php"
+git init -q -b main "$turn_project"
+mkdir -p "$turn_project/app" "$turn_project/vendor/bin"
+printf 'parameters:\n    level: 4\n' >"$turn_project/phpstan.neon"
+printf 'vendor/\n' >"$turn_project/.gitignore"
+cp "$temporary_root/phpstan-stub" "$turn_project/vendor/bin/phpstan"
+commit_fixtures "$turn_project"
+write_event='{"session_id":"lint","tool_name":"Write","tool_use_id":"write","cwd":"'"$turn_project"'","tool_input":{"file_path":"'"$turn_project"'/app/Order.php"}}'
+rm -f "$STUB_RECORD/phpstan-runs"
+(cd "$turn_project" && printf '%s' "$write_event" | XDG_STATE_HOME="$temporary_root/state" sh "$hook" before-tool)
+cp "$order" "$turn_project/app/Order.php"
+output="$(cd "$turn_project" && printf '%s' "$write_event" | XDG_STATE_HOME="$temporary_root/state" sh "$hook" edit)"
+expect 'PHPStan waits for the turn after an edit through the hook' '^$' "$(cat "$STUB_RECORD/phpstan-runs" 2>/dev/null || true)"
+expect_absent 'the rules PHPStan covers wait with it' 'nested|ternary' "$output"
+output="$(cd "$turn_project" && printf '{"session_id":"lint","cwd":"%s"}' "$turn_project" | XDG_STATE_HOME="$temporary_root/state" sh "$hook" turn)"
+expect 'PHPStan runs at the end of the turn through the hook' 'ran' "$(cat "$STUB_RECORD/phpstan-runs" 2>/dev/null || true)"
+expect 'a turn reports linter findings in the rule wording' '"decision": "block".*app/Order.php:10 nested 4 control levels deep' "$output"
 
 if command -v uvx >/dev/null 2>&1; then
   readonly python_project="$temporary_root/python"
@@ -408,6 +433,9 @@ export function run(groups: number[][]): void {
     }
   }
 }
+
+export const visible = (items: number[]): number[] =>
+  items.filter((item) => item > 500)
 EOF
   cat >"$script_project/src/Panel.vue" <<'EOF'
 <script setup lang="ts">
@@ -447,6 +475,7 @@ EOF
     expect 'ESLint flags a literal index' 'literals.ts:14 unnamed literal 7' "$output"
     expect_absent 'constants, assignments, cases, data rows and arrow results are named' 'literals.ts:(2|4|9|11|17) ' "$output"
     expect 'ESLint counts nesting through a callback' 'literals.ts:24 nested 4 control levels deep' "$output"
+    expect 'only the first line of a constant is named' 'literals.ts:34 unnamed literal 500' "$output"
     expect_absent 'an else after a plain branch is silent in Vue' 'Panel.vue:5 ' "$output"
     expect_absent 'the project'"'"'s ESLint settings are not used' 'semi|Missing semicolon' "$output"
     expect 'ESLint leaves nothing in the project' '^$' "$(untracked_outside_fixtures "$script_project" 'src/|tests/|package.json|eslint.config.mjs')"
@@ -607,6 +636,21 @@ class Account extends Model
 }
 EOF
   printf '<?php\n\nit("waits", function () {\n    sleep(3600);\n});\n' >"$php_project/tests/WaitTest.php"
+  cat >"$php_project/app/Labels.php" <<'EOF'
+<?php
+
+declare(strict_types=1);
+
+namespace App;
+
+trait Labels
+{
+    public function label(bool $paid): string
+    {
+        return $paid ? 'paid' : 'open';
+    }
+}
+EOF
   cat >"$php_project/app/Dates.php" <<'EOF'
 <?php
 
@@ -649,6 +693,10 @@ EOF
     added_all "$php_project/app/Excluded.php" "$php_project/app/Clean.php"
     output="$(run_in "$php_project" turn "$style_check" "$php_project/app/Excluded.php" "$php_project/app/Clean.php")"
     expect 'a file the project excludes from PHPStan falls back to the regex rules' 'Excluded.php:5 ternary' "$output"
+
+    added_all "$php_project/app/Labels.php"
+    output="$(run_in "$php_project" turn "$style_check" "$php_project/app/Labels.php")"
+    expect 'an unused trait is still checked' 'Labels.php:11 ternary' "$output"
   else
     cd "$repository_root"
     skip 'PHPStan could not be installed with composer'

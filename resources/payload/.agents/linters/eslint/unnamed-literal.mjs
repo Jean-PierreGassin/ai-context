@@ -46,8 +46,9 @@ function enclosingStatement(node) {
 function isConstantDefinition(node) {
   const statement = enclosingStatement(node);
   const isConstant = statement?.type === "VariableDeclaration" && statement.kind === "const";
+  const isOnFirstLine = statement?.loc.start.line === node.loc.start.line;
 
-  return isConstant || constantDeclarations.has(statement?.type);
+  return isOnFirstLine && (isConstant || constantDeclarations.has(statement?.type));
 }
 
 export default {
