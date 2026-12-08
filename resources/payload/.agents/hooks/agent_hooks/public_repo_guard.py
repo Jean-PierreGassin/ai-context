@@ -5,11 +5,10 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from typing import Any
 
-from agent_hooks import denylist, event, locations, pushed_changes, repository_visibility, shell
-from agent_hooks.denylist import HOOK_NAME, LIST_NAME, Hit, Text, UnreadableError
+from agent_hooks import denylist, event, pre_push, pushed_changes, repository_visibility, shell
+from agent_hooks.denylist import HOOK_NAME, LIST_NAME, Block, Hit, UnreadableError
 from agent_hooks.reported_once import ReportedOnce
 
-SHOWN_HITS = 20
 HISTORY_WRITERS = {"am", "checkout", "cherry-pick", "commit", "merge", "pull", "rebase", "reset", "revert", "switch", "tag"}
 TITLED_BODY = {"-t": "title", "--title": "title", "-b": "body", "--body": "body"}
 TITLED_NOTES = {"-t": "title", "--title": "title", "-n": "notes", "--notes": "notes"}
@@ -33,7 +32,7 @@ GH_ACTION_END = 3
 class Target:
     repository: str
     is_link_shared: bool
-    texts: Callable[[], list[Text]]
+    texts: Callable[[], list[Block]]
     refusal: str = ""
 
 
@@ -45,32 +44,32 @@ def heredoc_bodies(command_line: str) -> list[str]:
     return [heredoc.body for heredoc in shell.split_heredocs(command_line)[1]]
 
 
-def file_texts(command: shell.SimpleCommand, path: str, area: str, kind: str, command_line: str) -> list[Text]:
+def file_texts(command: shell.SimpleCommand, path: str, area: str, kind: str, command_line: str) -> list[Block]:
     if path == STDIN:
-        return [(area + " " + kind, body) for body in heredoc_bodies(command_line)]
+        return [Block(area + " " + kind, body) for body in heredoc_bodies(command_line)]
 
     resolved = shell.resolve(command.directory, path, command.variables)
 
     try:
         with open(resolved or path, errors="replace") as source:
-            return denylist.lines(path, source.read())
+            return [Block(path, source.read(), 1)]
     except OSError:
         raise UnreadableError(path + " does not exist yet, so it cannot be checked. Write it in an earlier command, then retry.") from None
 
 
-def option_texts(area: str, kind: str, value: str, command_line: str) -> list[Text]:
+def option_texts(area: str, kind: str, value: str, command_line: str) -> list[Block]:
     if shell.HEREDOC_PLACEHOLDER.search(value):
-        return [(area + " " + kind, value), *[(area + " " + kind, body) for body in heredoc_bodies(command_line)]]
+        return [Block(area + " " + kind, value), *[Block(area + " " + kind, body) for body in heredoc_bodies(command_line)]]
 
     if "$(" in value:
         raise UnreadableError("The " + area + " " + kind + " is built by a command, so it cannot be checked. Write it to a file in an earlier command, pass the file, then retry.")
 
-    return [(area + " " + kind, value)]
+    return [Block(area + " " + kind, value)]
 
 
-def gh_texts(command: shell.SimpleCommand, arguments: shell.Arguments, command_line: str) -> list[Text]:
+def gh_texts(command: shell.SimpleCommand, arguments: shell.Arguments, command_line: str) -> list[Block]:
     area, text_options = GH_COMMANDS[gh_action(command)]
-    found: list[Text] = []
+    found: list[Block] = []
 
     for option, kind in text_options.items():
         for value in arguments.values.get(option, []):
@@ -123,7 +122,7 @@ def push_target(command: shell.SimpleCommand, working_directory: str, follows_hi
 
     refusal = "Run git push as its own command, after the commits it pushes exist, so they can be checked." if follows_history_change else ""
 
-    return Target(repository_visibility.from_url(pushed.url or pushed.remote), False, lambda: pushed_changes.texts(pushed), refusal)
+    return Target(repository_visibility.from_url(pushed.url or pushed.remote), False, lambda: pushed_changes.agent_push_blocks(pushed), refusal)
 
 
 def targets(command_line: str, working_directory: str) -> Iterator[Target]:
@@ -153,18 +152,13 @@ def described(target: Target) -> str:
 
 
 def refusal(found: list[Target], hook_event: dict[str, Any]) -> str:
-    list_path = locations.config_file(LIST_NAME)
+    list_path = denylist.list_path()
 
     if not list_path.exists():
         if ReportedOnce(HOOK_NAME, event.session_name(hook_event)).is_first("missing-list"):
             event.notify("No " + LIST_NAME + " at " + str(list_path) + ", so nothing pushed or posted to a public repository is checked for private terms.")
 
         return ""
-
-    try:
-        patterns = denylist.load(list_path)
-    except denylist.InvalidPatternError as error:
-        return "The " + LIST_NAME + " at " + str(list_path) + " has an invalid pattern on line " + str(error.line_number) + ". Fix it, then retry."
 
     exposed = [target for target in found if target.is_link_shared or not repository_visibility.is_private(target.repository)]
     refusals = [target.refusal for target in exposed if target.refusal]
@@ -173,8 +167,9 @@ def refusal(found: list[Target], hook_event: dict[str, Any]) -> str:
         return refusals[0]
 
     try:
+        patterns = denylist.load() if exposed else []
         hits = {target: denylist.scan(patterns, target.texts()) for target in exposed}
-    except UnreadableError as error:
+    except (denylist.InvalidPatternError, UnreadableError) as error:
         return str(error)
 
     return report({target: found_hits for target, found_hits in hits.items() if found_hits})
@@ -185,22 +180,14 @@ def report(hits: dict[Target, list[Hit]]) -> str:
         return ""
 
     places = ", ".join(described(target) for target in hits)
-    every_hit = [hit for target_hits in hits.values() for hit in target_hits]
-    listed = ["- " + hit.location + ' matches "' + hit.matched + '"' for hit in every_hit[:SHOWN_HITS]]
-    hidden_count = len(every_hit) - len(listed)
-    hidden = ["- and " + str(hidden_count) + " more"] if hidden_count else []
 
-    return "\n".join(
-        [
-            "This would publish terms from your " + LIST_NAME + " to " + places + ":",
-            *listed,
-            *hidden,
-            "Remove each one (reword the commit or rename the file for a push), then retry.",
-        ]
-    )
+    return denylist.report(places, [hit for target_hits in hits.values() for hit in target_hits])
 
 
 def main(arguments: list[str]) -> int:
+    if arguments[:1] == ["pre-push"]:
+        return pre_push.main(arguments[1:])
+
     try:
         hook_event = event.read_event()
         command_line = str(hook_event.get("tool_input", {}).get("command", ""))

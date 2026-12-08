@@ -54,7 +54,7 @@ esac
 EOF
 chmod +x "$stub_bin/gh"
 
-for tool in git python3 cat dirname sh; do
+for tool in git python3 cat dirname sh tr; do
   ln -s "$(command -v "$tool")" "$bare_bin/$tool"
 done
 
@@ -164,7 +164,7 @@ expect 'a line added then removed before the push is denied' 'later\.txt:1.*wile
 
 reset_feature
 commit_file clean.txt 'nothing\n' 'Add a clean file'
-expect 'a branch name is denied' 'branch name.*ACME-7' "$(run 'git push -u origin HEAD:ACME-7-fix')"
+expect 'a branch name is denied' 'ACME-7-fix \(ref name\)' "$(run 'git push -u origin HEAD:ACME-7-fix')"
 expect 'a commit before a push in one command is denied' 'own command' "$(run 'git commit -qm change && git push')"
 
 expect 'a pull request title is denied' 'PR title.*acme' "$(run "gh pr create --title 'acme fix' --body 'plain'")"
