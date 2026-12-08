@@ -76,3 +76,4 @@ jq -e '.autoCompactEnabled == true and .autoCompactWindow == 400000' "$target" >
 jq -e '[.hooks[][].hooks[].command | select(test("context-handoff"))] | length == 0' "$target" >/dev/null
 jq -e '.permissions.allow | index("Bash(git push:*)") != null' "$target" >/dev/null
 jq -e '.model == "opus" and .effortLevel == "high"' "$target" >/dev/null
+jq -e '.disableAgentView == true' "$target" >/dev/null

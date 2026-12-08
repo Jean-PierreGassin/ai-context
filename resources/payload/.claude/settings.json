@@ -29,6 +29,7 @@
   "autoCompactEnabled": true,
   "autoCompactWindow": 400000,
   "disableClaudeAiConnectors": true,
+  "disableAgentView": true,
   "syncClaudeAiPlugins": false,
   "hooks": {
     "PreToolUse": [
