@@ -124,18 +124,18 @@ camel-case-constants my-frontend
 
 ### Personal linters
 
-The style check runs real linters as your own layer on top of each repository's checks. Configs and rules live in `~/.agents/linters/`; nothing is added to the repository. A repository's own linter binary is used when it has one, otherwise a pinned copy that runs outside the project. Only findings on added lines are reported, in the style check's wording.
+The style check runs real linters as your own layer on top of each repository's checks. Configs and rules live in `~/.agents/linters/`; nothing is added to the repository. Each linter is looked up in the repository first, then on `PATH`. Failing both, the pinned version is installed once into the cache at the end of a turn, never during an edit. Only findings on added lines are reported, in the style check's wording.
 
 | Files | Linter | Binary | Rules | Runs at |
 | --- | --- | --- | --- | --- |
-| PHP, not Blade | PHPStan with the rules in `phpstan/rules/`, on top of the repository's `phpstan.neon`, `phpstan.neon.dist` or `phpstan.dist.neon` | `vendor/bin/phpstan` | nesting, else after an exit, function length, unnamed literals, more than 3 returns, ternaries, concatenation, loose `in_array`/`array_search`, JSON without `JSON_THROW_ON_ERROR`, `final` models, counter methods on models | turn, handoff |
-| TypeScript, JavaScript, Vue scripts | ESLint with `eslint/eslint.config.mjs` | `node_modules/.bin/eslint` (ESLint 9 or later), else the pinned `eslint/package.json` installed with npm | function length (`max-lines-per-function`), and own rules in `eslint/` for nesting (counted through callbacks), else after an exit, an `if` without braces and unnamed literals (with the regex rule's exclusions) | edit, turn, handoff |
-| Python | Ruff with `ruff/ruff.toml` | `.venv/bin/ruff`, else `uvx ruff` at the pinned version | else after an exit (`RET505` to `RET508`, the first in a chain at a time) | edit, turn, handoff |
+| PHP, not Blade | PHPStan with the rules in `phpstan/rules/`, on top of the repository's `phpstan.neon`, `phpstan.neon.dist` or `phpstan.dist.neon`; without one, the personal rules alone | `vendor/bin/phpstan`, `phpstan`, else PHPStan installed with composer | nesting, else after an exit, function length, unnamed literals, more than 3 returns, ternaries, concatenation, loose `in_array`/`array_search`, JSON without `JSON_THROW_ON_ERROR`, `final` models, counter methods on models | turn, handoff |
+| TypeScript, JavaScript, Vue scripts | ESLint with `eslint/eslint.config.mjs` | `node_modules/.bin/eslint` or `eslint` (ESLint 9 or later), else the pinned `eslint/package.json` installed with npm | function length (`max-lines-per-function`), and own rules in `eslint/` for nesting (counted through callbacks), else after an exit, an `if` without braces and unnamed literals (with the regex rule's exclusions) | edit, turn, handoff |
+| Python | Ruff with `ruff/ruff.toml` | `.venv/bin/ruff` or `ruff`, else Ruff installed with `uv pip` or `pip` | else after an exit (`RET505` to `RET508`, the first in a chain at a time) | edit, turn, handoff |
 | Rust, in a crate with a `Cargo.lock` | Clippy with `clippy/clippy.toml` | `cargo clippy --locked` | else after an exit (`redundant_else`), function length (`too_many_lines`, counting code lines) | turn, handoff |
 
 - A linter gets 2 seconds on an edit. PHPStan and Clippy, a pinned linter not yet installed or measured, and one last measured over the budget wait for the end of the turn; the rules they cover wait with them. At a turn a linter gets 100 seconds, at a handoff 400
-- When a linter is missing, cannot be installed, fails, times out at a turn, cannot parse a file or does not check it (a path the project excludes, a Rust file outside the crate), the regex rules run for that file instead, so coverage never drops
-- Caches, the pinned ESLint install and measured timings live in `${XDG_CACHE_HOME:-$HOME/.cache}/agents/linters/`. Set `AGENTS_LINTERS=off` to run only the regex rules
+- When a linter is missing, cannot be installed, fails, times out at a turn, cannot parse a file or does not check it (a path the project excludes, a Rust file outside the crate), the regex rules run for that file instead, so coverage never drops. A linter that cannot be found or installed is noted once; a failed install is retried after an hour
+- Pinned installs (`tools/`), the npm, uv and composer caches, linter caches and measured timings all live in `${XDG_CACHE_HOME:-$HOME/.cache}/agents/linters/`. Set `AGENTS_LINTERS=off` to run only the regex rules
 - Rules that stay regex: comments (linters cannot tell a new comment from an old one), line layout and chains, `forceFill`, `array_merge` into itself, the `??=` memo, `Throwable` parameters, Actions injected into an Action, `Log::` in `execute()`, the test-only PHP rules, generic and boolean names, new-file rules, SFC `<style>` blocks and block order, `SCREAMING_SNAKE_CASE`, more than one ternary on a line in scripts (ESLint only catches nesting), the folder rule, and every rule in Go, shell, Ruby and the other languages. Python keeps regex nesting, function length and literals: Ruff reports nesting at the outer block, counts statements rather than lines, and only flags literals in comparisons. Rust keeps regex nesting and literals: Clippy counts `impl` and `mod` blocks as nesting and has no literal lint
 
 Languages are data. Each one is an entry in `registry/<language>.toml`, and an entry of the same name in `${XDG_CONFIG_HOME:-$HOME/.config}/agents/linters/` replaces or adds one. An entry holds:
@@ -149,7 +149,7 @@ Languages are data. Each one is an entry in `registry/<language>.toml`, and an e
   - `arguments`, with `{files}`, `{personal}` (this folder), `{cache}`, `{root}` and `{root_hash}`, plus `environment`
   - `format`: how its output is read. Generic: `sarif`, and `pattern`, a regular expression with `path`, `line`, `rule` and `message` groups. Specific: `eslint-json`, `ruff-json`, `phpstan-json`, `cargo-json`
   - `exit_codes`, and `passthrough`: rule prefixes reported in the linter's own words
-- `[provision]`: the pinned copy installed when neither the project nor `PATH` has one
+- `[provision]`: the pinned copy installed when neither the project nor `PATH` has one: `installer` (`npm` from a `manifest`, `pip` or `composer` with `package` and `version`), the `executable` it leaves, an optional `runner` and the programs it `needs`
 - `[rules]`: linter rule to rule name, with each rule's wording in `rules.toml`
 - `[patterns]`: how to read values such as `{length}` out of the linter's message
 

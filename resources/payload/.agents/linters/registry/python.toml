@@ -6,12 +6,14 @@ shebangs = ["python", "python3"]
 name = "ruff"
 format = "ruff-json"
 project = [".venv/bin/ruff"]
+path = "ruff"
 arguments = ["check", "--config", "{personal}/ruff/ruff.toml", "--cache-dir", "{cache}/ruff", "--output-format", "json", "--no-fix", "{files}"]
 
 [provision]
-installer = "uvx"
+installer = "pip"
 package = "ruff"
 version = "0.14.10"
+executable = "bin/ruff"
 
 [rules]
 RET505 = "else-after-exit"

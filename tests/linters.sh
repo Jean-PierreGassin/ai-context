@@ -14,7 +14,12 @@ readonly linters="$repository_root/resources/payload/.agents/linters/linters.py"
 readonly style_check="$repository_root/resources/payload/.agents/checks/style-check.py"
 export XDG_CACHE_HOME="$temporary_root/cache"
 export XDG_CONFIG_HOME="$temporary_root/config"
-unset AGENTS_LINTERS VERIFY_CHANGES_PHASE
+unset AGENTS_LINTERS VERIFY_CHANGES_PHASE VERIFY_CHANGES_NOTICES
+readonly bare_bin="$temporary_root/bare-bin"
+mkdir -p "$bare_bin"
+for tool in python3 git node bash; do
+  ln -s "$(command -v "$tool")" "$bare_bin/$tool"
+done
 
 failures=0
 skipped=()
@@ -221,8 +226,10 @@ expect_absent 'without a project configuration nothing is included' 'includes:' 
 mv "$temporary_root/stub-phpstan.neon" "$stub_project/phpstan.neon"
 
 rm "$stub_project/vendor/bin/phpstan"
-output="$(run_in "$stub_project" turn "$style_check" "$order")"
+: >"$temporary_root/notices"
+output="$(PATH="$bare_bin:/usr/bin:/bin" VERIFY_CHANGES_NOTICES="$temporary_root/notices" run_in "$stub_project" turn "$style_check" "$order")"
 expect 'without PHPStan the regex rules run' 'app/Order.php:10 nested 4 control levels deep' "$output"
+expect 'a linter that cannot be found or installed is noted' 'phpstan is not available for PHP; regex rules only' "$(cat "$temporary_root/notices")"
 
 readonly stub_scripts="$temporary_root/stub-ts"
 new_project "$stub_scripts"
@@ -354,7 +361,123 @@ output="$(cd "$turn_project" && printf '{"session_id":"lint","cwd":"%s"}' "$turn
 expect 'PHPStan runs at the end of the turn through the hook' 'ran' "$(cat "$STUB_RECORD/phpstan-runs" 2>/dev/null || true)"
 expect 'a turn reports linter findings in the rule wording' '"decision": "block".*app/Order.php:10 nested 4 control levels deep' "$output"
 
-if command -v uvx >/dev/null 2>&1; then
+readonly stub_bin="$temporary_root/stub-bin"
+readonly empty_home="$temporary_root/home"
+mkdir -p "$stub_bin" "$empty_home"
+cat >"$stub_bin/npm" <<'EOF'
+#!/usr/bin/env bash
+printf '%s home=%s cache=%s\n' "$*" "$HOME" "${npm_config_cache:-}" >>"$STUB_RECORD/npm-calls"
+[[ -z "${STUB_OFFLINE:-}" ]] || exit 1
+mkdir -p node_modules/eslint/bin
+cat >node_modules/eslint/bin/eslint.js <<'STUB'
+const path = require("node:path");
+const files = process.argv.slice(2).filter((argument) => argument.endsWith(".ts"));
+const messages = [
+  { ruleId: "personal/braceless-if", message: "Expected braces after 'if'.", line: 2 },
+  { ruleId: "personal/else-after-exit", message: "Unnecessary else.", line: 4 },
+];
+console.log(JSON.stringify(files.map((file) => ({ filePath: path.resolve(file), messages }))));
+process.exit(1);
+STUB
+EOF
+cat >"$stub_bin/uv" <<'EOF'
+#!/usr/bin/env bash
+printf '%s home=%s cache=%s\n' "$*" "$HOME" "${UV_CACHE_DIR:-}" >>"$STUB_RECORD/uv-calls"
+[[ -z "${STUB_OFFLINE:-}" ]] || exit 1
+while [[ "$1" != --target ]]; do shift; done
+mkdir -p "$2/bin"
+cat >"$2/bin/ruff" <<'STUB'
+#!/usr/bin/env bash
+file="${!#}"
+printf '[{"filename":"%s/%s","code":"RET505","message":"Unnecessary else","location":{"row":2}}]\n' "$PWD" "$file"
+exit 1
+STUB
+chmod +x "$2/bin/ruff"
+EOF
+cat >"$stub_bin/composer" <<'EOF'
+#!/usr/bin/env bash
+printf '%s home=%s cache=%s\n' "$*" "$HOME" "${COMPOSER_CACHE_DIR:-}" >>"$STUB_RECORD/composer-calls"
+[[ -z "${STUB_OFFLINE:-}" ]] || exit 1
+while [[ "$1" != --working-dir ]]; do shift; done
+mkdir -p "$2/vendor/bin"
+cat >"$2/vendor/bin/phpstan" <<'STUB'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >"$STUB_RECORD/pinned-phpstan-arguments"
+while [[ "$1" != -c ]]; do shift; done
+cp "$2" "$STUB_RECORD/pinned.neon"
+file="$PWD/${!#}"
+printf '{"totals":{"errors":0,"file_errors":2},"files":{"%s":{"errors":2,"messages":[' "$file"
+printf '{"message":"File analysed by the personal rules.","line":1,"identifier":"personal.analysed"},'
+printf '{"message":"Ternary operator.","line":3,"identifier":"personal.ternary"}'
+printf ']}},"errors":[]}\n'
+exit 1
+STUB
+chmod +x "$2/vendor/bin/phpstan"
+EOF
+printf '#!/usr/bin/env bash\nexit 0\n' >"$stub_bin/php"
+chmod +x "$stub_bin/npm" "$stub_bin/uv" "$stub_bin/composer" "$stub_bin/php"
+
+readonly provision_project="$temporary_root/provision"
+new_project "$provision_project"
+mkdir -p "$provision_project/src"
+printf '{"private":true}\n' >"$provision_project/package.json"
+printf 'export function pick(ready: boolean): string {\n  if (ready) {\n    return "now"\n  } else {\n    return "later"\n  }\n}\n' >"$provision_project/src/pick.ts"
+printf 'def pick(ready):\n    if ready:\n        return "now"\n    else:\n        return "later"\n' >"$provision_project/src/pick.py"
+printf "<?php\n\n\$label = 'a';\n" >"$provision_project/src/pick.php"
+commit_fixtures "$provision_project"
+readonly provision_files=("$provision_project/src/pick.ts" "$provision_project/src/pick.py" "$provision_project/src/pick.php")
+
+provision_run() {
+  local phase="$1"
+
+  shift
+  (cd "$provision_project" && HOME="$empty_home" PATH="$stub_bin:$bare_bin:/usr/bin:/bin" XDG_CACHE_HOME="$temporary_root/provision-cache" \
+    ADDED_LINES="$temporary_root/added" VERIFY_CHANGES_PHASE="$phase" VERIFY_CHANGES_NOTICES="$temporary_root/notices" "$@" \
+    python3 -I "$style_check" "${provision_files[@]}" || true)
+}
+
+installer_calls() {
+  cat "$STUB_RECORD/npm-calls" "$STUB_RECORD/uv-calls" "$STUB_RECORD/composer-calls" 2>/dev/null | wc -l | tr -d ' '
+}
+
+rm -f "$STUB_RECORD"/*-calls "$temporary_root/notices"
+added_all "${provision_files[@]}"
+output="$(provision_run edit)"
+expect 'nothing is installed during an edit' '^0$' "$(installer_calls)"
+expect_absent 'the rules a pinned linter covers wait for the turn' 'pick.(ts|py):4 else after' "$output"
+
+output="$(provision_run turn)"
+expect 'npm installs the pinned ESLint at the end of the turn' 'install' "$(cat "$STUB_RECORD/npm-calls" 2>/dev/null)"
+expect 'uv installs the pinned Ruff at the end of the turn' 'pip install .*--target .*/provision-cache/agents/linters/tools/ruff ruff==' "$(cat "$STUB_RECORD/uv-calls" 2>/dev/null)"
+expect 'composer installs the pinned PHPStan at the end of the turn' 'require .*phpstan/phpstan:' "$(cat "$STUB_RECORD/composer-calls" 2>/dev/null)"
+expect 'installers keep their caches under the cache home' '^3$' "$(grep -c 'cache=.*/provision-cache/agents/linters/' <(cat "$STUB_RECORD"/*-calls))"
+expect 'the pinned ESLint is used' 'pick.ts:2 if without braces' "$output"
+expect 'the pinned Ruff is used' 'pick.py:2 else after an early exit' "$output"
+expect 'the pinned PHPStan is used' 'pick.php:3 ternary' "$output"
+expect 'the pinned PHPStan runs the personal rules alone' 'level: 0' "$(cat "$STUB_RECORD/pinned.neon")"
+expect_absent 'the pinned PHPStan includes no project configuration' 'includes:' "$(cat "$STUB_RECORD/pinned.neon")"
+expect 'the pinned PHPStan checks only the changed file' 'src/pick.php$' "$(cat "$STUB_RECORD/pinned-phpstan-arguments")"
+
+output="$(provision_run turn)"
+expect 'a pinned linter is installed once' '^3$' "$(installer_calls)"
+expect 'nothing is written to the home directory' '^$' "$(ls -A "$empty_home")"
+expect 'nothing is written into the project' '^$' "$(git -C "$provision_project" status --porcelain --untracked-files=all)"
+
+rm -f "$STUB_RECORD"/*-calls "$temporary_root/notices"
+output="$(provision_run turn env XDG_CACHE_HOME="$temporary_root/offline-cache" STUB_OFFLINE=1)"
+expect 'offline, the regex rules run instead' 'pick.ts:4 else after an early exit' "$output"
+expect 'offline, the failed install is noted' 'eslint could not be installed for JavaScript; regex rules only' "$(cat "$temporary_root/notices" 2>/dev/null)"
+output="$(provision_run turn env XDG_CACHE_HOME="$temporary_root/offline-cache" STUB_OFFLINE=1)"
+expect 'a failed install is not retried at once' '^1$' "$(wc -l <"$STUB_RECORD/npm-calls" | tr -d ' ')"
+
+mkdir -p "$temporary_root/path-bin"
+cp "$temporary_root/provision-cache/agents/linters/tools/ruff/bin/ruff" "$temporary_root/path-bin/ruff"
+rm -f "$STUB_RECORD"/*-calls
+output="$(provision_run turn env XDG_CACHE_HOME="$temporary_root/path-cache" PATH="$temporary_root/path-bin:$stub_bin:$bare_bin:/usr/bin:/bin")"
+expect 'a linter on PATH is used without installing' 'pick.py:2 else after an early exit' "$output"
+expect_absent 'a linter on PATH needs no install' 'ruff' "$(cat "$STUB_RECORD/uv-calls" 2>/dev/null || true)"
+
+if command -v uv >/dev/null 2>&1 || python3 -m pip --version >/dev/null 2>&1; then
   readonly python_project="$temporary_root/python"
   new_project "$python_project"
   printf '[tool.ruff.lint]\nselect = ["E501"]\nline-length = 10\n' >"$python_project/pyproject.toml"
@@ -391,7 +514,7 @@ EOF
   output="$(lint_in "$python_project" turn "$python_project/report.py")"
 
   if lint_failed "$output"; then
-    skip 'Ruff could not be fetched with uvx'
+    skip 'Ruff could not be installed'
   else
     expect 'Ruff flags an else after a return' 'report.py:4 else after an early exit \(drop the else and dedent its body\): else:' "$output"
     expect 'Ruff flags an else after a continue' 'report.py:10 else after an early exit' "$output"
@@ -402,7 +525,7 @@ EOF
     expect 'Ruff keeps its cache under the cache home' 'ruff' "$(ls "$XDG_CACHE_HOME/agents/linters")"
   fi
 else
-  skip 'Ruff needs uvx'
+  skip 'Ruff needs uv or pip'
 fi
 
 if command -v npm >/dev/null 2>&1 && command -v node >/dev/null 2>&1; then
@@ -551,13 +674,13 @@ EOF
     output="$(lint_in "$script_project" edit src/guard.ts)"
     expect 'a linter measured within the budget runs on an edit' 'guard.ts:7 else after an early exit' "$output"
 
-    readonly pinned_manifest="$XDG_CACHE_HOME/agents/linters/eslint/package.json"
-    cp "$pinned_manifest" "$temporary_root/pinned-manifest"
-    printf '{}\n' >"$pinned_manifest"
+    readonly pinned_stamp="$XDG_CACHE_HOME/agents/linters/tools/eslint/.pinned"
+    cp "$pinned_stamp" "$temporary_root/pinned-stamp"
+    printf 'older\n' >"$pinned_stamp"
     output="$(lint_in "$script_project" edit src/guard.ts)"
     expect 'a pinned linter that needs installing waits for the turn' '^$' "$output"
-    expect 'the install is left to the turn' '^\{\}$' "$(cat "$pinned_manifest")"
-    cp "$temporary_root/pinned-manifest" "$pinned_manifest"
+    expect 'the install is left to the turn' '^older$' "$(cat "$pinned_stamp")"
+    cp "$temporary_root/pinned-stamp" "$pinned_stamp"
   fi
 else
   skip 'ESLint needs node and npm'

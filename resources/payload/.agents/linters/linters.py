@@ -24,6 +24,7 @@ REGISTRY_DIRECTORY = LINTERS_DIRECTORY / "registry"
 RULES_PATH = LINTERS_DIRECTORY / "rules.toml"
 SWITCH_VARIABLE = "AGENTS_LINTERS"
 PHASE_VARIABLE = "VERIFY_CHANGES_PHASE"
+NOTICES_VARIABLE = "VERIFY_CHANGES_NOTICES"
 DEFAULT_PHASE = "handoff"
 EDIT_BUDGET_SECONDS = 2.0
 PHASE_TIMEOUT_SECONDS = {"edit": EDIT_BUDGET_SECONDS, "turn": 100.0, "handoff": 400.0}
@@ -66,6 +67,7 @@ class Entry:
     format: str
     project: tuple[str, ...]
     version_file: str
+    version_arguments: tuple[str, ...]
     minimum_version: int
     path: str
     root: tuple[str, ...]
@@ -76,7 +78,7 @@ class Entry:
     pattern: str
     exit_codes: tuple[int, ...]
     passthrough: tuple[str, ...]
-    provision: dict[str, str]
+    provision: dict[str, Any]
     rules: dict[str, str]
     patterns: dict[str, str]
 
@@ -112,6 +114,7 @@ class Outcome:
     unchecked: set[str] = field(default_factory=set)
     checked: set[str] | None = None
     failure: str = ""
+    notice: str = ""
     is_deferred: bool = False
 
     def has_checked(self, path: str) -> bool:
@@ -135,6 +138,11 @@ class Report:
     findings: dict[str, list[str]] = field(default_factory=lambda: defaultdict(list))
     covered: dict[str, frozenset[str]] = field(default_factory=dict)
     failures: list[str] = field(default_factory=list)
+    notices: list[str] = field(default_factory=list)
+
+    def note(self, notice: str) -> None:
+        if notice not in self.notices:
+            self.notices.append(notice)
 
     def is_covered(self, path: str, finding: str) -> bool:
         rules = load_rules()
@@ -190,6 +198,7 @@ def entry_from(key: str, settings: dict[str, Any]) -> Entry:
         format=linter["format"],
         project=tuple(linter.get("project", ())),
         version_file=version.get("file", ""),
+        version_arguments=tuple(version.get("arguments", ())),
         minimum_version=int(version.get("minimum", 0)),
         path=linter.get("path", ""),
         root=tuple(linter.get("root", ())),
@@ -389,72 +398,120 @@ def invocation_root(entry: Entry, path: Path) -> Path | None:
 
 
 def pinned_directory(entry: Entry) -> Path:
-    return cache_home() / entry.name
+    return cache_home() / "tools" / entry.name
 
 
 def pinned_executable(entry: Entry) -> Path:
     return pinned_directory(entry) / entry.provision.get("executable", "")
 
 
-def is_npm_installed(entry: Entry) -> bool:
-    manifest = LINTERS_DIRECTORY / entry.provision["manifest"]
-    installed = pinned_directory(entry) / "package.json"
+def pinned_stamp(entry: Entry) -> str:
+    manifest = entry.provision.get("manifest", "")
+    pinned = (LINTERS_DIRECTORY / manifest).read_text() if manifest else ""
 
-    return pinned_executable(entry).is_file() and installed.is_file() and installed.read_bytes() == manifest.read_bytes()
+    return pinned or f"{entry.provision.get('package', '')}@{entry.provision.get('version', '')}"
 
 
-def install_npm(entry: Entry) -> bool:
-    directory = pinned_directory(entry)
+def is_provisioned(entry: Entry) -> bool:
+    stamp = pinned_directory(entry) / ".pinned"
+
+    return pinned_executable(entry).is_file() and stamp.is_file() and stamp.read_text() == pinned_stamp(entry)
+
+
+def npm_command(entry: Entry, directory: Path) -> list[str] | None:
+    npm = shutil.which("npm")
     shutil.copyfile(LINTERS_DIRECTORY / entry.provision["manifest"], directory / "package.json")
-    npm = shutil.which("npm") or "npm"
-    command = [npm, "install", "--no-audit", "--no-fund", "--ignore-scripts", "--omit=dev", "--no-package-lock", "--loglevel=error"]
 
-    try:
-        completed = subprocess.run(command, cwd=directory, capture_output=True, timeout=PROVISION_TIMEOUT_SECONDS, stdin=subprocess.DEVNULL, check=False)
-    except (OSError, subprocess.TimeoutExpired):
-        return False
-
-    return completed.returncode == 0 and is_npm_installed(entry)
+    return [npm, "install", "--no-audit", "--no-fund", "--ignore-scripts", "--omit=dev", "--no-package-lock", "--loglevel=error"] if npm else None
 
 
-def npm_executable(entry: Entry) -> tuple[str, ...] | None:
-    runner = shutil.which(entry.provision.get("runner", "node"))
+def pip_command(entry: Entry, directory: Path) -> list[str] | None:
+    requirement = f"{entry.provision['package']}=={entry.provision['version']}"
+    uv = shutil.which("uv")
+    python = shutil.which("python3")
 
-    return (runner, str(pinned_executable(entry))) if runner and shutil.which("npm") else None
+    if uv:
+        return [uv, "pip", "install", "--quiet", "--target", str(directory), requirement]
+
+    pip = [python, "-m", "pip", "install", "--quiet", "--no-cache-dir", "--disable-pip-version-check", "--target", str(directory), requirement]
+
+    return pip if python else None
 
 
-def uvx_executable(entry: Entry) -> tuple[str, ...] | None:
-    uvx = shutil.which("uvx")
+def composer_command(entry: Entry, directory: Path) -> list[str] | None:
+    composer = shutil.which("composer")
+    requirement = f"{entry.provision['package']}:{entry.provision['version']}"
+    command = [composer, "require", "--no-interaction", "--no-plugins", "--no-scripts", "--no-progress", "--quiet", "--working-dir", str(directory), requirement]
 
-    return (uvx, f"{entry.provision['package']}@{entry.provision['version']}") if uvx else None
+    return command if composer else None
 
 
 @dataclass(frozen=True)
 class Installer:
-    executable: Callable[[Entry], tuple[str, ...] | None]
-    is_installed: Callable[[Entry], bool] = lambda entry: True
-    install: Callable[[Entry], bool] = lambda entry: True
+    programs: tuple[str, ...]
+    command: Callable[[Entry, Path], list[str] | None]
+    environment: dict[str, str]
 
 
 INSTALLERS = {
-    "npm": Installer(npm_executable, is_npm_installed, install_npm),
-    "uvx": Installer(uvx_executable),
+    "npm": Installer(("npm",), npm_command, {"npm_config_cache": "{cache}/npm", "npm_config_update_notifier": "false"}),
+    "pip": Installer(("uv", "python3"), pip_command, {"UV_CACHE_DIR": "{cache}/uv", "UV_PYTHON_DOWNLOADS": "never"}),
+    "composer": Installer(("composer",), composer_command, {"COMPOSER_HOME": "{cache}/composer", "COMPOSER_CACHE_DIR": "{cache}/composer/cache"}),
 }
 
 
+def installer_for(entry: Entry) -> Installer | None:
+    installer = INSTALLERS.get(entry.provision.get("installer", ""))
+    needs = entry.provision.get("needs", ())
+
+    if not installer or not all(shutil.which(program) for program in needs):
+        return None
+
+    return installer if any(shutil.which(program) for program in installer.programs) else None
+
+
+def install(entry: Entry, installer: Installer) -> bool:
+    directory = pinned_directory(entry)
+    command = installer.command(entry, directory)
+    environment = {name: value.format(cache=cache_home()) for name, value in installer.environment.items()}
+
+    if not command:
+        return False
+
+    try:
+        completed = subprocess.run(
+            command,
+            cwd=directory,
+            env={**os.environ, **environment},
+            capture_output=True,
+            timeout=PROVISION_TIMEOUT_SECONDS,
+            stdin=subprocess.DEVNULL,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+    if completed.returncode != 0 or not pinned_executable(entry).is_file():
+        return False
+
+    (directory / ".pinned").write_text(pinned_stamp(entry))
+
+    return True
+
+
 def provision(entry: Entry) -> bool:
-    installer = INSTALLERS[entry.provision["installer"]]
+    installer = installer_for(entry)
     directory = pinned_directory(entry)
     failed_marker = directory / ".install-failed"
 
     with locked(directory / ".install.lock"):
-        if installer.is_installed(entry):
+        if is_provisioned(entry):
             return True
 
-        if failed_marker.exists() and time.time() - failed_marker.stat().st_mtime < PROVISION_RETRY_SECONDS:
+        if not installer or (failed_marker.exists() and time.time() - failed_marker.stat().st_mtime < PROVISION_RETRY_SECONDS):
             return False
 
-        is_installed = installer.install(entry)
+        is_installed = install(entry, installer)
         failed_marker.unlink(missing_ok=True)
 
         if not is_installed:
@@ -463,28 +520,60 @@ def provision(entry: Entry) -> bool:
         return is_installed
 
 
-def is_provisioned(entry: Entry) -> bool:
-    installer = INSTALLERS.get(entry.provision.get("installer", ""))
+def version_on_path(binary: str, arguments: tuple[str, ...]) -> int:
+    real_path = os.path.realpath(binary)
+    key = f"{real_path} {os.stat(real_path).st_mtime_ns}"
+    versions_path = cache_home() / "versions.json"
 
-    return bool(installer) and installer.is_installed(entry)
+    with locked(cache_home() / ".versions.lock"):
+        try:
+            versions = json.loads(versions_path.read_text())
+        except (OSError, ValueError):
+            versions = {}
+
+        if key not in versions:
+            try:
+                completed = subprocess.run([binary, *arguments], capture_output=True, text=True, timeout=EDIT_BUDGET_SECONDS, stdin=subprocess.DEVNULL, check=False)
+                match = re.search(r"(\d+)\.", completed.stdout)
+            except (OSError, subprocess.TimeoutExpired):
+                match = None
+
+            versions[key] = int(match.group(1)) if match else 0
+            versions_path.write_text(json.dumps(versions, indent=2, sort_keys=True) + "\n")
+
+    return versions[key]
+
+
+def path_copy(entry: Entry, root: Path) -> Invocation | None:
+    binary = shutil.which(entry.path) if entry.path else None
+
+    if not binary:
+        return None
+
+    if entry.version_arguments and version_on_path(binary, entry.version_arguments) < entry.minimum_version:
+        return None
+
+    return Invocation(entry.name, root, (binary,), "path")
+
+
+def pinned_copy(entry: Entry, root: Path) -> Invocation | None:
+    if not installer_for(entry) and not is_provisioned(entry):
+        return None
+
+    runner = shutil.which(entry.provision["runner"]) if entry.provision.get("runner") else None
+    executable = (runner, str(pinned_executable(entry))) if runner else (str(pinned_executable(entry)),)
+    is_runnable = runner or not entry.provision.get("runner")
+
+    return Invocation(entry.name, root, executable, "pinned") if is_runnable else None
 
 
 def locate(entry: Entry, path: Path) -> Invocation | None:
-    found = project_copy(entry, path)
-
-    if found:
-        return found
-
     root = invocation_root(entry, path)
-    on_path = shutil.which(entry.path) if entry.path else None
 
-    if root and on_path:
-        return Invocation(entry.name, root, (on_path,), "path")
+    if not root:
+        return None
 
-    installer = INSTALLERS.get(entry.provision.get("installer", ""))
-    executable = installer.executable(entry) if installer and root else None
-
-    return Invocation(entry.name, root, executable, "pinned") if executable and root else None
+    return project_copy(entry, path) or path_copy(entry, root) or (pinned_copy(entry, root) if entry.provision else None)
 
 
 def placeholders(entry: Entry, invocation: Invocation) -> dict[str, str]:
@@ -734,7 +823,7 @@ def run_invocation(entry: Entry, invocation: Invocation, files: list[str], phase
         return Outcome(is_deferred=True)
 
     if invocation.source == "pinned" and not provision(entry):
-        return Outcome(failure=f"{entry.name} could not be installed")
+        return Outcome(failure=f"{entry.name} could not be installed", notice=f"{entry.name} could not be installed for {entry.language}; regex rules only.")
 
     command = [*invocation.executable, *arguments_for(entry, invocation, [os.path.relpath(file, invocation.root) for file in files])]
     started_at = time.monotonic()
@@ -798,6 +887,7 @@ def grouped(paths: list[str], report: Report) -> dict[tuple[Entry, Invocation], 
             groups[(entry, invocation)][real_path] = path
         else:
             report.failures.append(f"{entry.name} is not available for {path}")
+            report.note(f"{entry.name} is not available for {entry.language}; regex rules only.")
 
     return groups
 
@@ -864,6 +954,9 @@ def source_lines(path: str) -> list[str]:
 
 
 def collect(report: Report, entry: Entry, outcome: Outcome, given: dict[str, str], numbers: dict[str, set[int]]) -> None:
+    if outcome.notice:
+        report.note(outcome.notice)
+
     if outcome.failure:
         report.failures.append(outcome.failure)
         return
@@ -903,6 +996,20 @@ def lint(paths: list[str], numbers: dict[str, set[int]], phase: str = DEFAULT_PH
     return report
 
 
+def write_notices(notices: list[str]) -> None:
+    notices_path = os.environ.get(NOTICES_VARIABLE, "")
+
+    if not notices:
+        return
+
+    if not notices_path:
+        print("\n".join(notices), file=sys.stderr)
+        return
+
+    with open(notices_path, "a") as notices_file:
+        notices_file.write("".join(notice + "\n" for notice in notices))
+
+
 def current_phase() -> str:
     phase = os.environ.get(PHASE_VARIABLE, "")
 
@@ -915,6 +1022,8 @@ def main(paths: list[str]) -> int:
 
     for failure in report.failures:
         print(failure, file=sys.stderr)
+
+    write_notices(report.notices)
 
     if findings:
         print("Fix each, or keep it and say why the rule does not apply:\n- " + "\n- ".join(findings[:MAXIMUM_REPORTED_FINDINGS]))

@@ -8,9 +8,18 @@ name = "phpstan"
 slow = true
 format = "phpstan-json"
 project = ["vendor/bin/phpstan"]
+path = "phpstan"
+root = ["composer.json"]
 layer = "phpstan-neon"
 arguments = ["analyse", "-c", "{layer}", "-a", "{personal}/phpstan/autoload.php", "--error-format=json", "--no-progress", "--memory-limit=2G", "{files}"]
 passthrough = ["personal."]
+
+[provision]
+installer = "composer"
+package = "phpstan/phpstan"
+version = "2.1.54"
+executable = "vendor/bin/phpstan"
+needs = ["php"]
 
 [rules]
 "personal.controlNesting" = "nesting"
