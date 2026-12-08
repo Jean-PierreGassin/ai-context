@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import http.server
+import importlib.util
 import json
 import os
 import pathlib
@@ -36,6 +37,26 @@ class SkillScriptsTests(unittest.TestCase):
 
     def tearDown(self) -> None:
         shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def test_prove_tests_recognises_test_paths_by_segment(self) -> None:
+        script = SKILLS_ROOT / "verify" / "scripts" / "prove-tests.py"
+        specification = importlib.util.spec_from_file_location("prove_tests", script)
+        prove_tests = importlib.util.module_from_spec(specification)
+        specification.loader.exec_module(prove_tests)
+        test_paths = [
+            "tests/test_app.py",
+            "packages/api/__tests__/client.js",
+            "spec/models/user_spec.rb",
+            "src/Feature/PricingTest.php",
+            "web/cart.spec.tsx",
+            "web/cart.test.mjs",
+            "lib/parse.test.cjs",
+            "cmd/run_test.go",
+        ]
+        other_paths = ["latest/app.py", "contest/entry.py", "src/attestation.py", "docs/testing.md", "web/spectrum.ts"]
+
+        self.assertEqual([path for path in test_paths if not prove_tests.is_test_path(path)], [])
+        self.assertEqual([path for path in other_paths if prove_tests.is_test_path(path)], [])
 
     def test_prove_tests_passes_when_trunk_fails_and_restores_files(self) -> None:
         repo = self.tmp / "repo-prove"
