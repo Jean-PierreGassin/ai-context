@@ -1,5 +1,5 @@
 # Permission entries shipped by releases before the ownership ledger recorded them, as list<TAB>entry.
-# An install removes a matching entry that the payload no longer ships; entries users added stay.
+# Used only when upgrading from such a release: an entry here that the payload no longer ships is removed.
 allow	Bash(gh pr create:*)
 allow	Bash(gh pr merge:*)
 allow	Bash(git push:*)

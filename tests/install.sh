@@ -101,7 +101,7 @@ install_stub_tools() {
 create_project_fixture() {
   mkdir -p "$project_root/.claude" "$project_root/.codex"
   printf '# Existing\n' >"$project_root/CLAUDE.md"
-  printf '{"enabledPlugins":{"custom@example":true},"permissions":{"allow":["Bash(foo:*)","Bash(gh pr merge:*)"],"deny":["Read(private.txt)"]}}\n' >"$project_root/.claude/settings.json"
+  printf '{"enabledPlugins":{"custom@example":true},"permissions":{"allow":["Bash(foo:*)","Bash(gh pr merge:*)"],"ask":["Bash(aws:*)"],"deny":["Read(private.txt)","Read(.env)","Read(**/*secrets*)"]}}\n' >"$project_root/.claude/settings.json"
   printf 'model = "custom"\napproval_policy = "never"\n\n[marketplaces.team]\nsource = "private"\n\n[tui]\ncustom = true\n' >"$project_root/.codex/config.toml"
 }
 
@@ -141,7 +141,9 @@ test_project_install() {
   assert_jq '.enabledPlugins["custom@example"] == true' "$project_root/.claude/settings.json"
   assert_jq '.permissions.deny | index("Read(private.txt)") != null' "$project_root/.claude/settings.json"
   assert_jq '.permissions.allow | index("Bash(foo:*)") != null' "$project_root/.claude/settings.json"
-  assert_jq '.permissions.allow | index("Bash(gh pr merge:*)") == null' "$project_root/.claude/settings.json"
+  assert_jq '.permissions.allow | index("Bash(gh pr merge:*)") != null' "$project_root/.claude/settings.json"
+  assert_jq '.permissions.ask | index("Bash(aws:*)") != null' "$project_root/.claude/settings.json"
+  assert_jq '.permissions.deny | index("Read(.env)") != null and index("Read(**/*secrets*)") != null' "$project_root/.claude/settings.json"
   assert_jq '.permissions.ask | index("Bash(gh pr merge:*)") != null' "$project_root/.claude/settings.json"
   assert_jq '.permissions.deny | index("Edit(.env)") != null' "$project_root/.claude/settings.json"
   assert_toml 'data["model"] == "custom"' "$project_root/.codex/config.toml"
@@ -341,7 +343,7 @@ test_global_install() {
   printf 'keep\n' >"$global_root/.agents/skills/write-plan/assets/notes.md"
   printf '# Personal\n' >"$global_root/.claude/CLAUDE.md"
   # shellcheck disable=SC2016 # $defaults is a literal autoMode token, not a shell expansion
-  printf '{"enabledPlugins":{"personal@example":true},"autoMode":{"environment":["$defaults","mine"]},"hooks":{"Stop":[{"matcher":"","hooks":[{"type":"command","command":"~/.claude/hooks/play-sound.sh"}]},{"matcher":"mine","hooks":[{"type":"command","command":"~/mine/play-sound.sh"}]}],"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"~/mine/audit.sh"}]}]}}\n' >"$global_root/.claude/settings.json"
+  printf '{"enabledPlugins":{"personal@example":true},"permissions":{"ask":["Bash(aws:*)"],"deny":["Read(.env)","Read(**/*secrets*)"]},"autoMode":{"environment":["$defaults","mine"]},"hooks":{"Stop":[{"matcher":"","hooks":[{"type":"command","command":"~/.claude/hooks/play-sound.sh"}]},{"matcher":"mine","hooks":[{"type":"command","command":"~/mine/play-sound.sh"}]}],"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"~/mine/audit.sh"}]}]}}\n' >"$global_root/.claude/settings.json"
   printf '[marketplaces.personal]\nsource = "local"\n' >"$global_root/.codex/config.toml"
   printf '{"hooks":{"PreToolUse":[{"matcher":"^(apply_patch|Edit|Write)$","hooks":[{"type":"command","command":"bash ~/.codex/hooks/migration-generator.sh","timeout":10}]}],"Stop":[{"hooks":[{"type":"command","command":"bash ~/.codex/hooks/play-sound.sh","timeout":10}]},{"hooks":[{"type":"command","command":"~/.local/bin/plannotator","timeout":345600}]}]}}\n' >"$global_root/.codex/hooks.json"
 
@@ -372,6 +374,8 @@ test_global_install() {
     || fail 'global reinstall replaced a current skill file under a non-C collation'
 
   [[ "$(cat "$global_root/.claude/CLAUDE.md")" == '@~/.agents/AGENTS.md' ]]
+  assert_jq '.permissions.ask | index("Bash(aws:*)") != null' "$global_root/.claude/settings.json"
+  assert_jq '.permissions.deny | index("Read(.env)") != null and index("Read(**/*secrets*)") != null' "$global_root/.claude/settings.json"
   ! grep -Fq '# Personal' "$global_root/.claude/CLAUDE.md" \
     || fail 'global install kept the personal CLAUDE.md content'
   [[ -f "$global_root/.agents/AGENTS.md" ]]

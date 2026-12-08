@@ -95,8 +95,17 @@ printf '%s\n' '{"permissions":{"allow":["Bash(foo:*)","Bash(gh pr merge:*)"]}}' 
 merge_json_file "$repository_root/resources/payload/.claude/settings.json" "$target" '.claude/settings.json'
 jq -e '.permissions.allow | index("Bash(foo:*)") != null and index("Bash(gh pr merge:*)") != null' "$target" >/dev/null
 
-legacy_owned="$(python3 "$repository_root/scripts/state.py" owned-permissions --scope project --target "$temporary_root" \
-  --payload "$repository_root/resources/payload" --state-root "$temporary_root/state" \
-  --legacy-permissions "$repository_root/resources/previous-owned-permissions.txt")"
+owned_permissions() {
+  python3 "$repository_root/scripts/state.py" owned-permissions --scope project --target "$temporary_root" \
+    --payload "$repository_root/resources/payload" --state-root "$temporary_root/state" \
+    --legacy-permissions "$repository_root/resources/previous-owned-permissions.txt"
+}
+
+jq -e '.allow == [] and .ask == [] and .deny == []' <<<"$(owned_permissions)" >/dev/null
+
+history_root="$temporary_root/state/project/$(printf '%s' "$(cd "$temporary_root" && pwd -P)" | shasum -a 256 | cut -c1-16)"
+mkdir -p "$history_root"
+jq -nc --arg target "$(cd "$temporary_root" && pwd -P)" '{schema_version: 1, scope: "project", target: $target, owned_skill_paths: []}' >"$history_root/ownership.json"
+legacy_owned="$(owned_permissions)"
 jq -e '.allow | index("Bash(gh pr merge:*)") != null' <<<"$legacy_owned" >/dev/null
 jq -e '.ask | index("Bash(git push:*)") != null' <<<"$legacy_owned" >/dev/null

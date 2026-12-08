@@ -45,7 +45,7 @@ ai-context install --dry-run --verbose  # preview every affected path
 
 The installer merges Claude and Codex configuration. Settings it manages take its values; other settings and hooks are kept unless you pass `--replace-config`.
 
-Claude may push and open pull requests without a prompt, but `gh pr merge` always asks (`permissions.ask`), so a merge waits for you. Permission lists are merged: entries you added stay, and an entry the installer added before is removed once it no longer ships one, so upgrading drops the earlier `gh pr merge` allow entry. The install state records which entries the installer added. Python bytecode (`__pycache__`, `*.pyc`) is never installed.
+Claude may push and open pull requests without a prompt, but `gh pr merge` always asks (`permissions.ask`), so a merge waits for you. Permission lists are merged: entries you added stay, and an entry the installer added before is removed once it no longer ships one, so upgrading drops the earlier `gh pr merge` allow entry. The install state records which entries the installer added; a first install owns none, so it removes nothing. Python bytecode (`__pycache__`, `*.pyc`) is never installed.
 
 Later installs update packaged skill files and remove only stale files it previously installed. Unmanaged files are kept. Every install and rollback saves the previous state.
 

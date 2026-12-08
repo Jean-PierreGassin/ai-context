@@ -145,7 +145,9 @@ def load_legacy_permissions(path: pathlib.Path | None) -> dict[str, list[str]]:
 
 def load_owned_permissions(history_root: pathlib.Path, legacy_path: pathlib.Path | None) -> dict[str, list[str]]:
     ledger_path = ownership_path(history_root)
-    recorded = json.loads(ledger_path.read_text()).get("owned_permissions") if ledger_path.exists() else None
+    if not ledger_path.exists():
+        return {name: [] for name in PERMISSION_LISTS}
+    recorded = json.loads(ledger_path.read_text()).get("owned_permissions")
     if recorded is None:
         return load_legacy_permissions(legacy_path)
     return validate_permissions(recorded, ledger_path)
