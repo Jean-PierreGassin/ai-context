@@ -27,5 +27,6 @@ Escalate only what is the user's call to decide or grant: business logic, spend,
 
 - One subagent per worktree, and no two on overlapping files. Sort out overlap before dispatching.
 - Stay out of every dispatched worktree yourself.
+- When a terminal multiplexer such as Rex is running, give long tracks the user may want to watch or take over their own multiplexer session running an interactive agent, instead of a background subagent.
 - Remove a worktree through the project's teardown after its work is merged or the user discards it.
 - Before heavy work (full test suites, static analysis, builds, containers), check running processes and containers, run at most one full suite per project at a time with capped workers (using a host-wide lock), clean up your own containers and processes when done, and ask before running a fourth subagent.
