@@ -6,16 +6,23 @@ from pathlib import Path
 from types import ModuleType
 
 CHECKS_DIRECTORY = Path(__file__).resolve().parent
+LINTERS_PATH = CHECKS_DIRECTORY.parent / "linters" / "linters.py"
 MAXIMUM_REPORTED_FINDINGS = 15
 CATCH_ALL_FOLDERS = {"utils", "services", "common", "helpers"}
 
 
-def load_check(name: str) -> ModuleType:
-    specification = importlib.util.spec_from_file_location(name.replace("-", "_"), CHECKS_DIRECTORY / f"{name}.py")
+def load_module(name: str, path: Path) -> ModuleType:
+    sys.dont_write_bytecode = True
+    specification = importlib.util.spec_from_file_location(name, path)
     module = importlib.util.module_from_spec(specification)
+    sys.modules[name] = module
     specification.loader.exec_module(module)
 
     return module
+
+
+def load_check(name: str) -> ModuleType:
+    return load_module(name.replace("-", "_"), CHECKS_DIRECTORY / f"{name}.py")
 
 
 def catch_all_folder_findings(path: str, numbers: set[int], script_check: ModuleType) -> list[str]:
@@ -32,22 +39,27 @@ def catch_all_folder_findings(path: str, numbers: set[int], script_check: Module
     return [f"{path}:1 new file in a utils/services/common/helpers folder (put it with the feature that owns it)"] if is_new_file else []
 
 
+def regex_findings(path: str, numbers: set[int], checks: dict[str, ModuleType]) -> list[str]:
+    findings = catch_all_folder_findings(path, numbers, checks["script"])
+
+    if path.endswith(".php"):
+        findings += checks["php"].file_findings(path, numbers)
+    elif path.endswith(checks["script"].CODE_FILES):
+        findings += checks["script"].file_findings(path, numbers)
+
+    return findings + checks["structure"].file_findings(path, numbers)
+
+
 def findings_for(paths: list[str]) -> list[str]:
-    php_check = load_check("php-style-check")
-    script_check = load_check("script-style-check")
-    structure_check = load_check("structure-style-check")
-    numbers = php_check.added_line_numbers()
+    checks = {"php": load_check("php-style-check"), "script": load_check("script-style-check"), "structure": load_check("structure-style-check")}
+    numbers = checks["php"].added_line_numbers()
+    linters = load_module("linters", LINTERS_PATH)
+    report = linters.lint(paths, numbers, linters.current_phase())
     findings = []
 
     for path in paths:
-        findings += catch_all_folder_findings(path, numbers.get(path, set()), script_check)
-
-        if path.endswith(".php"):
-            findings += php_check.file_findings(path, numbers.get(path, set()))
-        elif path.endswith(script_check.CODE_FILES):
-            findings += script_check.file_findings(path, numbers.get(path, set()))
-
-        findings += structure_check.file_findings(path, numbers.get(path, set()))
+        uncovered = [finding for finding in regex_findings(path, numbers.get(path, set()), checks) if not report.is_covered(path, finding)]
+        findings += uncovered + report.findings.get(path, [])
 
     return findings
 

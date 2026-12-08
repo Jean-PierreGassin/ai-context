@@ -27,6 +27,8 @@ readonly lsof_stub="$temporary_root/lsof-stub"
 readonly lsof_calls="$temporary_root/lsof-calls"
 export XDG_CONFIG_HOME="$temporary_root/config"
 export XDG_STATE_HOME="$temporary_root/state"
+export XDG_CACHE_HOME="$temporary_root/cache"
+export AGENTS_LINTERS=off
 
 mkdir -p "$XDG_CONFIG_HOME/agents" "$(dirname "$subagent_transcript")" "$tasks" "$lsof_stub"
 : >"$transcript"

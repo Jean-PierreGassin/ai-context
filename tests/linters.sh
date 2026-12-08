@@ -1,0 +1,629 @@
+#!/usr/bin/env bash
+# shellcheck disable=SC2016 # fixtures hold literal $variables
+set -euo pipefail
+
+unset CDPATH
+repository_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+readonly repository_root
+temporary_root="$(mktemp -d "${TMPDIR:-/tmp}/ai-context-linters-test.XXXXXX")"
+temporary_root="$(cd -- "$temporary_root" && pwd -P)"
+readonly temporary_root
+trap 'rm -rf "$temporary_root"' EXIT
+
+readonly linters="$repository_root/resources/payload/.agents/linters/linters.py"
+readonly style_check="$repository_root/resources/payload/.agents/checks/style-check.py"
+export XDG_CACHE_HOME="$temporary_root/cache"
+export XDG_CONFIG_HOME="$temporary_root/config"
+unset AGENTS_LINTERS VERIFY_CHANGES_PHASE
+
+failures=0
+skipped=()
+
+expect() {
+  local label="$1" pattern="$2" output="$3"
+
+  if [[ "$output" =~ $pattern ]]; then
+    return
+  fi
+
+  printf 'FAIL %s: got %s\n' "$label" "$output" >&2
+  failures=$((failures + 1))
+}
+
+expect_absent() {
+  local label="$1" pattern="$2" output="$3"
+
+  if [[ ! "$output" =~ $pattern ]]; then
+    return
+  fi
+
+  printf 'FAIL %s: got %s\n' "$label" "$output" >&2
+  failures=$((failures + 1))
+}
+
+skip() {
+  printf 'SKIP %s\n' "$1"
+  skipped+=("$1")
+}
+
+added_all() {
+  local file
+
+  : >"$temporary_root/added"
+
+  for file in "$@"; do
+    awk -v path="$file" '{ print path ":" NR }' "$file" >>"$temporary_root/added"
+  done
+}
+
+added_lines() {
+  local file="$1" number
+
+  shift
+  : >"$temporary_root/added"
+
+  for number in "$@"; do
+    printf '%s:%s\n' "$file" "$number" >>"$temporary_root/added"
+  done
+}
+
+run_in() {
+  local directory="$1" phase="$2" script="$3"
+
+  shift 3
+  (cd "$directory" && ADDED_LINES="$temporary_root/added" VERIFY_CHANGES_PHASE="$phase" python3 -I "$script" "$@" || true)
+}
+
+lint_in() {
+  local directory="$1" phase="$2" status=0
+
+  shift 2
+  (cd "$directory" && ADDED_LINES="$temporary_root/added" VERIFY_CHANGES_PHASE="$phase" python3 -I "$linters" "$@" 2>/dev/null) || status=$?
+  printf '%s' "$status" >"$temporary_root/lint-status"
+}
+
+lint_failed() {
+  [[ -z "$1" && "$(cat "$temporary_root/lint-status")" == 2 ]]
+}
+
+new_project() {
+  local project="$1"
+
+  mkdir -p "$project"
+  git -C "$project" init -q
+}
+
+commit_fixtures() {
+  git -C "$1" add -A
+  git -C "$1" -c user.name=test -c user.email=test@example.com -c commit.gpgsign=false commit -q -m fixtures
+}
+
+untracked_outside_fixtures() {
+  git -C "$1" status --porcelain --untracked-files=all | grep -v -E "$2" || true
+}
+
+readonly stub_project="$temporary_root/stub-php"
+new_project "$stub_project"
+mkdir -p "$stub_project/app" "$stub_project/vendor/bin"
+printf 'parameters:\n    level: 4\n' >"$stub_project/phpstan.neon"
+cat >"$stub_project/app/Order.php" <<'EOF'
+<?php
+
+final class Order
+{
+    public function deep(array $orders): void
+    {
+        foreach ($orders as $order) {
+            if ($order) {
+                foreach ($order as $line) {
+                    if ($line) {
+                        while ($line) {
+                            $line = $this->label($line ? 1 : 0);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    public function save(): void
+    {
+        $this->forceFill([]);
+    }
+}
+EOF
+
+cat >"$stub_project/vendor/bin/phpstan" <<'EOF'
+#!/usr/bin/env bash
+configuration=""
+
+while (($# > 0)); do
+  if [[ "$1" == "-c" ]]; then
+    configuration="$2"
+  fi
+
+  shift
+done
+
+printf 'ran\n' >>"$STUB_RECORD/phpstan-runs"
+cp "$configuration" "$STUB_RECORD/used.neon"
+
+if [[ -n "${STUB_BROKEN:-}" ]]; then
+  printf 'Fatal error: something broke\n'
+  exit 255
+fi
+
+file="$PWD/app/Order.php"
+printf '{"totals":{"errors":0,"file_errors":5},"files":{"%s":{"errors":5,"messages":[' "$file"
+printf '{"message":"Control structure nested 4 levels deep, more than 3.","line":10,"identifier":"personal.controlNesting"},'
+printf '{"message":"Control structure nested 5 levels deep, more than 3.","line":11,"identifier":"personal.controlNesting"},'
+printf '{"message":"Ternary operator.","line":12,"identifier":"personal.ternary"},'
+printf '{"message":"Counter method Order::bump() on a model.","line":5,"identifier":"personal.modelCounterMethod"},'
+printf '{"message":"A project finding.","line":12,"identifier":"method.notFound"}'
+printf ']}},"errors":[]}\n'
+exit 1
+EOF
+chmod +x "$stub_project/vendor/bin/phpstan"
+export STUB_RECORD="$temporary_root/stub-record"
+mkdir -p "$STUB_RECORD"
+readonly order="$stub_project/app/Order.php"
+
+added_all "$order"
+output="$(run_in "$stub_project" turn "$style_check" "$order")"
+expect 'a linter finding is rewritten to the rule message' 'app/Order.php:10 nested 4 control levels deep, more than 3 \(return early or extract a function\): if \(\$line\) \{' "$output"
+expect_absent 'blocks inside a reported block are not reported again' 'app/Order.php:11 ' "$output"
+expect 'a ternary finding keeps the rule message' 'app/Order.php:12 ternary \(use \?\?, match or a guard\)' "$output"
+expect 'a personal rule without a regex twin is passed through' 'app/Order.php:5 Counter method Order::bump\(\) on a model' "$output"
+expect_absent 'the project'"'"'s own findings are left to its own checks' 'A project finding' "$output"
+expect 'the project configuration is included' 'phpstan\.neon' "$(cat "$STUB_RECORD/used.neon")"
+expect 'the personal rules are registered' 'ControlNestingRule' "$(cat "$STUB_RECORD/used.neon")"
+expect 'the PHPStan cache goes under the cache home' "tmpDir: $XDG_CACHE_HOME/agents/linters/phpstan/" "$(cat "$STUB_RECORD/used.neon")"
+expect 'nothing is written into the project' '^$' "$(untracked_outside_fixtures "$stub_project" 'app/Order.php|phpstan.neon|vendor/bin/phpstan')"
+
+added_lines "$order" 11 12
+output="$(run_in "$stub_project" turn "$style_check" "$order")"
+expect 'a deeper block is reported when the crossing block was not added' 'app/Order.php:11 nested 5 control levels deep' "$output"
+expect_absent 'a finding on a line the change did not add is silent' 'app/Order.php:(5|10) ' "$output"
+
+rm -f "$STUB_RECORD/phpstan-runs"
+added_all "$order"
+output="$(run_in "$stub_project" edit "$style_check" "$order")"
+expect 'a slow linter does not run on an edit' '^$' "$(cat "$STUB_RECORD/phpstan-runs" 2>/dev/null || true)"
+expect_absent 'the rules it covers wait for the turn instead of running as regex' 'nested|ternary' "$output"
+expect 'rules no linter covers still run on an edit' 'app/Order.php:22 forceFill' "$output"
+
+added_all "$order"
+output="$(STUB_BROKEN=1 run_in "$stub_project" turn "$style_check" "$order")"
+expect 'a linter that fails falls back to the regex rules' 'app/Order.php:10 nested 4 control levels deep' "$output"
+expect 'the regex fallback covers the other rules too' 'app/Order.php:12 ternary' "$output"
+
+rm -f "$STUB_RECORD/phpstan-runs"
+output="$(AGENTS_LINTERS=off run_in "$stub_project" turn "$style_check" "$order")"
+expect 'linters can be switched off' '^$' "$(cat "$STUB_RECORD/phpstan-runs" 2>/dev/null || true)"
+expect 'switched off, the regex rules run' 'app/Order.php:10 nested 4 control levels deep' "$output"
+
+rm "$stub_project/vendor/bin/phpstan"
+output="$(run_in "$stub_project" turn "$style_check" "$order")"
+expect 'without PHPStan the regex rules run' 'app/Order.php:10 nested 4 control levels deep' "$output"
+
+readonly stub_scripts="$temporary_root/stub-ts"
+new_project "$stub_scripts"
+mkdir -p "$stub_scripts/node_modules/.bin" "$stub_scripts/node_modules/eslint" "$stub_scripts/src"
+printf '{"name":"eslint","version":"9.39.4"}\n' >"$stub_scripts/node_modules/eslint/package.json"
+printf '{"private":true}\n' >"$stub_scripts/package.json"
+printf 'export function wait(ready: boolean): void {\n  if (ready)\n    return\n  setTimeout(run, 1500)\n}\n' >"$stub_scripts/src/wait.ts"
+printf 'export function broken( {\n  if (ready) return\n}\n' >"$stub_scripts/src/broken.ts"
+cat >"$stub_scripts/node_modules/.bin/eslint" <<'EOF'
+#!/usr/bin/env bash
+printf 'ran\n' >>"$STUB_RECORD/eslint-runs"
+printf '[{"filePath":"%s/src/wait.ts","messages":[' "$PWD"
+printf '{"ruleId":"personal/braceless-if","message":"Expected braces after '"'"'if'"'"'.","line":2},'
+printf '{"ruleId":"@typescript-eslint/no-magic-numbers","message":"No magic number: 1500.","line":4},'
+printf '{"ruleId":"@typescript-eslint/no-explicit-any","message":"A team rule.","line":4}'
+printf ']},{"filePath":"%s/src/broken.ts","messages":[{"ruleId":null,"fatal":true,"message":"Parsing error","line":1}]}]\n' "$PWD"
+exit 1
+EOF
+chmod +x "$stub_scripts/node_modules/.bin/eslint"
+
+added_all "$stub_scripts/src/wait.ts" "$stub_scripts/src/broken.ts"
+output="$(run_in "$stub_scripts" edit "$style_check" "$stub_scripts/src/wait.ts" "$stub_scripts/src/broken.ts")"
+expect 'the project'"'"'s own ESLint runs on an edit' 'ran' "$(cat "$STUB_RECORD/eslint-runs" 2>/dev/null || true)"
+expect 'an ESLint finding is rewritten to the rule message' 'wait.ts:2 if without braces: if \(ready\)' "$output"
+expect 'a magic number keeps the literal rule message' 'wait.ts:4 unnamed literal 1500 \(name it with a local variable or constant\)' "$output"
+expect_absent 'team rules are left to the team' 'team rule' "$output"
+expect 'a file ESLint cannot parse falls back to the regex rules' 'broken.ts:2 if without braces' "$output"
+
+if command -v uvx >/dev/null 2>&1; then
+  readonly python_project="$temporary_root/python"
+  new_project "$python_project"
+  printf '[tool.ruff.lint]\nselect = ["E501"]\nline-length = 10\n' >"$python_project/pyproject.toml"
+  cat >"$python_project/report.py" <<'EOF'
+def report(rows):
+    if not rows:
+        return ""
+    else:
+        rows.sort()
+
+    for row in rows:
+        if row:
+            continue
+        else:
+            row.strip()
+
+    if rows:
+        raise ValueError("rows")
+    elif len(rows):
+        rows.pop()
+
+    return rows
+
+
+def clean(value):
+    if value:
+        value += 1
+    else:
+        value -= 1
+
+    return value
+EOF
+  added_all "$python_project/report.py"
+  output="$(lint_in "$python_project" turn "$python_project/report.py")"
+
+  if lint_failed "$output"; then
+    skip 'Ruff could not be fetched with uvx'
+  else
+    expect 'Ruff flags an else after a return' 'report.py:4 else after an early exit \(drop the else and dedent its body\): else:' "$output"
+    expect 'Ruff flags an else after a continue' 'report.py:10 else after an early exit' "$output"
+    expect 'Ruff flags an elif after a raise' 'report.py:15 else after an early exit' "$output"
+    expect_absent 'an else after an assignment is silent' 'report.py:2[0-9] ' "$output"
+    expect_absent 'the project'"'"'s Ruff settings are not used' 'E501|line too long' "$output"
+    expect 'Ruff leaves no cache in the project' '^$' "$(untracked_outside_fixtures "$python_project" 'report.py|pyproject.toml')"
+    expect 'Ruff keeps its cache under the cache home' 'ruff' "$(ls "$XDG_CACHE_HOME/agents/linters")"
+  fi
+else
+  skip 'Ruff needs uvx'
+fi
+
+if command -v npm >/dev/null 2>&1 && command -v node >/dev/null 2>&1; then
+  readonly script_project="$temporary_root/scripts"
+  new_project "$script_project"
+  mkdir -p "$script_project/src" "$script_project/tests"
+  printf '{"private":true}\n' >"$script_project/package.json"
+  printf 'export default [{ rules: { semi: "error" } }];\n' >"$script_project/eslint.config.mjs"
+  cat >"$script_project/src/price.ts" <<'EOF'
+export function price(items: number[], express: boolean): number {
+  let total = 0
+  for (const item of items) {
+    if (item > 0) {
+      if (express) {
+        if (item > 10) {
+          while (total < item) {
+            total += item * 37
+          }
+        }
+      }
+    }
+  }
+  return total
+}
+EOF
+  cat >"$script_project/src/guard.ts" <<'EOF'
+type Size = 5 | 7
+enum Limit { Big = 40 }
+
+export function pick(ready: boolean, items: { done: boolean; start(): void }[]): string {
+  if (!ready) {
+    return "later"
+  } else if (ready) {
+    throw new Error("now")
+  }
+
+  for (const item of items) {
+    if (item.done) {
+      continue
+    } else {
+      item.start()
+    }
+  }
+
+  if (ready)
+    return "now"
+
+  const delay = 300
+  const settings = { retries: 5000 }
+
+  return [delay, settings.retries, 0, 1, 2].join()
+}
+EOF
+  {
+    printf 'export function build(): string[] {\n  const parts: string[] = []\n\n'
+    for number in $(seq 1 60); do
+      printf '  parts.push(`part %s`)\n' "$number"
+    done
+    printf '\n  return parts\n}\n\nexport const short = (): number => {\n  return 1\n}\n'
+  } >"$script_project/src/build.ts"
+  printf 'it("waits", () => {\n  expect(wait(1500)).toBe(true)\n})\n' >"$script_project/tests/wait.test.ts"
+  cat >"$script_project/src/Panel.vue" <<'EOF'
+<script setup lang="ts">
+const orders = useOrders(1500)
+if (orders.length > 0) {
+  load()
+} else {
+  wait()
+}
+</script>
+
+<template>
+  <OrderList :orders="orders" />
+</template>
+EOF
+  cd "$script_project"
+  added_all src/price.ts src/guard.ts src/build.ts tests/wait.test.ts src/Panel.vue
+  cd "$repository_root"
+  output="$(lint_in "$script_project" turn src/price.ts src/guard.ts src/build.ts tests/wait.test.ts src/Panel.vue)"
+
+  if lint_failed "$output"; then
+    skip 'ESLint could not be installed with npm'
+  else
+    expect 'ESLint flags deep nesting without semicolons' 'price.ts:6 nested 4 control levels deep, more than 3' "$output"
+    expect_absent 'ESLint reports nesting once' 'price.ts:7 nested' "$output"
+    expect 'ESLint flags an unnamed literal' 'price.ts:8 unnamed literal 37' "$output"
+    expect 'ESLint flags an else if after a return' 'guard.ts:7 else after an early exit' "$output"
+    expect 'ESLint flags an else after a continue' 'guard.ts:14 else after an early exit' "$output"
+    expect 'ESLint flags an if without braces across lines' 'guard.ts:19 if without braces' "$output"
+    expect_absent 'named literals, types and enums are silent' 'guard.ts:(1|2|22|23|25) ' "$output"
+    expect 'ESLint flags a long function at its header' 'build.ts:1 function of 66 lines, more than 50 \(split it into named steps\)' "$output"
+    expect_absent 'a short function is silent' 'build.ts:6[89] ' "$output"
+    expect_absent 'a literal in a test is silent' 'wait.test.ts' "$output"
+    expect 'ESLint checks a Vue script' 'Panel.vue:2 unnamed literal 1500' "$output"
+    expect_absent 'an else after a plain branch is silent in Vue' 'Panel.vue:5 ' "$output"
+    expect_absent 'the project'"'"'s ESLint settings are not used' 'semi|Missing semicolon' "$output"
+    expect 'ESLint leaves nothing in the project' '^$' "$(untracked_outside_fixtures "$script_project" 'src/|tests/|package.json|eslint.config.mjs')"
+
+    added_lines src/build.ts 30
+    output="$(lint_in "$script_project" turn src/build.ts)"
+    expect_absent 'one added line in an already long function is silent' 'function of' "$output"
+
+    added_lines src/guard.ts 7
+    output="$(lint_in "$script_project" edit src/guard.ts)"
+    expect 'a linter measured within the budget runs on an edit' 'guard.ts:7 else after an early exit' "$output"
+  fi
+else
+  skip 'ESLint needs node and npm'
+fi
+
+if command -v composer >/dev/null 2>&1 && command -v php >/dev/null 2>&1; then
+  readonly php_project="$temporary_root/php"
+  new_project "$php_project"
+  mkdir -p "$php_project/app" "$php_project/stubs" "$php_project/tests"
+  printf '{"autoload":{"classmap":["app/","stubs/"]},"require-dev":{"phpstan/phpstan":"2.1.54"}}\n' >"$php_project/composer.json"
+  printf 'vendor/\n' >"$php_project/.gitignore"
+  printf 'parameters:\n    level: 6\n    paths:\n        - app\n' >"$php_project/phpstan.neon"
+  printf '<?php\n\nnamespace Illuminate\\Database\\Eloquent;\n\nabstract class Model\n{\n}\n' >"$php_project/stubs/Model.php"
+  cat >"$php_project/app/Orders.php" <<'EOF'
+<?php
+
+declare(strict_types=1);
+
+namespace App;
+
+use Illuminate\Database\Eloquent\Model;
+
+final class Invoice extends Model
+{
+}
+
+class Orders
+{
+    public function status(bool $paid): string
+    {
+        if ($paid) {
+            return 'paid';
+        } else {
+            return 'open';
+        }
+    }
+
+    public function deep(array $orders): void
+    {
+        foreach ($orders as $order) {
+            if ($order) {
+                foreach ($order as $line) {
+                    if ($line) {
+                        while ($line) {
+                            $line = null;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    public function wait(): int
+    {
+        sleep(3600);
+        $timeoutSeconds = 30;
+        $this->retry(times: 5);
+
+        return $timeoutSeconds;
+    }
+
+    public function search(array $ids, int $id): bool
+    {
+        return in_array(
+            $id,
+            $ids,
+        );
+    }
+
+    public function decode(string $json): array
+    {
+        return json_decode($json, true);
+    }
+
+    public function label(bool $paid, string $name): string
+    {
+        $prefix = $paid ? 'paid' : 'open';
+
+        return 'Order '
+            . $name . $prefix;
+    }
+
+    public function many(int $value): int
+    {
+        if ($value === 1) {
+            return 1;
+        }
+
+        if ($value === 2) {
+            return 2;
+        }
+
+        if ($value > 0) {
+            return $value;
+        }
+
+        return 0;
+    }
+
+    public function retry(int $times): void
+    {
+    }
+}
+EOF
+  {
+    printf '<?php\n\ndeclare(strict_types=1);\n\nnamespace App;\n\nfunction build(): array\n{\n    $parts = [];\n\n'
+    for number in $(seq 1 55); do
+      printf '    $parts[] = "part %s";\n' "$number"
+    done
+    printf '\n    return $parts;\n}\n'
+  } >"$php_project/app/build.php"
+  cat >"$php_project/app/Clean.php" <<'EOF'
+<?php
+
+declare(strict_types=1);
+
+namespace App;
+
+use Illuminate\Database\Eloquent\Model;
+
+class Account extends Model
+{
+    public const LIMIT = 50;
+
+    public function find(array $ids, int $id, string $json): mixed
+    {
+        if (! in_array($id, $ids, strict: true)) {
+            return json_decode($json, flags: JSON_THROW_ON_ERROR);
+        }
+
+        $names = ['first' => 10, 'second' => 20];
+
+        return match ($id) {
+            404 => "missing {$id}",
+            default => $names[$id] ?? self::LIMIT,
+        };
+    }
+}
+EOF
+  printf '<?php\n\nit("waits", function () {\n    sleep(3600);\n});\n' >"$php_project/tests/WaitTest.php"
+
+  if (cd "$php_project" && composer install -q --no-interaction >/dev/null 2>&1); then
+    cd "$php_project"
+    added_all app/Orders.php app/build.php app/Clean.php tests/WaitTest.php
+    cd "$repository_root"
+    commit_fixtures "$php_project"
+    output="$(lint_in "$php_project" turn app/Orders.php app/build.php app/Clean.php tests/WaitTest.php)"
+    expect 'PHPStan flags a final model through its parents' 'Orders.php:9 final on an Eloquent model \(models stay extendable\)' "$output"
+    expect 'PHPStan flags an else after a return' 'Orders.php:19 else after an early exit' "$output"
+    expect 'PHPStan flags deep nesting once' 'Orders.php:29 nested 4 control levels deep, more than 3' "$output"
+    expect_absent 'PHPStan reports nesting once' 'Orders.php:30 ' "$output"
+    expect 'PHPStan flags an unnamed literal' 'Orders.php:41 unnamed literal 3600' "$output"
+    expect_absent 'named literals are silent' 'Orders.php:4[23] ' "$output"
+    expect 'PHPStan flags a loose search across lines' 'Orders.php:50 in_array without strict: true' "$output"
+    expect 'PHPStan flags json without the throw flag' 'Orders.php:58 json_decode without JSON_THROW_ON_ERROR' "$output"
+    expect 'PHPStan flags a ternary' 'Orders.php:63 ternary \(use \?\?, match or a guard\)' "$output"
+    expect 'PHPStan flags concatenation across lines' 'Orders.php:65 concatenation \(interpolate\)' "$output"
+    expect 'PHPStan flags too many returns' 'Orders.php:69 function with 4 returns, more than 3' "$output"
+    expect 'PHPStan flags a long function' 'build.php:7 function of 62 lines, more than 50' "$output"
+    expect_absent 'clean PHP is silent' 'Clean.php' "$output"
+    expect_absent 'a literal in a test is silent' 'WaitTest.php' "$output"
+    expect 'PHPStan leaves nothing in the project' '^$' "$(git -C "$php_project" status --porcelain --untracked-files=all)"
+  else
+    cd "$repository_root"
+    skip 'PHPStan could not be installed with composer'
+  fi
+else
+  skip 'PHPStan needs php and composer'
+fi
+
+if command -v cargo >/dev/null 2>&1 && cargo clippy --version >/dev/null 2>&1; then
+  readonly rust_project="$temporary_root/rust"
+  new_project "$rust_project"
+  mkdir -p "$rust_project/src"
+  printf '[package]\nname = "fixture"\nversion = "0.1.0"\nedition = "2021"\n' >"$rust_project/Cargo.toml"
+  cat >"$rust_project/src/lib.rs" <<'EOF'
+pub fn size(values: &[u32]) -> u32 {
+    if values.is_empty() {
+        return 0;
+    } else {
+        println!("{}", values.len());
+    }
+    values.iter().sum()
+}
+
+pub fn walk(values: &[u32]) -> u32 {
+    let mut total = 0;
+    for value in values {
+        if *value > 0 {
+            if *value > 1 {
+                if *value > 2 {
+                    if *value > 3 {
+                        total += 1;
+                    }
+                }
+            }
+        }
+    }
+    total
+}
+
+pub fn clean(values: &[u32]) -> u32 {
+    let total: u32 = values.iter().sum();
+
+    total
+}
+EOF
+  {
+    printf 'pub fn build() -> Vec<u32> {\n    let mut parts = Vec::new();\n'
+    for number in $(seq 1 55); do
+      printf '    parts.push(%s);\n' "$number"
+    done
+    printf '    parts\n}\n'
+  } >"$rust_project/src/build.rs"
+  printf 'mod build;\n' >>"$rust_project/src/lib.rs"
+  (cd "$rust_project" && cargo generate-lockfile -q)
+  commit_fixtures "$rust_project"
+  added_all "$rust_project/src/lib.rs" "$rust_project/src/build.rs"
+  output="$(lint_in "$rust_project" turn "$rust_project/src/lib.rs" "$rust_project/src/build.rs")"
+
+  if lint_failed "$output"; then
+    skip 'Clippy did not run'
+  else
+    expect 'Clippy flags an else after a return' 'lib.rs:4 else after an early exit' "$output"
+    expect 'Clippy flags deep nesting' 'lib.rs:15 nested 4 control levels deep' "$output"
+    expect 'Clippy flags a long function' 'build.rs:1 function of [0-9]+ lines, more than 50' "$output"
+    expect_absent 'clean Rust is silent' 'lib.rs:(2[5-9]|30) ' "$output"
+    expect 'Clippy leaves nothing in the project' '^$' "$(git -C "$rust_project" status --porcelain --untracked-files=all)"
+  fi
+else
+  skip 'Clippy needs cargo'
+fi
+
+if ((failures > 0)); then
+  exit 1
+fi
+
+printf 'linters tests passed'
+((${#skipped[@]} == 0)) || printf ' (%s skipped)' "${#skipped[@]}"
+printf '\n'

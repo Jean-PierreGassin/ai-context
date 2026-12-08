@@ -10,6 +10,8 @@ readonly temporary_root
 trap 'rm -rf "$temporary_root"' EXIT
 
 readonly check="$repository_root/resources/payload/.agents/checks/style-check.py"
+export XDG_CACHE_HOME="$temporary_root/cache"
+export AGENTS_LINTERS=off
 
 failures=0
 

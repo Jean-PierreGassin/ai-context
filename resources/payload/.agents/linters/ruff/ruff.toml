@@ -1,0 +1,2 @@
+[lint]
+select = ["RET505", "RET506", "RET507", "RET508"]

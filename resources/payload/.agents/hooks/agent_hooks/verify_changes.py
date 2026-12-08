@@ -49,10 +49,7 @@ class Check:
 
 
 STYLE_CHECK_COMMAND = "python3 -I " + shlex.quote(str(CHECKS_DIRECTORY / "style-check.py")) + " $FILES"
-BUNDLED_CHECKS = [
-    Check("edit", "*", "*", STYLE_CHECK_COMMAND),
-    Check("turn", "*", "*.php", "python3 -I " + shlex.quote(str(CHECKS_DIRECTORY / "phpstan" / "check.py")) + " $FILES"),
-]
+BUNDLED_CHECKS = [Check("edit", "*", "*", STYLE_CHECK_COMMAND)]
 HANDOFF_STYLE_CHECK = Check("handoff", "*", "*", STYLE_CHECK_COMMAND)
 TURN_STYLE_CHECK = Check("turn", "*", "*", STYLE_CHECK_COMMAND)
 STYLE_FINDINGS_SHOWN = 15
@@ -136,7 +133,7 @@ def run_check(config: Config, root: str, check: Check, files: list[str], environ
         completed = subprocess.run(
             ["nice", "-n", "10", "bash", "-c", prefix + script],
             cwd=root,
-            env={**os.environ, **environment},
+            env={**os.environ, **environment, "VERIFY_CHANGES_PHASE": check.phase},
             capture_output=True,
             text=True,
             timeout=timeout_seconds,

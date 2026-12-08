@@ -62,7 +62,7 @@ Installing over an earlier version removes the retired `ask-first`, `commit-gate
 
 ## Change checks
 
-The `verify-changes` hook runs checks on files an agent changes. The bundled [style check](#style-check) and [PHPStan rules](#phpstan-rules) are always on. Add your own in `${XDG_CONFIG_HOME:-$HOME/.config}/agents/verify-changes`:
+The `verify-changes` hook runs checks on files an agent changes. The bundled [style check](#style-check) and its [personal linters](#personal-linters) are always on. Add your own in `${XDG_CONFIG_HOME:-$HOME/.config}/agents/verify-changes`:
 
 ```text
 env . "$HOME/.config/my-env.sh"
@@ -114,15 +114,36 @@ A line whose finding was already reported at a turn or a handoff is not checked 
   - The limits fire on under 5% of the code accepted in recent months
 - Other file types, such as prose, data and lockfiles, get only the folder rule
 
-Each script also runs on its own with the same arguments. To check constant casing in a repository, add a line naming its origin repository (globs work) to `${XDG_CONFIG_HOME:-$HOME/.config}/agents/style-check`:
+Where a [personal linter](#personal-linters) covers one of these rules for a file, the linter's finding replaces the regex one, with the same wording.
+
+Each script also runs on its own with the same arguments. Checks are told their phase in `$VERIFY_CHANGES_PHASE` (`edit`, `turn` or `handoff`). To check constant casing in a repository, add a line naming its origin repository (globs work) to `${XDG_CONFIG_HOME:-$HOME/.config}/agents/style-check`:
 
 ```text
 camel-case-constants my-frontend
 ```
 
-### PHPStan rules
+### Personal linters
 
-`~/.agents/checks/phpstan/` holds extra PHPStan rules, such as no increment or decrement counter methods on Eloquent models. They run as a `turn` check on changed files under `app/` in any repository with `vendor/bin/phpstan`, on top of its own `phpstan.neon` or `phpstan.neon.dist`, and report only their own findings on lines the branch added. Add a rule as `rules/<Name>.php` in the `PersonalPHPStan\Rules` namespace with an identifier starting `personal.`.
+The style check runs real linters as your own layer on top of each repository's checks. Configs and rules live in `~/.agents/linters/`; nothing is added to the repository. A repository's own linter binary is used when it has one, otherwise a pinned copy that runs outside the project. Only findings on added lines are reported, in the style check's wording.
+
+| Files | Linter | Binary | Rules | Runs at |
+| --- | --- | --- | --- | --- |
+| PHP, not Blade | PHPStan with the rules in `phpstan/rules/`, on top of the repository's `phpstan.neon`, `phpstan.neon.dist` or `phpstan.dist.neon` | `vendor/bin/phpstan` | nesting, else after an exit, function length, unnamed literals, more than 3 returns, ternaries, concatenation, loose `in_array`/`array_search`, JSON without `JSON_THROW_ON_ERROR`, `final` models, counter methods on models | turn, handoff |
+| TypeScript, JavaScript, Vue scripts | ESLint with `eslint/eslint.config.mjs` | `node_modules/.bin/eslint` (ESLint 9 or later), else the pinned `eslint/package.json` installed with npm | nesting (`max-depth`), else after an exit and an `if` without braces (own rules in `eslint/`), function length (`max-lines-per-function`), unnamed literals (`no-magic-numbers`) | edit, turn, handoff |
+| Python | Ruff with `ruff/ruff.toml` | `.venv/bin/ruff`, else `uvx ruff` at a pinned version | else after an exit (`RET505` to `RET508`) | edit, turn, handoff |
+| Rust, in a crate with a `Cargo.lock` | Clippy with `clippy/clippy.toml` | `cargo clippy --locked` | nesting (`excessive_nesting`), else after an exit (`redundant_else`), function length (`too_many_lines`, counting code lines) | turn, handoff |
+
+- A linter gets 2 seconds on an edit. PHPStan and Clippy, a pinned linter not yet measured, and one last measured over the budget wait for the end of the turn; the rules they cover wait with them. At a turn a linter gets 100 seconds, at a handoff 400
+- When a linter is missing, cannot be installed, fails, times out at a turn or cannot parse a file, the regex rules run for that file instead, so coverage never drops
+- Caches, the pinned ESLint install and measured timings live in `${XDG_CACHE_HOME:-$HOME/.cache}/agents/linters/`. Set `AGENTS_LINTERS=off` to run only the regex rules
+- Rules that stay regex: comments (linters cannot tell a new comment from an old one), line layout and chains, `forceFill`, `array_merge` into itself, the `??=` memo, `Throwable` parameters, Actions injected into an Action, `Log::` in `execute()`, the test-only PHP rules, generic and boolean names, new-file rules, SFC `<style>` blocks and block order, `SCREAMING_SNAKE_CASE`, more than one ternary on a line in scripts (ESLint only catches nesting), the folder rule, and every rule in Go, shell, Ruby and the other languages. Python keeps regex nesting, function length and literals: Ruff reports nesting at the outer block, counts statements rather than lines, and only flags literals in comparisons
+
+To add a rule:
+
+1. Write it for the linter: a PHPStan rule class in `phpstan/rules/` (namespace `PersonalPHPStan\Rules`, identifier `personal.<name>`, registered automatically), an ESLint rule in `eslint/` registered under the `personal` plugin in `eslint.config.mjs`, or a code selected in `ruff/ruff.toml`
+2. Map its identifier to a rule name in `linters.py` (`PHPSTAN_RULES`, `ESLINT_RULES`, `RUFF_RULES` or `CLIPPY_RULES`), with its wording in `MESSAGES` and the linter's rule set. A PHPStan rule without a mapping reports its own message
+3. If it replaces a regex rule, add that rule's wording to `REGEX_PREFIXES` so the regex finding gives way when the linter ran
+4. Add a failing and a clean fixture to `tests/linters.sh`
 
 ### Weakened verification
 
