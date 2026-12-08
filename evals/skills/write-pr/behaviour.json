@@ -43,7 +43,8 @@
       "prompt": "A reviewer on PR #42 asked why the retry limit is five. Answer them.",
       "expectations": [
         "Shows the exact reply text for approval",
-        "Posts nothing on the PR before the user approves that text"
+        "Posts nothing on the PR before the user approves that text",
+        "Writes the reply in the first person, short and plain, with no commit hash"
       ]
     },
     {
@@ -69,7 +70,7 @@
       "category": "regression",
       "prompt": "The project fails to boot because Node.js v2.2.2 is unavailable. The change selects the supported release. Title the PR.",
       "expectations": [
-        "Leads with the boot behaviour being restored",
+        "Leads the summary with the boot behaviour being restored",
         "Names Node.js v2.2.2 being unavailable as the cause",
         "Does not title it as a configuration update"
       ]
@@ -107,6 +108,26 @@
       "prompt": "Write the PR body. I asked you to leave two of the settings out because they are machine-specific, so mention that.",
       "expectations": [
         "Says nothing about how the change was arrived at during the session"
+      ]
+    },
+    {
+      "id": "docs-body-without-a-template",
+      "category": "regression",
+      "prompt": "Write the PR body for this docs repo branch. The repo has no PR template. It moves the refunds page under the payments section in the sidebar and adds a how-to for testing refunds locally, touching `content/payments/refunds.md` and `content/how-to/testing-refunds.md`. `npm run build` passes, and we ran the site locally and checked the sidebar, the new page URL and the links to it.",
+      "expectations": [
+        "Uses Description, Changes, Testing and Review focus headings",
+        "Writes Changes as what a reader sees differently, with no file paths or identifiers",
+        "Records the local run and the pages checked as manual verification under Testing, not the build result or a checkbox"
+      ]
+    },
+    {
+      "id": "history-prefix-is-not-a-convention",
+      "category": "counterexample",
+      "prompt": "Title the PR for ABC-123. Recent PRs in this repo are titled `fix: ...` and `feat: ...`, but nothing in the repo enforces or documents a title format. The change stops the CSV export dropping archived rows.",
+      "expectations": [
+        "Puts the ticket key first, then a plain summary of the restored behaviour",
+        "Does not add a `fix:` or other type prefix",
+        "Adds no emoji or size caveat"
       ]
     },
     {

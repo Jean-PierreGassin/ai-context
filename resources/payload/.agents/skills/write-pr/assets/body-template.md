@@ -1,18 +1,21 @@
-Paste the main context unchanged under `Description`. Keep `Reproduction` and `What Changed` for bugs only, and `Rollback` only when `git revert` is not enough.
+Paste given context unchanged under `Description`. Drop the `Ticket` line without a ticket, keep `Reproduction` and the data line for bugs only, and `Rollback` only when `git revert` is not enough.
 
 ```text
 Ticket: [ABC-123](https://tracker.example/browse/ABC-123)
 
-Change Type: Feature | Bugfix | Improvement | Task | Story | Chore | Hotfix
+**Description:**
+[Why it exists, the state it leaves and what stays unchanged, in a sentence or two.]
 
-Description:
-[Why it exists, the state it leaves, what stays unchanged, what it unlocks next.]
-
-**Reproduction**
+**Reproduction:**
 1. ...
 
-**What Changed**
-- ...
+**Changes:**
+- [What behaves differently now, without identifiers or paths]
+
+**Testing:**
+Manually verified:
+- We [ran it where, and checked which cases]
+- [Whether affected data needs a fix, with steps, or can be retried]
 
 **Review focus:** [Where to look; what is mechanical and what proves it.]
 
