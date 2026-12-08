@@ -58,6 +58,7 @@ BUNDLED_CHECKS = [
 HANDOFF_STYLE_CHECK = Check("handoff", "*", "*", STYLE_CHECK_COMMAND)
 TURN_STYLE_CHECK = Check("turn", "*", "*", STYLE_CHECK_COMMAND)
 STYLE_FINDINGS_SHOWN = 15
+SECONDS_PER_MINUTE = 60
 STATUS_PATH_FIELDS = {"1": 8, "2": 9, "u": 10}
 WORKTREE_STATUS = ["--no-optional-locks", "status", "--porcelain=v2", "-z", "--branch", "--no-ahead-behind", "--untracked-files=all"]
 TOOL_USE_MARKER = b'"type":"tool_use"'
@@ -68,6 +69,7 @@ FINDING_LOCATION = re.compile(r"^- (.*?:\d+) ")
 class Config:
     environment: str
     checks: list[Check]
+    paused_limit_seconds: int = background_tasks.DEFAULT_PAUSED_LIMIT_SECONDS
 
 
 @dataclass(frozen=True)
@@ -88,6 +90,7 @@ def load_config() -> Config:
 
     environment = ""
     checks = list(BUNDLED_CHECKS)
+    paused_limit_seconds = background_tasks.DEFAULT_PAUSED_LIMIT_SECONDS
 
     for line in config_path.read_text().splitlines():
         parts = line.split(None, 3)
@@ -96,10 +99,14 @@ def load_config() -> Config:
             environment = line.split(None, 1)[1] if len(parts) > 1 else ""
             continue
 
+        if parts[:1] == ["paused-limit"] and len(parts) == 2 and parts[1].isdigit():
+            paused_limit_seconds = int(parts[1]) * SECONDS_PER_MINUTE
+            continue
+
         if len(parts) == 4 and parts[0] in PHASES:
             checks.append(Check(*parts))
 
-    return Config(environment, checks)
+    return Config(environment, checks, paused_limit_seconds)
 
 
 def turn_state(hook_event: dict[str, Any]) -> JsonStore:
@@ -478,14 +485,18 @@ def turn_style_store(hook_event: dict[str, Any]) -> JsonStore:
     return JsonStore("verify-changes", event.agent_name(hook_event) + "-turn-style")
 
 
-def finished_subagents(hook_event: dict[str, Any], edited_roots: dict[str, list[str]]) -> list[str]:
-    transcript = pathlib.Path(str(hook_event.get("transcript_path") or ""))
-    paused = background_tasks.paused_agents(hook_event)
-    ended = set(background_tasks.task_store(hook_event).load().get("ended", []))
+def finished_subagents(hook_event: dict[str, Any], edited_roots: dict[str, list[str]], current: background_tasks.Snapshot) -> list[str]:
     own_agent = editing_agent(hook_event)
-    candidates = [agent for agent in edited_roots if agent and agent != own_agent and agent not in paused]
+    candidates = [agent for agent in edited_roots if agent and agent != own_agent]
 
-    return sorted(agent for agent in candidates if background_tasks.has_finished(transcript, agent, ended))
+    if not candidates:
+        return []
+
+    transcript = pathlib.Path(str(hook_event.get("transcript_path") or ""))
+    paused = background_tasks.paused_agents(current)
+    ended = set(background_tasks.task_store(hook_event).load().get("ended", []))
+
+    return sorted(agent for agent in candidates if agent not in paused and background_tasks.has_finished(transcript, agent, ended))
 
 
 def session_roots(hook_event: dict[str, Any], edited_roots: dict[str, list[str]], finished: list[str]) -> list[str]:
@@ -596,7 +607,7 @@ def located(hook_event: dict[str, Any], root: str, failure: str) -> str:
     return failure if is_working_repository else "In " + root + ", " + failure
 
 
-def turn_style_report(config: Config, hook_event: dict[str, Any]) -> str:
+def turn_style_report(config: Config, hook_event: dict[str, Any], current: background_tasks.Snapshot) -> str:
     if hook_event.get("stop_hook_active"):
         return ""
 
@@ -604,7 +615,7 @@ def turn_style_report(config: Config, hook_event: dict[str, Any]) -> str:
     checked = store.load()
     sizes = transcript_sizes(hook_event)
     edited_roots = edited_roots_store(hook_event).load()
-    finished = finished_subagents(hook_event, edited_roots)
+    finished = finished_subagents(hook_event, edited_roots, current)
     is_unchanged = checked.get("complete") and checked.get("finished", []) == finished
 
     if is_unchanged and not ran_tools_since(checked.get("transcripts", {}), sizes):
@@ -653,8 +664,9 @@ def run_turn(settings: Settings, hook_event: dict[str, Any]) -> None:
         return
 
     state.clear()
-    background_report = background_tasks.report(hook_event)
-    found_reports = [turn_style_report(settings.config, hook_event), *completion_reports(settings, hook_event), background_report]
+    current = background_tasks.snapshot(hook_event)
+    background_report = background_tasks.report(hook_event, current, settings.config.paused_limit_seconds)
+    found_reports = [turn_style_report(settings.config, hook_event, current), *completion_reports(settings, hook_event), background_report]
     reports = [report for report in found_reports if report]
 
     if reports:
