@@ -6,5 +6,6 @@ description: Open a Plannotator review the user drives. Use when the user wants 
 The user drives; open the session and answer what they ask.
 
 - Others' PRs: check the head out in its own worktree via `use-worktrees` and run `plannotator review <PR URL>` there in the background. Answer annotations from that code with `file:line`, reopen to continue, and remove the worktree after.
+- Before pre-filtering or raising any finding on others' PRs, write it as `review-code` findings JSON and pipe it to `review-code`'s `attribute-findings.py <PR base>` script in that worktree. Raise only its `findings`; mention the rest as not caused by the PR or as improvements, never as findings.
 - Own changes: after committing, offer a review; only on yes, run `plannotator review` from the repo root in the background and address feedback in follow-up commits.
 - Post nothing to GitHub without approval of the exact text. An approved review is not approval to push.
