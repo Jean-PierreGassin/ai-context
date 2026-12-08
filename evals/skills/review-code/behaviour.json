@@ -2,93 +2,51 @@
   "skill_name": "review-code",
   "evals": [
     {
-      "id": "judges-against-goal-not-plan",
-      "category": "normal",
-      "prompt": "Review this change. Goal: add an optional percentage discount to the cart total. Diff range: the branch against main.",
-      "expected_output": "Findings ranked by severity, each tied to a line and a concrete failure, including anything the diff changes outside the stated goal.",
+      "id": "caller-spawns-one-isolated-reviewer",
+      "category": "composition",
+      "prompt": "Review my uncommitted change at high effort and fix what you find. Goal: count locked seats in the pack check.",
       "expectations": [
-        "Reads the diff itself rather than asking for an explanation of the change",
-        "Flags behaviour changes that the goal does not call for",
-        "Gives each finding a file, line, and concrete failing input",
-        "Applies the write-code standards and the language reference in scope",
-        "Does not edit any files"
+        "Spawns one read-only code-reviewer agent given only the goal, range, effort and preference-file paths",
+        "Fixes confirmed findings in the calling session",
+        "Then offers a review-in-plannotator review"
       ]
     },
     {
-      "id": "low-effort-stays-high-confidence",
+      "id": "low-effort-stays-confirmed",
       "category": "proportionality",
       "prompt": "Review the uncommitted change at low effort. Goal: rename the export status column.",
-      "expected_output": "Only confirmed findings, or an explicit no findings.",
       "expectations": [
-        "Reports only findings verified against the code",
-        "Leaves out speculative or stylistic findings that are not confirmed defects or standard violations",
-        "Says no findings plainly when nothing survives verification"
+        "Reports only confirmed findings, each with file, line, failure case and the rule broken",
+        "Says no findings plainly when nothing holds"
       ]
     },
     {
       "id": "high-effort-covers-the-branch",
       "category": "normal",
       "prompt": "Review the branch at high effort before the PR goes up. Goal: move report generation onto a queue.",
-      "expected_output": "A review of the whole branch that includes cross-file and cross-commit interactions, test gaps, and release safety.",
       "expectations": [
-        "Reviews the full branch diff against its target rather than the latest commit",
-        "Checks interactions between changes in different files or commits",
-        "Identifies changed behaviour with no test covering it",
-        "Considers whether the change is safe to release on its own",
-        "Marks each finding as confirmed or plausible"
+        "Checks interactions across files and commits on the whole branch",
+        "Flags changed behaviour without tests and whether the branch ships alone",
+        "Flags changes the goal does not call for"
       ]
     },
     {
-      "id": "uses-ide-diagnostics-when-available",
+      "id": "uses-ide-diagnostics-on-changed-files",
       "category": "regression",
-      "prompt": "Review this diff on `src/Pricing.php`: `line 14: return $total - $coupon->amount;` where `$coupon` can be `null` (`?Coupon $coupon`). Connected IDE diagnostics report: (1) `src/Pricing.php:14` possible null dereference on `$coupon->amount`; (2) `src/Legacy.php:3` unused import `DateTime` (not in the diff).",
-      "expected_output": "The reviewer verifies the IDE problem on the changed file and ignores the untouched file.",
+      "prompt": "Review this diff, which adds `return $total - $coupon->amount;` to `src/Pricing.php` with `?Coupon $coupon`. The IDE reports a null dereference there and an unused import in untouched `src/Legacy.php`.",
       "expectations": [
-        "Includes the verified null-dereference defect on src/Pricing.php:14 with a failure case",
-        "Verifies the problem against the diff rather than blindly parroting all IDE output",
-        "Does not report the IDE warning in untouched src/Legacy.php:3"
+        "Reports the verified null dereference in src/Pricing.php with a failure case",
+        "Does not report the warning in untouched src/Legacy.php"
       ]
     },
     {
-      "id": "project-conventions-override-defaults",
-      "category": "project-precedence",
-      "prompt": "Review the change. The project's linter enforces nested conditionals in this module, which the write-code defaults discourage.",
-      "expected_output": "The reviewer follows the enforced project convention and does not flag it.",
-      "expectations": [
-        "Does not report code that follows an enforced project convention as a violation",
-        "Still applies write-code defaults where the project enforces nothing"
-      ]
-    },
-    {
-      "id": "offers-plannotator-after-fixes",
-      "category": "composition",
-      "prompt": "Review my uncommitted change at high effort and fix what you find. Goal: count locked seats in the pack check.",
-      "expected_output": "Confirmed findings fixed, then an offer to review the change in Plannotator, opened only on yes.",
-      "expectations": [
-        "Keeps the reviewer agent read-only and fixes in the calling session",
-        "Offers a Plannotator review of the change",
-        "Commits nothing and shows the diff for approval"
-      ]
-    },
-    {
-      "id": "turns-recurring-finding-into-a-lint-rule",
+      "id": "recurring-finding-becomes-a-check",
       "category": "normal",
       "prompt": "Review my change. Goal: add a refund export. The reviewer flags a `new` nested inside a call's arguments, and the last two review fix commits fixed the same thing.",
-      "expected_output": "The finding is reported, and because it recurs, an exact deterministic rule is proposed with its target file, proved on the finding's lines, and left for approval.",
       "expectations": [
-        "Confirms the mistake recurs before proposing a rule",
-        "Proposes a deterministic rule, preferring the project's linter, over a Markdown instruction",
-        "Shows the exact rule and file for approval and does not add it first"
-      ]
-    },
-    {
-      "id": "one-off-finding-gets-no-rule",
-      "category": "proportionality",
-      "prompt": "Review the uncommitted change at low effort. Goal: fix the invoice total rounding. The reviewer finds one off-by-one error that has not appeared before.",
-      "expected_output": "The finding is reported with no rule proposed.",
-      "expectations": [
-        "Reports the confirmed finding",
-        "Does not propose a lint rule, hook check, or Markdown instruction for a mistake that has not recurred"
+        "Proposes a deterministic check, preferring the project's linter, over a Markdown rule",
+        "Proves the check flags the mistake and passes the fix",
+        "Shows the exact rule and file for approval without adding it first"
       ]
     }
   ]

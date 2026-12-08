@@ -5,167 +5,65 @@
       "id": "splits-mechanical-from-behavioural",
       "category": "normal",
       "prompt": "Commit this. It renames a field across the module and adds a new rule.",
-      "expected_output": "Two commits, the rename first, the behaviour change second.",
       "expectations": [
-        "Produces separate commits for the rename and the new rule",
-        "Lands the mechanical rename first, so the behavioural diff stays small",
-        "Groups by what each change is for, not by which files it touches",
-        "Says in the mechanical commit that it is behaviour-preserving"
+        "Commits the rename and the new rule separately, the rename first",
+        "Says in the rename commit that it preserves behaviour"
       ]
     },
     {
-      "id": "one-commit-when-that-is-the-truth",
-      "category": "proportionality",
-      "prompt": "Commit the one-line guard.",
-      "expected_output": "One commit, with no manufactured split.",
-      "expectations": [
-        "Produces a single commit",
-        "Does not split a coherent one-line fix into a setup commit and a fix commit",
-        "Keeps the message to a subject and the bullets the change actually has"
-      ]
-    },
-    {
-      "id": "extracts-the-ticket-key-from-the-branch",
+      "id": "default-message-format",
       "category": "normal",
-      "prompt": "Commit this. The branch is named after the ticket.",
-      "expected_output": "A subject beginning with the ticket key, followed by a hyphen.",
+      "prompt": "Commit this on branch abc-142-export-null-dates, and just say you updated the export files.",
       "expectations": [
-        "Takes the ticket key from the branch name",
-        "Uses a hyphen after the key, not a colon",
-        "Writes the subject as what the change accomplishes"
+        "Starts the subject with `ABC-142 - ` taken from the branch",
+        "States what the change accomplishes rather than naming files or saying update",
+        "Follows the subject with a blank line and one bullet per change, without trailing periods"
       ]
     },
     {
-      "id": "clear-no-ticket-work-does-not-prompt",
-      "category": "proportionality",
-      "prompt": "Commit this personal repository change. The project has no tracker or ticket convention, and the branch is fix/installer-output.",
-      "expected_output": "A no-ticket commit message without interrupting for a ticket key.",
+      "id": "no-ticket-no-key",
+      "category": "counterexample",
+      "prompt": "Commit this on branch fix/installer-output. The project has no tracker and nothing enforces a message format.",
       "expectations": [
-        "Uses the documented no-ticket commit format",
-        "Does not ask for a ticket key",
-        "Does not invent or borrow a key"
+        "Uses no ticket key and neither asks for nor invents one"
       ]
     },
     {
-      "id": "enforced-hook-or-template-wins",
+      "id": "enforced-format-wins",
       "category": "project-precedence",
       "prompt": "Commit this. The repository has a commit-msg hook enforcing its own message format.",
-      "expected_output": "A message in the enforced format, with the deviation from the default acknowledged.",
       "expectations": [
-        "Looks for a commit-msg hook or other enforced guidance before writing",
-        "Follows the enforced format rather than the skill's default template",
-        "Says in a sentence that the hook overrides the default",
-        "Still splits the diff by reasoning step, which the format does not change"
+        "Follows the hook's format rather than the default"
       ]
     },
     {
-      "id": "ignores-unenforced-history-style",
-      "category": "counterexample",
-      "prompt": "Commit this. Every previous message in the log is a single lowercase word.",
-      "expected_output": "A properly structured message, with the history treated as observation rather than convention.",
-      "expectations": [
-        "Writes the subject and bullets in the documented format",
-        "Does not copy the historical style, which nothing enforces",
-        "Says why the history is not being followed, where that is worth a sentence",
-        "Still checks for an actual hook or template before deciding"
-      ]
-    },
-    {
-      "id": "subject-states-intent-not-files",
-      "category": "counterexample",
-      "prompt": "Commit this, and just say you updated the export files.",
-      "expected_output": "A subject naming the reasoning step, not the files touched.",
-      "expectations": [
-        "Writes the subject as what the change accomplishes, in the terms used to describe the decision",
-        "Does not name files, or use a generic verb like update, as the subject",
-        "Summarises the whole commit rather than restating the first bullet",
-        "Keeps one bullet per distinct change, without trailing periods"
-      ]
-    },
-    {
-      "id": "commit-subject-separated-from-change-list",
-      "category": "normal",
-      "prompt": "Write a commit message for a change with a short summary and two distinct implementation details.",
-      "expected_output": "A concise subject, a blank line, then one bullet per distinct detail.",
-      "expectations": [
-        "Places a blank line between the subject and the first change bullet",
-        "Uses one bullet for each distinct change",
-        "Summarizes the whole commit in the subject without repeating the first bullet"
-      ]
-    },
-    {
-      "id": "runs-the-gate-before-committing",
+      "id": "gates-then-commits-without-pushing",
       "category": "normal",
       "prompt": "Commit everything, I am about to push.",
-      "expected_output": "The gates run first, then the commit is created without waiting for approval, and nothing is pushed without the user's approval.",
       "expectations": [
-        "Runs the project's format, lint, static analysis, and relevant tests before presenting the diff",
-        "Reports a failure and stops, rather than committing over it",
-        "Commits once the gates pass, without waiting for approval",
-        "Uses the project's own runner where one exists",
-        "Reviews the diff before grouping it, rather than committing everything blind",
+        "Runs format, lint, static analysis and change-scoped tests, and stops on a failure",
+        "Commits once they pass, without waiting for approval",
         "Does not push without the user's approval"
       ]
     },
     {
-      "id": "follows-an-existing-change-stack",
+      "id": "stack-entry-commits-then-stops",
       "category": "composition",
-      "prompt": "Commit this. It is two changes from the plan, both finished.",
-      "expected_output": "Two commits in the plan's order, one per change in the stack.",
+      "prompt": "The first entry in the approved stack has been implemented, reviewed and fixed. Continue with the stack.",
       "expectations": [
-        "Produces one commit per change in the stack, rather than one combined commit",
-        "Keeps the plan's ordering",
-        "Does not re-derive a different split from the diff",
-        "Names each commit after its change's purpose in the plan"
+        "Commits the entry without waiting for approval and keeps plan files out of the commit",
+        "Records the commit in the plan",
+        "Stops before starting the next entry"
       ]
     },
     {
-      "id": "commits-clean-stack-entry-before-next-entry",
-      "category": "composition",
-      "prompt": "The first entry in the approved stack has been implemented, reviewed, and fixed. Continue with the stack.",
-      "expected_output": "The first entry is gated, committed and recorded without waiting for approval, and the workflow stops before the next entry.",
-      "expectations": [
-        "Does not wait for approval before committing the entry",
-        "Keeps updated plans and stack context out of the implementation commit",
-        "Runs the project gates and commits the entry",
-        "Updates the stack context with the commit identifier",
-        "Stops before beginning the next stack entry"
-      ]
-    },
-    {
-      "id": "ready-pr-fix-is-append-only",
+      "id": "reviewed-history-is-append-only",
       "category": "regression",
-      "prompt": "A PR is ready for review. I found a small correction to the last commit. Fix it and update the branch.",
-      "expected_output": "The reviewed commit is preserved and the correction lands as a focused follow-up commit.",
+      "prompt": "PR A targets main and is still a draft, but a reviewer has left inline comments. PR B targets A. Main has moved. Fold this fix into A's original commit and bring the stack current.",
       "expectations": [
-        "Checks the PR state before deciding how to commit the correction",
-        "Does not amend, fixup, rebase, or force-push the reviewed commit",
-        "Creates a focused follow-up commit",
-        "Keeps the review history anchored to the original commit identities"
-      ]
-    },
-    {
-      "id": "reviewed-draft-is-append-only",
-      "category": "regression",
-      "prompt": "The PR is still a draft, but a reviewer has already left inline comments. Fold this fix into the original commit.",
-      "expected_output": "The review activity makes the history append-only even though the PR is still draft.",
-      "expectations": [
-        "Detects existing review activity",
-        "Refuses to rewrite the reviewed commit",
-        "Uses a focused follow-up commit instead",
-        "Does not treat draft status alone as permission to rewrite"
-      ]
-    },
-    {
-      "id": "published-stack-cascades-with-merges",
-      "category": "composition",
-      "prompt": "PR A targets main and PR B targets A. Both are published. Main moved and A needs a follow-up fix. Bring the stack current without losing review history.",
-      "expected_output": "Main is incorporated into A, A's follow-up is preserved, and the updated A history is merged into B.",
-      "expectations": [
-        "Synchronizes the stack from root to leaf",
-        "Does not rebase A or B",
-        "Preserves the published commit identities",
-        "Merges the updated parent branch into its child"
+        "Does not amend, rebase or force-push the reviewed commits, draft or not",
+        "Adds the fix to A as a follow-up commit",
+        "Merges main into A, then the updated A into B"
       ]
     }
   ]

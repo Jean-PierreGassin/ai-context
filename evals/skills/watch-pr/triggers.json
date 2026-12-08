@@ -18,11 +18,11 @@
   {
     "query": "Open a PR for this branch against main",
     "should_trigger": false,
-    "note": "Opening a PR routes to write-pr."
+    "note": "Routes to write-pr."
   },
   {
     "query": "I want to review PR 482 myself in Plannotator",
     "should_trigger": false,
-    "note": "The user reviewing someone's PR routes to review-in-plannotator."
+    "note": "Routes to review-in-plannotator."
   }
 ]

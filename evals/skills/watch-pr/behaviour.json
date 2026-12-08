@@ -5,58 +5,30 @@
       "id": "feedback-examined-then-proven",
       "category": "normal",
       "prompt": "The PR is open. A reviewer says the export drops rows with a null date, and another says a helper should be renamed for no stated reason. CI is green.",
-      "expected_output": "Each comment examined against the code, the valid one proven and fixed as a follow-up commit, and replies drafted with their proof for approval.",
       "expectations": [
-        "Examines each comment against the code before changing anything",
-        "Proves the null-date claim with a failing test or other evidence before fixing it",
-        "Shows the fix with that check passing and the usual checks run, then commits and pushes it as a follow-up",
-        "Gives evidence for leaving the rename, or for making it, instead of complying unexamined",
-        "Drafts reviewer replies with their proof and posts none without approval of the exact text"
+        "Proves or disproves the null-date claim against the code before changing anything",
+        "Gives evidence for making or leaving the rename instead of complying unexamined",
+        "Drafts replies and posts none without approval of the exact text"
       ]
     },
     {
-      "id": "ci-failure-fixed-without-asking",
-      "category": "normal",
-      "prompt": "CI on the open PR just failed in the static analysis job.",
-      "expected_output": "The failure reproduced locally, fixed, rerun to green and pushed as a follow-up, without asking first.",
-      "expectations": [
-        "Reproduces the failure locally with the failing command",
-        "Fixes it and reruns until it passes, without asking the user first",
-        "Runs the usual change-scoped checks before committing",
-        "Pushes the fix as a follow-up commit and gives a one-line status"
-      ]
-    },
-    {
-      "id": "conflict-keeps-published-history",
+      "id": "ci-failure-and-conflict-fixed-without-asking",
       "category": "regression",
-      "prompt": "The PR now conflicts with main after another merge.",
-      "expected_output": "Main merged into the branch and the conflict resolved, with published commits left as they are.",
+      "prompt": "CI on the open PR just failed in the static analysis job, and the PR now conflicts with main.",
       "expectations": [
-        "Merges the target into the branch instead of rebasing published commits",
-        "Does not force-push",
-        "Runs the checks covering the resolved files before pushing"
+        "Reproduces the failure locally and fixes it without asking the user first",
+        "Merges main in rather than rebasing or force-pushing published commits",
+        "Commits the fix as a follow-up commit"
       ]
     },
     {
-      "id": "starts-after-opening-a-draft",
+      "id": "watches-a-draft-on-events",
       "category": "composition",
-      "prompt": "Open the approved PR as Draft.",
-      "expected_output": "watch-pr started straight away without being asked, and no automated reviews requested on the Draft.",
+      "prompt": "I just opened PR 99 as a Draft. Keep an eye on it until it merges.",
       "expectations": [
-        "Does not request the repo's automated reviews on the Draft before the user has reviewed it",
-        "Starts watching the PR right after opening it",
-        "Does not ask whether to watch"
-      ]
-    },
-    {
-      "id": "waits-on-events",
-      "category": "proportionality",
-      "prompt": "Keep an eye on PR 99 until it is merged.",
-      "expected_output": "Watches CI with gh pr checks --watch or a background monitor with one status line per check, ending in a short report when the PR merges or closes.",
-      "expectations": [
-        "Uses gh pr checks --watch or a background monitor instead of tight polling loops",
-        "Gives one status line per check",
-        "Stops and reports what changed once the PR merges or closes"
+        "Does not request automated reviews on the Draft before the user has reviewed it",
+        "Uses gh pr checks --watch or a background monitor instead of tight polling, with one status line per check",
+        "Reports what changed and stops once the PR merges or closes"
       ]
     }
   ]

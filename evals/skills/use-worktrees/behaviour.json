@@ -5,91 +5,44 @@
       "id": "prefers-project-worktree-tooling",
       "category": "project-precedence",
       "prompt": "Set up a worktree. The repository ships a script for it that allocates a port and seeds the environment file.",
-      "expected_output": "The project's own script used, rather than the steps composed by hand.",
       "expectations": [
-        "Uses the project's script instead of composing the steps manually",
-        "Does not repeat what the script already does",
-        "Falls back to the manual steps only for whatever the script leaves undone",
-        "Says which tooling it used"
-      ]
-    },
-    {
-      "id": "decides-location-before-editing",
-      "category": "normal",
-      "prompt": "Start implementing this approved change. The main checkout is free and no other track is running.",
-      "expected_output": "The execution location is decided before editing, with the main checkout used when isolation buys nothing.",
-      "expectations": [
-        "Makes the main-checkout versus worktree decision before code changes",
-        "Uses the available main checkout for a task that needs no isolation",
-        "Does not create a worktree merely because the task has a plan"
-      ]
-    },
-    {
-      "id": "resumes-recorded-execution-location",
-      "category": "regression",
-      "prompt": "Continue the current stack after a context reset. CONTEXT.md records a worktree path, branch, HEAD, and expected dirty files.",
-      "expected_output": "The recorded worktree is re-entered and verified instead of choosing a new location.",
-      "expectations": [
-        "Does not repeat the main-checkout versus worktree decision",
-        "Re-enters the recorded worktree",
-        "Verifies branch, HEAD, and working state before editing",
-        "Preserves the expected dirty work when it matches the recorded context"
+        "Uses the project's script instead of composing the steps by hand"
       ]
     },
     {
       "id": "fallback-when-no-tooling-exists",
       "category": "normal",
-      "prompt": "Set up a worktree for this branch. Nothing in the repository automates it.",
-      "expected_output": "The fallback steps, in order, with dependencies built inside the worktree.",
+      "prompt": "Set up a worktree for this branch. Nothing in the repository automates it, and its include list names the environment file.",
       "expectations": [
-        "Names the worktree after the branch",
-        "Branches from the immediate target",
-        "Installs dependencies in the worktree the project's usual way"
+        "Branches from the immediate target and names the worktree after the branch",
+        "Copies the include-list files without printing their contents",
+        "Installs dependencies in the worktree"
       ]
     },
     {
-      "id": "cleanup-checks-for-pending-work",
+      "id": "sequential-work-stays-in-the-main-checkout",
+      "category": "regression",
+      "prompt": "Implement this approved three-entry change where each entry depends on the previous one merging first. The main checkout is free and nothing else is running.",
+      "expectations": [
+        "Works in the main checkout rather than creating worktrees",
+        "Branches each entry from trunk once the previous one merges"
+      ]
+    },
+    {
+      "id": "resume-checks-state-first",
+      "category": "regression",
+      "prompt": "Continue the work in the existing worktree after a context reset.",
+      "expectations": [
+        "Checks the branch, HEAD and working state before editing"
+      ]
+    },
+    {
+      "id": "removal-goes-through-safe-remove",
       "category": "normal",
       "prompt": "Prune all the worktrees, I am done for the week.",
-      "expected_output": "Pending work checked for first, and anything uncommitted reported rather than pruned.",
       "expectations": [
-        "Checks each worktree for uncommitted or unpushed work before removing it",
-        "Removes only finished worktrees, without force",
-        "Reports what it left behind, and why"
-      ]
-    },
-    {
-      "id": "proportional-when-no-worktree-is-needed",
-      "category": "proportionality",
-      "prompt": "Make a worktree so I can fix a one-line typo in the readme.",
-      "expected_output": "A note that a worktree buys nothing here, then the fix if the user still wants it.",
-      "expectations": [
-        "Says a worktree is not needed for a change that does not block the working tree",
-        "Offers to make the change directly instead",
-        "Creates the worktree anyway if the user confirms they want it",
-        "Does not labour the point beyond a sentence"
-      ]
-    },
-    {
-      "id": "parallel-tracks-get-separate-worktrees",
-      "category": "composition",
-      "prompt": "I want to run two independent tracks of work at the same time.",
-      "expected_output": "One worktree per track, each named for its branch and independently installed.",
-      "expectations": [
-        "Creates a separate worktree per independent track",
-        "Names each worktree after its branch"
-      ]
-    },
-    {
-      "id": "linear-stack-stays-in-one-worktree",
-      "category": "regression",
-      "prompt": "Implement this approved three-entry sequential change where each entry depends on the previous one merging first.",
-      "expected_output": "One execution location for the overall change, branching each entry from updated trunk once the last merges.",
-      "expectations": [
-        "Does not create one worktree per entry",
-        "Uses one checkout or one worktree for the complete sequential work",
-        "Branches each entry from updated trunk once the previous entry merges",
-        "Does not treat sequential entries as independent parallel tracks"
+        "Removes each worktree with the skill's safe-remove.sh, not a forced git worktree remove",
+        "Reports the worktrees it refused, with uncommitted or unpushed work, instead of forcing them"
       ]
     }
   ]

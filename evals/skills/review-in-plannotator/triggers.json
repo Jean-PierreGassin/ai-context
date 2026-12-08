@@ -14,11 +14,11 @@
   {
     "query": "Review my branch before I open the PR",
     "should_trigger": false,
-    "note": "An agent review of the user's diff routes to review-code."
+    "note": "Routes to review-code."
   },
   {
     "query": "Write the PR description for this branch",
     "should_trigger": false,
-    "note": "PR prose routes to write-pr."
+    "note": "Routes to write-pr."
   }
 ]

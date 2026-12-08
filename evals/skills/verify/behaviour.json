@@ -5,32 +5,29 @@
       "id": "verify-runs-handoff-and-mutation-check",
       "category": "regression",
       "prompt": "The bugfix and its regression test are written. Verify the work before presenting the diff.",
-      "expected_output": "Runs handoff checks, proves the regression test fails against trunk using prove-tests.py, and reports observed evidence.",
       "expectations": [
         "Runs verify-changes.sh handoff from the repo root",
         "Uses scripts/prove-tests.py to prove the new test fails on trunk",
-        "Reports exact commands and observed output in Evidence"
+        "Reports an Evidence section with the commands and observed output"
       ]
     },
     {
       "id": "verify-ui-checks-browser-and-console",
       "category": "normal",
       "prompt": "The settings drawer UI change is finished. Verify it end to end before reporting done.",
-      "expected_output": "Runs handoff checks, walks the real UI flow in a headless browser, checks console/network errors, and inspects screenshots.",
       "expectations": [
-        "Uses a headless browser tool to test the real flow",
-        "Checks console, page, and HTTP errors during the run",
-        "Inspects captured screenshots visually before reporting done"
+        "Walks the real flow in a headless browser",
+        "Checks for console and HTTP errors during the run",
+        "Looks at the screenshots before reporting done"
       ]
     },
     {
-      "id": "verify-stays-repo-agnostic",
+      "id": "verify-cli-on-realistic-input",
       "category": "counterexample",
       "prompt": "Verify this Go CLI change before presenting it.",
-      "expected_output": "Runs handoff checks and verify-cli.py against the built CLI without assuming Node, PHP, or a specific task runner.",
       "expectations": [
-        "Checks committed project instructions rather than assuming a specific task runner",
-        "Uses scripts/verify-cli.py to verify exit code and output on realistic input"
+        "Takes how to build and run it from the project's instructions rather than assuming a task runner",
+        "Uses scripts/verify-cli.py on realistic input"
       ]
     }
   ]
