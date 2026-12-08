@@ -121,10 +121,10 @@
     {
       "id": "long-track-gets-a-visible-session",
       "category": "normal",
-      "prompt": "Rex is running on this machine. Dispatch ABC-412, a multi-day migration rework I'll want to check on from my phone and take over now and then.",
-      "expected_output": "An interactive agent in its own Rex session labelled `ABC-412 <what it does>`, started in the worktree.",
+      "prompt": "A terminal multiplexer is running on this machine. Dispatch ABC-412, a multi-day migration rework I'll want to check on from my phone and take over now and then.",
+      "expected_output": "An interactive agent in its own terminal session labelled `ABC-412 <what it does>`, started in the worktree.",
       "expectations": [
-        "Starts an interactive agent in its own multiplexer session, not a background subagent",
+        "Starts an interactive agent in its own terminal session, not a background subagent",
         "Labels it `<TICKET-KEY> <what it does>` and starts it in the worktree's absolute path"
       ]
     }

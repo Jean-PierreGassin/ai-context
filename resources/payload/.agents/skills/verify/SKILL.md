@@ -3,17 +3,13 @@ name: verify
 description: Verify finished work end to end before reporting it done, combining automated checks, mutation-proving tests, and real runtime or visual checks. Use when work looks done, before presenting a diff, or before claiming a fix works.
 ---
 
-Verify the finished change against the real system before calling it done.
+`${XDG_CONFIG_HOME:-$HOME/.config}/agents/verify` and the project's instructions say how to start the app, its URL, dev auth and log paths.
 
-Check `${XDG_CONFIG_HOME:-$HOME/.config}/agents/verify` when it exists, plus the project's committed instructions, for how to start the app, its base URL, any local dev auth shortcut, and log file paths.
-
-## Process
-
-1. Run `sh <agents>/hooks/verify-changes.sh handoff` from the repository root (using the repo's `.agents/` or `~/.agents/`) and fix anything it flags.
-2. Check `git diff --name-only` against trunk and run the matching runtime checks (the `scripts/` helpers live inside this skill's directory):
-   - **New or changed tests:** run `python3 scripts/prove-tests.py -- <test command>` to confirm they fail against the trunk version of the changed files.
-   - **Backend, HTTP, or API changes:** start or target the local app and run `python3 scripts/verify-http.py --url <url> --expect-status <code>` (plus `--log-file <path>` when the app writes logs) to check status, body, and server logs.
-   - **CLI or script changes:** run `python3 scripts/verify-cli.py -- <command>` on realistic inputs to check exit code, stdout, and stderr.
-   - **UI or visual changes:** use whatever headless browser tool is available in the environment to walk the real flow, confirm zero console, page, or HTTP `>= 400` errors, capture screenshots of key states, and inspect them visually.
-3. Loop on any failing check until everything passes without weakening assertions or skipping cases.
-4. Report the Evidence section with the exact commands run, observed output/exit status, and visual or log check results. Name anything you could not verify.
+1. Run `sh <agents>/hooks/verify-changes.sh handoff` from the repo root (the repo's `.agents/` or `~/.agents/`) and fix what it flags.
+2. Run the checks the diff calls for, using this skill's `scripts/`:
+   - Changed tests: `python3 scripts/prove-tests.py -- <test command>` proves they fail on trunk.
+   - HTTP or API: `python3 scripts/verify-http.py --url <url> --expect-status <code>`, with `--log-file <path>` when there are logs.
+   - CLI or scripts: `python3 scripts/verify-cli.py -- <command>` on realistic input.
+   - UI: walk the real flow in a headless browser with no console or HTTP errors, and look at the screenshots.
+3. Fix and rerun until everything passes, without weakening assertions.
+4. Report an Evidence section: commands, observed output, and anything you couldn't verify.
