@@ -69,6 +69,7 @@ A hook that fails does not stop the agent, so a check that crashed would otherwi
 - A crash is reported once per session per hook to you and the agent ("the watch-pr check crashed (KeyError); it did not run"), without blocking work.
 - `block-no-verify` is a guard, so it fails closed: input it cannot read is denied with the reason, and `onFailure: block` denies the command when the hook cannot run or times out.
 - A run that was stopped before it finished, usually at its timeout, is reported once by the next hook run.
+- Without `python3`, `verify-changes` and `watch-pr` say on each run that they did not run.
 - `ai-context hooks status` summarises the last day and week: runs, crashes, timeouts, blocks, findings, median and 95th percentile duration, and any hook configured in the global or project Claude settings that has not run. `block-no-verify` and `watch-pr` skip commands with no Git or pull request text before logging, so a quiet week can show no runs.
 
 ## Change checks

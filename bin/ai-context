@@ -132,7 +132,7 @@ case "$command_name" in
     ;;
   hooks)
     [[ $# -eq 1 && "$1" == status ]] || fail 'usage: ai-context hooks status'
-    exec python3 -I "$repository_root/scripts/hook_status.py" \
+    exec python3 -I -X pycache_prefix="${XDG_CACHE_HOME:-$HOME/.cache}/agent-hooks" "$repository_root/scripts/hook_status.py" \
       --settings "$HOME/.claude/settings.json" --settings "$caller_dir/.claude/settings.json"
     ;;
   install | doctor | history | rollback) ;;

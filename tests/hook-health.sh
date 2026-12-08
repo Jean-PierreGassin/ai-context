@@ -120,6 +120,23 @@ expect 'status names configured hooks with no runs' 'No runs in the last 7 days:
 expect 'status names configured hooks it cannot see' 'Not logged: migration-generator' "$status_output"
 expect 'status has a help topic' 'hooks status' "$("$repository_root/bin/ai-context" help hooks)"
 
+readonly no_python="$temporary_root/no-python"
+mkdir -p "$no_python"
+for tool in sh cat dirname; do
+  ln -s "$(command -v "$tool")" "$no_python/$tool"
+done
+expect 'a missing interpreter is reported by watch-pr' '"systemMessage": "The watch-pr check did not run: python3 was not found' \
+  "$(bash_event one 'git push' | PATH="$no_python" sh "$hooks/watch-pr.sh")"
+expect 'a missing interpreter is reported by verify-changes' '"systemMessage": "The verify-changes check did not run: python3 was not found' \
+  "$(bash_event one 'git status' | PATH="$no_python" sh "$hooks/verify-changes.sh" edit)"
+
+readonly release="$temporary_root/release"
+mkdir -p "$release"
+cp -R "$repository_root/bin" "$repository_root/scripts" "$repository_root/resources" "$release/"
+find "$release" -name __pycache__ -prune -exec rm -rf {} +
+(cd "$project" && HOME="$temporary_root/home" "$release/bin/ai-context" hooks status >/dev/null)
+expect 'status leaves no bytecode in the payload' '^$' "$(find "$release" -name __pycache__)"
+
 if ((failures > 0)); then
   exit 1
 fi
