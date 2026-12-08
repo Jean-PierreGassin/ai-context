@@ -131,11 +131,14 @@ The same hook flags changes that make work easier to pass rather than more corre
 ```text
 added my-app *.ts @ts-(ignore|expect-error)
 added my-app tests/*.ts \b(it|describe)\.skip\(
+removed my-app tests/*.ts \bexpect\(
 changed my-app tsconfig.json
+changed * *AGENTS.md agent instructions change outside the task
 ```
 
 - `added <repository> <path glob> <pattern>` matches lines the edit adds
-- `changed <repository> <path glob>` matches files the edit writes
+- `removed <repository> <path glob> <pattern>` matches lines the edit deletes without adding as many matching lines back, so a deleted assertion is flagged and a reworded one is not
+- `changed <repository> <path glob> [<reason>]` matches files the edit writes, and shows the reason when there is one
 
 Each finding is reported once per session. The agent undoes it or says why it is needed. Nothing is refused.
 
