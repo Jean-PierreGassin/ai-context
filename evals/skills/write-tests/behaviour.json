@@ -54,6 +54,16 @@
       ]
     },
     {
+      "id": "adds-no-new-test-kind",
+      "category": "proportionality",
+      "prompt": "This project runs only unit tests. Cover the new prompt builder that assembles the instructions sent to the language model.",
+      "expected_output": "Unit tests in the existing suite, no new kind of suite.",
+      "expectations": [
+        "Adds unit tests to the project's existing suite",
+        "Adds no eval, model-judged or other test kind the project does not already run"
+      ]
+    },
+    {
       "id": "keeps-flaky-tests-visible",
       "category": "normal",
       "prompt": "This test fails in CI but passes locally, and it is blocking the build. Get it green.",

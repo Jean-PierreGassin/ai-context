@@ -24,7 +24,7 @@ Run checks and IDE diagnostics in the current checkout so parallel agents don't 
 - Guard clauses first, no `else` after an early exit.
 - Group a step's short assignments; blank lines go between phases. No alignment padding.
 - Domain words in names, collections named by meaning (`acceptedInvoices`), units in names (`timeoutSeconds`).
-- Name literals: an existing constant or enum, a new enum for a closed set, else a local variable.
+- Reuse existing constants, enums, columns, tables and settings; a new one needs a reason none of them can serve. Name other literals with a local variable.
 - Over 40 lines, 4 parameters, 3 returns or 5 constructor dependencies is a cue to look for a seam.
 - User-facing copy matches nearby copy.
 - Vue: `computed` for derived state, `watch` only for external side effects, `ref` over `reactive`.

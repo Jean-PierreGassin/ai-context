@@ -96,6 +96,16 @@
       ]
     },
     {
+      "id": "reuses-existing-enum-and-column",
+      "category": "regression",
+      "prompt": "Show which refunds were paid as store credit. The refunds table has a method column backed by an existing refund method enum, which already has a store credit case.",
+      "expected_output": "The existing column and enum, nothing new.",
+      "expectations": [
+        "Reads store credit from the existing method column and enum",
+        "Adds no new column, enum, constant, flag or setting for it"
+      ]
+    },
+    {
       "id": "small-change-stays-small",
       "category": "proportionality",
       "prompt": "A template throws a deprecation warning when one of the fields it formats is missing. Guard it.",
