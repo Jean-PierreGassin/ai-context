@@ -24,12 +24,14 @@ temporary_root=
 readonly payload_root="$repository_root/resources/payload"
 readonly legacy_ownership="$repository_root/resources/previous-owned-skill-paths.txt"
 readonly retired_managed_files="$repository_root/resources/retired-managed-files.txt"
+readonly legacy_permissions="$repository_root/resources/previous-owned-permissions.txt"
 target_root="$(resolve_target_root "$scope" "$caller_dir")"
 readonly target_root
 
 # Claude Code reads skills from its own root, so every canonical skill path is also installed under .claude/skills.
 desired_skill_paths() {
-  find "$payload_root/.agents/skills" -type f -print \
+  payload_files "$payload_root/.agents/skills" \
+    | tr '\0' '\n' \
     | sed "s|^$payload_root/||" \
     | sed -e 'p' -e 's|^\.agents/|.claude/|' \
     | sort
@@ -106,7 +108,7 @@ install_claude_skills() {
       "$source_path" \
       "$target_root/.claude/skills/$relative_path" \
       "${display_prefix}.claude/skills/$relative_path"
-  done < <(find "$payload_root/.agents/skills" -type f -print0 | sort -z)
+  done < <(payload_files "$payload_root/.agents/skills")
 }
 
 install_project() {
@@ -120,7 +122,7 @@ install_project() {
         ;;
     esac
     copy_managed_file "$source_path" "$target_root/$relative_path" "$relative_path"
-  done < <(find "$payload_root" -type f -print0 | sort -z)
+  done < <(payload_files "$payload_root")
   install_claude_skills ''
 
   ensure_import "$target_root/CLAUDE.md" '@AGENTS.md' 'CLAUDE.md'
@@ -163,13 +165,13 @@ install_global() {
           "$home_display/.agents/$relative_path"
         ;;
     esac
-  done < <(find "$payload_root/.agents" -type f -print0 | sort -z)
+  done < <(payload_files "$payload_root/.agents")
 
   while IFS= read -r -d '' source_path; do
     local relative_path="${source_path#"$payload_root/.claude/"}"
     if [[ "$relative_path" == settings.json ]]; then continue; fi
     copy_managed_file "$source_path" "$target_root/.claude/$relative_path" "$home_display/.claude/$relative_path"
-  done < <(find "$payload_root/.claude" -type f -print0 | sort -z)
+  done < <(payload_files "$payload_root/.claude")
   install_claude_skills "$home_display/"
 
   local global_claude_instructions
@@ -201,7 +203,8 @@ install_structured_configuration() {
     replace_config_file "$payload_root/.codex/config.toml" "$target_root/.codex/config.toml" "${display_prefix}.codex/config.toml"
     replace_config_file "$codex_hooks_source" "$target_root/.codex/hooks.json" "${display_prefix}.codex/hooks.json"
   else
-    merge_json_file "$claude_settings_source" "$target_root/.claude/settings.json" "${display_prefix}.claude/settings.json"
+    merge_json_file "$claude_settings_source" "$target_root/.claude/settings.json" "${display_prefix}.claude/settings.json" \
+      "$temporary_root/owned-permissions"
     merge_toml_file "$payload_root/.codex/config.toml" "$target_root/.codex/config.toml" "${display_prefix}.codex/config.toml"
     merge_json_file "$codex_hooks_source" "$target_root/.codex/hooks.json" "${display_prefix}.codex/hooks.json"
   fi
@@ -280,7 +283,7 @@ apply_installation() {
   fi
   python3 "$repository_root/scripts/state.py" set-ownership \
     --scope "$scope" --target "$target_root" --payload "$payload_root" --state-root "$state_root" \
-    --installed-paths "$temporary_root/installed-paths"
+    --installed-paths "$temporary_root/installed-paths" --legacy-permissions "$legacy_permissions"
   printf '\n'
   success "Installed: $changed_count changed, $skipped_count unchanged"
   if ! command -v plannotator >/dev/null 2>&1; then
@@ -294,6 +297,9 @@ main() {
   python3 "$repository_root/scripts/state.py" installed-hashes \
     --scope "$scope" --target "$target_root" --payload "$payload_root" \
     --state-root "$(resolve_state_root)" >"$temporary_root/installed-hashes"
+  python3 "$repository_root/scripts/state.py" owned-permissions \
+    --scope "$scope" --target "$target_root" --payload "$payload_root" \
+    --state-root "$(resolve_state_root)" --legacy-permissions "$legacy_permissions" >"$temporary_root/owned-permissions"
   : >"$temporary_root/installed-paths"
 
   plan_installation

@@ -101,7 +101,7 @@ install_stub_tools() {
 create_project_fixture() {
   mkdir -p "$project_root/.claude" "$project_root/.codex"
   printf '# Existing\n' >"$project_root/CLAUDE.md"
-  printf '{"enabledPlugins":{"custom@example":true},"permissions":{"deny":["Read(private.txt)"]}}\n' >"$project_root/.claude/settings.json"
+  printf '{"enabledPlugins":{"custom@example":true},"permissions":{"allow":["Bash(foo:*)","Bash(gh pr merge:*)"],"deny":["Read(private.txt)"]}}\n' >"$project_root/.claude/settings.json"
   printf 'model = "custom"\napproval_policy = "never"\n\n[marketplaces.team]\nsource = "private"\n\n[tui]\ncustom = true\n' >"$project_root/.codex/config.toml"
 }
 
@@ -139,7 +139,10 @@ test_project_install() {
   assert_every_skill_resource_installed
 
   assert_jq '.enabledPlugins["custom@example"] == true' "$project_root/.claude/settings.json"
-  assert_jq '.permissions.deny | index("Read(private.txt)") == null' "$project_root/.claude/settings.json"
+  assert_jq '.permissions.deny | index("Read(private.txt)") != null' "$project_root/.claude/settings.json"
+  assert_jq '.permissions.allow | index("Bash(foo:*)") != null' "$project_root/.claude/settings.json"
+  assert_jq '.permissions.allow | index("Bash(gh pr merge:*)") == null' "$project_root/.claude/settings.json"
+  assert_jq '.permissions.ask | index("Bash(gh pr merge:*)") != null' "$project_root/.claude/settings.json"
   assert_jq '.permissions.deny | index("Edit(.env)") != null' "$project_root/.claude/settings.json"
   assert_toml 'data["model"] == "custom"' "$project_root/.codex/config.toml"
   assert_toml 'data["marketplaces"]["team"]["source"] == "private"' "$project_root/.codex/config.toml"
@@ -273,6 +276,22 @@ test_upgrade_updates_unmodified_managed_files() {
   cmp -s "$release_root/resources/payload/$hook_path" "$upgrade_root/$hook_path" \
     || fail 'upgrade left an unmodified managed file at its previous release'
 
+  jq '.permissions.allow += ["Bash(release-tool:*)"]' "$release_root/resources/payload/.claude/settings.json" >"$fixture_root/release-settings"
+  mv "$fixture_root/release-settings" "$release_root/resources/payload/.claude/settings.json"
+  run_release_install
+  jq '.permissions.allow += ["Bash(foo:*)"]' "$upgrade_root/.claude/settings.json" >"$fixture_root/user-settings"
+  mv "$fixture_root/user-settings" "$upgrade_root/.claude/settings.json"
+  jq '.permissions.allow -= ["Bash(release-tool:*)"]' "$release_root/resources/payload/.claude/settings.json" >"$fixture_root/release-settings"
+  mv "$fixture_root/release-settings" "$release_root/resources/payload/.claude/settings.json"
+  run_release_install
+  assert_jq '.permissions.allow | index("Bash(release-tool:*)") == null and index("Bash(foo:*)") != null' "$upgrade_root/.claude/settings.json"
+
+  mkdir -p "$release_root/resources/payload/.agents/hooks/agent_hooks/__pycache__"
+  printf 'bytecode' >"$release_root/resources/payload/.agents/hooks/agent_hooks/__pycache__/main.cpython-314.pyc"
+  printf 'bytecode' >"$release_root/resources/payload/.agents/checks/stray.pyc"
+  run_release_install
+  [[ -z "$(find "$upgrade_root" -name __pycache__ -o -name '*.pyc')" ]] || fail 'install copied Python bytecode'
+
   printf '# local edit\n' >>"$upgrade_root/$hook_path"
   printf '# another release\n' >>"$release_root/resources/payload/$hook_path"
   run_release_install
@@ -287,6 +306,7 @@ test_upgrade_updates_unmodified_managed_files() {
   run_release_install
   grep -Fxq 'next release' "$upgrade_home/.agents/AGENTS.md" \
     || fail 'upgrade left the unmodified global instructions at their previous release'
+  [[ -z "$(find "$upgrade_home" -name __pycache__ -o -name '*.pyc')" ]] || fail 'global install copied Python bytecode'
   HOME="$previous_home"
   export HOME
   scope=project
