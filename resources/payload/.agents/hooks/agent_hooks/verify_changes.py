@@ -560,7 +560,17 @@ def ran_tools_since(checked: dict[str, int], sizes: dict[str, int]) -> bool:
     return any(has_tool_use(path, checked.get(path, 0) if checked.get(path, 0) <= size else 0, size) for path, size in sizes.items())
 
 
+def located(hook_event: dict[str, Any], root: str, failure: str) -> str:
+    cwd = str(hook_event.get("cwd") or "")
+    is_working_repository = bool(cwd) and os.path.isdir(cwd) and repository.toplevel(cwd) == root
+
+    return failure if is_working_repository else "In " + root + ", " + failure
+
+
 def turn_style_report(config: Config, hook_event: dict[str, Any]) -> str:
+    if hook_event.get("stop_hook_active"):
+        return ""
+
     store = turn_style_store(hook_event)
     checked = store.load()
     sizes = transcript_sizes(hook_event)
@@ -581,7 +591,7 @@ def turn_style_report(config: Config, hook_event: dict[str, Any]) -> str:
         baseline = previous.get("baseline", "")
         root_failures, is_truncated = session_style_failures(config, hook_event, root, baseline)
         checked_roots[root] = {"baseline": baseline or head(root), "fingerprint": "" if is_truncated else fingerprint}
-        found += root_failures
+        found += [located(hook_event, root, failure) for failure in root_failures]
 
     is_complete = all(checked_root.get("fingerprint") for checked_root in checked_roots.values())
     store.update(lambda stored: stored.update({"roots": checked_roots, "transcripts": sizes, "complete": is_complete}))
@@ -589,7 +599,7 @@ def turn_style_report(config: Config, hook_event: dict[str, Any]) -> str:
     if not found:
         return ""
 
-    return "The style check flagged lines added this session, including changes made from the shell or by scripts:\n\n" + "\n\n".join(found)
+    return "The style check flagged new lines on the branch, however they were written:\n\n" + "\n\n".join(found)
 
 
 def run_turn(settings: Settings, hook_event: dict[str, Any]) -> None:

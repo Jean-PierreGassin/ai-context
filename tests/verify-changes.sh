@@ -318,6 +318,17 @@ expect 'a turn that ran no tools skips the repository check' '^$' "$(gated_turn)
 printf '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"toolu_gate","name":"Bash","input":{}}]}}\n' >>"$gated_transcript"
 expect 'a turn that ran a tool checks the repository' '"decision": "block".*unprompted.ts:1 if without braces' "$(gated_turn)"
 
+for number in $(seq 1 17); do
+  printf 'if (many%s) return;\n' "$number"
+done >"$shell_project/many.ts"
+printf '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"toolu_many","name":"Bash","input":{}}]}}\n' >>"$gated_transcript"
+expect 'a turn shows the first findings of a long list' '"decision": "block".*many.ts:15 if without braces' "$(gated_turn)"
+expect 'a retried stop does not block on style findings again' '^$' "$(run_hook turn '{"session_id":"gated","cwd":"'"$shell_project"'","transcript_path":"'"$gated_transcript"'","stop_hook_active":true}')"
+expect 'the next turn shows the rest of a long list' '"decision": "block".*many.ts:17 if without braces' "$(gated_turn)"
+
+printf 'if (elsewhere) return;\n' >"$shell_project/elsewhere.ts"
+expect 'a turn names an edited repository outside the working directory' '"decision": "block".*In [^"]*shell-project, python3 on[^"]*elsewhere.ts:1 if without braces' "$(run_hook turn '{"session_id":"shell","cwd":"'"$temporary_root"'"}')"
+
 expect 'a turn outside any repository the session touched is silent' '^$' "$(run_hook turn '{"session_id":"elsewhere","cwd":"'"$temporary_root"'"}')"
 
 if ((failures > 0)); then

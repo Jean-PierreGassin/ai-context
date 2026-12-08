@@ -70,6 +70,8 @@ TOOL_DIRECTIVES = (
     "fmt:",
     "go:",
     "+build",
+    "Output:",
+    "Unordered output:",
     "nolint",
     "NOLINT",
     "clang-format",

@@ -83,7 +83,7 @@ Each check line is `<phase> <repository> <path glob> <command>`:
 
 Commands run from the repository root. `edit` checks run side by side; `turn` and `handoff` checks run one at a time per repository. A missing command is skipped.
 
-A failed check is reported to the agent once. A finding that names a `path:line` is remembered by its file, rule and line text, so moving the line does not report it again. A failed `turn` check blocks once; after one fix attempt it is shown to you instead. State is per session, and a subagent's edits are its own: they never fail its parent's turn.
+A failed check is reported to the agent once. A finding that names a `path:line` is remembered by its file, rule and line text, so moving the line does not report it again. A failed `turn` check blocks once; after one fix attempt it is shown to you instead. State is per session, and a subagent's edits are its own: they never fail its parent's configured `turn` checks. The bundled style check at the end of a turn does cover repositories a subagent edited, naming the repository when it is not the working directory's.
 
 `edit` and `turn` checks you configure see only the agent's Edit and Write tool changes. `handoff` checks see every change on the branch, however it was made.
 
@@ -98,6 +98,7 @@ When a review catches a repeat mistake, `review-code` proposes a deterministic r
 - Lines come from the branch's diff against trunk (untracked files count fully, a moved file only its changed lines), limited to files changed since the session's first turn check, so a commit made during the session counts and lines merged in from trunk do not
 - Without a trunk to compare against, the session's first turn check is the baseline
 - The check is skipped when no tool ran since the last one, or when the working tree's status, `HEAD` and changed files' sizes and modification times are unchanged
+- It blocks once per stop: a retried stop skips it, and findings past the first 15 come at the next stop
 
 A line whose finding was already reported at a turn or a handoff is not checked again until it changes, and a turn does not repeat a finding an edit reported, so a finding kept on purpose blocks once. A moved file counts only its changed lines at handoff too. It judges only `$ADDED_LINES` and picks the rules for each file itself:
 
