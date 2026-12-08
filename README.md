@@ -45,6 +45,8 @@ ai-context install --dry-run --verbose  # preview every affected path
 
 The installer merges Claude and Codex configuration. Settings it manages take its values; other settings and hooks are kept unless you pass `--replace-config`.
 
+Claude may push and open pull requests without a prompt, but `gh pr merge` always asks (`permissions.ask`), so a merge waits for you. Permission lists the installer manages replace the installed ones, so upgrading removes the earlier `gh pr merge` allow entry.
+
 Later installs update packaged skill files and remove only stale files it previously installed. Unmanaged files are kept. Every install and rollback saves the previous state.
 
 ## Hooks

@@ -81,3 +81,10 @@ jq -e '.permissions.allow | index("Bash(git push:*)") != null' "$target" >/dev/n
 jq -e '.model == "opus" and .effortLevel == "high"' "$target" >/dev/null
 jq -e '.disableAgentView == true' "$target" >/dev/null
 jq -e '.env.CLAUDE_CODE_EXPERIMENTAL_CODE_MODE == "1" and .env.MY_TOOL_HOME == "/opt/mine"' "$target" >/dev/null
+
+printf '%s\n' '{"permissions":{"allow":["Bash(git push:*)","Bash(gh pr create:*)","Bash(gh pr merge:*)"],"ask":[]}}' >"$target"
+merge_json_file "$repository_root/resources/payload/.claude/settings.json" "$target" '.claude/settings.json'
+jq -e '.permissions.allow | index("Bash(gh pr merge:*)") == null' "$target" >/dev/null
+jq -e '.permissions.ask | index("Bash(gh pr merge:*)") != null' "$target" >/dev/null
+jq -e '.permissions.allow | index("Bash(git push:*)") != null and index("Bash(gh pr create:*)") != null' "$target" >/dev/null
+jq -e '[.autoMode.allow[] | select(test("gh pr merge"))] | all(test("permission prompt"))' "$target" >/dev/null
