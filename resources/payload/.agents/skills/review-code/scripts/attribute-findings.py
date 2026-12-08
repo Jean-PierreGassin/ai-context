@@ -36,6 +36,7 @@ REPRODUCTION_TIMEOUT_SECONDS = 600
 SCRATCH_DIRECTORY = "attribution-tmp"
 CLONE_NOFOLLOW = 1
 UNCLONABLE = "unverified: ignored folders cannot be cloned copy-on-write here"
+UNWRITABLE = "unverified: no writable folder next to the checkout"
 GROUPS = {
     "introduced": "findings",
     "pre-existing": "not_caused_by_this_change",
@@ -365,11 +366,40 @@ def failure_signature(run: Run, tree: pathlib.Path) -> frozenset[str]:
     return frozenset(normalise(ADDRESS.sub("<address>", DURATION.sub("<time>", line))) for line in failure_lines)
 
 
-def compare_failures(head: Run, base: Run, checkouts: Checkouts) -> str:
+def is_inside_tree(path: str) -> bool:
+    candidate = pathlib.PurePosixPath(path)
+
+    return not candidate.is_absolute() and ".." not in candidate.parts
+
+
+def named_paths(command: str, head_tree: pathlib.Path) -> list[str]:
+    named = []
+
+    for index, argument in enumerate(shlex.split(command)):
+        path = argument.split("::", 1)[0].rstrip("/") or "."
+        target = head_tree / path
+        is_named_test = target.is_file() and prove_tests.is_test_path(path)
+
+        if is_inside_tree(path) and (is_named_test or (index > 0 and target.is_dir())):
+            named.append(path)
+
+    return named
+
+
+def runs_head_only_tests(command: str, checkouts: Checkouts) -> bool:
+    named = named_paths(command, checkouts.head_tree)
+
+    if not named:
+        return bool(checkouts.head_only_tests)
+
+    return any(pathlib.PurePosixPath(test).is_relative_to(path) for test in checkouts.head_only_tests for path in named)
+
+
+def compare_failures(command: str, head: Run, base: Run, checkouts: Checkouts) -> str:
     if base.status is None or LOAD_ERROR.search(base.output):
         return "unverified: base could not load the test"
 
-    if checkouts.head_only_tests:
+    if runs_head_only_tests(command, checkouts):
         return "unverified: test file is new on this branch"
 
     head_signature = failure_signature(head, checkouts.head_tree)
@@ -394,7 +424,7 @@ def reproduction_result(command: str, checkouts: Checkouts) -> str:
     if base.status == 0:
         return "passes on base"
 
-    return compare_failures(head, base, checkouts)
+    return compare_failures(command, head, base, checkouts)
 
 
 def add_worktree(review: ReviewRange, tree: pathlib.Path, revision: str) -> None:
@@ -438,9 +468,7 @@ def check_out_into(tree: pathlib.Path, revision: str, paths: list[str]) -> None:
 
 
 def scratch_root(review: ReviewRange) -> pathlib.Path:
-    common_directory = pathlib.Path(review.git("rev-parse", "--git-common-dir").stdout.strip())
-
-    return (review.root / common_directory).resolve() / SCRATCH_DIRECTORY
+    return review.root.parent / f".{review.root.name}.{SCRATCH_DIRECTORY}"
 
 
 def owner_is_running(name: str) -> bool:
@@ -501,14 +529,20 @@ def prepare_trees(review: ReviewRange, head_tree: pathlib.Path, base_tree: pathl
 
 
 @contextlib.contextmanager
-def checkouts_for(review: ReviewRange) -> Iterator[Checkouts | None]:
+def checkouts_for(review: ReviewRange) -> Iterator[Checkouts | str]:
     root = scratch_root(review)
-    root.mkdir(parents=True, exist_ok=True)
-    scratch = pathlib.Path(tempfile.mkdtemp(prefix=f"{os.getpid()}-", dir=root))
+
+    try:
+        root.mkdir(exist_ok=True)
+        scratch = pathlib.Path(tempfile.mkdtemp(prefix=f"{os.getpid()}-", dir=root))
+    except OSError:
+        yield UNWRITABLE
+        return
+
     head_tree, base_tree = scratch / "head", scratch / "base"
 
     try:
-        yield prepare_trees(review, head_tree, base_tree)
+        yield prepare_trees(review, head_tree, base_tree) or UNCLONABLE
     finally:
         for tree in (head_tree, base_tree):
             if tree.exists():
@@ -533,7 +567,8 @@ def reproduce(findings: list[dict], review: ReviewRange) -> None:
 
     with checkouts_for(review) as checkouts:
         for finding in safe:
-            finding["reproduction_result"] = reproduction_result(finding["reproduction"], checkouts) if checkouts else UNCLONABLE
+            is_ready = isinstance(checkouts, Checkouts)
+            finding["reproduction_result"] = reproduction_result(finding["reproduction"], checkouts) if is_ready else checkouts
 
 
 def apply_reproduction(finding: dict) -> None:

@@ -35,9 +35,9 @@ NESTED_DEPENDENCY_TEST = (
     "import pathlib\nimport unittest\n\n\nclass NestedTest(unittest.TestCase):\n    def test_reads_a_nested_dependency(self):\n"
     "        dependency = pathlib.Path(\"lib/vendor/dep.txt\")\n\n        if dependency.exists():\n            self.fail(dependency.read_text())\n"
 )
-LOCATION_TEST = (
-    "import pathlib\nimport unittest\n\n\nclass LocationTest(unittest.TestCase):\n    def test_runs_outside_the_git_directory(self):\n"
-    "        self.assertNotEqual(pathlib.Path.cwd().parent.parent.name, \"attribution-tmp\")\n"
+GIT_PATH_REFUSING_RUNNER = (
+    "#!/bin/sh\ncase \"$PWD\" in\n*/.git/*)\n    echo 'No tests found, exiting with code 1'\n    exit 1\n    ;;\nesac\n"
+    "echo 'FAIL: value is wrong'\nexit 1\n"
 )
 UNCLONABLE = "unverified: ignored folders cannot be cloned copy-on-write here"
 CLONE_NOFOLLOW = 1
@@ -153,7 +153,7 @@ class AttributeFindingsTests(unittest.TestCase):
         return [item["reproduction_result"] for group in GROUPS[:-1] for item in report[group] if "reproduction_result" in item]
 
     def scratch_root(self) -> pathlib.Path:
-        return self.repo / ".git" / "attribution-tmp"
+        return self.repo.parent / f".{self.repo.name}.attribution-tmp"
 
     def test_added_lines_with_a_new_problem_are_introduced(self) -> None:
         self.commit_base({"app.py": "VALUE = 1\n"})
@@ -310,6 +310,26 @@ class AttributeFindingsTests(unittest.TestCase):
         self.assertEqual(self.reproduction_results(report), ["unverified: test file is new on this branch"])
         self.assertEqual(report["findings"][0]["attribution"], "introduced")
 
+    def test_a_new_test_the_reproduction_does_not_run_leaves_it_comparable(self) -> None:
+        self.commit_base({"app.py": "VALUE = 1\n", "tests/test_app.py": VALUE_TEST, "other/check.py": "CHECKED = True\n"})
+        self.commit_head({"app.py": "VALUE = 1\nVALUE = 1\n", "tests/test_other.py": VALUE_TEST, "other/test_extra.py": VALUE_TEST})
+
+        report = self.attribute([
+            finding("app.py", 2, "VALUE = 1", reproduction=RUN_VALUE_TEST),
+            finding("app.py", 2, "VALUE = 1", reproduction="python3 -m unittest discover -s tests"),
+            finding("app.py", 2, "VALUE = 1", reproduction="python3 -m unittest discover -s other"),
+        ])
+
+        results = {item["reproduction"]: item["reproduction_result"] for group in GROUPS[:-1] for item in report[group]}
+        self.assertEqual(
+            results,
+            {
+                RUN_VALUE_TEST: "fails on base too",
+                "python3 -m unittest discover -s tests": "unverified: test file is new on this branch",
+                "python3 -m unittest discover -s other": "unverified: test file is new on this branch",
+            },
+        )
+
     def test_reproduction_that_passes_on_base_is_introduced(self) -> None:
         self.commit_base({"app.py": "VALUE = 2\n"})
         self.commit_head({
@@ -347,7 +367,7 @@ class AttributeFindingsTests(unittest.TestCase):
         self.assertEqual(report["findings"][0]["reproduction_result"], "passes on base")
 
     def expected_clone_result(self) -> str:
-        return "fails on base too" if filesystem_clones(self.repo / ".git") else UNCLONABLE
+        return "fails on base too" if filesystem_clones(self.repo.parent) else UNCLONABLE
 
     def test_nested_ignored_folders_are_cloned_for_the_run(self) -> None:
         self.commit_base({".gitignore": "vendor/\n", "lib/code.py": "VALUE = 1\n", "app.py": "VALUE = 1\n", "tests/test_nested.py": NESTED_DEPENDENCY_TEST})
@@ -396,16 +416,36 @@ class AttributeFindingsTests(unittest.TestCase):
         self.assertEqual(snapshot(self.repo), before)
         self.assertEqual(len(git(self.repo, "worktree", "list").splitlines()), 1)
 
-    def test_scratch_worktrees_live_in_the_git_directory_and_stale_ones_are_cleared(self) -> None:
-        self.commit_base({"app.py": "VALUE = 1\n", "tests/test_location.py": LOCATION_TEST})
+    def commit_git_path_refusing_runner(self) -> list[dict[str, object]]:
+        self.commit_base({"app.py": "VALUE = 1\n", "tests/runner.sh": GIT_PATH_REFUSING_RUNNER})
+        (self.repo / "tests" / "runner.sh").chmod(0o755)
+        git(self.repo, "commit", "-qam", "make the runner executable")
         self.commit_head({"app.py": f"VALUE = 1\n{FILLER}OTHER = 1\n"})
+
+        return [finding("app.py", 1, "VALUE = 1", reproduction="./tests/runner.sh")]
+
+    def test_scratch_worktrees_sit_outside_git_paths_and_stale_ones_are_cleared(self) -> None:
+        findings = self.commit_git_path_refusing_runner()
         stale = self.scratch_root() / f"{finished_process_id()}-crashed"
         write(stale, {"leftover.txt": "left behind\n"})
 
-        report = self.attribute([finding("app.py", 1, "VALUE = 1", reproduction="python3 -m unittest tests/test_location.py")])
+        report = self.attribute(findings)
 
         self.assertEqual(self.reproduction_results(report), ["fails on base too"])
         self.assertFalse(self.scratch_root().exists())
+        self.assertEqual(len(git(self.repo, "worktree", "list").splitlines()), 1)
+
+    def test_reproduction_is_unverified_without_a_writable_folder_next_to_the_checkout(self) -> None:
+        findings = self.commit_git_path_refusing_runner()
+        self.tmp.chmod(0o555)
+
+        try:
+            report = self.attribute(findings)
+        finally:
+            self.tmp.chmod(0o755)
+
+        self.assertEqual(self.reproduction_results(report), ["unverified: no writable folder next to the checkout"])
+        self.assertEqual(len(git(self.repo, "worktree", "list").splitlines()), 1)
 
 
 if __name__ == "__main__":

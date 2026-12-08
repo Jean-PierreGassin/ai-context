@@ -95,7 +95,7 @@ The `code-reviewer` agent writes its findings as JSON and runs them through `rev
 - **Not caused by this change:** its code is unchanged, away from every change, and occurs as often in that file as at the merge base. Listed separately at `high` effort, dropped at `low`
 - **Improvement:** its code is away from every change and occurs fewer times in that file than at the merge base. Noted, never reported as a finding
 
-A finding with a test reproduction is rerun in head and base worktrees kept in the repository's git directory and removed afterwards. It counts as not caused by the change only when base fails with the same failing tests and messages. A base that cannot load the test, or a test file new on the branch, leaves it unverified. The worktrees get copy-on-write clones of the checkout's ignored folders, such as dependencies, so a run never writes into the checkout. Where the filesystem cannot clone them, the reproduction is skipped and marked unverified.
+A finding with a test reproduction is rerun in head and base worktrees kept in a hidden folder next to the checkout (`.<checkout>.attribution-tmp`) and removed afterwards; without a writable folder there it stays unverified. It counts as not caused by the change only when base fails with the same failing tests and messages. A base that cannot load the test, or a test file new on the branch that the command names or would collect, leaves it unverified. The worktrees get copy-on-write clones of the checkout's ignored folders, such as dependencies, so a run never writes into the checkout. Where the filesystem cannot clone them, the reproduction is skipped and marked unverified.
 
 ### Recurring review findings
 
