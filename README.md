@@ -52,7 +52,7 @@ Later installs update packaged skill files and remove only stale files it previo
 Rules a machine can check run as hooks. Rules that need judgement are plain-English instructions in `AGENTS.md`. Four more hooks:
 
 - `migration-generator` refuses a hand-written Laravel migration and points to `php artisan make:migration`.
-- `block-sed-in-place` refuses `sed -i` in any form (`-i ''`, `-i.bak`, `-I`, `--in-place`, combined flags, through `xargs` or `find -exec`) and points to Edit or Write. In-place `sed` differs between GNU and BSD, and the edit tools keep every change visible. It only reads the command and never runs anything; read-only `sed` is allowed.
+- `block-sed-in-place` refuses `sed -i` in any form (`-i ''`, `-i.bak`, `-I`, `--in-place`, combined flags, through `xargs`, `find -exec` or `sh -c`) and points to Edit or Write. In-place `sed` differs between GNU and BSD, and the edit tools keep every change visible. It only reads the command and never runs anything; read-only `sed` is allowed.
 - `explain-tool-errors` adds one line after a failed shell command whose output shows a BSD flag given to a GNU tool: `stat -f` formats and `cp -c`. Each hint comes once per session and agent.
 - `watch-pr` tells Claude to keep watching a pull request with the `watch-pr` skill after it opens one with `gh pr create`, marks one ready with `gh pr ready`, or pushes a branch whose pull request is open. A push counts only once the remote-tracking branch matches the pushed commit, so a rejected push, a tag push or a deletion says nothing. It asks `gh pr view` only after a push, gives it 3 seconds, and stays silent when `gh` is missing or signed out.
 

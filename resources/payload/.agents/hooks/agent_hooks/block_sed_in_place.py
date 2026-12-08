@@ -10,6 +10,7 @@ VALUE_LETTERS = {"e", "f"}
 LONG_OPTIONS_WITH_VALUES = {"--expression", "--file"}
 FIND_ACTIONS = {"-exec", "-execdir", "-ok", "-okdir"}
 FIND_TERMINATORS = {";", "+"}
+SHELLS = {"sh", "bash", "zsh", "dash"}
 
 
 def sed_arguments(command: shell.SimpleCommand) -> list[list[str]]:
@@ -60,12 +61,32 @@ def edits_in_place(arguments: list[str]) -> bool:
     return False
 
 
-def main(arguments: list[str]) -> int:
-    command = event.read_event().get("tool_input", {}).get("command", "")
+def shell_script(command: shell.SimpleCommand) -> str:
+    if command.name not in SHELLS:
+        return ""
 
+    for index, word in enumerate(command.words[1:-1], 1):
+        if not word.startswith("-"):
+            return ""
+
+        if "c" in word[1:]:
+            return command.words[index + 1]
+
+    return ""
+
+
+def has_in_place_sed(command: str) -> bool:
     for simple_command in shell.commands(command):
-        if any(edits_in_place(sed_words) for sed_words in sed_arguments(simple_command)):
-            event.deny(REASON)
-            return 0
+        script = shell_script(simple_command)
+
+        if any(edits_in_place(sed_words) for sed_words in sed_arguments(simple_command)) or (script and has_in_place_sed(script)):
+            return True
+
+    return False
+
+
+def main(arguments: list[str]) -> int:
+    if has_in_place_sed(event.read_event().get("tool_input", {}).get("command", "")):
+        event.deny(REASON)
 
     return 0

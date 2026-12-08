@@ -74,6 +74,8 @@ denied "$(printf "cat f.txt\nsed -i 's/a/b/' f.txt")"
 denied "$(printf "sed \\\\\n  -i 's/a/b/' f.txt")"
 denied "$(printf "sed\t-i 's/a/b/' f.txt")"
 denied "sed -i 's/a/b/' f.txt" codex
+denied "sh -c \"sed -i '' 's/a/b/' f.txt\""
+denied "bash -lc 'grep -c a f.txt && sed -i s/a/b/ f.txt'"
 
 allowed "sed -n '1,5p' f.txt"
 allowed "sed 's/a/b/' f.txt > g.txt"
@@ -83,6 +85,8 @@ allowed "grep -i x f.txt | sed 's/a/b/'"
 allowed "echo \"sed -i 's/a/b/' f.txt\""
 allowed "git commit -m 'sed -i is denied'"
 allowed "find . -name '*.txt' -exec grep -i a {} +"
+allowed "sh -c \"sed -n '1,5p' f.txt\""
+allowed "bash script.sh \"sed -i 's/a/b/' f.txt\""
 
 skipped 'git status'
 skipped "sed -n '1,5p' f.txt"
