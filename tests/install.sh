@@ -365,6 +365,10 @@ test_global_install() {
     "$global_root/.claude/settings.json"
   assert_jq '[.hooks.PreToolUse[].hooks[].command | select(test("mine/audit[.]sh"))] | length == 1' \
     "$global_root/.claude/settings.json"
+  local payload_hook_count
+  payload_hook_count="$(jq '[.hooks[][].hooks[].command | select(contains(".agents/hooks/"))] | length' "$payload_root/.claude/settings.json")"
+  assert_jq "[.hooks[][].hooks[].command | select(contains(\".agents/hooks/\"))] | length == $payload_hook_count" \
+    "$global_root/.claude/settings.json"
   assert_toml 'data["marketplaces"]["personal"]["source"] == "local"' "$global_root/.codex/config.toml"
   jq -e '[.hooks[][]?.hooks[].command | select(contains("$HOME/.agents/hooks/"))] | length == 1' \
     "$global_root/.codex/hooks.json" >/dev/null
