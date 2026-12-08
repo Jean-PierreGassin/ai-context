@@ -352,6 +352,8 @@ run_installed_entry_points() {
     bash "$hooks/migration-generator.sh" claude "$work" <"$fixture_root/edit-event"
     python3 "$checks/style-check.py" edited.ts
     python3 "$checks/structure-style-check.py" edited.ts
+    python3 "$bytecode_home/.agents/skills/review-code/scripts/attribute-findings.py" --help
+    python3 "$bytecode_home/.claude/skills/review-code/scripts/attribute-findings.py" --help
   ) >/dev/null 2>&1 || true
 }
 

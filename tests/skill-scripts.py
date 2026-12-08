@@ -9,10 +9,12 @@ import os
 import pathlib
 import shutil
 import subprocess
+import sys
 import tempfile
 import threading
 import unittest
 
+sys.dont_write_bytecode = True
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
 SKILLS_ROOT = REPO_ROOT / "resources" / "payload" / ".agents" / "skills"
