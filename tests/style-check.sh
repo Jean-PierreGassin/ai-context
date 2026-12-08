@@ -138,6 +138,11 @@ expect_absent 'a generated file is skipped' 'generated.go' "$output"
 expect_absent 'a data file is skipped' 'data.json' "$output"
 expect_absent 'Rust and Go get no script-only rules' 'ternary|braces' "$output"
 
+printf 'package main\n\nfunc pick(ready bool) int {\n\tif ready {\n\t\treturn 1\n\t} else {\n\t\treturn 0\n\t}\n}\n' >"$temporary_root/code/pick.go"
+awk -v path="$temporary_root/code/pick.go" '{ print path ":" NR }' "$temporary_root/code/pick.go" >"$temporary_root/added"
+output="$(ADDED_LINES="$temporary_root/added" python3 -I "$check" "$temporary_root/code/pick.go" || true)"
+expect 'the structure rules run on every code file' 'pick.go:6 else after an early exit' "$output"
+
 if ((failures > 0)); then
   exit 1
 fi

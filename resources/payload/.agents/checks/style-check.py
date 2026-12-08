@@ -35,6 +35,7 @@ def catch_all_folder_findings(path: str, numbers: set[int], script_check: Module
 def findings_for(paths: list[str]) -> list[str]:
     php_check = load_check("php-style-check")
     script_check = load_check("script-style-check")
+    structure_check = load_check("structure-style-check")
     numbers = php_check.added_line_numbers()
     findings = []
 
@@ -45,6 +46,8 @@ def findings_for(paths: list[str]) -> list[str]:
             findings += php_check.file_findings(path, numbers.get(path, set()))
         elif path.endswith(script_check.CODE_FILES):
             findings += script_check.file_findings(path, numbers.get(path, set()))
+
+        findings += structure_check.file_findings(path, numbers.get(path, set()))
 
     return findings
 
