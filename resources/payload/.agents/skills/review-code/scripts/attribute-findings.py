@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import ctypes
 import importlib.util
 import json
 import os
@@ -23,6 +24,8 @@ HUNK = re.compile(r"^@@ -\S+ \+(\d+)(?:,(\d+))? @@")
 WHITESPACE = re.compile(r"\s+")
 SHELL_SYNTAX = re.compile(r"[;&|<>`$()\n]")
 REPRODUCTION_TIMEOUT_SECONDS = 600
+CLONE_NOFOLLOW = 1
+UNCLONABLE = "unverified: ignored folders cannot be cloned copy-on-write here"
 GROUPS = {
     "introduced": "findings",
     "pre-existing": "not_caused_by_this_change",
@@ -291,14 +294,23 @@ def add_worktree(review: ReviewRange, tree: pathlib.Path, revision: str) -> None
     review.git("worktree", "add", "--detach", "--quiet", str(tree), revision)
 
 
-def link_ignored_entries(review: ReviewRange, trees: list[pathlib.Path]) -> None:
+def clone_copy_on_write(source: pathlib.Path, target: pathlib.Path) -> bool:
+    if sys.platform == "darwin":
+        libc = ctypes.CDLL(None, use_errno=True)
+
+        return libc.clonefile(os.fsencode(source), os.fsencode(target), CLONE_NOFOLLOW) == 0
+
+    completed = subprocess.run(["cp", "--reflink=always", "-RP", "--", str(source), str(target)], capture_output=True, check=False)
+
+    return completed.returncode == 0
+
+
+def clone_ignored_entries(review: ReviewRange, trees: list[pathlib.Path]) -> bool:
     ignored = review.git("ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z").stdout.split("\0")
     top_level = sorted(path.rstrip("/") for path in ignored if path and "/" not in path.rstrip("/"))
+    targets = [(review.root / name, tree / name) for name in top_level for tree in trees if not os.path.lexists(tree / name)]
 
-    for name in top_level:
-        for tree in trees:
-            if not os.path.lexists(tree / name):
-                (tree / name).symlink_to(review.root / name)
+    return all(clone_copy_on_write(source, target) for source, target in targets)
 
 
 def copy_untracked(review: ReviewRange, paths: list[str], tree: pathlib.Path) -> None:
@@ -313,14 +325,8 @@ def check_out_into(tree: pathlib.Path, revision: str, paths: list[str]) -> None:
         diff_context.git(tree, "checkout", revision, "--", *paths)
 
 
-def unlink_symlinks(tree: pathlib.Path) -> None:
-    for entry in tree.iterdir():
-        if entry.is_symlink():
-            entry.unlink()
-
-
 @contextlib.contextmanager
-def checkouts(review: ReviewRange) -> Iterator[tuple[pathlib.Path, pathlib.Path]]:
+def checkouts(review: ReviewRange) -> Iterator[tuple[pathlib.Path, pathlib.Path] | None]:
     scratch = pathlib.Path(tempfile.mkdtemp(prefix="attribute-findings-"))
     head_tree, base_tree = scratch / "head", scratch / "base"
     head_reference = review.head or review.git("stash", "create").stdout.strip() or "HEAD"
@@ -335,12 +341,11 @@ def checkouts(review: ReviewRange) -> Iterator[tuple[pathlib.Path, pathlib.Path]
         copy_untracked(review, review.untracked, head_tree)
         check_out_into(base_tree, head_revision, tracked_tests)
         copy_untracked(review, untracked_tests, base_tree)
-        link_ignored_entries(review, [head_tree, base_tree])
-        yield head_tree, base_tree
+        cloned = clone_ignored_entries(review, [head_tree, base_tree])
+        yield (head_tree, base_tree) if cloned else None
     finally:
         for tree in (head_tree, base_tree):
             if tree.exists():
-                unlink_symlinks(tree)
                 review.git("worktree", "remove", "--force", str(tree))
 
         review.git("worktree", "prune")
@@ -359,9 +364,9 @@ def reproduce(findings: list[dict], review: ReviewRange) -> None:
     if not safe:
         return
 
-    with checkouts(review) as (head_tree, base_tree):
+    with checkouts(review) as trees:
         for finding in safe:
-            finding["reproduction_result"] = reproduction_result(finding["reproduction"], head_tree, base_tree)
+            finding["reproduction_result"] = reproduction_result(finding["reproduction"], *trees) if trees else UNCLONABLE
 
 
 def attribute(findings: list[dict], review: ReviewRange) -> None:

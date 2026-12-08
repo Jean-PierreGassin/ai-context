@@ -1,12 +1,18 @@
 #!/usr/bin/env python3
 from __future__ import annotations
 
+import contextlib
+import importlib.util
+import io
 import json
+import os
 import pathlib
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
+from types import ModuleType
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
 SCRIPT = REPO_ROOT / "resources" / "payload" / ".agents" / "skills" / "review-code" / "scripts" / "attribute-findings.py"
@@ -16,6 +22,35 @@ VALUE_TEST = "import unittest\n\nimport app\n\n\nclass AppTest(unittest.TestCase
 RUN_VALUE_TEST = "python3 -m unittest tests/test_app.py"
 NEW_PACKAGE_TEST = "import unittest\n\nfrom newpkg import VALUE\n\n\nclass NewPackageTest(unittest.TestCase):\n    def test_value(self):\n        self.assertEqual(VALUE, 2)\n"
 TREE_TEST = "import pathlib\nimport unittest\n\n\nclass TreeTest(unittest.TestCase):\n    def test_package_is_absent(self):\n        self.assertFalse(pathlib.Path(\"newpkg\").exists())\n"
+DEPENDENCY_TEST = (
+    "import pathlib\nimport unittest\n\n\nclass DependencyTest(unittest.TestCase):\n    def test_writes_into_a_dependency(self):\n"
+    "        library = pathlib.Path(\"deps/lib.py\")\n        library.write_text(library.read_text() + \"WRITTEN = True\\n\")\n"
+    "        self.fail(\"reproduced\")\n"
+)
+RUN_DEPENDENCY_TEST = "python3 -m unittest tests/test_dependency.py"
+UNCLONABLE = "unverified: ignored folders cannot be cloned copy-on-write here"
+
+
+def snapshot(repo: pathlib.Path) -> dict[str, bytes]:
+    files = {}
+
+    for directory, names, file_names in os.walk(repo):
+        names[:] = [name for name in names if name != ".git"]
+
+        for name in file_names:
+            path = pathlib.Path(directory) / name
+            files[str(path.relative_to(repo))] = os.readlink(path).encode() if path.is_symlink() else path.read_bytes()
+
+    return files
+
+
+def load_script() -> ModuleType:
+    specification = importlib.util.spec_from_file_location("attribute_findings", SCRIPT)
+    module = importlib.util.module_from_spec(specification)
+    sys.modules[specification.name] = module
+    specification.loader.exec_module(module)
+
+    return module
 
 
 def git(repo: pathlib.Path, *arguments: str) -> str:
@@ -202,6 +237,44 @@ class AttributeFindingsTests(unittest.TestCase):
         report = self.attribute([finding("newpkg/__init__.py", 1, "VALUE = 3", reproduction="python3 -m unittest tests/test_tree.py")])
 
         self.assertEqual(report["findings"][0]["reproduction_result"], "passes on base")
+
+    def commit_dependency_writer(self) -> list[dict[str, object]]:
+        self.commit_base({".gitignore": "deps/\n", "app.py": "VALUE = 1\n"})
+        self.commit_head({"app.py": "VALUE = 1\nOTHER = 3\n", "tests/test_dependency.py": DEPENDENCY_TEST})
+        write(self.repo, {"deps/lib.py": "LIBRARY = 1\n"})
+
+        return [finding("app.py", 1, "VALUE = 1", reproduction=RUN_DEPENDENCY_TEST)]
+
+    def test_reproduction_writing_into_a_dependency_leaves_the_checkout_untouched(self) -> None:
+        findings = self.commit_dependency_writer()
+        before = snapshot(self.repo)
+
+        report = self.attribute(findings)
+
+        self.assertEqual(snapshot(self.repo), before)
+        self.assertIn(report["not_caused_by_this_change"][0]["reproduction_result"], {"fails on base too", UNCLONABLE})
+        self.assertEqual(len(git(self.repo, "worktree", "list").splitlines()), 1)
+
+    def test_reproduction_is_unverified_when_dependencies_cannot_be_cloned(self) -> None:
+        findings_file = self.tmp / "findings.json"
+        findings_file.write_text(json.dumps(self.commit_dependency_writer()))
+        before = snapshot(self.repo)
+        script = load_script()
+        script.clone_copy_on_write = lambda source, target: False
+        output = io.StringIO()
+        working_directory = os.getcwd()
+        os.chdir(self.repo)
+
+        try:
+            with contextlib.redirect_stdout(output):
+                script.main(["main", "--findings", str(findings_file)])
+        finally:
+            os.chdir(working_directory)
+
+        report = json.loads(output.getvalue())
+        self.assertEqual(report["not_caused_by_this_change"][0]["reproduction_result"], UNCLONABLE)
+        self.assertEqual(snapshot(self.repo), before)
+        self.assertEqual(len(git(self.repo, "worktree", "list").splitlines()), 1)
 
 
 if __name__ == "__main__":

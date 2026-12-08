@@ -89,7 +89,7 @@ A failed check is reported to the agent once. A finding that names a `path:line`
 
 ### Review findings caused by the change
 
-The reviewer returns findings as JSON, and `review-code` runs them through `attribute-findings.py` before reporting. A finding counts only when its code is on a line the branch added and occurs more often than at the merge base. Code the branch left as it was is listed under "Not caused by this change", and code it reduced is noted as an improvement. A finding with a test reproduction is rerun in temporary base and head worktrees, and one that fails on base too is not caused by the change.
+The reviewer returns findings as JSON, and `review-code` runs them through `attribute-findings.py` before reporting. A finding counts only when its code is on a line the branch added and occurs more often than at the merge base. Code the branch left as it was is listed under "Not caused by this change", and code it reduced is noted as an improvement. A finding with a test reproduction is rerun in temporary base and head worktrees, and one that fails on base too is not caused by the change. The worktrees get copy-on-write clones of the checkout's ignored top-level folders, such as dependencies, so a run never writes into the checkout. Where the filesystem cannot clone them, the reproduction is skipped and marked unverified.
 
 ### Recurring review findings
 
