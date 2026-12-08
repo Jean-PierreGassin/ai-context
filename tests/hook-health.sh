@@ -133,7 +133,7 @@ expect 'a project without migrations is logged as skipped' '"hook":"migration-ge
 cat >"$project/.claude/settings.json" <<'EOF'
 {"hooks":{
   "PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"sh \"$CLAUDE_PROJECT_DIR/.agents/hooks/block-no-verify.sh\""}]},
-    {"matcher":"Write","hooks":[{"type":"command","command":"bash \"$CLAUDE_PROJECT_DIR/.agents/hooks/migration-generator.sh\" claude \"$CLAUDE_PROJECT_DIR\""}]}],
+    {"matcher":"Write","hooks":[{"type":"command","command":"bash \"$CLAUDE_PROJECT_DIR/.agents/hooks/migration-generator.sh\" claude \"$CLAUDE_PROJECT_DIR\"","if":"Write(**/database/migrations/**)"}]}],
   "Stop":[{"matcher":"","hooks":[{"type":"command","command":"sh \"$CLAUDE_PROJECT_DIR/.agents/hooks/verify-changes.sh\" turn"}]}]}}
 EOF
 
@@ -142,6 +142,8 @@ bash_event six 'ls' | XDG_STATE_HOME="$skip_state" sh "$hooks/block-no-verify.sh
 skip_status="$(cd "$project" && XDG_STATE_HOME="$skip_state" HOME="$temporary_root/home" "$repository_root/bin/ai-context" hooks status)"
 expect 'a hook that only skipped commands has still run' 'block-no-verify +1 +1 +1 ' "$skip_status"
 expect 'a hook that only skipped commands is not reported as silent' '^0$' "$(grep -c 'No runs.*block-no-verify' <<<"$skip_status" || true)"
+expect 'a conditional hook with no runs is not reported as silent' '^0$' "$(grep -c 'No runs in the last 7 days: .*migration-generator' <<<"$skip_status" || true)"
+expect 'a conditional hook with no runs is listed as conditional' 'No runs in the last 7 days, but these run only when their condition matches: migration-generator' "$skip_status"
 
 status_output="$(cd "$project" && HOME="$temporary_root/home" "$repository_root/bin/ai-context" hooks status)"
 expect 'status lists each logged hook' 'watch-pr +[0-9]+ +[0-9]+ +1 +4 +2 ' "$status_output"

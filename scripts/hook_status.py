@@ -68,7 +68,7 @@ def percentile(durations: list[int], share: float) -> str:
     return str(ordered[max(0, math.ceil(share * len(ordered)) - 1)])
 
 
-def hook_commands(path: pathlib.Path) -> list[str]:
+def hook_commands(path: pathlib.Path) -> list[tuple[str, bool]]:
     try:
         settings = json.loads(path.read_text())
     except (OSError, ValueError):
@@ -78,14 +78,20 @@ def hook_commands(path: pathlib.Path) -> list[str]:
     entries = [entry for event_entries in (events.values() if isinstance(events, dict) else []) if isinstance(event_entries, list) for entry in event_entries]
     commands = [hook for entry in entries if isinstance(entry, dict) and isinstance(entry.get("hooks"), list) for hook in entry["hooks"]]
 
-    return [str(command.get("command", "")) for command in commands if isinstance(command, dict)]
+    return [(str(command.get("command", "")), bool(command.get("if"))) for command in commands if isinstance(command, dict)]
 
 
-def configured_hooks(settings_paths: list[pathlib.Path]) -> set[str]:
-    found_hooks = (CONFIGURED_HOOK.search(command) for path in settings_paths for command in hook_commands(path))
-    named = [found.groups() for found in found_hooks if found]
+def configured_hooks(settings_paths: list[pathlib.Path]) -> dict[str, bool]:
+    found_hooks = ((CONFIGURED_HOOK.search(command), is_conditional) for path in settings_paths for command, is_conditional in hook_commands(path))
+    configured: dict[str, bool] = {}
 
-    return {hooks.label(name, [phase] if phase and name in hooks.HOOK_MODULES else []) for name, phase in named}
+    for found, is_conditional in found_hooks:
+        if found:
+            name, phase = found.groups()
+            hook_label = hooks.label(name, [phase] if phase and name in hooks.HOOK_MODULES else [])
+            configured[hook_label] = configured.get(hook_label, True) and is_conditional
+
+    return configured
 
 
 def summary_rows(entries: list[dict[str, Any]], now: float) -> list[list[str]]:
@@ -118,12 +124,18 @@ def table(rows: list[list[str]]) -> str:
 def report(settings_paths: list[pathlib.Path], now: float) -> str:
     entries = log_entries([health.previous_log_path(), health.log_path()]) + unreaped_runs()
     rows = summary_rows(entries, now)
-    silent = configured_hooks(settings_paths) - {row[0] for row in rows}
+    seen = {row[0] for row in rows}
+    configured = configured_hooks(settings_paths)
+    silent = [hook_label for hook_label, is_conditional in configured.items() if hook_label not in seen and not is_conditional]
+    conditional = [hook_label for hook_label, is_conditional in configured.items() if hook_label not in seen and is_conditional]
     lines = ["Hook runs in " + str(health.log_path()), ""]
     lines.append(table(rows) if rows else "No runs logged in the last " + str(WEEK_DAYS) + " days.")
 
     if silent:
         lines += ["", "No runs in the last " + str(WEEK_DAYS) + " days: " + ", ".join(sorted(silent)) + ". Check that it is installed and reachable, or that it had nothing to check."]
+
+    if conditional:
+        lines += ["", "No runs in the last " + str(WEEK_DAYS) + " days, but these run only when their condition matches: " + ", ".join(sorted(conditional)) + "."]
 
     return "\n".join(lines)
 
