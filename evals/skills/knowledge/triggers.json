@@ -14,11 +14,11 @@
   {
     "query": "Why is the export job timing out in production?",
     "should_trigger": false,
-    "note": "A live defect to investigate, not a past decision to look up."
+    "note": "A live defect, not a past decision."
   },
   {
     "query": "Write up a plan for moving the queue to a new driver",
     "should_trigger": false,
-    "note": "Planning routes to write-plan."
+    "note": "Routes to write-plan."
   }
 ]
