@@ -49,9 +49,10 @@ Later installs update packaged skill files and remove only stale files it previo
 
 ## Hooks
 
-Rules a machine can check run as hooks. Rules that need judgement are plain-English instructions in `AGENTS.md`. One more hook:
+Rules a machine can check run as hooks. Rules that need judgement are plain-English instructions in `AGENTS.md`. Two more hooks:
 
 - `migration-generator` refuses a hand-written Laravel migration and points to `php artisan make:migration`.
+- `watch-pr` tells Claude to keep watching a pull request with the `watch-pr` skill after it opens one with `gh pr create`, marks one ready with `gh pr ready`, or pushes a branch whose pull request is open. A push counts only once the remote-tracking branch matches the pushed commit, so a rejected push, a tag push or a deletion says nothing. It asks `gh pr view` only after a push, gives it 3 seconds, and stays silent when `gh` is missing or signed out.
 
 Long Claude sessions compact automatically: the installer turns auto-compact on with a 400k-token window. A per-model `autoCompactWindow` in `modelSettings` still overrides it for that model.
 
@@ -129,6 +130,10 @@ Each finding is reported once per session. The agent undoes it or says why it is
 When a turn ends on a claim that the work is finished ("Done.") and the handoff checks you configured have not passed since the last edit, the agent is told once to run them, by the hook's full path, or say what is unverified. "Ready" on its own describes a state ("the worktree is ready"), so it counts only as "ready for review", "ready to merge" and the like.
 
 Claims are found by the detector from [Andon](https://github.com/PrimeFoldTools/Andon), copied unchanged under its MIT license into `.agents/hooks/agent_hooks/third_party/andon/`, with its corpus in `tests/third_party/andon/`.
+
+### Background commands
+
+When a turn ends while a background command Claude started, or one of its subagents started, is still running, Claude is told once per command to stop it or say why it keeps running. Commands come from the session transcript: a background Bash call that has no completion notice and was not stopped. Each one counts only while a process still holds its output file, and the report lists those processes and any ports they listen on. A command Claude is still waiting on counts too, so it is reported once. Processes detached from the command's output (`nohup ... &`, terminal panes) are not tracked.
 
 ### Response rules
 

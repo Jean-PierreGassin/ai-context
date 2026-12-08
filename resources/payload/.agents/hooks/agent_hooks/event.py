@@ -41,5 +41,9 @@ def block(reason: str) -> None:
     print(json.dumps({"decision": "block", "reason": reason}))
 
 
+def add_context(event_name: str, context: str) -> None:
+    print(json.dumps({"hookSpecificOutput": {"hookEventName": event_name, "additionalContext": context}}))
+
+
 def notify(message: str) -> None:
     print(json.dumps({"systemMessage": message}))

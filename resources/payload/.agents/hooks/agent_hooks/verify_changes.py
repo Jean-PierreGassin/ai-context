@@ -17,6 +17,7 @@ from typing import Any, TypeVar
 from agent_hooks import (
     added_lines,
     andon,
+    background_tasks,
     completion,
     edits,
     event,
@@ -459,7 +460,8 @@ def run_turn(settings: Settings, hook_event: dict[str, Any]) -> None:
         return
 
     state.clear()
-    reports = completion_reports(settings, hook_event)
+    found_reports = [*completion_reports(settings, hook_event), background_tasks.report(hook_event)]
+    reports = [report for report in found_reports if report]
 
     if reports:
         event.block("\n\n".join(reports))
