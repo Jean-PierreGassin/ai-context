@@ -30,6 +30,7 @@ Usage:
   ai-context doctor [--project | --global]
   ai-context history [--project | --global]
   ai-context rollback [snapshot] [--project | --global]
+  ai-context linters add <language>
   ai-context help [command]
 
 Install targets the current project by default. Existing configuration is merged,
@@ -85,6 +86,16 @@ shows a selector. A non-interactive terminal restores the latest snapshot.
 Rollback saves the current state first, so another rollback can undo the action.
 EOF
       ;;
+    linters)
+      cat <<'EOF'
+Usage: ai-context linters add <language>
+
+Write a linter registry entry for a language from its standard linter to
+${XDG_CONFIG_HOME:-~/.config}/agents/linters/<language>.toml. The style check
+uses it from the next run. Map the linter's rule ids under [rules] to report
+them in the style check's wording.
+EOF
+      ;;
     *) fail "unknown help topic: $1" ;;
   esac
 }
@@ -118,6 +129,9 @@ case "$command_name" in
   -h | --help)
     usage
     exit 0
+    ;;
+  linters)
+    exec python3 -I "$repository_root/resources/payload/.agents/linters/linters.py" "$@"
     ;;
   install | doctor | history | rollback) ;;
   *) fail "unknown command: $command_name" ;;

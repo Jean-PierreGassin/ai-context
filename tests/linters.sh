@@ -83,7 +83,7 @@ lint_in() {
   local directory="$1" phase="$2" status=0
 
   shift 2
-  (cd "$directory" && ADDED_LINES="$temporary_root/added" VERIFY_CHANGES_PHASE="$phase" python3 -I "$linters" "$@" 2>/dev/null) || status=$?
+  (cd "$directory" && ADDED_LINES="$temporary_root/added" VERIFY_CHANGES_PHASE="$phase" python3 -I "$linters" check "$@" 2>/dev/null) || status=$?
   printf '%s' "$status" >"$temporary_root/lint-status"
 }
 
@@ -476,6 +476,78 @@ rm -f "$STUB_RECORD"/*-calls
 output="$(provision_run turn env XDG_CACHE_HOME="$temporary_root/path-cache" PATH="$temporary_root/path-bin:$stub_bin:$bare_bin:/usr/bin:/bin")"
 expect 'a linter on PATH is used without installing' 'pick.py:2 else after an early exit' "$output"
 expect_absent 'a linter on PATH needs no install' 'ruff' "$(cat "$STUB_RECORD/uv-calls" 2>/dev/null || true)"
+
+readonly other_project="$temporary_root/other"
+new_project "$other_project"
+mkdir -p "$other_project/src"
+printf 'package main\n' >"$other_project/src/main.go"
+printf 'echo ready\n' >"$other_project/src/run.sh"
+printf '# Notes\n' >"$other_project/README.md"
+printf '{"ready": true}\n' >"$other_project/src/data.json"
+printf '#!/usr/bin/env bash\necho ready\n' >"$other_project/src/deploy"
+chmod +x "$other_project/src/deploy"
+readonly other_files=("$other_project/src/main.go" "$other_project/src/run.sh" "$other_project/README.md" "$other_project/src/data.json" "$other_project/src/deploy")
+added_all "${other_files[@]}"
+: >"$temporary_root/notices"
+VERIFY_CHANGES_NOTICES="$temporary_root/notices" run_in "$other_project" turn "$style_check" "${other_files[@]}" >/dev/null
+expect 'a language without a linter is noted' 'No linter for Go; regex rules only\.' "$(cat "$temporary_root/notices")"
+expect 'each language is noted once per run' '^1$' "$(grep -c 'No linter for Shell' "$temporary_root/notices")"
+expect_absent 'prose and data files are not noted' 'Markdown|JSON' "$(cat "$temporary_root/notices")"
+
+readonly cli="$repository_root/bin/ai-context"
+expect 'the CLI documents adding a linter' 'ai-context linters add <language>' "$("$cli" help)"
+add_output="$("$cli" linters add shell 2>&1 || true)"
+expect 'adding a language writes a registry entry' 'agents/linters/shell.toml' "$add_output"
+expect 'the scaffold is a valid entry from the standard linter' 'shellcheck pattern' "$(python3 -c 'import sys, tomllib; entry = tomllib.load(open(sys.argv[1], "rb")); print(entry["linter"]["name"], entry["linter"]["format"])' "$user_registry/shell.toml")"
+expect 'adding a language twice keeps the first entry' 'already' "$("$cli" linters add shell 2>&1 || true)"
+expect 'a language without a known linter is refused' 'No standard linter' "$("$cli" linters add klingon 2>&1 || true)"
+
+cat >"$stub_bin/shellcheck" <<'EOF'
+#!/usr/bin/env bash
+printf 'ran\n' >>"$STUB_RECORD/shellcheck-runs"
+printf '%s:1:1: warning: Quote this to prevent word splitting. [SC2086]\n' "${!#}"
+exit 1
+EOF
+chmod +x "$stub_bin/shellcheck"
+: >"$temporary_root/notices"
+added_all "$other_project/src/run.sh"
+PATH="$stub_bin:$PATH" VERIFY_CHANGES_NOTICES="$temporary_root/notices" run_in "$other_project" turn "$style_check" "$other_project/src/run.sh" >/dev/null
+expect 'an added language runs its linter' 'ran' "$(cat "$STUB_RECORD/shellcheck-runs" 2>/dev/null || true)"
+expect_absent 'an added language is no longer noted' 'Shell' "$(cat "$temporary_root/notices")"
+rm -f "$user_registry/shell.toml"
+
+readonly go_project="$temporary_root/go"
+git init -q -b main "$go_project"
+printf 'notes\n' >"$go_project/README.md"
+commit_fixtures "$go_project"
+git -C "$go_project" update-ref refs/remotes/origin/main HEAD
+git -C "$go_project" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main
+git -C "$go_project" switch -q -c add-go
+
+write_go() {
+  local event='{"session_id":"notices","tool_name":"Write","tool_use_id":"'"$1"'","cwd":"'"$go_project"'","tool_input":{"file_path":"'"$go_project/$1"'"}}'
+
+  (cd "$go_project" && printf '%s' "$event" | XDG_STATE_HOME="$temporary_root/state" sh "$hook" before-tool)
+  printf 'package main\n' >"$go_project/$1"
+  (cd "$go_project" && printf '%s' "$event" | XDG_STATE_HOME="$temporary_root/state" sh "$hook" edit)
+}
+
+turn_go() {
+  (cd "$go_project" && printf '{"session_id":"notices","cwd":"%s"}' "$go_project" | XDG_STATE_HOME="$temporary_root/state" sh "$hook" turn)
+}
+
+first_notices="$(
+  write_go first.go
+  turn_go
+)"
+expect 'a language without a linter is noted to the user' '"systemMessage": "No linter for Go; regex rules only\."' "$first_notices"
+expect_absent 'the note does not block' '"decision"' "$first_notices"
+expect 'the note is shown once' '^1$' "$(grep -o 'No linter for Go' <<<"$first_notices" | wc -l | tr -d ' ')"
+second_notices="$(
+  write_go second.go
+  turn_go
+)"
+expect_absent 'the note is not repeated in the same session' 'No linter for Go' "$second_notices"
 
 if command -v uv >/dev/null 2>&1 || python3 -m pip --version >/dev/null 2>&1; then
   readonly python_project="$temporary_root/python"

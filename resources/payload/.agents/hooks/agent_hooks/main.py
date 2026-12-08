@@ -16,8 +16,12 @@ HOOK_MODULES = {
 def main() -> int:
     hook_name, *arguments = sys.argv[1:]
     hook = importlib.import_module(HOOK_MODULES[hook_name])
+    event = importlib.import_module("agent_hooks.event")
 
-    return hook.main(arguments)
+    try:
+        return hook.main(arguments)
+    finally:
+        event.flush()
 
 
 if __name__ == "__main__":

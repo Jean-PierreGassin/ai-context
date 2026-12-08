@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import fnmatch
 import hashlib
 import os
@@ -38,6 +39,8 @@ CHECK_TIMEOUT_SECONDS = {"edit": 150, "turn": 150, "handoff": 600}
 REPORTED_OUTPUT_LINES = 40
 SKIPPED_EXIT_CODES = {0, 126, 127}
 CHECKS_DIRECTORY = pathlib.Path(__file__).resolve().parents[2] / "checks"
+NOTICES_VARIABLE = "VERIFY_CHANGES_NOTICES"
+ROOT_KEY_LENGTH = 16
 
 
 @dataclass(frozen=True)
@@ -250,8 +253,8 @@ def line_key(file: str, line: added_lines.AddedLine) -> str:
     return file + "\n" + line.text
 
 
-def handoff_reported(root: str) -> ReportedOnce:
-    return ReportedOnce("verify-changes", "handoff-" + hashlib.sha256(root.encode()).hexdigest()[:16])
+def handoff_reported(root: str, kind: str = "handoff-") -> ReportedOnce:
+    return ReportedOnce("verify-changes", kind + hashlib.sha256(root.encode()).hexdigest()[:ROOT_KEY_LENGTH])
 
 
 def reported_line_keys(failure: str, added: dict[str, list[added_lines.AddedLine]]) -> list[str]:
@@ -295,6 +298,12 @@ def branch_failures(config: Config, root: str, base: str, files: list[str]) -> t
     return configured_failures + found_style_failures, skipped_count
 
 
+def handoff_notes(root: str) -> str:
+    notices = new_notices(handoff_reported(root, "handoff-notices-"))
+
+    return "".join("\n" + notice for notice in notices)
+
+
 def run_handoff(config: Config) -> int:
     root = repository.toplevel(os.getcwd())
 
@@ -308,12 +317,12 @@ def run_handoff(config: Config) -> int:
     handoff_failures, skipped_count = branch_failures(config, root, base, files) if files else ([], 0)
 
     if handoff_failures:
-        print("Handoff checks failed:\n\n" + "\n\n".join(handoff_failures))
+        print("Handoff checks failed:\n\n" + "\n\n".join(handoff_failures) + handoff_notes(root))
         return 1
 
     handoff_passes.record(root, started_at)
     skipped_note = "; " + str(skipped_count) + " line(s) with style findings reported before were not checked again" if skipped_count else ""
-    print("Handoff checks passed on " + str(len(files)) + " changed file(s)" + skipped_note)
+    print("Handoff checks passed on " + str(len(files)) + " changed file(s)" + skipped_note + handoff_notes(root))
 
     return 0
 
@@ -661,16 +670,45 @@ HOOK_PHASES: dict[str, Callable[[Settings, dict[str, Any]], None]] = {
 }
 
 
+@contextlib.contextmanager
+def collecting_notices() -> Iterator[None]:
+    handle, path = tempfile.mkstemp(prefix="verify-changes-notices-", suffix=".txt")
+    os.close(handle)
+    os.environ[NOTICES_VARIABLE] = path
+
+    try:
+        yield
+    finally:
+        os.environ.pop(NOTICES_VARIABLE, None)
+        os.unlink(path)
+
+
+def new_notices(reported: ReportedOnce) -> list[str]:
+    try:
+        with open(os.environ.get(NOTICES_VARIABLE, "")) as notices_file:
+            notices = [notice for notice in dict.fromkeys(notices_file.read().splitlines()) if notice]
+    except OSError:
+        return []
+
+    return reported.keep_new(notices, len(notices)) if notices else []
+
+
 def main(arguments: list[str]) -> int:
     phase = arguments[0]
 
-    if phase == "handoff":
-        return run_handoff(load_config())
+    with collecting_notices():
+        if phase == "handoff":
+            return run_handoff(load_config())
 
-    hook_event = event.read_event()
-    settings = Settings(load_config(), weakening.load_rules(), completion.load_response_rules())
+        hook_event = event.read_event()
+        settings = Settings(load_config(), weakening.load_rules(), completion.load_response_rules())
 
-    if not settings.is_empty():
-        HOOK_PHASES[phase](settings, hook_event)
+        if not settings.is_empty():
+            HOOK_PHASES[phase](settings, hook_event)
+
+        notices = new_notices(ReportedOnce("verify-changes", event.session_name(hook_event) + "-notices"))
+
+        if notices:
+            event.notify("\n".join(notices))
 
     return 0

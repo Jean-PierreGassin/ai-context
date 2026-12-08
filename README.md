@@ -153,6 +153,8 @@ Languages are data. Each one is an entry in `registry/<language>.toml`, and an e
 - `[rules]`: linter rule to rule name, with each rule's wording in `rules.toml`
 - `[patterns]`: how to read values such as `{length}` out of the linter's message
 
+A changed file in a language with no entry gets the regex rules and one note to you per language per session, `No linter for <language>; regex rules only.`, shown beside the turn without blocking it. `languages.toml` lists the languages that are noted, so prose and data files are not, and the standard linter for each. To add a language, run `ai-context linters add <language>`: it writes `${XDG_CONFIG_HOME:-$HOME/.config}/agents/linters/<language>.toml` from that linter, used from the next run. Map its rule ids under `[rules]` to report them in the style check's wording. Languages without a standard linter listed are refused; write their entry by hand. The hook never picks or installs a linter on its own beyond the registry.
+
 To add a rule:
 
 1. Write it for the linter: a PHPStan rule class in `phpstan/rules/` (namespace `PersonalPHPStan\Rules`, identifier `personal.<name>`, registered automatically), an ESLint rule in `eslint/` registered under the `personal` plugin in `eslint.config.mjs`, or a code the linter's arguments select
@@ -198,6 +200,7 @@ em-dash —
 ai-context doctor [--global]               # check an installation
 ai-context history [--global]              # list saved versions
 ai-context rollback [SNAPSHOT_ID] [--global]  # restore a version
+ai-context linters add LANGUAGE            # add a language to the personal linters
 ```
 
 ## Update

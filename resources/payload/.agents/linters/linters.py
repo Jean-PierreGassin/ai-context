@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import argparse
 import fcntl
 import functools
 import hashlib
@@ -22,6 +23,7 @@ from typing import Any
 LINTERS_DIRECTORY = Path(__file__).resolve().parent
 REGISTRY_DIRECTORY = LINTERS_DIRECTORY / "registry"
 RULES_PATH = LINTERS_DIRECTORY / "rules.toml"
+LANGUAGES_PATH = LINTERS_DIRECTORY / "languages.toml"
 SWITCH_VARIABLE = "AGENTS_LINTERS"
 PHASE_VARIABLE = "VERIFY_CHANGES_PHASE"
 NOTICES_VARIABLE = "VERIFY_CHANGES_NOTICES"
@@ -249,6 +251,25 @@ def interpreter(path: str) -> str:
     program = os.path.basename(match.group(1))
 
     return os.path.basename(match.group(2) or "") if program == "env" else program
+
+
+@functools.cache
+def load_languages() -> dict[str, dict[str, Any]]:
+    return tomllib.loads(LANGUAGES_PATH.read_text())
+
+
+def known_language(path: str) -> str:
+    suffix = Path(path).suffix
+    program = "" if suffix else interpreter(path)
+
+    for settings in load_languages().values():
+        is_extension = bool(suffix) and suffix in settings.get("extensions", ())
+        is_shebang = bool(program) and program in settings.get("shebangs", ())
+
+        if is_extension or is_shebang:
+            return settings["language"]
+
+    return ""
 
 
 def entry_for(path: str, entries: list[Entry]) -> Entry | None:
@@ -876,7 +897,15 @@ def grouped(paths: list[str], report: Report) -> dict[tuple[Entry, Invocation], 
 
     for path in paths:
         real_path = os.path.realpath(path)
-        entry = entry_for(path, entries) if os.path.isfile(real_path) else None
+
+        if not os.path.isfile(real_path):
+            continue
+
+        entry = entry_for(path, entries)
+        language = "" if entry else known_language(path)
+
+        if language:
+            report.note(f"No linter for {language}; regex rules only.")
 
         if not entry:
             continue
@@ -1016,7 +1045,39 @@ def current_phase() -> str:
     return phase if phase in PHASE_TIMEOUT_SECONDS else DEFAULT_PHASE
 
 
-def main(paths: list[str]) -> int:
+def scaffold(key: str, settings: dict[str, Any]) -> str:
+    header = [f"language = {json.dumps(settings['language'])}", f"extensions = {json.dumps(settings.get('extensions', []))}"]
+    header += [f"shebangs = {json.dumps(settings['shebangs'])}"] if settings.get("shebangs") else []
+
+    return "\n".join(header) + "\n\n" + settings["template"].strip() + "\n\n[rules]\n"
+
+
+def add_language(name: str) -> int:
+    languages = load_languages()
+    key = next((key for key, settings in languages.items() if name.lower() in (key, settings["language"].lower())), "")
+    settings = languages.get(key, {})
+
+    if "template" not in settings:
+        known = ", ".join(sorted(key for key, settings in languages.items() if "template" in settings))
+        print(f"No standard linter is known for {name}. Write its registry entry by hand, or add one of: {known}", file=sys.stderr)
+        return 1
+
+    target = user_registry_directory() / f"{key}.toml"
+
+    if target.exists() or (REGISTRY_DIRECTORY / f"{key}.toml").exists():
+        print(f"{settings['language']} already has a registry entry", file=sys.stderr)
+        return 1
+
+    content = scaffold(key, settings)
+    entry = entry_from(key, tomllib.loads(content))
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(content)
+    print(f"Wrote {target} for {entry.name}. Map its rule ids to rule names from {RULES_PATH} under [rules].")
+
+    return 0
+
+
+def check(paths: list[str]) -> int:
     report = lint(paths, added_line_numbers(), current_phase())
     findings = [finding for path in paths for finding in report.findings.get(path, [])]
 
@@ -1030,6 +1091,19 @@ def main(paths: list[str]) -> int:
         return 1
 
     return LINTER_FAILED if report.failures else 0
+
+
+def main(arguments: list[str]) -> int:
+    parser = argparse.ArgumentParser(prog="ai-context linters", description="Run the personal linters, or add a language to their registry.")
+    commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("check", help="lint files, reporting findings on the lines listed in $ADDED_LINES").add_argument("paths", nargs="*")
+    commands.add_parser("add", help="write a registry entry for a language from its standard linter").add_argument("language")
+    options = parser.parse_args(arguments)
+
+    if options.command == "add":
+        return add_language(options.language)
+
+    return check(options.paths)
 
 
 if __name__ == "__main__":
