@@ -40,6 +40,10 @@ expect 'a flag on a continuation line is denied' '"deny"' "$(check 'git commit \
 expect 'a quoted separator does not hide -n' '"deny"' "$(check "git commit -m ';' -n")"
 expect 'a backslash inside single quotes does not hide a comment' '^$' "$(check "git commit -m 'C:\\\\' # not -n")"
 expect 'a flag after --git-dir is denied' '"deny"' "$(check 'git --git-dir .git commit -n -m x')"
+expect 'a commit through xargs -I is denied' '"deny"' "$(check 'echo x | xargs -I {} git commit --no-verify -m {}')"
+expect 'a commit through sudo -u is denied' '"deny"' "$(check 'sudo -u builder git commit --no-verify -m x')"
+expect 'a commit through env -u is denied' '"deny"' "$(check 'env -u LANG git commit -n -m x')"
+expect 'a push through command is denied' '"deny"' "$(check 'command git push --no-verify')"
 
 if ((failures > 0)); then
   exit 1

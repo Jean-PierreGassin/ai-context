@@ -13,6 +13,11 @@ COMMAND_SEPARATORS = {";", "&", "&&", "||", "|", "\n"}
 SUBSHELL_OPENERS = {"(", "$("}
 REDIRECTS = {"<", ">", ">>", "<<<", ">&", "<&", ">|"}
 WRAPPERS = {"command", "env", "time", "exec", "nohup", "sudo", "xargs"}
+WRAPPER_OPTIONS_WITH_VALUES = {
+    "xargs": {"-I", "-J", "-L", "-n", "-P", "-s", "-E", "-d", "-a", "-R", "-S"},
+    "sudo": {"-u", "-g", "-C", "-D", "-h", "-p", "-R", "-r", "-T", "-t", "-U"},
+    "env": {"-u", "-C", "-P"},
+}
 COMMAND_PREFIXES = {"then", "do", "else", "elif", "if", "while", "until", "{", "!", *WRAPPERS}
 DECLARATIONS = {"export", "local", "declare"}
 GIT_OPTIONS_WITH_VALUES = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env"}
@@ -201,7 +206,10 @@ def without_prefixes(words: list[Word], variables: dict[str, str]) -> list[str]:
             remember_assignment(prefix.text, words[0].text if words else "", variables)
 
         while prefix.text in WRAPPERS and words and words[0].text.startswith("-"):
-            words.pop(0)
+            option = words.pop(0)
+
+            if option.text in WRAPPER_OPTIONS_WITH_VALUES.get(prefix.text, ()) and words:
+                words.pop(0)
 
     return assignments
 
