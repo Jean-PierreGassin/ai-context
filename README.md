@@ -157,6 +157,13 @@ Languages are data. Each one is an entry in `registry/<language>.toml`, and an e
 - `[rules]`: linter rule to rule name, with each rule's wording in `rules.toml`
 - `[patterns]`: how to read values such as `{length}` out of the linter's message
 
+Alongside the project's commit hooks:
+
+- The check never asks a linter to fix files, so a hook's autofix cannot ping-pong with it
+- A commit alone does not re-run the turn check: it runs when the content of the branch's changed files changes, so a hook that rewrites a file gets that file checked once more, and each finding is still reported once per line
+- Every linter and hook the check starts carries `AGENTS_LINTERS_ACTIVE=1`; the hook does nothing when it sees it, so nothing started from the check can start the check again
+- `ai-context linters hooks` lists the project's hook runners (`core.hooksPath`, `.git/hooks`, husky, lint-staged, simple-git-hooks, lefthook, pre-commit, captainhook, grumphp, overcommit, from `hooks.toml`) and the registered linters each one runs
+
 Rules you keep out of this repository live in the same private directory, `${XDG_CONFIG_HOME:-$HOME/.config}/agents/linters/`, and load after the bundled ones:
 
 - `phpstan/rules/*.php`: PHPStan rule classes, one per file named after the class, registered automatically, with helpers in `phpstan/support/*.php`
@@ -213,6 +220,7 @@ ai-context doctor [--global]               # check an installation
 ai-context history [--global]              # list saved versions
 ai-context rollback [SNAPSHOT_ID] [--global]  # restore a version
 ai-context linters add LANGUAGE            # add a language to the personal linters
+ai-context linters hooks [DIRECTORY]       # list commit hook runners and their linters
 ```
 
 ## Update

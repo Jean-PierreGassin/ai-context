@@ -553,6 +553,133 @@ second_notices="$(
 )"
 expect_absent 'the note is not repeated in the same session' 'No linter for Go' "$second_notices"
 
+cat >"$user_registry/knot.toml" <<'EOF'
+language = "Knot"
+extensions = [".knot"]
+
+[linter]
+name = "knotlint"
+format = "pattern"
+pattern = '^(?P<path>[^:]+):(?P<line>\d+):\d+: (?P<message>.+) \[(?P<rule>\w+)\]$'
+project = ["tools/knotlint"]
+arguments = ["{files}"]
+
+[rules]
+KNOT1 = "else-after-exit"
+EOF
+readonly knot_project="$temporary_root/knot"
+export KNOT_RECORD="$temporary_root/knot-runs"
+git init -q -b main "$knot_project"
+mkdir -p "$knot_project/tools"
+cat >"$knot_project/tools/knotlint" <<'EOF'
+#!/usr/bin/env bash
+printf '%s %s %s\n' "${KNOT_ORIGIN:-check}" "${AGENTS_LINTERS_ACTIVE:-unmarked}" "$*" >>"$KNOT_RECORD"
+for file in "$@"; do
+  grep -n '^else' "$file" | while IFS=: read -r number _rest; do
+    printf '%s:%s:1: else is redundant [KNOT1]\n' "$file" "$number"
+  done
+done
+exit 1
+EOF
+chmod +x "$knot_project/tools/knotlint"
+cat >"$knot_project/.git/hooks/pre-commit" <<'EOF'
+#!/usr/bin/env bash
+staged=$(git diff --cached --name-only -- '*.knot')
+[[ -z "$staged" ]] || KNOT_ORIGIN=hook tools/knotlint $staged >/dev/null || true
+for file in $staged; do
+  sed -i.bak 's/[[:space:]]*$//' "$file" && rm -f "$file.bak"
+  git add "$file"
+done
+EOF
+chmod +x "$knot_project/.git/hooks/pre-commit"
+commit_fixtures "$knot_project"
+git -C "$knot_project" update-ref refs/remotes/origin/main HEAD
+git -C "$knot_project" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main
+git -C "$knot_project" switch -q -c add-knot
+
+knot_event() {
+  printf '{"session_id":"knots","tool_name":"Write","tool_use_id":"%s","cwd":"%s","tool_input":{"file_path":"%s/%s"}}' "$1" "$knot_project" "$knot_project" "$1"
+}
+
+write_knot() {
+  (cd "$knot_project" && knot_event "$1" | XDG_STATE_HOME="$temporary_root/state" sh "$hook" before-tool)
+  printf '%b' "$2" >"$knot_project/$1"
+  (cd "$knot_project" && knot_event "$1" | XDG_STATE_HOME="$temporary_root/state" sh "$hook" edit)
+}
+
+turn_knot() {
+  (cd "$knot_project" && printf '{"session_id":"knots","cwd":"%s"}' "$knot_project" | XDG_STATE_HOME="$temporary_root/state" sh "$hook" turn)
+}
+
+check_runs() {
+  grep -c '^check ' "$KNOT_RECORD" 2>/dev/null || true
+}
+
+: >"$KNOT_RECORD"
+first_turn="$(
+  write_knot rope.knot 'start\nif ready  \n  stop\nelse\n  go\n'
+  turn_knot
+)"
+expect 'the personal check reports a knot finding' 'rope.knot:4 else after an early exit' "$first_turn"
+expect 'linters started by the check carry the re-entrancy marker' '^check 1 ' "$(cat "$KNOT_RECORD")"
+runs_before_commit="$(check_runs)"
+git -C "$knot_project" add rope.knot
+git -C "$knot_project" -c user.name=test -c user.email=test@example.com -c commit.gpgsign=false commit -q -m rope
+expect 'the project'"'"'s pre-commit hook ran the same linter' '^1$' "$(grep -c '^hook ' "$KNOT_RECORD")"
+expect 'the hook rewrote the file it linted' '^if ready$' "$(sed -n 2p "$knot_project/rope.knot")"
+after_commit="$(turn_knot)"
+expect_absent 'a finding is reported once per file content, across the hook'"'"'s rewrite' 'rope.knot:4' "$after_commit"
+expect 'the hook'"'"'s rewrite is checked once' "^$((runs_before_commit + 1))$" "$(check_runs)"
+git -C "$knot_project" -c user.name=test -c user.email=test@example.com -c commit.gpgsign=false commit -q --allow-empty -m empty >/dev/null 2>&1
+after_empty_commit="$(turn_knot)"
+expect 'a commit alone does not re-run the linter on content it already checked' "^$((runs_before_commit + 1))$" "$(check_runs)"
+expect_absent 'a commit alone reports nothing new' 'rope.knot' "$after_empty_commit"
+expect 'the check never rewrites a file' '^start$' "$(sed -n 1p "$knot_project/rope.knot")"
+
+: >"$KNOT_RECORD"
+nested="$(cd "$knot_project" && printf '{"session_id":"knots-nested","cwd":"%s"}' "$knot_project" | AGENTS_LINTERS_ACTIVE=1 XDG_STATE_HOME="$temporary_root/state" sh "$hook" turn)"
+expect 'a hook started from the check does not start the check again' '^$' "$nested$(cat "$KNOT_RECORD")"
+
+expect 'the project'"'"'s git hook is detected with the linter it runs' 'git-hooks: knotlint' "$(cd "$knot_project" && python3 -I "$linters" hooks)"
+
+hook_fixture() {
+  local name="$1" project="$temporary_root/runners/$1"
+
+  new_project "$project"
+  shift
+
+  while (($# > 1)); do
+    mkdir -p "$(dirname "$project/$1")"
+    printf '%b' "$2" >"$project/$1"
+    shift 2
+  done
+
+  printf '%s' "$project"
+}
+
+runner_project="$(hook_fixture hooks-path .githooks/pre-commit '#!/bin/sh\nruff check .\n')"
+git -C "$runner_project" config core.hooksPath .githooks
+expect 'core.hooksPath is detected' 'core-hooks-path: ruff' "$(cd "$runner_project" && python3 -I "$linters" hooks)"
+runner_project="$(hook_fixture husky .husky/pre-commit '#!/bin/sh\npnpm exec lint-staged\nvendor/bin/phpstan analyse\n' package.json '{"devDependencies":{"eslint":"9","ruff":"1"},"lint-staged":{"*.ts":["eslint --fix"]}}\n')"
+expect 'husky is detected' 'husky: phpstan' "$(cd "$runner_project" && python3 -I "$linters" hooks)"
+expect 'lint-staged in package.json is detected' 'lint-staged: eslint' "$(cd "$runner_project" && python3 -I "$linters" hooks)"
+expect_absent 'dependencies are not mistaken for hooks' 'ruff' "$(cd "$runner_project" && python3 -I "$linters" hooks)"
+runner_project="$(hook_fixture lefthook lefthook.yml 'pre-commit:\n  commands:\n    lint:\n      run: npx eslint {staged_files}\n')"
+expect 'lefthook is detected' 'lefthook: eslint' "$(cd "$runner_project" && python3 -I "$linters" hooks)"
+runner_project="$(hook_fixture pre-commit .pre-commit-config.yaml 'repos:\n  - repo: https://example.test/ruff-pre-commit\n    hooks:\n      - id: ruff\n')"
+expect 'pre-commit is detected' 'pre-commit: ruff' "$(cd "$runner_project" && python3 -I "$linters" hooks)"
+runner_project="$(hook_fixture captainhook captainhook.json '{"pre-commit":{"actions":[{"action":"vendor/bin/phpstan analyse"}]}}\n')"
+expect 'captainhook is detected' 'captainhook: phpstan' "$(cd "$runner_project" && python3 -I "$linters" hooks)"
+runner_project="$(hook_fixture grumphp grumphp.yml 'grumphp:\n  tasks:\n    phpstan: ~\n')"
+expect 'grumphp is detected' 'grumphp: phpstan' "$(cd "$runner_project" && python3 -I "$linters" hooks)"
+runner_project="$(hook_fixture none README.md 'notes\n')"
+expect 'a project without hooks reports none' '^$' "$(cd "$runner_project" && python3 -I "$linters" hooks)"
+
+for entry in "$repository_root"/resources/payload/.agents/linters/registry/*.toml; do
+  expect_absent "$(basename "$entry") never asks its linter to fix files" '"--fix"|"fix"|--fix=' "$(grep -E '^(arguments|listing) ' "$entry")"
+done
+rm "$user_registry/knot.toml"
+
 if command -v uv >/dev/null 2>&1 || python3 -m pip --version >/dev/null 2>&1; then
   readonly python_project="$temporary_root/python"
   new_project "$python_project"

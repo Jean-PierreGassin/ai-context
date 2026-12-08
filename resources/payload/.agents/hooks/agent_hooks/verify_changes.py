@@ -40,6 +40,7 @@ REPORTED_OUTPUT_LINES = 40
 SKIPPED_EXIT_CODES = {0, 126, 127}
 CHECKS_DIRECTORY = pathlib.Path(__file__).resolve().parents[2] / "checks"
 NOTICES_VARIABLE = "VERIFY_CHANGES_NOTICES"
+REENTRY_VARIABLE = "AGENTS_LINTERS_ACTIVE"
 ROOT_KEY_LENGTH = 16
 
 
@@ -56,8 +57,6 @@ BUNDLED_CHECKS = [Check("edit", "*", "*", STYLE_CHECK_COMMAND)]
 HANDOFF_STYLE_CHECK = Check("handoff", "*", "*", STYLE_CHECK_COMMAND)
 TURN_STYLE_CHECK = Check("turn", "*", "*", STYLE_CHECK_COMMAND)
 STYLE_FINDINGS_SHOWN = 15
-STATUS_PATH_FIELDS = {"1": 8, "2": 9, "u": 10}
-WORKTREE_STATUS = ["--no-optional-locks", "status", "--porcelain=v2", "-z", "--branch", "--no-ahead-behind", "--untracked-files=all"]
 TOOL_USE_MARKER = b'"type":"tool_use"'
 FINDING_LOCATION = re.compile(r"^- (.*?:\d+) ")
 
@@ -499,29 +498,11 @@ def session_roots(hook_event: dict[str, Any], edited_roots: dict[str, list[str]]
     return sorted(root for root in roots if root)
 
 
-def status_paths(status_fields: list[str]) -> list[str]:
-    paths = []
-    fields = iter(status_fields)
+def content_fingerprint(root: str) -> str:
+    base = merge_base(root)
+    stamps = [base]
 
-    for field in fields:
-        kind = field[:1]
-
-        if kind == "?":
-            paths.append(field[2:])
-        elif kind in STATUS_PATH_FIELDS:
-            paths.append(field.split(" ", STATUS_PATH_FIELDS[kind])[-1])
-
-        if kind == "2":
-            next(fields, "")
-
-    return paths
-
-
-def worktree_fingerprint(root: str) -> str:
-    status = repository.git_output(root, *WORKTREE_STATUS)
-    stamps = [status]
-
-    for path in status_paths(status.split("\0")):
+    for path in changed_since(root, base or "HEAD"):
         try:
             file_status = os.stat(os.path.join(root, path))
         except OSError:
@@ -616,7 +597,7 @@ def turn_style_report(config: Config, hook_event: dict[str, Any]) -> str:
     found = []
 
     for root in session_roots(hook_event, edited_roots, finished):
-        fingerprint = worktree_fingerprint(root)
+        fingerprint = content_fingerprint(root)
         previous = checked_roots.get(root, {})
 
         if previous.get("fingerprint") == fingerprint:
@@ -695,6 +676,11 @@ def new_notices(reported: ReportedOnce) -> list[str]:
 
 def main(arguments: list[str]) -> int:
     phase = arguments[0]
+
+    if os.environ.get(REENTRY_VARIABLE):
+        return 0
+
+    os.environ[REENTRY_VARIABLE] = "1"
 
     with collecting_notices():
         if phase == "handoff":

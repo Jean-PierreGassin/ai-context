@@ -31,6 +31,7 @@ Usage:
   ai-context history [--project | --global]
   ai-context rollback [snapshot] [--project | --global]
   ai-context linters add <language>
+  ai-context linters hooks [directory]
   ai-context help [command]
 
 Install targets the current project by default. Existing configuration is merged,
@@ -89,11 +90,15 @@ EOF
     linters)
       cat <<'EOF'
 Usage: ai-context linters add <language>
+       ai-context linters hooks [directory]
 
-Write a linter registry entry for a language from its standard linter to
+add writes a linter registry entry for a language from its standard linter to
 ${XDG_CONFIG_HOME:-~/.config}/agents/linters/<language>.toml. The style check
 uses it from the next run. Map the linter's rule ids under [rules] to report
 them in the style check's wording.
+
+hooks lists the project's commit hook runners and the registered linters each
+one runs.
 EOF
       ;;
     *) fail "unknown help topic: $1" ;;

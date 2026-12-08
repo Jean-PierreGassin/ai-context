@@ -24,9 +24,11 @@ LINTERS_DIRECTORY = Path(__file__).resolve().parent
 REGISTRY_DIRECTORY = LINTERS_DIRECTORY / "registry"
 RULES_PATH = LINTERS_DIRECTORY / "rules.toml"
 LANGUAGES_PATH = LINTERS_DIRECTORY / "languages.toml"
+HOOKS_PATH = LINTERS_DIRECTORY / "hooks.toml"
 SWITCH_VARIABLE = "AGENTS_LINTERS"
 PHASE_VARIABLE = "VERIFY_CHANGES_PHASE"
 NOTICES_VARIABLE = "VERIFY_CHANGES_NOTICES"
+REENTRY_VARIABLE = "AGENTS_LINTERS_ACTIVE"
 DEFAULT_PHASE = "handoff"
 EDIT_BUDGET_SECONDS = 2.0
 PHASE_TIMEOUT_SECONDS = {"edit": EDIT_BUDGET_SECONDS, "turn": 100.0, "handoff": 400.0}
@@ -961,7 +963,7 @@ def executed(entry: Entry, invocation: Invocation, arguments: list[str], timeout
     return subprocess.run(
         [*invocation.executable, *arguments],
         cwd=invocation.root,
-        env={**os.environ, **environment_for(entry, invocation)},
+        env={**os.environ, **environment_for(entry, invocation), REENTRY_VARIABLE: "1"},
         capture_output=True,
         text=True,
         timeout=timeout,
@@ -1176,6 +1178,66 @@ def add_language(name: str) -> int:
     return 0
 
 
+def git_value(root: Path, *arguments: str) -> str:
+    completed = subprocess.run(["git", "-C", str(root), *arguments], capture_output=True, text=True, check=False)
+
+    return completed.stdout.strip() if completed.returncode == 0 else ""
+
+
+def runner_directory(root: Path, settings: dict[str, Any]) -> Path | None:
+    if settings.get("unless_git_config") and git_value(root, "config", settings["unless_git_config"]):
+        return None
+
+    if settings.get("git_config"):
+        configured = git_value(root, "config", settings["git_config"])
+        return root / configured if configured else None
+
+    if settings.get("git_path"):
+        return root / git_value(root, "rev-parse", "--git-path", settings["git_path"])
+
+    return root
+
+
+def runner_texts(root: Path, settings: dict[str, Any]) -> list[str]:
+    directory = runner_directory(root, settings)
+
+    if not directory or not directory.is_dir():
+        return []
+
+    excluded = settings.get("excluded", ())
+    found = [path for pattern in settings.get("files", ()) for path in sorted(directory.glob(pattern))]
+    paths = [path for path in found if path.is_file() and not any(path.match(pattern) for pattern in excluded)]
+    texts = [path.read_text(errors="replace") for path in paths]
+    package = root / "package.json"
+
+    if settings.get("package_key") and package.is_file():
+        texts += [json.dumps(parsed_json(package.read_text(), "{").get(settings["package_key"], ""))]
+
+    return [text for text in texts if text.strip('"')]
+
+
+def hook_runners(root: Path) -> dict[str, list[str]]:
+    names = sorted({entry.name for entry in load_registry()})
+    runners = {}
+
+    for runner, settings in tomllib.loads(HOOKS_PATH.read_text()).items():
+        text = "\n".join(runner_texts(root, settings))
+
+        if text:
+            runners[runner] = [name for name in names if re.search(rf"\b{re.escape(name)}\b", text)]
+
+    return runners
+
+
+def hooks(directory: str) -> int:
+    root = Path(git_value(Path(directory), "rev-parse", "--show-toplevel") or directory)
+
+    for runner, names in hook_runners(root).items():
+        print(f"{runner}: {', '.join(names) or 'no registered linter'}")
+
+    return 0
+
+
 def check(paths: list[str]) -> int:
     report = lint(paths, added_line_numbers(), current_phase())
     findings = [finding for path in paths for finding in report.findings.get(path, [])]
@@ -1197,10 +1259,14 @@ def main(arguments: list[str]) -> int:
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("check", help="lint files, reporting findings on the lines listed in $ADDED_LINES").add_argument("paths", nargs="*")
     commands.add_parser("add", help="write a registry entry for a language from its standard linter").add_argument("language")
+    commands.add_parser("hooks", help="list the project's commit hook runners and the registered linters they run").add_argument("directory", nargs="?", default=".")
     options = parser.parse_args(arguments)
 
     if options.command == "add":
         return add_language(options.language)
+
+    if options.command == "hooks":
+        return hooks(options.directory)
 
     return check(options.paths)
 
