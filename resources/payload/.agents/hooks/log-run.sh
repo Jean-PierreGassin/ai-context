@@ -13,16 +13,21 @@ log_run() {
     *[!A-Za-z0-9_-]*) log_run_session= ;;
   esac
 
-  log_run_repository="${log_run_input#*\"cwd\":\"}"
-  [ "$log_run_repository" != "$log_run_input" ] || log_run_repository="${log_run_input#*\"cwd\": \"}"
+  log_run_cwd="${log_run_input#*\"cwd\":\"}"
+  [ "$log_run_cwd" != "$log_run_input" ] || log_run_cwd="${log_run_input#*\"cwd\": \"}"
+  [ "$log_run_cwd" != "$log_run_input" ] || log_run_cwd=
+  log_run_cwd="${log_run_cwd%%\"*}"
+  case "$log_run_cwd" in
+    *\\*) log_run_cwd= ;;
+  esac
 
-  if [ -n "${CLAUDE_PROJECT_DIR:-}" ] || [ "$log_run_repository" = "$log_run_input" ]; then
+  if [ -n "${CLAUDE_PROJECT_DIR:-}" ] || [ -z "$log_run_cwd" ]; then
     log_run_repository="${CLAUDE_PROJECT_DIR:-$PWD}"
     case "$log_run_repository" in
       *[\\\"]*) log_run_repository="$(printf '%s' "$log_run_repository" | sed 's/[\\"]/\\&/g')" ;;
     esac
   else
-    log_run_repository="${log_run_repository%%\"*}"
+    log_run_repository="$log_run_cwd"
   fi
 
   [ -z "${4:-}" ] || log_run_extra="$log_run_extra,\"duration_ms\":$4"

@@ -112,6 +112,10 @@ expect 'a command the no-verify guard ignores is logged as skipped' '^true$' \
   "$(last_run | jq --arg project "$project" '.hook == "block-no-verify" and .outcome == "skipped" and .session == "five" and .repository == $project and (.time | test("Z$"))')"
 bash_event five 'git status' | sh "$hooks/watch-pr.sh" >/dev/null
 expect 'a command watch-pr ignores is logged as skipped' '"hook":"watch-pr".*"outcome":"skipped"' "$(last_run)"
+if command -v dash >/dev/null 2>&1; then
+  printf '%s' '{"session_id":"eight","cwd":"/work/a \"b\"","tool_input":{"command":"ls"}}' | dash "$hooks/block-no-verify.sh"
+  expect 'a skipped run logged by dash with an escaped path is valid JSON' '"session":"eight"' "$(last_run | jq -c . 2>&1)"
+fi
 
 readonly laravel="$temporary_root/laravel"
 mkdir -p "$laravel/database/migrations"
