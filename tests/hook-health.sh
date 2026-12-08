@@ -183,6 +183,32 @@ jq -nc --arg path "$project/edited.ts" --arg cwd "$project" '{session_id: "seven
   | sh "$installed/hooks/verify-changes.sh" edit >/dev/null
 expect 'checks run by a hook write no bytecode beside them' '^$' "$(find "$installed" -name __pycache__)"
 
+sh -c 'exit 0' &
+dead_pid=$!
+wait "$dead_pid" || true
+
+plant_marker() {
+  local name="$1" hook="$2" session="$3" age_seconds="$4"
+
+  jq -nc --arg hook "$hook" --arg session "$session" --argjson started "$(($(date +%s) - age_seconds))" --argjson pid "$dead_pid" \
+    '{hook: $hook, session: $session, repository: "/work/app", started: $started, pid: $pid}' >"$running/$name.json"
+}
+
+plant_marker alpha alpha-check alpha 0
+plant_marker beta beta-check beta 0
+plant_marker gamma gamma-check gamma $((2 * 24 * 60 * 60))
+alpha_output="$(bash_event alpha 'git status' | sh "$hooks/block-no-verify.sh")"
+expect 'a session is told of its own unfinished run' 'The alpha-check check that started' "$alpha_output"
+expect 'a session is not told of another session'"'"'s unfinished run' '^0$' "$(grep -c -e beta-check -e gamma-check <<<"$alpha_output" || true)"
+expect 'another session'"'"'s recent marker is kept for it' '^beta.json$' "$(ls "$running")"
+expect 'another session'"'"'s marker older than a day is logged as timed out' '^1$' "$(jq -c 'select(.outcome == "timed out" and .session == "gamma")' "$log" | wc -l | tr -d ' ')"
+expect 'the other session is told when it runs a hook' 'The beta-check check that started' "$(bash_event beta 'git status' | sh "$hooks/block-no-verify.sh")"
+
+plant_marker delta delta-check delta 0
+stop_output="$(jq -nc --arg cwd "$project" '{session_id: "delta", cwd: $cwd, stop_hook_active: false}' | sh "$hooks/verify-changes.sh" turn)"
+expect 'a notice on Stop reaches the user' '"systemMessage": "The delta-check check that started' "$stop_output"
+expect 'a notice on Stop gives the model no extra turn' '^0$' "$(grep -c additionalContext <<<"$stop_output" || true)"
+
 if ((failures > 0)); then
   exit 1
 fi

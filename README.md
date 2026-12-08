@@ -66,9 +66,9 @@ Installing over an earlier version removes the retired `ask-first`, `commit-gate
 
 A hook that fails does not stop the agent, so a check that crashed would otherwise just not run. Every hook logs each run as one JSON line in `${XDG_STATE_HOME:-$HOME/.local/state}/agents/hook-health/runs.jsonl`: time, hook, session, repository, duration and outcome (`pass`, `findings`, `blocked`, `skipped` when the command or file was not one it checks, `crashed` with the exception type or exit status, or `timed out`). The hooks that run checks rotate the log at 5 MB and keep one previous file. Nothing is written to the repository.
 
-- A crash in a Python hook is reported once per session per hook to you and the agent ("the watch-pr check crashed (KeyError); it did not run"), without blocking work. `migration-generator` is a short shell script: a crash is logged with its exit status, and the write goes ahead.
+- A crash in a Python hook is reported once per session per hook to you and, except at the end of a turn where it would start another, to the agent ("the watch-pr check crashed (KeyError); it did not run"), without blocking work. `migration-generator` is a short shell script: a crash is logged with its exit status, and the write goes ahead.
 - `block-no-verify` is a guard, so it fails closed: input it cannot read is denied with the reason, and `onFailure: block` denies the command when the hook cannot run or times out.
-- A Python hook run that was stopped before it finished, usually at its timeout, is reported once by the next hook run.
+- A Python hook run that was stopped before it finished, usually at its timeout, is reported once by the next hook run in the same session. A run left by another session is kept for that session, and logged as timed out without a report after a day.
 - Without `python3`, `verify-changes` and `watch-pr` say on each run that they did not run.
 - `ai-context hooks status` summarises the last day and week: runs, skips, crashes, timeouts, blocks, findings, median and 95th percentile duration, and any hook configured in the global or project Claude settings that has not run. A hook with an `if` condition, such as `migration-generator`, is listed separately, since no runs can be normal for it.
 

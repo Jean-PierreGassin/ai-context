@@ -15,8 +15,9 @@ from agent_hooks import event, locations
 NAME = "hook-health"
 LOG_LIMIT_BYTES = 5 * 1024 * 1024
 STALE_AFTER_SECONDS = 60 * 60
+ABANDONED_AFTER_SECONDS = 24 * 60 * 60
 MILLISECONDS_PER_SECOND = 1000
-CONTEXT_EVENTS = {"PreToolUse", "PostToolUse", "Stop"}
+CONTEXT_EVENTS = {"PreToolUse", "PostToolUse"}
 
 
 @dataclass(frozen=True)
@@ -114,22 +115,28 @@ def read_marker(path: pathlib.Path) -> Run | None:
         return None
 
 
-def unfinished_runs() -> list[tuple[pathlib.Path, Run]]:
+def unfinished_runs(session: str | None = None) -> list[tuple[pathlib.Path, Run]]:
     try:
         paths = list(running_directory().iterdir())
     except OSError:
         return []
 
     runs = [(path, read_marker(path)) for path in paths if path.suffix == ".json"]
-    oldest_live = time.time() - STALE_AFTER_SECONDS
+    now = time.time()
 
-    return [(path, run) for path, run in runs if run and run.pid != os.getpid() and (run.started < oldest_live or not is_alive(run.pid))]
+    def is_unfinished(run: Run) -> bool:
+        if session is not None and run.session != session:
+            return run.started < now - ABANDONED_AFTER_SECONDS
+
+        return run.pid != os.getpid() and (run.started < now - STALE_AFTER_SECONDS or not is_alive(run.pid))
+
+    return [(path, run) for path, run in runs if run and is_unfinished(run)]
 
 
-def reap_unfinished() -> list[Run]:
+def reap_unfinished(session: str) -> list[Run]:
     reaped = []
 
-    for path, run in unfinished_runs():
+    for path, run in unfinished_runs(session):
         try:
             path.unlink()
         except OSError:
@@ -138,7 +145,7 @@ def reap_unfinished() -> list[Run]:
         record(run, "timed out")
         reaped.append(run)
 
-    return reaped
+    return [run for run in reaped if run.session == session]
 
 
 def read_event(raw: str) -> dict[str, Any]:
@@ -229,7 +236,7 @@ def finished_output(hook: Hook, current: Run, report_session: str, output: str, 
         if first_in_session(report_session, hook.label + " crashed"):
             notices.append(crash_notice(hook, error))
 
-    notices += [timeout_notice(reaped) for reaped in reap_unfinished() if first_in_session(report_session, reaped.hook + " timed out")]
+    notices += [timeout_notice(reaped) for reaped in reap_unfinished(current.session) if first_in_session(report_session, reaped.hook + " timed out")]
 
     return with_notice(output, hook.event_name, "\n\n".join(notices))
 
