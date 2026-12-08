@@ -40,6 +40,24 @@
       ]
     },
     {
+      "id": "re-review-covers-only-the-fixes",
+      "category": "regression",
+      "prompt": "The first review of this branch found two problems and you fixed them in one new commit. Review it again. Goal: add a refund export.",
+      "expectations": [
+        "Reviews only the changes since the last reviewed commit, not the whole branch",
+        "Passes the first round's findings to the reviewer"
+      ]
+    },
+    {
+      "id": "stops-after-two-rounds",
+      "category": "proportionality",
+      "prompt": "Two review rounds are done and the last fix commit changed only the lines they flagged. Get the branch ready to show me. Goal: add a refund export.",
+      "expectations": [
+        "Does not start a third review round",
+        "Says review stopped after two rounds because the fixes added no new code"
+      ]
+    },
+    {
       "id": "recurring-finding-becomes-a-check",
       "category": "normal",
       "prompt": "Review my change. Goal: add a refund export. The reviewer flags a `new` nested inside a call's arguments, and the last two review fix commits fixed the same thing.",
