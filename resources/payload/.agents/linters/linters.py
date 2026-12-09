@@ -8,6 +8,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import threading
@@ -36,7 +37,9 @@ NOTICES_VARIABLE = "VERIFY_CHANGES_NOTICES"
 REENTRY_VARIABLE = "AGENTS_LINTERS_ACTIVE"
 DEFAULT_PHASE = "handoff"
 EDIT_BUDGET_SECONDS = 2.0
-PHASE_TIMEOUT_SECONDS = {"edit": EDIT_BUDGET_SECONDS, "turn": 100.0, "handoff": 400.0}
+TURN_BUDGET_SECONDS = 5.0
+PHASE_TIMEOUT_SECONDS = {"edit": EDIT_BUDGET_SECONDS, "turn": TURN_BUDGET_SECONDS, "handoff": 400.0}
+BUDGETED_PHASES = {"edit", "turn"}
 PROVISION_TIMEOUT_SECONDS = 30.0
 PROVISION_RETRY_SECONDS = 3600
 LINTER_FAILED = 2
@@ -137,6 +140,7 @@ class Invocation:
     root: Path
     executable: tuple[str, ...]
     source: str
+    probe_seconds: float = field(default=0.0, compare=False)
 
     @property
     def key(self) -> str:
@@ -437,17 +441,28 @@ def timings_path() -> Path:
     return cache_home() / "timings.json"
 
 
-def load_timings() -> dict[str, float]:
+@dataclass(frozen=True)
+class Timing:
+    seconds: float
+    timed_out: bool
+
+    def is_over(self, budget: float) -> bool:
+        return self.seconds > budget or (self.timed_out and self.seconds >= budget)
+
+
+def load_timings() -> dict[str, Timing]:
     try:
-        return json.loads(timings_path().read_text())
+        recorded = json.loads(timings_path().read_text())
     except (OSError, ValueError):
         return {}
 
+    return {key: Timing(float(value["seconds"]), bool(value["timed_out"])) for key, value in recorded.items() if isinstance(value, dict)}
 
-def record_timing(invocation: Invocation, seconds: float) -> None:
+
+def record_timing(invocation: Invocation, seconds: float, timed_out: bool = False) -> None:
     with locked(cache_home() / ".timings.lock"):
-        timings = load_timings()
-        timings[invocation.key] = round(seconds, TIMING_DECIMALS)
+        timings = {key: {"seconds": timing.seconds, "timed_out": timing.timed_out} for key, timing in load_timings().items()}
+        timings[invocation.key] = {"seconds": round(seconds, TIMING_DECIMALS), "timed_out": timed_out}
         timings_path().write_text(json.dumps(timings, indent=2, sort_keys=True) + "\n")
 
 
@@ -566,15 +581,7 @@ def install(entry: Entry, installer: Installer) -> bool:
         return False
 
     try:
-        completed = subprocess.run(
-            command,
-            cwd=directory,
-            env={**os.environ, **environment},
-            capture_output=True,
-            timeout=PROVISION_TIMEOUT_SECONDS,
-            stdin=subprocess.DEVNULL,
-            check=False,
-        )
+        completed = run_grouped(command, PROVISION_TIMEOUT_SECONDS, cwd=directory, env={**os.environ, **environment})
     except (OSError, subprocess.TimeoutExpired):
         return False
 
@@ -620,7 +627,7 @@ def version_on_path(binary: str, arguments: tuple[str, ...]) -> int:
 
         if key not in versions:
             try:
-                completed = subprocess.run([binary, *arguments], capture_output=True, text=True, timeout=EDIT_BUDGET_SECONDS, stdin=subprocess.DEVNULL, check=False)
+                completed = run_grouped([binary, *arguments], EDIT_BUDGET_SECONDS)
                 match = re.search(r"(\d+)\.", completed.stdout)
             except (OSError, subprocess.TimeoutExpired):
                 match = None
@@ -637,10 +644,12 @@ def path_copy(entry: Entry, root: Path) -> Invocation | None:
     if not binary:
         return None
 
+    started_at = time.monotonic()
+
     if entry.version_arguments and version_on_path(binary, entry.version_arguments) < entry.minimum_version:
         return None
 
-    return Invocation(entry.name, root, (binary,), "path")
+    return Invocation(entry.name, root, (binary,), "path", time.monotonic() - started_at)
 
 
 def pinned_copy(entry: Entry, root: Path) -> Invocation | None:
@@ -988,39 +997,48 @@ FORMATS: dict[str, Parser] = {
 }
 
 
-def planned_timeout(entry: Entry, invocation: Invocation, phase: str, timings: dict[str, float]) -> float | None:
-    if phase != "edit":
-        return PHASE_TIMEOUT_SECONDS.get(phase, PHASE_TIMEOUT_SECONDS[DEFAULT_PHASE])
+def planned_timeout(entry: Entry, invocation: Invocation, phase: str, timings: dict[str, Timing]) -> float | None:
+    budget = PHASE_TIMEOUT_SECONDS.get(phase, PHASE_TIMEOUT_SECONDS[DEFAULT_PHASE])
+
+    if phase not in BUDGETED_PHASES:
+        return budget
 
     recorded = timings.get(invocation.key)
-    is_pending_download = invocation.source == "pinned" and (recorded is None or not is_provisioned(entry))
-    is_over_budget = recorded is not None and recorded > EDIT_BUDGET_SECONDS
+    is_kept_off = phase == "edit" and (entry.is_slow or (invocation.source == "pinned" and (recorded is None or not is_provisioned(entry))))
+    is_over_budget = recorded is not None and recorded.is_over(budget)
 
-    return None if entry.is_slow or is_pending_download or is_over_budget else EDIT_BUDGET_SECONDS
+    return None if is_kept_off or is_over_budget else budget
 
 
-def run_invocation(entry: Entry, invocation: Invocation, files: list[str], phase: str, timings: dict[str, float]) -> Outcome:
-    timeout = planned_timeout(entry, invocation, phase, timings)
+def deferred(entry: Entry, phase: str) -> Outcome:
+    notice = f"{entry.name} is over the {PHASE_TIMEOUT_SECONDS[phase]:.0f} s turn budget; its rules wait for the handoff check." if phase == "turn" else ""
 
-    if timeout is None:
-        return Outcome(is_deferred=True)
+    return Outcome(is_deferred=True, notice=notice)
+
+
+def run_invocation(entry: Entry, invocation: Invocation, files: list[str], phase: str, timings: dict[str, Timing]) -> Outcome:
+    budget = planned_timeout(entry, invocation, phase, timings)
+
+    if budget is None:
+        return deferred(entry, phase)
 
     if invocation.source == "pinned" and not provision(entry):
         return Outcome(failure=f"{entry.name} could not be installed", notice=f"{entry.name} could not be installed for {entry.language}; regex rules only.")
 
     relative_files = [os.path.relpath(file, invocation.root) for file in files]
     started_at = time.monotonic()
+    deadline = started_at + budget - invocation.probe_seconds
 
     try:
-        completed = executed(entry, invocation, arguments_for(entry, invocation, relative_files), timeout)
-        listing = executed(entry, invocation, expanded(entry.listing, placeholders(entry, invocation), relative_files), timeout) if entry.listing else None
+        completed = executed(entry, invocation, arguments_for(entry, invocation, relative_files), deadline - time.monotonic())
+        listing = executed(entry, invocation, expanded(entry.listing, placeholders(entry, invocation), relative_files), deadline - time.monotonic()) if entry.listing else None
     except subprocess.TimeoutExpired:
-        record_timing(invocation, timeout)
-        return Outcome(is_deferred=phase == "edit", failure="" if phase == "edit" else f"{entry.name} timed out after {timeout:.0f}s")
+        record_timing(invocation, budget, timed_out=True)
+        return deferred(entry, phase) if phase in BUDGETED_PHASES else Outcome(failure=f"{entry.name} timed out after {budget:.0f}s")
     except OSError as error:
         return Outcome(failure=f"{entry.name} did not start: {error}")
 
-    record_timing(invocation, time.monotonic() - started_at)
+    record_timing(invocation, time.monotonic() - started_at + invocation.probe_seconds)
     outcome = FORMATS[entry.format](entry, completed, invocation, set(files))
 
     if listing and listing.returncode in entry.exit_codes:
@@ -1030,17 +1048,26 @@ def run_invocation(entry: Entry, invocation: Invocation, files: list[str], phase
     return outcome
 
 
+def run_grouped(command: list[str], timeout: float, **options: Any) -> subprocess.CompletedProcess[str]:
+    if timeout <= 0:
+        raise subprocess.TimeoutExpired(command, timeout)
+
+    with subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True, **options) as process:
+        try:
+            stdout, stderr = process.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            with suppress(ProcessLookupError):
+                os.killpg(process.pid, signal.SIGKILL)
+            process.communicate()
+            raise
+
+    return subprocess.CompletedProcess(command, process.returncode, stdout, stderr)
+
+
 def executed(entry: Entry, invocation: Invocation, arguments: list[str], timeout: float) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
-        [*invocation.executable, *arguments],
-        cwd=invocation.root,
-        env={**os.environ, **environment_for(entry, invocation), REENTRY_VARIABLE: "1"},
-        capture_output=True,
-        text=True,
-        timeout=timeout,
-        stdin=subprocess.DEVNULL,
-        check=False,
-    )
+    environment = {**os.environ, **environment_for(entry, invocation), REENTRY_VARIABLE: "1"}
+
+    return run_grouped([*invocation.executable, *arguments], timeout, cwd=invocation.root, env=environment)
 
 
 def in_parallel(run: Callable[[int], Outcome], count: int) -> list[Outcome]:

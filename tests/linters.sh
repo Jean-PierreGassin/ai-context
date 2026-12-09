@@ -1474,6 +1474,102 @@ else
   skip 'Clippy needs cargo'
 fi
 
+readonly slow_bin="$temporary_root/slow-bin"
+mkdir -p "$slow_bin"
+cat >"$slow_bin/sleepy" <<'EOF'
+#!/usr/bin/env bash
+case "$1" in
+  --version)
+    sleep "${SLEEPY_VERSION:-0}"
+    printf 'sleepy 1.0\n'
+    exit 0
+    ;;
+  --list)
+    sleep "${SLEEPY_LISTING:-0}"
+    shift
+    printf '%s\n' "$@"
+    exit 0
+    ;;
+esac
+printf 'ran\n' >>"$STUB_RECORD/sleepy-runs"
+if [[ -n "${SLEEPY_CHILD:-}" ]]; then
+  sleep 30 &
+  printf '%s\n' "$!" >"$SLEEPY_CHILD"
+fi
+sleep "${SLEEPY_SECONDS:-0}"
+printf '%s:1:1: loud thing [sleepy/loud]\n' "$1"
+exit 1
+EOF
+chmod +x "$slow_bin/sleepy"
+
+sleepy_entry() {
+  cat >"$user_registry/sleepy.toml" <<EOF
+language = "Sleepy"
+extensions = [".zz"]
+
+[linter]
+name = "sleepy"
+format = "pattern"
+pattern = '^(?P<path>[^:]+):(?P<line>\\d+):\\d+: (?P<message>.+) \\[(?P<rule>[\\w/]+)\\]\$'
+path = "sleepy"
+arguments = ["{files}"]
+passthrough = ["sleepy/"]
+$1
+EOF
+}
+
+sleepy_project() {
+  new_project "$temporary_root/$1"
+  printf 'loud\n' >"$temporary_root/$1/a.zz"
+  (cd "$temporary_root/$1" && added_all a.zz)
+}
+
+sleepy_lint() {
+  local project="$1" phase="$2"
+
+  PATH="$slow_bin:$PATH" lint_in "$temporary_root/$project" "$phase" a.zz
+}
+
+sleepy_entry ''
+sleepy_project sleepy-edit
+rm -f "$STUB_RECORD/sleepy-runs"
+output="$(SLEEPY_SECONDS=4 SLEEPY_CHILD="$temporary_root/sleepy-child" sleepy_lint sleepy-edit edit)"
+expect 'a linter over the edit budget waits for the turn' '^$' "$output"
+child_pid="$(cat "$temporary_root/sleepy-child" 2>/dev/null || true)"
+child_state="$(kill -0 "$child_pid" 2>/dev/null && printf 'alive' || printf 'gone')"
+expect 'a timed-out linter takes its child processes with it' '^gone$' "$child_state"
+[[ "$child_state" == gone ]] || kill "$child_pid"
+rm -f "$STUB_RECORD/sleepy-runs"
+output="$(SLEEPY_SECONDS=4 sleepy_lint sleepy-edit edit)"
+expect 'a linter that timed out at the edit budget is not started on the next edit' '^$' "$(cat "$STUB_RECORD/sleepy-runs" 2>/dev/null || true)"
+
+sleepy_project sleepy-turn
+rm -f "$STUB_RECORD/sleepy-runs"
+: >"$temporary_root/notices"
+started_at="$(date +%s)"
+output="$(SLEEPY_SECONDS=8 VERIFY_CHANGES_NOTICES="$temporary_root/notices" sleepy_lint sleepy-turn turn)"
+expect 'a linter over the turn budget is stopped at five seconds' '^[5-7]$' "$(($(date +%s) - started_at))"
+expect 'a linter over the turn budget waits for the handoff check' 'sleepy is over the 5 s turn budget; its rules wait for the handoff check' "$(cat "$temporary_root/notices")"
+expect_absent 'a linter over the turn budget reports nothing at the turn' 'loud thing' "$output"
+rm -f "$STUB_RECORD/sleepy-runs"
+output="$(SLEEPY_SECONDS=8 sleepy_lint sleepy-turn turn)"
+expect 'a linter over the turn budget is not started at the next turn' '^$' "$(cat "$STUB_RECORD/sleepy-runs" 2>/dev/null || true)"
+output="$(sleepy_lint sleepy-turn handoff)"
+expect 'the handoff check runs the deferred linter' 'a\.zz:1 loud thing' "$output"
+output="$(sleepy_lint sleepy-turn turn)"
+expect 'a linter measured within the turn budget at the handoff runs at the next turn' 'a\.zz:1 loud thing' "$output"
+
+sleepy_entry 'listing = ["--list", "{files}"]'
+sleepy_project sleepy-listing
+output="$(SLEEPY_SECONDS=1.3 SLEEPY_LISTING=1.3 sleepy_lint sleepy-listing edit)"
+expect 'the listing shares the run'"'"'s edit budget' '^$' "$output"
+
+sleepy_entry 'version = { arguments = ["--version"], minimum = 1 }'
+sleepy_project sleepy-version
+output="$(SLEEPY_SECONDS=1.3 SLEEPY_VERSION=1.3 sleepy_lint sleepy-version edit)"
+expect 'the version probe shares the run'"'"'s edit budget' '^$' "$output"
+rm "$user_registry/sleepy.toml"
+
 if ((failures > 0)); then
   exit 1
 fi
