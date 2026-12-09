@@ -13,6 +13,8 @@ readonly hook="$repository_root/resources/payload/.agents/hooks/verify-changes.s
 readonly project="$temporary_root/my-app"
 export XDG_CONFIG_HOME="$temporary_root/config"
 export XDG_STATE_HOME="$temporary_root/state"
+export XDG_CACHE_HOME="$temporary_root/cache"
+export AGENTS_LINTERS=off
 
 mkdir -p "$XDG_CONFIG_HOME/agents" "$project/app" "$project/tests"
 git -C "$project" init -q

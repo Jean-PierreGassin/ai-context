@@ -33,6 +33,7 @@ HOOK_EVENTS = {
     "verify-changes before-tool": "PreToolUse",
     "verify-changes edit": "PostToolUse",
     "verify-changes turn": "Stop",
+    "verify-changes session-start": "SessionStart",
     "watch-pr": "PostToolUse",
 }
 FAIL_CLOSED_HOOKS = {"block-no-verify", "merge-gate"}
@@ -44,13 +45,16 @@ def label(hook_name: str, arguments: list[str]) -> str:
 
 
 def main() -> int:
-    from agent_hooks import health
+    from agent_hooks import event, health
 
     hook_name, *arguments = sys.argv[1:]
     hook_label = label(hook_name, arguments)
 
     def run_hook() -> int:
-        return importlib.import_module(HOOK_MODULES[hook_name]).main(arguments)
+        try:
+            return importlib.import_module(HOOK_MODULES[hook_name]).main(arguments)
+        finally:
+            event.flush()
 
     if hook_label in UNLOGGED_COMMANDS:
         return run_hook()

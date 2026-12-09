@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+import contextlib
 import fnmatch
 import hashlib
 import os
 import pathlib
 import re
 import shlex
+import signal
 import subprocess
 import sys
 import tempfile
@@ -40,6 +42,14 @@ CHECK_TIMEOUT_SECONDS = {"edit": 150, "format": 150, "turn": 150, "handoff": 600
 REPORTED_OUTPUT_LINES = 40
 SKIPPED_EXIT_CODES = {0, 126, 127}
 CHECKS_DIRECTORY = pathlib.Path(__file__).resolve().parents[2] / "checks"
+LINTERS_PATH = CHECKS_DIRECTORY.parent / "linters" / "linters.py"
+NOTICES_VARIABLE = "VERIFY_CHANGES_NOTICES"
+REENTRY_VARIABLE = "AGENTS_LINTERS_ACTIVE"
+ROOT_KEY_LENGTH = 16
+SIGNAL_EXIT_BASE = 128
+STOP_GRACE_SECONDS = 1
+LIVE_CHECKS: set[int] = set()
+LIVE_CHECKS_LOCK = threading.RLock()
 
 
 @dataclass(frozen=True)
@@ -52,15 +62,10 @@ class Check:
 
 PYTHON_COMMAND = "python3 -I" + (" -X pycache_prefix=" + shlex.quote(sys.pycache_prefix) if sys.pycache_prefix else " -B")
 STYLE_CHECK_COMMAND = PYTHON_COMMAND + " " + shlex.quote(str(CHECKS_DIRECTORY / "style-check.py")) + " $FILES"
-BUNDLED_CHECKS = [
-    Check("edit", "*", "*", STYLE_CHECK_COMMAND),
-    Check("turn", "*", "*.php", PYTHON_COMMAND + " " + shlex.quote(str(CHECKS_DIRECTORY / "phpstan" / "check.py")) + " $FILES"),
-]
+BUNDLED_CHECKS = [Check("edit", "*", "*", STYLE_CHECK_COMMAND)]
 HANDOFF_STYLE_CHECK = Check("handoff", "*", "*", STYLE_CHECK_COMMAND)
 TURN_STYLE_CHECK = Check("turn", "*", "*", STYLE_CHECK_COMMAND)
 STYLE_FINDINGS_SHOWN = 15
-STATUS_PATH_FIELDS = {"1": 8, "2": 9, "u": 10}
-WORKTREE_STATUS = ["--no-optional-locks", "status", "--porcelain=v2", "-z", "--branch", "--no-ahead-behind", "--untracked-files=all"]
 TOOL_USE_MARKER = b'"type":"tool_use"'
 FINDING_LOCATION = re.compile(r"^- (.*?:\d+) ")
 
@@ -128,6 +133,52 @@ def matching_checks(config: Config, phase: str, root: str, files: list[str]) -> 
             yield check, matching_files
 
 
+def stop_group(group: int) -> None:
+    with contextlib.suppress(ProcessLookupError, PermissionError):
+        os.killpg(group, signal.SIGTERM)
+
+
+def stopped(signal_number: int, _frame: object) -> None:
+    with LIVE_CHECKS_LOCK:
+        for group in list(LIVE_CHECKS):
+            stop_group(group)
+
+    os._exit(SIGNAL_EXIT_BASE + signal_number)
+
+
+def stop_checks_on_signal() -> None:
+    if threading.current_thread() is threading.main_thread():
+        for signal_number in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+            signal.signal(signal_number, stopped)
+
+
+def run_grouped(command: list[str], timeout: float, **options: Any) -> subprocess.CompletedProcess[str]:
+    with LIVE_CHECKS_LOCK:
+        process = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True, **options)
+        LIVE_CHECKS.add(process.pid)
+
+    try:
+        with process:
+            try:
+                stdout, stderr = process.communicate(timeout=timeout)
+            except subprocess.TimeoutExpired:
+                stop_group(process.pid)
+
+                try:
+                    process.communicate(timeout=STOP_GRACE_SECONDS)
+                except subprocess.TimeoutExpired:
+                    with contextlib.suppress(ProcessLookupError, PermissionError):
+                        os.killpg(process.pid, signal.SIGKILL)
+                    process.communicate()
+
+                raise
+    finally:
+        with LIVE_CHECKS_LOCK:
+            LIVE_CHECKS.discard(process.pid)
+
+    return subprocess.CompletedProcess(command, process.returncode, stdout, stderr)
+
+
 def run_check(config: Config, root: str, check: Check, files: list[str], environment: dict[str, str]) -> str:
     quoted_files = " ".join(shlex.quote(file) for file in files)
     script = check.command.replace("$FILES", quoted_files)
@@ -136,15 +187,11 @@ def run_check(config: Config, root: str, check: Check, files: list[str], environ
     timeout_seconds = CHECK_TIMEOUT_SECONDS[check.phase]
 
     try:
-        completed = subprocess.run(
+        completed = run_grouped(
             ["nice", "-n", "10", "bash", "-c", prefix + script],
+            timeout_seconds,
             cwd=root,
-            env={**os.environ, **environment},
-            capture_output=True,
-            text=True,
-            timeout=timeout_seconds,
-            stdin=subprocess.DEVNULL,
-            check=False,
+            env={**os.environ, **environment, "VERIFY_CHANGES_PHASE": check.phase},
         )
     except subprocess.TimeoutExpired:
         return check.command + ": timed out after " + str(timeout_seconds) + "s"
@@ -256,8 +303,8 @@ def line_key(file: str, line: added_lines.AddedLine) -> str:
     return file + "\n" + line.text
 
 
-def handoff_reported(root: str) -> ReportedOnce:
-    return ReportedOnce("verify-changes", "handoff-" + hashlib.sha256(root.encode()).hexdigest()[:16])
+def handoff_reported(root: str, kind: str = "handoff-") -> ReportedOnce:
+    return ReportedOnce("verify-changes", kind + hashlib.sha256(root.encode()).hexdigest()[:ROOT_KEY_LENGTH])
 
 
 def reported_line_keys(failure: str, added: dict[str, list[added_lines.AddedLine]]) -> list[str]:
@@ -302,6 +349,12 @@ def branch_failures(config: Config, root: str, base: str, files: list[str]) -> t
     return configured_failures + found_style_failures, skipped_count
 
 
+def handoff_notes(root: str) -> str:
+    notices = new_notices(handoff_reported(root, "handoff-notices-"))
+
+    return "".join("\n" + notice for notice in notices)
+
+
 def run_handoff(config: Config) -> int:
     root = repository.toplevel(os.getcwd())
 
@@ -315,12 +368,12 @@ def run_handoff(config: Config) -> int:
     handoff_failures, skipped_count = branch_failures(config, root, base, files) if files else ([], 0)
 
     if handoff_failures:
-        print("Handoff checks failed:\n\n" + "\n\n".join(handoff_failures))
+        print("Handoff checks failed:\n\n" + "\n\n".join(handoff_failures) + handoff_notes(root))
         return 1
 
     handoff_passes.record(root, started_at)
     skipped_note = "; " + str(skipped_count) + " line(s) with style findings reported before were not checked again" if skipped_count else ""
-    print("Handoff checks passed on " + str(len(files)) + " changed file(s)" + skipped_note)
+    print("Handoff checks passed on " + str(len(files)) + " changed file(s)" + skipped_note + handoff_notes(root))
 
     return 0
 
@@ -505,35 +558,17 @@ def session_roots(hook_event: dict[str, Any], edited_roots: dict[str, list[str]]
     return sorted(root for root in roots if root)
 
 
-def status_paths(status_fields: list[str]) -> list[str]:
-    paths = []
-    fields = iter(status_fields)
+def content_fingerprint(root: str) -> str:
+    base = merge_base(root)
+    stamps = [base]
 
-    for field in fields:
-        kind = field[:1]
-
-        if kind == "?":
-            paths.append(field[2:])
-        elif kind in STATUS_PATH_FIELDS:
-            paths.append(field.split(" ", STATUS_PATH_FIELDS[kind])[-1])
-
-        if kind == "2":
-            next(fields, "")
-
-    return paths
-
-
-def worktree_fingerprint(root: str) -> str:
-    status = repository.git_output(root, *WORKTREE_STATUS)
-    stamps = [status]
-
-    for path in status_paths(status.split("\0")):
+    for path in changed_since(root, base or "HEAD"):
         try:
-            file_status = os.stat(os.path.join(root, path))
+            content = pathlib.Path(root, path).read_bytes()
         except OSError:
             continue
 
-        stamps.append(path + " " + str(file_status.st_mtime_ns) + " " + str(file_status.st_size))
+        stamps.append(path + " " + hashlib.sha256(content).hexdigest())
 
     return hashlib.sha256("\0".join(stamps).encode()).hexdigest()
 
@@ -622,7 +657,7 @@ def turn_style_report(config: Config, hook_event: dict[str, Any], current: backg
     found = []
 
     for root in session_roots(hook_event, edited_roots, finished):
-        fingerprint = worktree_fingerprint(root)
+        fingerprint = content_fingerprint(root)
         previous = checked_roots.get(root, {})
 
         if previous.get("fingerprint") == fingerprint:
@@ -763,16 +798,72 @@ HOOK_PHASES: dict[str, Callable[[Settings, dict[str, Any]], None]] = {
 }
 
 
+@contextlib.contextmanager
+def collecting_notices() -> Iterator[None]:
+    handle, path = tempfile.mkstemp(prefix="verify-changes-notices-", suffix=".txt")
+    os.close(handle)
+    os.environ[NOTICES_VARIABLE] = path
+
+    try:
+        yield
+    finally:
+        os.environ.pop(NOTICES_VARIABLE, None)
+        os.unlink(path)
+
+
+def new_notices(reported: ReportedOnce) -> list[str]:
+    try:
+        with open(os.environ.get(NOTICES_VARIABLE, "")) as notices_file:
+            notices = [notice for notice in dict.fromkeys(notices_file.read().splitlines()) if notice]
+    except OSError:
+        return []
+
+    return reported.keep_new(notices, len(notices)) if notices else []
+
+
+def warm_linters(hook_event: dict[str, Any]) -> int:
+    directory = os.environ.get("CLAUDE_PROJECT_DIR") or str(hook_event.get("cwd") or os.getcwd())
+    interpreter = ["-X", "pycache_prefix=" + sys.pycache_prefix] if sys.pycache_prefix else ["-B"]
+
+    with contextlib.suppress(OSError):
+        subprocess.Popen(
+            ["python3", "-I", *interpreter, str(LINTERS_PATH), "warm", directory],
+            cwd=directory,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+
+    return 0
+
+
 def main(arguments: list[str]) -> int:
     phase = arguments[0]
 
-    if phase == "handoff":
-        return run_handoff(load_config())
+    if os.environ.get(REENTRY_VARIABLE):
+        return 0
 
-    hook_event = event.read_event()
-    settings = Settings(load_config(), weakening.load_rules(), completion.load_response_rules())
+    os.environ[REENTRY_VARIABLE] = "1"
 
-    if not settings.is_empty():
-        HOOK_PHASES[phase](settings, hook_event)
+    if phase == "session-start":
+        return warm_linters(event.read_event())
+
+    stop_checks_on_signal()
+
+    with collecting_notices():
+        if phase == "handoff":
+            return run_handoff(load_config())
+
+        hook_event = event.read_event()
+        settings = Settings(load_config(), weakening.load_rules(), completion.load_response_rules())
+
+        if not settings.is_empty():
+            HOOK_PHASES[phase](settings, hook_event)
+
+        notices = new_notices(ReportedOnce("verify-changes", event.session_name(hook_event) + "-notices"))
+
+        if notices:
+            event.notify("\n".join(notices))
 
     return 0

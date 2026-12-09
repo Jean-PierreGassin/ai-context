@@ -118,7 +118,7 @@ tasks:
       - bash ./tests/script-style-check.sh
       - bash ./tests/structure-style-check.sh
       - bash ./tests/style-check.sh
-      - bash ./tests/phpstan-check.sh
+      - bash ./tests/linters.sh
       - bash ./tests/completion.sh
       - bash ./tests/statusline.sh
       - python3 ./tests/claims.py

@@ -101,7 +101,7 @@ A hook that fails does not stop the agent, so a check that crashed would otherwi
 
 ## Change checks
 
-The `verify-changes` hook runs checks on files an agent changes. The bundled [style check](#style-check) and [PHPStan rules](#phpstan-rules) are always on. Add your own in `${XDG_CONFIG_HOME:-$HOME/.config}/agents/verify-changes`:
+The `verify-changes` hook runs checks on files an agent changes. The bundled [style check](#style-check) and its [personal linters](#personal-linters) are always on. Add your own in `${XDG_CONFIG_HOME:-$HOME/.config}/agents/verify-changes`:
 
 ```text
 env . "$HOME/.config/my-env.sh"
@@ -148,7 +148,7 @@ When a review catches a repeat mistake, `review-code` proposes a deterministic r
 
 - Lines come from the branch's diff against trunk (untracked files count fully, a moved file only its changed lines), limited to files changed since the session's first turn check, so a commit made during the session counts and lines merged in from trunk do not
 - Without a trunk to compare against, the session's first turn check is the baseline
-- The check is skipped when no tool ran since the last one, or when the working tree's status, `HEAD` and changed files' sizes and modification times are unchanged
+- The check is skipped when no tool ran since the last one, or when the branch's merge base and the content of its changed files are unchanged; a new modification time alone does not re-run it
 - It blocks once per stop: a retried stop skips it, and findings past the first 15 come at the next stop
 
 A line whose finding was already reported at a turn or a handoff is not checked again until it changes, and a turn does not repeat a finding an edit reported, so a finding kept on purpose blocks once. A moved file counts only its changed lines at handoff too. It judges only `$ADDED_LINES` and picks the rules for each file itself:
@@ -165,7 +165,9 @@ A line whose finding was already reported at a turn or a handoff is not checked 
   - The limits fire on under 5% of the code accepted in recent months
 - Other file types, such as prose, data and lockfiles, get only the folder rule
 
-Each script also runs on its own with the same arguments. To check constant casing in a repository, add a line naming its origin repository (globs work) to `${XDG_CONFIG_HOME:-$HOME/.config}/agents/style-check`:
+Where a [personal linter](#personal-linters) covers one of these rules for a file, the linter's finding replaces the regex one, with the same wording.
+
+Each script also runs on its own with the same arguments. Checks are told their phase in `$VERIFY_CHANGES_PHASE` (`edit`, `turn` or `handoff`). To check constant casing in a repository, add a line naming its origin repository (globs work) to `${XDG_CONFIG_HOME:-$HOME/.config}/agents/style-check`:
 
 ```text
 camel-case-constants my-frontend
@@ -178,9 +180,68 @@ A `strict` line names a rule by the start of its finding text. Its findings cann
 
 The agent keeps any other finding by listing it under a `Kept findings` heading in its reply, one line per finding as `` `path:line`: why the rule does not apply ``. The hook records each reported finding with its rule, location and that reason in the session's state. When a reply hands off the work ("Done", "ready for review") while a reported finding is still in the code, that reply must list it, with the reasons given earlier shown in the request, or the turn is sent back once. A fixed finding drops out. `write-pr` carries the list into the PR body.
 
-### PHPStan rules
+### Personal linters
 
-`~/.agents/checks/phpstan/` holds extra PHPStan rules, such as no increment or decrement counter methods on Eloquent models. They run as a `turn` check on changed files under `app/` in any repository with `vendor/bin/phpstan`, on top of its own `phpstan.neon` or `phpstan.neon.dist`, and report only their own findings on lines the branch added. Add a rule as `rules/<Name>.php` in the `PersonalPHPStan\Rules` namespace with an identifier starting `personal.`.
+The style check runs real linters as your own layer on top of each repository's checks. Configs and rules live in `~/.agents/linters/`; nothing is added to the repository. Each linter is looked up in the repository first, then on `PATH`. Failing both, the pinned version is installed once into the cache at the handoff check, never during an edit or a turn. Only findings on added lines are reported, in the style check's wording.
+
+When the repository configures the linter, its configuration is used and only the personal rules are added, through a layered configuration written to the cache. The repository's ignores, excludes, per-file ignores, inline disables, baselines, parsers and plugins all apply; its own rules are not reported. Where the repository sets one of the personal rules itself (a threshold, or Ruff ignoring the same code), the personal setting wins in this run only.
+
+| Files | Linter | Binary | Rules | Runs at |
+| --- | --- | --- | --- | --- |
+| PHP, not Blade | PHPStan with the rules in `phpstan/rules/`, on top of the repository's `phpstan.neon`, `phpstan.neon.dist` or `phpstan.dist.neon`; without one, the personal rules alone | `vendor/bin/phpstan`, `phpstan`, else the released `phpstan.phar`, checked against its SHA-256 and run with `php` | nesting, else after an exit, function length, unnamed literals, more than 3 returns, ternaries, concatenation, loose `in_array`/`array_search`, JSON without `JSON_THROW_ON_ERROR`, `final` models, counter methods on models | turn, handoff |
+| TypeScript, JavaScript, Vue scripts | ESLint with the rules in `eslint/eslint.config.mjs`, on top of the nearest `eslint.config.*` from the file up to the repository root, run from that configuration's folder so its patterns match, with its own rules switched off | `node_modules/.bin/eslint` or `eslint` (ESLint 9 or later), else the pinned `eslint/package-lock.json` installed with `npm ci` | function length (`max-lines-per-function`), and own rules in `eslint/` for nesting (counted through callbacks), else after an exit, an `if` without braces and unnamed literals (with the regex rule's exclusions) | edit, turn, handoff |
+| Python | Ruff with the repository's configuration and the personal codes added with `--extend-select` | `.venv/bin/ruff` or `ruff`, else Ruff installed with `uv pip` or `pip` from the hashed `provision/ruff.txt` | else after an exit (`RET505` to `RET508`, the first in a chain at a time) | edit, turn, handoff |
+| Rust, in a crate with a `Cargo.lock` | Clippy with `clippy/clippy.toml` merged over the repository's `clippy.toml` | `cargo clippy --locked` | else after an exit (`redundant_else`), function length (`too_many_lines`, counting code lines) | turn, handoff |
+
+- A linter gets 2 seconds on an edit. PHPStan and Clippy, a pinned linter not yet measured, and one last measured over the budget wait for the end of the turn; the rules they cover wait with them. A pinned linter not yet installed waits for the handoff check, which installs it, and a turn notes it once. At a turn a linter gets 5 seconds: one that runs out, or was last measured over 5 seconds, waits for the handoff check with its rules, and you get one note. At a handoff a linter gets 400 seconds. A run that runs out of time counts as over the budget. The version probe and the file listing come out of the same budget, and each linter runs in its own process group, killed whole when its time runs out or when the hook or the style check is stopped with `SIGTERM`, `SIGINT` or `SIGHUP`
+- At session start, a linter marked `warm = true` (PHPStan) runs once in the background on the branch's changed files, with the same layered configuration and cache as the turn, so the first turn does not pay for compiling its container. The hook returns at once; nothing is installed, and `AGENTS_LINTERS=off` skips it. One warm-up runs per repository at a time, held by a lock in `${XDG_STATE_HOME:-$HOME/.local/state}/agents/linters/`; another session's start skips it, and each linter it starts is killed with its process group after 400 seconds. `ai-context linters warm [DIRECTORY]` runs it by hand
+- When a linter is missing, cannot be installed, fails, times out at a handoff, cannot parse a file or does not check it (a path the project excludes, a Rust file outside the crate), the regex rules run for that file instead, so coverage never drops. A linter that cannot be found or installed is noted once; a failed install is retried after an hour
+- Vendored and generated files get no checks at all: files under a `vendor`, `node_modules`, `dist` or `build` folder of the repository, lockfiles, files with a generated marker such as `@generated` in their first lines, and files the repository marks `linguist-generated` or `linguist-vendored` in `.gitattributes`. The lists are data in `foreign.toml`
+- Pinned installs (`tools/`, each built in a fresh folder and swapped in, so a bumped pin leaves nothing of the old one), the npm and uv caches, linter caches and measured timings all live in `${XDG_CACHE_HOME:-$HOME/.cache}/agents/linters/`. Set `AGENTS_LINTERS=off` to run only the regex rules
+- Rules that stay regex: comments (linters cannot tell a new comment from an old one), line layout and chains, `forceFill`, `array_merge` into itself, the `??=` memo, `Throwable` parameters, Actions injected into an Action, `Log::` in `execute()`, the test-only PHP rules, generic and boolean names, new-file rules, SFC `<style>` blocks and block order, `SCREAMING_SNAKE_CASE`, more than one ternary on a line in scripts (ESLint only catches nesting), the folder rule, and every rule in Go, shell, Ruby and the other languages. Python keeps regex nesting, function length and literals: Ruff reports nesting at the outer block, counts statements rather than lines, and only flags literals in comparisons. Rust keeps regex nesting and literals: Clippy counts `impl` and `mod` blocks as nesting and has no literal lint
+
+Languages are data. Each one is an entry in `registry/<language>.toml`, and an entry of the same name in `${XDG_CONFIG_HOME:-$HOME/.config}/agents/linters/` replaces or adds one. An entry holds:
+
+- `language`, `extensions`, `shebangs` and `excluded`: which files it covers
+- `[linter]`:
+  - `name`, `slow = true` to keep it off edits, and `warm = true` to run it in the background at session start
+  - `span = "source"`: for a linter whose reported length counts only code lines (Clippy), the function's span runs from its header to its matching closing brace, or to the next line indented no deeper than the header, instead of the reported length. Braces in strings, char literals and line or block comments do not count, and only added code lines count as growth
+  - `project`: paths of the project's own copy, searched upward from the file, with an optional `version = { file, minimum }` gate
+  - `path`: the binary to look for on `PATH`
+  - `root` and `requires`: marker files for the directory it runs in
+  - `arguments`, with `{files}`, `{personal}` (this folder), `{cache}`, `{root}` and `{root_hash}`, plus `environment`
+  - `format`: how its output is read. Generic: `sarif`, and `pattern`, a regular expression with `path`, `line`, `rule` and `message` groups. Specific: `eslint-json`, `ruff-json`, `phpstan-json`, `cargo-json`
+  - `exit_codes`, and `passthrough`: rule prefixes reported in the linter's own words
+  - `layer`: how the personal configuration is layered on the repository's, given to the arguments and environment as `{layer}`: `phpstan-neon`, `eslint-flat` or `clippy-toml`
+  - `listing`: arguments that print the files the linter would check, for a linter that skips excluded files silently
+- `[provision]`: the pinned copy installed when neither the project nor `PATH` has one: `installer`, the lockfiles it installs from as `files` (paths in this folder, copied into the install folder), the `executable` it leaves, an optional `runner` and the programs it `needs`. Every file installed is checked against a shipped hash: `npm` runs `npm ci --ignore-scripts` on `eslint/package-lock.json`, `pip` installs wheels only from a requirements file with a hash for each (`--require-hashes --only-binary :all:`, as `provision/ruff.txt`), and `download` fetches one file from an `https` `url` and keeps it only when it matches the entry's `sha256` (the PHPStan phar)
+- `[rules]`: linter rule to rule name, with each rule's wording in `rules.toml`
+- `[patterns]`: how to read values such as `{length}` out of the linter's message
+
+Alongside the project's commit hooks:
+
+- The check never asks a linter to fix files, so a hook's autofix cannot ping-pong with it
+- A commit alone does not re-run the turn check: it runs when the content of the branch's changed files changes, so a hook that rewrites a file gets that file checked once more, and each finding is still reported once per line
+- Every linter and hook the check starts carries `AGENTS_LINTERS_ACTIVE=1`; the hook does nothing when it sees it, so nothing started from the check can start the check again
+- `ai-context linters hooks` lists the project's hook runners (`core.hooksPath`, `.git/hooks`, husky, lint-staged, simple-git-hooks, lefthook, pre-commit, captainhook, grumphp, overcommit, from `hooks.toml`) and the registered linters each one runs
+
+Rules you keep out of this repository live in the same private directory, `${XDG_CONFIG_HOME:-$HOME/.config}/agents/linters/`, and load after the bundled ones:
+
+- `phpstan/rules/*.php`: PHPStan rule classes, one per file named after the class, registered automatically, with helpers in `phpstan/support/*.php`
+- `eslint/eslint.config.mjs`: flat config objects added after the personal rules, with their own plugins
+- `<language>.toml`: registry entries, replacing a bundled entry of the same name
+
+A private rule is reported in its own message when its identifier starts with `private.` (PHPStan) or `private/` (ESLint).
+
+A changed file in a language with no entry gets the regex rules and one note to you per language per session, `No linter for <language>; regex rules only.` with the command to add one, shown beside the turn without blocking it. `languages.toml` lists the languages that are noted, so prose and data files are not.
+
+To add a language the first time you use it, run `ai-context linters add <language> -- <linter> <arguments> [{files}]` in a project that has files in it. The command runs the linter on the project's files (or the `--sample` files you name) and writes `${XDG_CONFIG_HOME:-$HOME/.config}/agents/linters/<language>.toml` only when one of the formats in `formats.toml` (SARIF, or `path:line: message` lines ending in a bracketed or parenthesised rule id) reads a finding on those files from that output. Otherwise it writes nothing and exits 1, so pick a sample the linter reports on, or arguments that print one of those formats. The entry is used from the next run; map its rule ids under `[rules]` to report them in the style check's wording. Shell (`.sh`, `.bash`, not zsh) has a standard ShellCheck entry: `ai-context linters add shell` alone runs it the same way and writes it only when its output reads. A language that already has an entry, bundled or private, is refused. The hook never picks or installs a linter on its own beyond the registry.
+
+To add a rule:
+
+1. Write it for the linter: a PHPStan rule class in `phpstan/rules/` (namespace `PersonalPHPStan\Rules`, identifier `personal.<name>`, registered automatically), an ESLint rule in `eslint/` registered under the `personal` plugin in `eslint.config.mjs`, or a code the linter's arguments select
+2. Map the linter's rule id to a rule name under `[rules]` in its registry entry. A new rule name needs its wording in `rules.toml`; its `regex` prefixes make the matching regex finding give way when the linter checked the file
+3. Add a failing and a clean fixture to `tests/linters.sh`
 
 ### Weakened verification
 
@@ -225,6 +286,9 @@ after-edits permission-question (?i)\bwant me to\b[^?\n]*\?\W*\Z
 ai-context doctor [--global]               # check an installation
 ai-context history [--global]              # list saved versions
 ai-context rollback [SNAPSHOT_ID] [--global]  # restore a version
+ai-context linters add LANGUAGE -- LINTER  # add a language once its linter's output reads
+ai-context linters hooks [DIRECTORY]       # list commit hook runners and their linters
+ai-context linters warm [DIRECTORY]        # fill the slow linters' caches
 ai-context hooks status                    # summarise hook runs
 ```
 
