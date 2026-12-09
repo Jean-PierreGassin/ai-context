@@ -247,16 +247,16 @@ import sys
 
 sys.path.insert(0, sys.argv[1])
 
-from agent_hooks import verify_changes
+from agent_hooks import check_runner
 
 
 def time_out(command, timeout, **options):
     raise subprocess.TimeoutExpired(command, timeout)
 
 
-verify_changes.run_grouped = time_out
-check = verify_changes.Check(sys.argv[2], "*", "*", "slow-check")
-print(verify_changes.run_check(verify_changes.Config("", []), ".", check, ["file.txt"], {}))
+check_runner.run_grouped = time_out
+check = check_runner.Check(sys.argv[2], "*", "*", "slow-check")
+print(check_runner.run_check(check_runner.Config("", []), ".", check, ["file.txt"], {}))
 EOF
 }
 
@@ -474,11 +474,11 @@ rm "$XDG_CONFIG_HOME/agents/style-check"
 mkdir -p "$temporary_root/pythons"
 printf '#!/bin/sh\n' >"$temporary_root/pythons/python3.12"
 chmod +x "$temporary_root/pythons/python3.12"
-pick_python='import sys; sys.path.insert(0, sys.argv[1]); sys.version_info = (3, 9, 6); from agent_hooks import verify_changes; print(verify_changes.linters_python())'
+pick_python='import sys; sys.path.insert(0, sys.argv[1]); sys.version_info = (3, 9, 6); from agent_hooks import check_runner; print(check_runner.linters_python())'
 hooks_directory="$repository_root/resources/payload/.agents/hooks"
 expect 'an older python3 hands the linters to a newer python3.N on PATH' "^$temporary_root/pythons/python3.12$" "$(PATH="$temporary_root/pythons" "$(command -v python3)" -I -B -c "$pick_python" "$hooks_directory")"
 expect 'with no newer Python the style check still runs on python3' '^python3$' "$(PATH="$temporary_root" "$(command -v python3)" -I -B -c "$pick_python" "$hooks_directory")"
-expect 'a new enough python3 keeps its own interpreter' '^/' "$(python3 -I -B -c 'import sys; sys.path.insert(0, sys.argv[1]); from agent_hooks import verify_changes; print(verify_changes.linters_python())' "$hooks_directory")"
+expect 'a new enough python3 keeps its own interpreter' '^/' "$(python3 -I -B -c 'import sys; sys.path.insert(0, sys.argv[1]); from agent_hooks import check_runner; print(check_runner.linters_python())' "$hooks_directory")"
 
 if ((failures > 0)); then
   exit 1
