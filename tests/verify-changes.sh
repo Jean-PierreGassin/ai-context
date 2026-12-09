@@ -462,6 +462,15 @@ kept_edit aa.ts "$(for number in $(seq 1 16); do printf '// note %s\\n' "$number
 expect 'a strict finding past the capped findings list still blocks' '"decision": "block".*cannot be kept.*zz.ts:1' "$(kept_turn 'Still there.')"
 rm "$XDG_CONFIG_HOME/agents/style-check"
 
+mkdir -p "$temporary_root/pythons"
+printf '#!/bin/sh\n' >"$temporary_root/pythons/python3.12"
+chmod +x "$temporary_root/pythons/python3.12"
+pick_python='import sys; sys.path.insert(0, sys.argv[1]); sys.version_info = (3, 9, 6); from agent_hooks import verify_changes; print(verify_changes.linters_python())'
+hooks_directory="$repository_root/resources/payload/.agents/hooks"
+expect 'an older python3 hands the linters to a newer python3.N on PATH' "^$temporary_root/pythons/python3.12$" "$(PATH="$temporary_root/pythons" "$(command -v python3)" -I -B -c "$pick_python" "$hooks_directory")"
+expect 'with no newer Python the style check still runs on python3' '^python3$' "$(PATH="$temporary_root" "$(command -v python3)" -I -B -c "$pick_python" "$hooks_directory")"
+expect 'a new enough python3 keeps its own interpreter' '^/' "$(python3 -I -B -c 'import sys; sys.path.insert(0, sys.argv[1]); from agent_hooks import verify_changes; print(verify_changes.linters_python())' "$hooks_directory")"
+
 if ((failures > 0)); then
   exit 1
 fi
