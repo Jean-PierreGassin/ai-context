@@ -9,7 +9,7 @@ Check `${XDG_CONFIG_HOME:-$HOME/.config}/agents/write-pr` first: the user's PR r
 
 1. Run `python3 scripts/pr-context.py [<target-ref>]` from this skill's directory for sync state, commits, files and the repo template; sync if behind.
 2. Offer a split if the branch mixes unrelated changes.
-3. Run the change-scoped checks and one `review-code` review; fix confirmed findings.
+3. Run the change-scoped checks and a `review-code` review of any commits no earlier review covered; fix confirmed findings.
 4. Forecast review gates.
 5. Fill the repo template or [body-template.md](assets/body-template.md), keeping given context unchanged.
 6. Once the push is approved (a request to open counts), open without asking again: Draft unless Ready was asked for, assigned to the author. Report title, target, state and link.
@@ -33,6 +33,7 @@ Repo-enforced templates and conventions win; recent history alone is not one.
 - Changes: behaviour, readable without the diff; identifiers and paths go in technical approach and review focus.
 - Testing: only what we drove by hand with the user, naming the environment and cases. Never suite counts, CI or checkboxes. For a bug, say whether data needs fixing or a retry.
 - Close with Review focus: where to look, what is mechanical and what proves it, neighbouring PRs.
+- Style findings kept on the branch go after Review focus under a `Kept findings` heading, one line each as `` `path:line`: reason ``, the same list as the handoff reply.
 - Before/after screenshots for visible changes. Leave auto-appended blocks (bot summaries, tracker footers) alone.
 - Name and link every reference; tickets or roles, never colleagues. Facts as facts, doubts as doubts.
 - Comments post as the user: reviewer replies in their voice, no commit hashes; none without the user's approval of the exact text.

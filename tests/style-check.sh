@@ -12,6 +12,8 @@ trap 'rm -rf "$temporary_root"' EXIT
 readonly check="$repository_root/resources/payload/.agents/checks/style-check.py"
 export XDG_CACHE_HOME="$temporary_root/cache"
 export AGENTS_LINTERS=off
+export XDG_CONFIG_HOME="$temporary_root/config"
+mkdir -p "$XDG_CONFIG_HOME/agents"
 
 failures=0
 
@@ -52,6 +54,12 @@ expect 'a php change gets the php rules' 'Order.php:5 forceFill' "$output"
 expect 'a script change gets the script rules' 'guard.ts:1 if without braces' "$output"
 expect_absent 'a file type without rules is skipped' 'notes.md' "$output"
 expect 'findings share one header' '^Fix each, or keep it' "$output"
+
+printf 'strict forceFill\n' >"$XDG_CONFIG_HOME/agents/style-check"
+output="$(ADDED_LINES="$temporary_root/added" python3 -I "$check" "$temporary_root/Order.php" "$temporary_root/guard.ts")" || true
+expect 'a finding of a strict rule has no keep option' $'cannot be kept:\n- [^\n]*Order.php:5 forceFill' "$output"
+expect 'other findings can still be kept' $'^Fix each, or keep it[^\n]*\n- [^\n]*guard.ts:1 if without braces' "$output"
+rm "$XDG_CONFIG_HOME/agents/style-check"
 
 if ((status != 1)); then
   printf 'FAIL findings exit 1: got %s\n' "$status" >&2

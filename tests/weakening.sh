@@ -29,6 +29,8 @@ added my-app *.php @phpstan-ignore
 added my-app tests/*.php \}\)->skip\(
 added my-app *.php unclosed[
 changed my-app phpstan-baseline.neon
+changed my-app *AGENTS.md agent instructions change outside the task
+removed my-app tests/*.php \bexpect\(
 EOF
 
 failures=0
@@ -81,6 +83,13 @@ expect 'uncommitted lines the agent did not write are silent' '^$' "$(edit_file 
 
 expect 'a skip outside tests is silent' '^$' "$(edit_file test app/Paginator.php '<?php\n\ndeclare(strict_types=1);\n\n$items->skip(2);\n')"
 expect 'an edited baseline blocks' '"decision": "block".*phpstan-baseline.neon changed' "$(edit_file test phpstan-baseline.neon 'parameters:\n    ignoreErrors: []\n')"
+
+expect 'a changed file rule shows its reason' '"decision": "block".*AGENTS.md changed: agent instructions change outside the task' "$(edit_file test AGENTS.md '# Agents\n')"
+
+edit_file test tests/CartTest.php '<?php\nit(1, function () {\n    expect($total)->toBe(3);\n    expect($count)->toBe(2);\n});\n' >/dev/null
+expect 'a deleted assertion blocks' '"decision": "block".*tests/CartTest.php removes: expect\(\$count\)->toBe\(2\);' "$(edit_file test tests/CartTest.php '<?php\nit(1, function () {\n    expect($total)->toBe(3);\n});\n')"
+expect 'a reworded assertion is silent' '^$' "$(edit_file test tests/CartTest.php '<?php\nit(1, function () {\n    expect($total)->toBe(4);\n});\n')"
+expect 'a moved assertion is silent' '^$' "$(edit_file test tests/CartTest.php '<?php\nit(1, function () {\n    $cart = 1;\n\n    expect($total)->toBe(4);\n});\n')"
 
 printf 'parameters:\n    ignoreErrors: [x]\n' >"$project/phpstan-baseline.neon"
 bash_event='{"session_id":"test","tool_name":"Bash","tool_use_id":"shell","cwd":"'"$project"'","tool_input":{"command":"git pull"}}'

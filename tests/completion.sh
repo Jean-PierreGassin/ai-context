@@ -103,6 +103,15 @@ expect 'a rule broken only inside code is silent' '^$' "$(stop 'Run `printf \"a 
 expect 'a rule broken only inside a quote is silent' '^$' "$(stop '> you wrote: fix it — now\n\nFixed.')"
 expect 'a corrected reply is not checked again' '^$' "$(stop 'Still has one — here.' true)"
 
+cat >"$XDG_CONFIG_HOME/agents/response-rules" <<'EOF'
+after-edits permission-question Want me to [^?]*\?\s*\Z
+EOF
+expect 'an after-edits rule is silent on a turn without edits' '^$' "$(stop 'The parser reads dates. Want me to add times?')"
+printf 'clean again\n' >"$project/src/app.txt"
+edit "$project/src/app.txt"
+expect 'an after-edits rule blocks a turn that edited files' '"decision": "block".*permission-question' "$(stop 'I changed the parser. Want me to commit it?')"
+expect 'an after-edits rule passes a reply that breaks nothing' '^$' "$(stop 'I changed the parser and committed it.')"
+
 if ((failures > 0)); then
   exit 1
 fi
