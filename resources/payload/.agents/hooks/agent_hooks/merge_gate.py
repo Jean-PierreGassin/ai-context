@@ -23,6 +23,13 @@ MERGE_REQUEST = re.compile(
     re.IGNORECASE,
 )
 NEGATION = re.compile(r"\b(?:don['’]?t|do not|doesn['’]t|not|never|no|without|before|until|after|shouldn['’]t|won['’]t|can['’]t|cannot)\b[^.!?;\n]*$", re.IGNORECASE)
+SENTENCE = re.compile(r"[^.!?\n]*(?:[.!?]+|\n|$)")
+QUESTION = re.compile(
+    r"^\s*(?:\w+,\s*)*(?:what|why|how|when|where|who|which|whether"
+    r"|do\s+(?:we|you|i|they)\b"
+    r"|(?:should|shall|can|could|would|will|may|might|must|does|did|is|are|was|were|have|has)\s+(?:we|you|i|it|they|this|that|these|those)\b)",
+    re.IGNORECASE,
+)
 INTERRUPTION = "[Request interrupted"
 MERGE_SUBCOMMAND = ["pr", "merge"]
 ARGUMENTS_START = 1 + len(MERGE_SUBCOMMAND)
@@ -96,8 +103,16 @@ def latest_prompt(transcript: pathlib.Path) -> str:
     return ""
 
 
+def is_question(sentence: str) -> bool:
+    return sentence.rstrip().endswith("?") or bool(QUESTION.match(sentence))
+
+
+def instructs_merge(sentence: str) -> bool:
+    return not is_question(sentence) and any(not NEGATION.search(sentence[: request.start()]) for request in MERGE_REQUEST.finditer(sentence))
+
+
 def asks_to_merge(prompt: str) -> bool:
-    return any(not NEGATION.search(prompt[: request.start()]) for request in MERGE_REQUEST.finditer(prompt))
+    return any(instructs_merge(sentence.group()) for sentence in SENTENCE.finditer(prompt))
 
 
 def is_headless() -> bool:
