@@ -768,6 +768,19 @@ EOF
     expect_absent 'a per-file ignore is not reported by the regex rules either' 'legacy.py:4' "$output"
     expect 'a path the project excludes falls back to the regex rules' 'out.py:4 else after an early exit' "$output"
     expect 'the project is left untouched' '^$' "$(git -C "$layered_python" status --porcelain --untracked-files=all)"
+
+    readonly ignoring_python="$temporary_root/ignoring-python"
+    new_project "$ignoring_python"
+    printf '[tool.ruff.lint]\nselect = ["RET"]\nignore = ["RET505"]\n' >"$ignoring_python/pyproject.toml"
+    printf 'def pick(ready):\n    if ready:\n        return 1\n    else:\n        return 2\n' >"$ignoring_python/pick.py"
+    commit_fixtures "$ignoring_python"
+    added_all "$ignoring_python/pick.py"
+    output="$(lint_in "$ignoring_python" turn "$ignoring_python/pick.py")"
+    expect 'a personal Ruff code wins over the project ignoring it' 'pick.py:4 else after an early exit' "$output"
+    sed 's/"--extend-select", "RET505,RET506,RET507,RET508", //' "$repository_root/resources/payload/.agents/linters/registry/python.toml" >"$user_registry/python.toml"
+    output="$(lint_in "$ignoring_python" turn "$ignoring_python/pick.py")"
+    rm "$user_registry/python.toml"
+    expect_absent 'without the personal codes the project ignore holds' 'pick.py:4 else' "$output"
   fi
 else
   skip 'Ruff needs uv or pip'
