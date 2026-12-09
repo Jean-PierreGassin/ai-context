@@ -104,10 +104,10 @@ install_stub_tools() {
 
 assert_posting_gates() {
   local settings_path="$1"
-  # shellcheck disable=SC2016 # $ask and $rule are jq variables, not shell expansions
   assert_jq '.permissions.ask | index("Bash(gh pr comment *)") == null' "$settings_path"
   assert_jq '[.hooks.PreToolUse[] | select(.matcher == "Bash") | .hooks[].command | select(test("review-trigger[.]sh"))] | length == 1' \
     "$settings_path"
+  # shellcheck disable=SC2016 # $ask and $rule are jq variables, not shell expansions
   assert_jq '.permissions.ask as $ask | ["Bash(gh pr review *)", "Bash(gh issue comment *)",
     "Bash(gh pr edit *--add-reviewer*)", "Bash(gh api *comments*POST*)", "Bash(gh api *POST*reviews*)",
     "Bash(gh api *requested_reviewers*PATCH*)", "Bash(gh api *repos/*comments* -f *)", "Bash(gh api *repos/*reviews* --input *)",
