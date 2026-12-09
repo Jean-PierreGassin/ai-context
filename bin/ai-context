@@ -156,7 +156,15 @@ case "$command_name" in
     exit 0
     ;;
   linters)
-    exec python3 -I -X pycache_prefix="${XDG_CACHE_HOME:-$HOME/.cache}/agent-hooks" "$repository_root/resources/payload/.agents/linters/linters.py" "$@"
+    linters_python=
+    for candidate in python3 python3.{30..11}; do
+      if command -v "$candidate" >/dev/null 2>&1 && "$candidate" -c 'import sys; sys.exit(sys.version_info < (3, 11))' 2>/dev/null; then
+        linters_python="$candidate"
+        break
+      fi
+    done
+    [[ -n "$linters_python" ]] || fail 'the linters need Python 3.11 or newer on PATH'
+    exec "$linters_python" -I -X pycache_prefix="${XDG_CACHE_HOME:-$HOME/.cache}/agent-hooks" "$repository_root/resources/payload/.agents/linters/linters.py" "$@"
     ;;
   hooks)
     [[ $# -eq 1 && "$1" == status ]] || fail 'usage: ai-context hooks status'
