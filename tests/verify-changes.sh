@@ -94,6 +94,15 @@ run_hook edit "$(edit_event "$project/src/good.txt")" >/dev/null
 expect 'a turn check with changing output blocks once' '"decision": "block"' "$(run_hook turn '{"session_id":"test"}')"
 expect 'a turn check with changing output stops blocking after one retry' '"systemMessage"' "$(run_hook turn '{"session_id":"test","stop_hook_active":true}')"
 
+readonly meeting="$temporary_root/meeting"
+mkdir -p "$meeting"
+cat >"$XDG_CONFIG_HOME/agents/verify-changes" <<EOF
+turn * src/*.txt touch $meeting/first; for wait in \$(seq 50); do [ -f $meeting/second ] && exit 0; sleep 0.1; done; echo first waited alone; false
+turn * src/*.txt touch $meeting/second; for wait in \$(seq 50); do [ -f $meeting/first ] && exit 0; sleep 0.1; done; echo second waited alone; false
+EOF
+run_hook edit "$(edit_event "$project/src/good.txt")" >/dev/null
+expect 'a repository'"'"'s turn checks run side by side' '^$' "$(run_hook turn '{"session_id":"test"}')"
+
 cat >"$XDG_CONFIG_HOME/agents/verify-changes" <<'EOF'
 env export VERIFY_MARKER="loaded from env"
 edit * README.md printf 'marker=%s' "$VERIFY_MARKER"; false
