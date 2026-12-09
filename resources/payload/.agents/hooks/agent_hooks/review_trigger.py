@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 
 from agent_hooks import event, locations, shell
 
@@ -17,6 +18,7 @@ BODY_OPTIONS = ("-b", "--body")
 REPOSITORY_OPTIONS = ("-R", "--repo")
 OPTIONS_WITH_VALUES = frozenset({*BODY_OPTIONS, *REPOSITORY_OPTIONS})
 UNEXACT_CHARACTERS = frozenset("\\$`")
+CONTROL = "Cc"
 PULL_REQUEST = re.compile(r"\d+|https://[\w.-]+/[\w.-]+/[\w.-]+/pull/\d+")
 REPOSITORY = re.compile(r"[\w.-]+/[\w.-]+")
 
@@ -33,12 +35,13 @@ def triggers() -> frozenset[str]:
 
 
 def words(command: str) -> list[str] | None:
-    if UNEXACT_CHARACTERS & set(command):
+    if UNEXACT_CHARACTERS & set(command) or any(unicodedata.category(character) == CONTROL for character in command):
         return None
 
     found = list(shell.tokens(command))
+    texts = [token.text for token in found if isinstance(token, shell.Word)]
 
-    return [token.text for token in found] if all(isinstance(token, shell.Word) for token in found) else None
+    return texts if len(texts) == len(found) else None
 
 
 def comment_body(command: str) -> str | None:
@@ -78,7 +81,7 @@ def heredoc_bodies(script: str) -> list[str]:
 def inner_scripts(command: shell.SimpleCommand) -> list[str]:
     words = [command.program, *command.words[1:]]
     scripts = [word for word in words if SUBSTITUTION in word or LINE_BREAK in word]
-    scripts += [following for word, following in zip(words, words[1:]) if word == HERE_STRING]
+    scripts += [words[index + 1] for index, word in enumerate(words[:-1]) if word == HERE_STRING]
 
     return scripts + ([" ".join(words[1:])] if command.name == "eval" else [])
 

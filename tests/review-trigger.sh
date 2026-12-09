@@ -122,6 +122,18 @@ asks "$(printf "bash <<'EOF'\ngh pr comment 12 --body hi\nEOF")"
 asks 'bash <<< "gh pr comment 12 --body hi"'
 asks "g\"\"h pr com''ment 12 --body hi"
 asks "g\\h pr comm\\ent 12 --body hi"
+asks "$(printf "gh pr comment --body '@coderabbitai review'\r#'Approved, ship it'")"
+asks "$(printf "gh pr comment --body '@coderabbitai review'\r12")"
+asks "$(printf "gh pr comment 12\t--body '@coderabbitai review'")"
+asks "$(printf "gh pr comment 12 --body '@coderabbitai review'\v#x")"
+asks "stdbuf -oL gh pr comment 12 --body '@coderabbitai review'"
+asks 'stdbuf -o L gh pr comment 12 --body hi'
+asks 'caffeinate -i gh pr comment 12 --body hi'
+asks 'caffeinate -t 60 gh pr comment 12 --body hi'
+asks 'xargs -n 1 gh pr comment 12 --body'
+asks 'xargs --max-args 1 gh pr comment 12 --body'
+asks "g\$'h' pr comment 12 --body hi"
+asks "gh pr co\$'m'ment 12 --body hi"
 
 silent 'gh pr view 12 --comments'
 silent 'gh pr list --search comment'
@@ -151,6 +163,8 @@ expect 'python is not started without gh' '' "$(PATH="$python_stub:$PATH" run 'g
 expect 'python is not started without comment' '' "$(PATH="$python_stub:$PATH" run 'gh pr view 12')"
 expect 'python is started for a comment' python-started "$(PATH="$python_stub:$PATH" run "gh pr comment 12 --body '@coderabbitai review'")"
 expect 'python is started for a quoted-apart comment' python-started "$(PATH="$python_stub:$PATH" run "g''h pr com\"\"ment 12 --body hi")"
+expect 'python is started for an ANSI-C quoted gh' python-started "$(PATH="$python_stub:$PATH" run "g\$'h' pr comment 12 --body hi")"
+expect 'python is started for an ANSI-C quoted comment' python-started "$(PATH="$python_stub:$PATH" run "gh pr co\$'m'ment 12 --body hi")"
 expect 'python is started for a comment split by a line continuation' python-started \
   "$(PATH="$python_stub:$PATH" run "$(printf 'gh pr com\\\nment 12 --body hi')")"
 expect 'the hook writes nothing to the home folder' '' "$(find "$HOME" -mindepth 1)"

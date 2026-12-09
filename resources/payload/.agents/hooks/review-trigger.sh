@@ -1,6 +1,6 @@
 #!/bin/sh
 input="$(cat)"
-unquoted="$(printf '%s' "$input" | sed 's/\\n//g' | tr -d "\\\\\"'")"
+unquoted="$(printf '%s' "$input" | sed 's/\\n//g' | tr -d "\\\\\"'\$")"
 
 case "$unquoted" in
   *gh*comment*) ;;
