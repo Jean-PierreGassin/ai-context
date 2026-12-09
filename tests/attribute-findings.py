@@ -839,7 +839,7 @@ class AttributeFindingsTests(unittest.TestCase):
 
         self.assertEqual(report["could_not_run"], ["pull request lookup: gh is not installed"])
 
-    def test_confirmed_needs_code_evidence(self) -> None:
+    def commit_evidence_change(self) -> None:
         self.commit_base({
             "app.py": f"VALUE = 1\n{FILLER}{FILLER}",
             "guard.py": "def purge(confirmed):\n    if not confirmed:\n        return\n    delete_everything()\n",
@@ -850,6 +850,9 @@ class AttributeFindingsTests(unittest.TestCase):
             "app.py": f"VALUE = 1\n{FILLER}{FILLER}SECRET = 1\n",
             "guard.py": "def purge(confirmed):\n    delete_everything()\n",
         })
+
+    def test_confirmed_needs_code_evidence(self) -> None:
+        self.commit_evidence_change()
         secret_line = 18
 
         def labelled(problem: str, item: dict[str, object]) -> dict[str, object]:
