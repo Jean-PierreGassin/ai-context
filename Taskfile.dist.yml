@@ -90,40 +90,13 @@ tasks:
   test:
     desc: Run the regression suite
     cmds:
-      - ./tests/install.sh
-      - python3 ./tests/merge_toml.py
-      - ./tests/cli.sh
-      - ./tests/evals.sh
-      - python3 ./tests/skill-scripts.py
-      - python3 ./tests/watch-prs.py
-      - python3 ./tests/attribute-findings.py
-      - python3 ./tests/release.py
-      - bash ./tests/config.sh
-      - bash ./tests/retired-managed-files.sh
-      - bash ./tests/verify-changes.sh
-      - bash ./tests/block-no-verify.sh
-      - bash ./tests/block-sed-in-place.sh
-      - bash ./tests/block-rex-new.sh
-      - bash ./tests/release-gate.sh
-      - bash ./tests/review-trigger.sh
-      - bash ./tests/agent-tab.sh
-      - bash ./tests/explain-tool-errors.sh
-      - bash ./tests/watch-pr.sh
-      - bash ./tests/shell-reads.sh
-      - bash ./tests/keep-cwd.sh
-      - bash ./tests/broad-delete.sh
-      - bash ./tests/missing-module.sh
-      - bash ./tests/session-name.sh
-      - bash ./tests/hook-health.sh
-      - bash ./tests/state-isolation.sh
-      - bash ./tests/background-tasks.sh
-      - bash ./tests/weakening.sh
-      - bash ./tests/php-style-check.sh
-      - bash ./tests/script-style-check.sh
-      - bash ./tests/structure-style-check.sh
-      - bash ./tests/style-check.sh
-      - bash ./tests/linters.sh
-      - bash ./tests/completion.sh
-      - bash ./tests/statusline.sh
-      - python3 ./tests/claims.py
-      - ./tests/shell.sh
+      - |
+        failed=""
+        for test_file in tests/*.sh tests/*.py; do
+          case "$test_file" in
+            *.py) runner=python3 ;;
+            *) runner=bash ;;
+          esac
+          "$runner" "$test_file" || failed="$failed $test_file"
+        done
+        [ -z "$failed" ] || { echo "Failed:$failed" >&2; exit 1; }
