@@ -11,6 +11,7 @@ HOOK_MODULES = {
     "block-sed-in-place": "agent_hooks.block_sed_in_place",
     "broad-delete": "agent_hooks.broad_delete",
     "explain-tool-errors": "agent_hooks.explain_tool_errors",
+    "foreground-sleep": "agent_hooks.foreground_sleep",
     "keep-cwd": "agent_hooks.keep_cwd",
     "merge-gate": "agent_hooks.merge_gate",
     "missing-module": "agent_hooks.missing_module",
@@ -22,6 +23,7 @@ HOOK_MODULES = {
 HOOK_EVENTS = {
     "block-no-verify": "PreToolUse",
     "broad-delete": "PreToolUse",
+    "foreground-sleep": "PreToolUse",
     "keep-cwd": "PreToolUse",
     "merge-gate": "PreToolUse",
     "missing-module": "PostToolUseFailure",

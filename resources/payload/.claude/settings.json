@@ -102,6 +102,11 @@
           },
           {
             "type": "command",
+            "command": "sh \"$CLAUDE_PROJECT_DIR/.agents/hooks/foreground-sleep.sh\"",
+            "timeout": 5
+          },
+          {
+            "type": "command",
             "command": "sh \"$CLAUDE_PROJECT_DIR/.agents/hooks/merge-gate.sh\"",
             "timeout": 5,
             "onFailure": "block"
