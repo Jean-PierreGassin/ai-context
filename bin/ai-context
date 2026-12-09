@@ -30,6 +30,9 @@ Usage:
   ai-context doctor [--project | --global]
   ai-context history [--project | --global]
   ai-context rollback [snapshot] [--project | --global]
+  ai-context linters add <language> [--sample file] -- <linter> [arguments]
+  ai-context linters hooks [directory]
+  ai-context linters warm [directory]
   ai-context hooks status
   ai-context help [command]
 
@@ -86,6 +89,28 @@ shows a selector. A non-interactive terminal restores the latest snapshot.
 Rollback saves the current state first, so another rollback can undo the action.
 EOF
       ;;
+    linters)
+      cat <<'EOF'
+Usage: ai-context linters add <language> [--sample file] -- <linter> [arguments] [{files}]
+       ai-context linters add shell
+       ai-context linters hooks [directory]
+       ai-context linters warm [directory]
+
+add runs the linter on the project's files in that language, or the --sample
+files, and writes ${XDG_CONFIG_HOME:-~/.config}/agents/linters/<language>.toml
+only when its output reads as SARIF or as path:line: message lines ending in a
+rule id, with a finding on those files. Otherwise nothing is written. The style
+check uses the entry from the next run. Map the linter's rule ids under [rules]
+to report them in the style check's wording.
+
+hooks lists the project's commit hook runners and the registered linters each
+one runs.
+
+warm runs the linters marked warm, such as PHPStan, on the branch's changed
+files to fill the caches the turn check uses. The session-start hook runs it in
+the background.
+EOF
+      ;;
     hooks)
       cat <<'EOF'
 Usage: ai-context hooks status
@@ -129,6 +154,9 @@ case "$command_name" in
   -h | --help)
     usage
     exit 0
+    ;;
+  linters)
+    exec python3 -I -X pycache_prefix="${XDG_CACHE_HOME:-$HOME/.cache}/agent-hooks" "$repository_root/resources/payload/.agents/linters/linters.py" "$@"
     ;;
   hooks)
     [[ $# -eq 1 && "$1" == status ]] || fail 'usage: ai-context hooks status'

@@ -1,32 +1,41 @@
 from __future__ import annotations
 
 import importlib
-import pathlib
+import os
 import sys
 
-sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
 
 HOOK_MODULES = {
     "block-no-verify": "agent_hooks.block_no_verify",
     "block-rex-new": "agent_hooks.block_rex_new",
     "block-sed-in-place": "agent_hooks.block_sed_in_place",
+    "broad-delete": "agent_hooks.broad_delete",
     "explain-tool-errors": "agent_hooks.explain_tool_errors",
+    "keep-cwd": "agent_hooks.keep_cwd",
     "merge-gate": "agent_hooks.merge_gate",
+    "missing-module": "agent_hooks.missing_module",
     "review-trigger": "agent_hooks.review_trigger",
     "session-name": "agent_hooks.session_name",
+    "shell-reads": "agent_hooks.shell_reads",
     "verify-changes": "agent_hooks.verify_changes",
     "watch-pr": "agent_hooks.watch_pr",
 }
 HOOK_EVENTS = {
     "block-no-verify": "PreToolUse",
     "block-rex-new": "PreToolUse",
+    "broad-delete": "PreToolUse",
+    "keep-cwd": "PreToolUse",
     "merge-gate": "PreToolUse",
+    "missing-module": "PostToolUseFailure",
     "review-trigger": "PreToolUse",
     "session-name prompt": "UserPromptSubmit",
     "session-name start": "SessionStart",
+    "shell-reads": "PostToolUse",
     "verify-changes before-tool": "PreToolUse",
     "verify-changes edit": "PostToolUse",
     "verify-changes turn": "Stop",
+    "verify-changes session-start": "SessionStart",
     "watch-pr": "PostToolUse",
 }
 FAIL_CLOSED_HOOKS = {"block-no-verify", "merge-gate"}
@@ -38,13 +47,16 @@ def label(hook_name: str, arguments: list[str]) -> str:
 
 
 def main() -> int:
-    from agent_hooks import health
+    from agent_hooks import event, health
 
     hook_name, *arguments = sys.argv[1:]
     hook_label = label(hook_name, arguments)
 
     def run_hook() -> int:
-        return importlib.import_module(HOOK_MODULES[hook_name]).main(arguments)
+        try:
+            return importlib.import_module(HOOK_MODULES[hook_name]).main(arguments)
+        finally:
+            event.flush()
 
     if hook_label in UNLOGGED_COMMANDS:
         return run_hook()

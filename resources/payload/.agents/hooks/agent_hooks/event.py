@@ -23,10 +23,26 @@ def agent_name(event: dict[str, Any]) -> str:
     return session_name(event) + ("-agent-" + agent_id if agent_id else "")
 
 
+JOINED_FIELDS = {"reason", "systemMessage"}
+pending_output: dict[str, Any] = {}
+
+
+def respond(fields: dict[str, Any]) -> None:
+    for name, value in fields.items():
+        is_joined = name in JOINED_FIELDS and name in pending_output
+        pending_output[name] = pending_output[name] + "\n\n" + value if is_joined else value
+
+
+def flush() -> None:
+    if pending_output:
+        print(json.dumps(pending_output))
+        pending_output.clear()
+
+
 def decide(permission: str, reason: str) -> None:
     decision = {"hookEventName": "PreToolUse", "permissionDecision": permission, "permissionDecisionReason": reason}
 
-    print(json.dumps({"hookSpecificOutput": decision}))
+    respond({"hookSpecificOutput": decision})
 
 
 def deny(reason: str) -> None:
@@ -38,12 +54,12 @@ def ask(reason: str) -> None:
 
 
 def block(reason: str) -> None:
-    print(json.dumps({"decision": "block", "reason": reason}))
+    respond({"decision": "block", "reason": reason})
 
 
 def add_context(event_name: str, context: str) -> None:
-    print(json.dumps({"hookSpecificOutput": {"hookEventName": event_name, "additionalContext": context}}))
+    respond({"hookSpecificOutput": {"hookEventName": event_name, "additionalContext": context}})
 
 
 def notify(message: str) -> None:
-    print(json.dumps({"systemMessage": message}))
+    respond({"systemMessage": message})

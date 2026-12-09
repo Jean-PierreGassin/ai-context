@@ -23,6 +23,8 @@ readonly hook="$repository_root/resources/payload/.agents/hooks/verify-changes.s
 readonly project="$temporary_root/project"
 export XDG_CONFIG_HOME="$temporary_root/config"
 export XDG_STATE_HOME="$temporary_root/state"
+export XDG_CACHE_HOME="$temporary_root/cache"
+export AGENTS_LINTERS=off
 
 mkdir -p "$XDG_CONFIG_HOME/agents" "$project/src"
 git -C "$project" init -q
@@ -97,6 +99,11 @@ env export VERIFY_MARKER="loaded from env"
 edit * README.md printf 'marker=%s' "$VERIFY_MARKER"; false
 EOF
 expect 'the env line is applied to checks' 'marker=loaded from env' "$(run_hook edit '{"session_id":"env","tool_input":{"file_path":"'"$project"'/README.md"}}')"
+
+cat >"$XDG_CONFIG_HOME/agents/verify-changes" <<'EOF'
+edit * README.md printf 'phase=%s' "$VERIFY_CHANGES_PHASE"; false
+EOF
+expect 'checks are told which phase runs them' 'phase=edit' "$(run_hook edit '{"session_id":"phase","tool_input":{"file_path":"'"$project"'/README.md"}}')"
 
 cat >"$XDG_CONFIG_HOME/agents/verify-changes" <<'EOF'
 edit * README.md cat "$ADDED_LINES"; false
@@ -234,11 +241,11 @@ sys.path.insert(0, sys.argv[1])
 from agent_hooks import verify_changes
 
 
-def time_out(command, **options):
-    raise subprocess.TimeoutExpired(command, options["timeout"])
+def time_out(command, timeout, **options):
+    raise subprocess.TimeoutExpired(command, timeout)
 
 
-verify_changes.subprocess.run = time_out
+verify_changes.run_grouped = time_out
 check = verify_changes.Check(sys.argv[2], "*", "*", "slow-check")
 print(verify_changes.run_check(verify_changes.Config("", []), ".", check, ["file.txt"], {}))
 EOF
