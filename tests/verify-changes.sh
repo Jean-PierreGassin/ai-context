@@ -241,11 +241,11 @@ sys.path.insert(0, sys.argv[1])
 from agent_hooks import verify_changes
 
 
-def time_out(command, **options):
-    raise subprocess.TimeoutExpired(command, options["timeout"])
+def time_out(command, timeout, **options):
+    raise subprocess.TimeoutExpired(command, timeout)
 
 
-verify_changes.subprocess.run = time_out
+verify_changes.run_grouped = time_out
 check = verify_changes.Check(sys.argv[2], "*", "*", "slow-check")
 print(verify_changes.run_check(verify_changes.Config("", []), ".", check, ["file.txt"], {}))
 EOF
