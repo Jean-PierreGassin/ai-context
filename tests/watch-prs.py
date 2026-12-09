@@ -229,7 +229,8 @@ CODEX_LIMIT = (
 COPILOT_UNABLE = "Copilot was unable to review this pull request because the user who requested the review has insufficient remaining quota."
 SOURCERY_LIMIT = "Sorry @someone, you've used your 10,000 reviewed lines for this month.\n\nReviews resume on 4 January 2027."
 VERCEL_PREVIEW = "[vc]: #c29tZS1kYXRh:eyJwcm9qZWN0cyI6W119\nThe latest updates on your projects. Learn more about [Vercel for GitHub](https://example.com/vercel)."
-CODECOV_REPORT = "## [Codecov](https://example.com/codecov) Report\n:x: Patch coverage is 42.00% with 7 lines in your changes missing coverage."
+VERCEL_AUTHORIZE = "@someone is attempting to deploy a commit to the **Example** Team on [Vercel](https://example.com/vercel).\n\nA member of the Team first needs to [authorize it](https://example.com/authorize)."
+CODECOV_REPORT ="## [Codecov](https://example.com/codecov) Report\n:x: Patch coverage is 42.00% with 7 lines in your changes missing coverage."
 
 
 class FakeClock:
@@ -416,6 +417,7 @@ class WatchPrsTests(unittest.TestCase):
                 comment("C6", "chatgpt-codex-connector", 58, CODEX_LIMIT, bot=True),
                 comment("C7", "sourcery-ai", 58, SOURCERY_LIMIT, bot=True),
                 comment("C8", "vercel", 58, VERCEL_PREVIEW, bot=True),
+                comment("C9", "vercel", 59, VERCEL_AUTHORIZE, bot=True),
             ],
             reviews=[
                 review("R2", "coderabbitai", "APPROVED", 70, bot=True),
@@ -552,6 +554,19 @@ class WatchPrsTests(unittest.TestCase):
         self.assertEqual(self.watch("example/app#12", "--state-key", "other")[0], 0)
         with mock.patch.dict(os.environ, {"CLAUDE_CODE_SESSION_ID": "other"}):
             self.assertEqual(self.watch("example/app#12", "--timeout", "5m")[0], 3)
+
+    def test_feedback_posted_during_a_slow_fetch_is_still_new(self) -> None:
+        self.given({"example/app#12": [pull(), pull(comments=[comment("C1", "alice", 30)])]})
+        real_fetch = self.module.fetch
+
+        def slow_fetch(pull_request, clock):
+            snapshot = real_fetch(pull_request, clock)
+            self.clock.current += 120
+            return snapshot
+
+        with mock.patch.object(self.module, "fetch", slow_fetch):
+            status, lines, _ = self.watch("example/app#12")
+        self.assertEqual((status, lines), (0, ["example/app#12: comment by alice https://github.com/example/app/pull/12#C1"]))
 
     def test_an_old_item_sliding_into_the_window_is_not_new(self) -> None:
         recent = [comment(f"C{index}", "alice", -60 + index) for index in range(1, 4)]

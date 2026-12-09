@@ -87,6 +87,7 @@ DEFAULT_NOISE = (
     r"copilot was unable to review",
     r"you.ve used your [\d,]+ reviewed lines",
     r"^\[vc\]: #",
+    r"is attempting to deploy a commit to .* on \[vercel\]",
 )
 REVIEWER_FINDINGS = re.compile(r"^#+\s*Actionable comments\b|Actionable comments posted:\s*[1-9]", re.IGNORECASE | re.MULTILINE)
 REVIEW_FINDINGS = re.compile(r"Failed pre-merge checks", re.IGNORECASE)
@@ -886,13 +887,19 @@ def poll_events(options: argparse.Namespace, reviewer: Reviewer | None, polls: d
 
 
 def take_polls(options: argparse.Namespace, baselines: dict[Pull, Baseline | None], clock: Clock) -> dict[Pull, Poll]:
-    snapshots = {pull: fetch(pull, clock) for pull in baselines}
+    started, snapshots = {}, {}
+
+    for pull in baselines:
+        started[pull] = clock.now()
+        snapshots[pull] = fetch(pull, clock)
+
     now = clock.now()
     polls = {}
 
     for pull, snapshot in snapshots.items():
-        baseline = baselines[pull] or fresh_baseline(snapshot, now)
-        polls[pull] = Poll(baseline, snapshot, observe(snapshot, baseline, now), set(), now)
+        baseline = baselines[pull] or fresh_baseline(snapshot, started[pull])
+        upcoming = dataclasses.replace(observe(snapshot, baseline, now), taken_at=started[pull])
+        polls[pull] = Poll(baseline, snapshot, upcoming, set(), now)
 
     fresh = {pull: poll.baseline for pull, poll in polls.items() if baselines[pull] is None}
 
@@ -946,13 +953,10 @@ def watch(options: argparse.Namespace, clock: Clock) -> int:
 
 def main(arguments: list[str], clock: Clock | None = None) -> int:
     try:
-        options = parse_options(arguments)
+        return watch(parse_options(arguments), clock or Clock())
     except SystemExit as exit_request:
         return exit_request.code if isinstance(exit_request.code, int) else ERROR_STATUS
-
-    try:
-        return watch(options, clock or Clock())
-    except WatchError as error:
+    except (WatchError, OSError) as error:
         print(f"{PROGRAM}: {error}", file=sys.stderr)
         return ERROR_STATUS
 
