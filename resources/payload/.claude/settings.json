@@ -103,7 +103,12 @@
             "type": "command",
             "command": "sh \"$CLAUDE_PROJECT_DIR/.agents/hooks/block-rex-new.sh\"",
             "timeout": 5
-          },
+          }
+        ]
+      },
+      {
+        "matcher": "Bash|Monitor|PowerShell",
+        "hooks": [
           {
             "type": "command",
             "command": "sh \"$CLAUDE_PROJECT_DIR/.agents/hooks/merge-gate.sh\"",
@@ -115,12 +120,7 @@
             "command": "sh \"$CLAUDE_PROJECT_DIR/.agents/hooks/review-trigger.sh\"",
             "timeout": 5,
             "onFailure": "block"
-          }
-        ]
-      },
-      {
-        "matcher": "Bash|Monitor|PowerShell",
-        "hooks": [
+          },
           {
             "type": "command",
             "command": "sh \"$CLAUDE_PROJECT_DIR/.agents/hooks/release-gate.sh\"",

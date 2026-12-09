@@ -105,7 +105,7 @@ install_stub_tools() {
 assert_posting_gates() {
   local settings_path="$1"
   assert_jq '.permissions.ask | index("Bash(gh pr comment *)") == null' "$settings_path"
-  assert_jq '[.hooks.PreToolUse[] | select(.matcher == "Bash") | .hooks[].command | select(test("review-trigger[.]sh"))] | length == 1' \
+  assert_jq '[.hooks.PreToolUse[] | select(.matcher == "Bash|Monitor|PowerShell") | .hooks[].command | select(test("review-trigger[.]sh"))] | length == 1' \
     "$settings_path"
   # shellcheck disable=SC2016 # $ask and $rule are jq variables, not shell expansions
   assert_jq '.permissions.ask as $ask | ["Bash(gh pr review *)", "Bash(gh issue comment *)",
@@ -172,7 +172,7 @@ test_project_install() {
   assert_jq '.permissions.ask | index("Bash(aws:*)") != null' "$project_root/.claude/settings.json"
   assert_jq '.permissions.deny | index("Read(.env)") != null and index("Read(**/*secrets*)") != null' "$project_root/.claude/settings.json"
   assert_jq '.permissions.ask | index("Bash(gh pr merge:*)") == null' "$project_root/.claude/settings.json"
-  assert_jq '[.hooks.PreToolUse[] | select(.matcher == "Bash") | .hooks[].command | select(test("merge-gate[.]sh"))] | length == 1' \
+  assert_jq '[.hooks.PreToolUse[] | select(.matcher == "Bash|Monitor|PowerShell") | .hooks[].command | select(test("merge-gate[.]sh"))] | length == 1' \
     "$project_root/.claude/settings.json"
   [[ -f "$project_root/.agents/hooks/merge-gate.sh" && -f "$project_root/.agents/hooks/agent_hooks/merge_gate.py" ]]
   assert_jq '[.hooks.PreToolUse[] | {matcher, hook: .hooks[]} | select(.hook.command | test("release-gate[.]sh")) | [.matcher, .hook.onFailure]] == [["Bash|Monitor|PowerShell", "block"]]' \

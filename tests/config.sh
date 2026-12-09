@@ -89,11 +89,16 @@ merge_json_file "$repository_root/resources/payload/.claude/settings.json" "$tar
 jq -e '.permissions.allow == ["Bash(foo:*)","Bash(git push:*)","Bash(gh pr create:*)","EnterWorktree"]' "$target" >/dev/null
 jq -e '.permissions.ask[0] == "Bash(mine:*)" and (.permissions.ask | index("Bash(gh pr merge:*)") == null)' "$target" >/dev/null
 jq -e '.permissions.ask | index("Bash(gh pr comment *)") == null' "$target" >/dev/null
-jq -e '[.hooks.PreToolUse[] | select(.matcher == "Bash") | .hooks[].command | select(test("merge-gate[.]sh"))] | length == 1' "$target" >/dev/null
+jq -e '[.hooks.PreToolUse[] | select(.matcher == "Bash|Monitor|PowerShell") | .hooks[].command | select(test("merge-gate[.]sh"))] | length == 1' "$target" >/dev/null
 jq -e '[.hooks.PreToolUse[] | .matcher as $matcher | .hooks[] | select(.command | test("release-gate[.]sh")) | .matcher = $matcher] | length == 1 and all(.onFailure == "block" and .matcher == "Bash|Monitor|PowerShell")' "$target" >/dev/null
-jq -e '[.hooks.PreToolUse[] | select(.matcher == "Bash") | .hooks[] | select(.command | test("review-trigger[.]sh"))] | length == 1 and all(.onFailure == "block")' "$target" >/dev/null
+jq -e '[.hooks.PreToolUse[] | select(.matcher == "Bash|Monitor|PowerShell") | .hooks[] | select(.command | test("review-trigger[.]sh"))] | length == 1 and all(.onFailure == "block")' "$target" >/dev/null
 jq -e '.permissions.deny == ["Read(secrets/**)","Edit(.env)","Edit(**/.env)"]' "$target" >/dev/null
 jq -e '[.autoMode.allow[] | select(test("gh pr merge"))] | length > 0 and all(test("the user asked for"))' "$target" >/dev/null
+
+jq '.hooks.PreToolUse |= map(if .matcher == "Bash|Monitor|PowerShell" then .hooks |= map(select(.command | test("release-gate[.]sh"))) elif .matcher == "Bash" then .hooks += [{"type": "command", "command": "sh \"$CLAUDE_PROJECT_DIR/.agents/hooks/merge-gate.sh\""}, {"type": "command", "command": "sh \"$CLAUDE_PROJECT_DIR/.agents/hooks/review-trigger.sh\""}] else . end)' \
+  "$repository_root/resources/payload/.claude/settings.json" >"$target"
+merge_json_file "$repository_root/resources/payload/.claude/settings.json" "$target" '.claude/settings.json'
+jq -e '[.hooks.PreToolUse[] | .matcher as $matcher | .hooks[] | select(.command | test("(merge-gate|review-trigger)[.]sh")) | $matcher] == ["Bash|Monitor|PowerShell", "Bash|Monitor|PowerShell"]' "$target" >/dev/null
 
 printf '%s\n' '{"permissions":{"allow":["Bash(foo:*)","Bash(gh pr merge:*)"]}}' >"$target"
 merge_json_file "$repository_root/resources/payload/.claude/settings.json" "$target" '.claude/settings.json'
