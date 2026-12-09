@@ -24,7 +24,7 @@ CONTEXT_EVENTS = {"PreToolUse", "PostToolUse"}
 class Hook:
     label: str
     event_name: str
-    fails_closed: bool
+    crash_decision: str
 
 
 @dataclass(frozen=True)
@@ -203,10 +203,17 @@ def timeout_notice(run: Run) -> str:
     return "The " + run.hook + " check that started at " + timestamp(run.started) + " did not finish, usually because it reached its timeout, so its result is missing."
 
 
-def fail_closed(hook: Hook, error: str) -> str:
-    reason = "The " + hook.label + " guard could not check this command (" + error + "), so it is blocked. Retry it; if this keeps happening, stop and ask the user."
+CRASH_REASONS = {
+    "deny": "so it is blocked. Retry it; if this keeps happening, stop and ask the user.",
+    "ask": "so the user decides.",
+}
 
-    return json.dumps({"hookSpecificOutput": {"hookEventName": hook.event_name, "permissionDecision": "deny", "permissionDecisionReason": reason}})
+
+def crash_decision(hook: Hook, error: str) -> str:
+    reason = "The " + hook.label + " guard could not check this command (" + error + "), " + CRASH_REASONS[hook.crash_decision]
+    decision = {"hookEventName": hook.event_name, "permissionDecision": hook.crash_decision, "permissionDecisionReason": reason}
+
+    return json.dumps({"hookSpecificOutput": decision})
 
 
 def call(run_hook: Callable[[], int]) -> tuple[int, str, str]:
@@ -227,9 +234,9 @@ def finished_output(hook: Hook, current: Run, report_session: str, output: str, 
 
     if not error:
         record(current, outcome(output))
-    elif hook.fails_closed:
+    elif hook.crash_decision:
         record(current, "crashed", error)
-        output = fail_closed(hook, error)
+        output = crash_decision(hook, error)
     else:
         record(current, "crashed", error)
 

@@ -5,8 +5,14 @@ import re
 from agent_hooks import event, locations, shell
 
 REASON = "The comment is a configured review trigger."
+ASK_REASON = "Posting a comment as the user needs their approval."
 DEFAULT_TRIGGERS = frozenset({"@coderabbitai review", "@coderabbitai full review"})
 COMMAND = ["gh", "pr", "comment"]
+PR_OPTIONS_WITH_VALUES = frozenset({"-R", "--repo"})
+HERE_STRING = "<<<"
+SUBSTITUTION = "$("
+BACKTICK = "`"
+LINE_BREAK = "\n"
 BODY_OPTIONS = ("-b", "--body")
 REPOSITORY_OPTIONS = ("-R", "--repo")
 OPTIONS_WITH_VALUES = frozenset({*BODY_OPTIONS, *REPOSITORY_OPTIONS})
@@ -58,11 +64,42 @@ def comment_body(command: str) -> str | None:
     return bodies[0]
 
 
+def is_comment(command: shell.SimpleCommand) -> bool:
+    if command.name != "gh" or command.words[1:2] != ["pr"]:
+        return False
+
+    return shell.parse_arguments(command.words[2:], PR_OPTIONS_WITH_VALUES).operands[:1] == ["comment"]
+
+
+def heredoc_bodies(script: str) -> list[str]:
+    return [heredoc.group(0).partition(LINE_BREAK)[2].rpartition(LINE_BREAK)[0] for heredoc in shell.HEREDOC.finditer(script)]
+
+
+def inner_scripts(command: shell.SimpleCommand) -> list[str]:
+    words = [command.program, *command.words[1:]]
+    scripts = [word for word in words if SUBSTITUTION in word or LINE_BREAK in word]
+    scripts += [following for word, following in zip(words, words[1:]) if word == HERE_STRING]
+
+    return scripts + ([" ".join(words[1:])] if command.name == "eval" else [])
+
+
+def posts_comment(script: str) -> bool:
+    text = script.replace(BACKTICK, LINE_BREAK)
+
+    if any(posts_comment(body) for body in heredoc_bodies(text)):
+        return True
+
+    return any(is_comment(command) or any(map(posts_comment, inner_scripts(command))) for command in shell.nested_commands(text))
+
+
 def main(arguments: list[str]) -> int:
     hook_event = event.read_event()
-    body = comment_body(str(hook_event.get("tool_input", {}).get("command", "")))
+    command = str(hook_event.get("tool_input", {}).get("command", ""))
+    body = comment_body(command)
 
     if body is not None and body in triggers():
         event.decide("allow", REASON)
+    elif posts_comment(command):
+        event.decide("ask", ASK_REASON)
 
     return 0

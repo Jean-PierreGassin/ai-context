@@ -13,7 +13,6 @@
     ],
     "defaultMode": "auto",
     "ask": [
-      "Bash(gh pr comment *)",
       "Bash(gh pr review *)",
       "Bash(gh issue comment *)",
       "Bash(gh pr edit *--add-reviewer*)",
@@ -114,7 +113,8 @@
           {
             "type": "command",
             "command": "sh \"$CLAUDE_PROJECT_DIR/.agents/hooks/review-trigger.sh\"",
-            "timeout": 5
+            "timeout": 5,
+            "onFailure": "block"
           }
         ]
       },

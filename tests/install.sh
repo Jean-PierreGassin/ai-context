@@ -105,7 +105,10 @@ install_stub_tools() {
 assert_posting_gates() {
   local settings_path="$1"
   # shellcheck disable=SC2016 # $ask and $rule are jq variables, not shell expansions
-  assert_jq '.permissions.ask as $ask | ["Bash(gh pr comment *)", "Bash(gh pr review *)", "Bash(gh issue comment *)",
+  assert_jq '.permissions.ask | index("Bash(gh pr comment *)") == null' "$settings_path"
+  assert_jq '[.hooks.PreToolUse[] | select(.matcher == "Bash") | .hooks[].command | select(test("review-trigger[.]sh"))] | length == 1' \
+    "$settings_path"
+  assert_jq '.permissions.ask as $ask | ["Bash(gh pr review *)", "Bash(gh issue comment *)",
     "Bash(gh pr edit *--add-reviewer*)", "Bash(gh api *comments*POST*)", "Bash(gh api *POST*reviews*)",
     "Bash(gh api *requested_reviewers*PATCH*)", "Bash(gh api *repos/*comments* -f *)", "Bash(gh api *repos/*reviews* --input *)",
     "mcp__*slack*__*send*", "mcp__*slack*__*schedule_message*"] | all(. as $rule | $ask | index($rule) != null)' "$settings_path"
@@ -256,6 +259,33 @@ path.write_text(json.dumps(data, indent=2) + "\n")
 ' "$ledger_path"
   ! run_dry_install >/dev/null 2>&1 || fail 'unsafe ownership ledger was accepted'
   grep -Fxq 'outside' "$fixture_root/retired-adapter.md"
+  caller_dir="$project_root"
+}
+
+test_upgrade_drops_the_comment_ask() {
+  local target="$fixture_root/comment-ask" ledger_path
+  scope=project
+  caller_dir="$target"
+  mkdir -p "$target"
+  run_install >/dev/null
+  ledger_path="$state_root/project/$(python3 -c '
+import hashlib, pathlib, sys
+print(hashlib.sha256(str(pathlib.Path(sys.argv[1]).resolve()).encode()).hexdigest()[:16])
+' "$target")/ownership.json"
+  python3 -c '
+import json, pathlib, sys
+ledger, settings = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
+data = json.loads(ledger.read_text())
+data["owned_permissions"]["ask"].append("Bash(gh pr comment *)")
+ledger.write_text(json.dumps(data, indent=2) + "\n")
+installed = json.loads(settings.read_text())
+installed["permissions"]["ask"] += ["Bash(gh pr comment *)", "Bash(mine:*)"]
+settings.write_text(json.dumps(installed, indent=2) + "\n")
+' "$ledger_path" "$target/.claude/settings.json"
+
+  run_install >/dev/null
+  assert_jq '.permissions.ask | index("Bash(gh pr comment *)") == null and index("Bash(mine:*)") != null' "$target/.claude/settings.json"
+  assert_posting_gates "$target/.claude/settings.json"
   caller_dir="$project_root"
 }
 
@@ -759,6 +789,7 @@ main() {
 
   test_project_install
   test_owned_skill_pruning_and_rollback
+  test_upgrade_drops_the_comment_ask
   test_rollback_restores_and_reapplies
   test_fresh_install_rolls_back_to_nothing
   test_upgrade_updates_unmodified_managed_files

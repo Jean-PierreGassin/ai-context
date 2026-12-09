@@ -38,7 +38,7 @@ HOOK_EVENTS = {
     "verify-changes session-start": "SessionStart",
     "watch-pr": "PostToolUse",
 }
-FAIL_CLOSED_HOOKS = {"block-no-verify", "merge-gate"}
+CRASH_DECISIONS = {"block-no-verify": "deny", "merge-gate": "deny", "review-trigger": "ask"}
 UNLOGGED_COMMANDS = {"session-name set", "verify-changes handoff"}
 
 
@@ -61,7 +61,7 @@ def main() -> int:
     if hook_label in UNLOGGED_COMMANDS:
         return run_hook()
 
-    return health.run(health.Hook(hook_label, HOOK_EVENTS.get(hook_label, ""), hook_name in FAIL_CLOSED_HOOKS), run_hook)
+    return health.run(health.Hook(hook_label, HOOK_EVENTS.get(hook_label, ""), CRASH_DECISIONS.get(hook_name, "")), run_hook)
 
 
 if __name__ == "__main__":
