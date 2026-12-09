@@ -10,4 +10,5 @@ Keep the PR green, current and answered until it merges or closes, without waiti
 - Check each review comment against the code and prove whether it holds before changing anything.
 - Commit fixes as follow-ups via `git-commit` and keep the body current via `write-pr`. Draft replies in the user's voice, without commit hashes, and post them only after the user approves the exact text.
 - Request automated reviews as soon as the PR opens, Draft or Ready, and work their findings.
+- After a merge, offer the production release with `python3 scripts/release.py <owner/repo> <merge-sha>` from this skill's directory and run it only after the user says yes; never approve a CI hold any other way, including the browser.
 - When it merges or closes, report what changed and stop.
