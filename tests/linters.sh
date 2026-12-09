@@ -77,14 +77,14 @@ run_in() {
   local directory="$1" phase="$2" script="$3"
 
   shift 3
-  (cd "$directory" && ADDED_LINES="$temporary_root/added" VERIFY_CHANGES_PHASE="$phase" python3 -I "$script" "$@" || true)
+  (cd "$directory" && ADDED_LINES="$temporary_root/added" VERIFY_CHANGES_PHASE="$phase" python3 -I -B "$script" "$@" || true)
 }
 
 lint_in() {
   local directory="$1" phase="$2" status=0
 
   shift 2
-  (cd "$directory" && ADDED_LINES="$temporary_root/added" VERIFY_CHANGES_PHASE="$phase" python3 -I "$linters" check "$@" 2>/dev/null) || status=$?
+  (cd "$directory" && ADDED_LINES="$temporary_root/added" VERIFY_CHANGES_PHASE="$phase" python3 -I -B "$linters" check "$@" 2>/dev/null) || status=$?
   printf '%s' "$status" >"$temporary_root/lint-status"
 }
 
@@ -486,7 +486,7 @@ provision_run() {
   shift
   (cd "$provision_project" && HOME="$empty_home" PATH="$stub_bin:$bare_bin:/usr/bin:/bin" XDG_CACHE_HOME="$temporary_root/provision-cache" \
     ADDED_LINES="$temporary_root/added" VERIFY_CHANGES_PHASE="$phase" VERIFY_CHANGES_NOTICES="$temporary_root/notices" "$@" \
-    python3 -I "$style_check" "${provision_files[@]}" || true)
+    python3 -I -B "$style_check" "${provision_files[@]}" || true)
 }
 
 installer_calls() {
@@ -779,7 +779,7 @@ expect 'a same-size change under the old modification time is checked' "^$((runs
 nested="$(cd "$knot_project" && printf '{"session_id":"knots-nested","cwd":"%s"}' "$knot_project" | AGENTS_LINTERS_ACTIVE=1 XDG_STATE_HOME="$temporary_root/state" sh "$hook" turn)"
 expect 'a hook started from the check does not start the check again' '^$' "$nested$(cat "$KNOT_RECORD")"
 
-expect 'the project'"'"'s git hook is detected with the linter it runs' 'git-hooks: knotlint' "$(cd "$knot_project" && python3 -I "$linters" hooks)"
+expect 'the project'"'"'s git hook is detected with the linter it runs' 'git-hooks: knotlint' "$(cd "$knot_project" && python3 -I -B "$linters" hooks)"
 
 hook_fixture() {
   local name="$1" project="$temporary_root/runners/$1"
@@ -798,21 +798,21 @@ hook_fixture() {
 
 runner_project="$(hook_fixture hooks-path .githooks/pre-commit '#!/bin/sh\nruff check .\n')"
 git -C "$runner_project" config core.hooksPath .githooks
-expect 'core.hooksPath is detected' 'core-hooks-path: ruff' "$(cd "$runner_project" && python3 -I "$linters" hooks)"
+expect 'core.hooksPath is detected' 'core-hooks-path: ruff' "$(cd "$runner_project" && python3 -I -B "$linters" hooks)"
 runner_project="$(hook_fixture husky .husky/pre-commit '#!/bin/sh\npnpm exec lint-staged\nvendor/bin/phpstan analyse\n' package.json '{"devDependencies":{"eslint":"9","ruff":"1"},"lint-staged":{"*.ts":["eslint --fix"]}}\n')"
-expect 'husky is detected' 'husky: phpstan' "$(cd "$runner_project" && python3 -I "$linters" hooks)"
-expect 'lint-staged in package.json is detected' 'lint-staged: eslint' "$(cd "$runner_project" && python3 -I "$linters" hooks)"
-expect_absent 'dependencies are not mistaken for hooks' 'ruff' "$(cd "$runner_project" && python3 -I "$linters" hooks)"
+expect 'husky is detected' 'husky: phpstan' "$(cd "$runner_project" && python3 -I -B "$linters" hooks)"
+expect 'lint-staged in package.json is detected' 'lint-staged: eslint' "$(cd "$runner_project" && python3 -I -B "$linters" hooks)"
+expect_absent 'dependencies are not mistaken for hooks' 'ruff' "$(cd "$runner_project" && python3 -I -B "$linters" hooks)"
 runner_project="$(hook_fixture lefthook lefthook.yml 'pre-commit:\n  commands:\n    lint:\n      run: npx eslint {staged_files}\n')"
-expect 'lefthook is detected' 'lefthook: eslint' "$(cd "$runner_project" && python3 -I "$linters" hooks)"
+expect 'lefthook is detected' 'lefthook: eslint' "$(cd "$runner_project" && python3 -I -B "$linters" hooks)"
 runner_project="$(hook_fixture pre-commit .pre-commit-config.yaml 'repos:\n  - repo: https://example.test/ruff-pre-commit\n    hooks:\n      - id: ruff\n')"
-expect 'pre-commit is detected' 'pre-commit: ruff' "$(cd "$runner_project" && python3 -I "$linters" hooks)"
+expect 'pre-commit is detected' 'pre-commit: ruff' "$(cd "$runner_project" && python3 -I -B "$linters" hooks)"
 runner_project="$(hook_fixture captainhook captainhook.json '{"pre-commit":{"actions":[{"action":"vendor/bin/phpstan analyse"}]}}\n')"
-expect 'captainhook is detected' 'captainhook: phpstan' "$(cd "$runner_project" && python3 -I "$linters" hooks)"
+expect 'captainhook is detected' 'captainhook: phpstan' "$(cd "$runner_project" && python3 -I -B "$linters" hooks)"
 runner_project="$(hook_fixture grumphp grumphp.yml 'grumphp:\n  tasks:\n    phpstan: ~\n')"
-expect 'grumphp is detected' 'grumphp: phpstan' "$(cd "$runner_project" && python3 -I "$linters" hooks)"
+expect 'grumphp is detected' 'grumphp: phpstan' "$(cd "$runner_project" && python3 -I -B "$linters" hooks)"
 runner_project="$(hook_fixture none README.md 'notes\n')"
-expect 'a project without hooks reports none' '^$' "$(cd "$runner_project" && python3 -I "$linters" hooks)"
+expect 'a project without hooks reports none' '^$' "$(cd "$runner_project" && python3 -I -B "$linters" hooks)"
 
 for entry in "$repository_root"/resources/payload/.agents/linters/registry/*.toml; do
   expect_absent "$(basename "$entry") never asks its linter to fix files" '"--fix"|"fix"|--fix=' "$(grep -E '^(arguments|listing) ' "$entry")"
@@ -1675,7 +1675,7 @@ expect 'a linter and its children stop when the hook is terminated' '^$' "$(slee
 
 rm -f "$temporary_root/sleepy-signal-pids"
 (cd "$signal_project" && PATH="$slow_bin:$PATH" SLEEPY_SECONDS=30 SLEEPY_CHILD="$temporary_root/sleepy-signal-pids" ADDED_LINES="$temporary_root/added" VERIFY_CHANGES_PHASE=handoff \
-  exec python3 -I "$style_check" a.zz >/dev/null) &
+  exec python3 -I -B "$style_check" a.zz >/dev/null) &
 check_pid=$!
 wait_for_sleepy
 expect 'the style check started the linter' '[0-9]' "$(cat "$temporary_root/sleepy-signal-pids" 2>/dev/null || true)"

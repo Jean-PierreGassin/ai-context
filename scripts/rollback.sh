@@ -56,7 +56,7 @@ main() {
   render_header 'ai-context rollback' "$scope" "$target_root"
 
   snapshot_id="$requested_snapshot_id"
-  history_output="$(python3 "$repository_root/scripts/state.py" history \
+  history_output="$(python3 -B "$repository_root/scripts/state.py" history \
     --scope "$scope" \
     --target "$target_root" \
     --payload "$repository_root/resources/payload" \
@@ -107,11 +107,11 @@ main() {
 
   local rex_arguments=(--scope "$scope" --target "$target_root" --state-root "$state_root")
   local captured_rex="$state_root/.rex-naming-before-rollback.json" kept_path
-  python3 "$repository_root/scripts/rex_naming.py" capture "${rex_arguments[@]}" >"$captured_rex"
-  rollback_output="$(python3 "$repository_root/scripts/state.py" "${rollback_arguments[@]}")"
+  python3 -B "$repository_root/scripts/rex_naming.py" capture "${rex_arguments[@]}" >"$captured_rex"
+  rollback_output="$(python3 -B "$repository_root/scripts/state.py" "${rollback_arguments[@]}")"
   while IFS= read -r kept_path; do
     if [[ -n "$kept_path" ]]; then info "Left Rex's $display_prefix$kept_path as it is: it changed after the install"; fi
-  done < <(python3 "$repository_root/scripts/rex_naming.py" undo "${rex_arguments[@]}" --captured "$captured_rex")
+  done < <(python3 -B "$repository_root/scripts/rex_naming.py" undo "${rex_arguments[@]}" --captured "$captured_rex")
   rm -f "$captured_rex"
   restored_snapshot="${rollback_output%%$'\t'*}"
   safety_snapshot="${rollback_output#*$'\t'}"

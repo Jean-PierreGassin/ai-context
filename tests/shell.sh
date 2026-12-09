@@ -26,6 +26,20 @@ main() {
     scripts+=("$script")
   done < <(collect_scripts)
 
+  local isolated_with_bytecode
+  isolated_with_bytecode="$(grep -n -E 'python3 -I( |$)' "$repository_root"/tests/*.sh | grep -v -E '^[^:]*/shell\.sh:|python3 -I (-B|-S|-X)|-I \$|failure .python3 -I' || true)"
+  if [[ -n "$isolated_with_bytecode" ]]; then
+    error 'python3 -I ignores PYTHONDONTWRITEBYTECODE, so tests that run it must add -B:' "$isolated_with_bytecode"
+    return 1
+  fi
+
+  local scripts_with_bytecode
+  scripts_with_bytecode="$(grep -rn -E 'python3 "[$]repository_root/scripts/' "$repository_root/scripts" "$repository_root/bin" || true)"
+  if [[ -n "$scripts_with_bytecode" ]]; then
+    error 'the installer runs from the checkout, so its Python calls must add -B to keep caches out of it:' "$scripts_with_bytecode"
+    return 1
+  fi
+
   shellcheck "${scripts[@]}"
   if command -v shfmt >/dev/null 2>&1; then
     shfmt -d -i 2 -ci -bn "${scripts[@]}"

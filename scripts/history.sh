@@ -21,7 +21,7 @@ main() {
 
   render_header 'ai-context history' "$scope" "$target_root"
 
-  history_output="$(python3 "$repository_root/scripts/state.py" history \
+  history_output="$(python3 -B "$repository_root/scripts/state.py" history \
     --scope "$scope" \
     --target "$target_root" \
     --payload "$repository_root/resources/payload" \
