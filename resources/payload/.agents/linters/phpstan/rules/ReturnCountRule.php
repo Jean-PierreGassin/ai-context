@@ -43,9 +43,6 @@ final class ReturnCountRule implements Rule
         ];
     }
 
-    /**
-     * @param array<Node> $nodes
-     */
     private function returnCount(array $nodes): int
     {
         $count = 0;

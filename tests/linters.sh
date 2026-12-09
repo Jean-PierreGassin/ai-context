@@ -760,6 +760,7 @@ expect 'a project without hooks reports none' '^$' "$(cd "$runner_project" && py
 for entry in "$repository_root"/resources/payload/.agents/linters/registry/*.toml; do
   expect_absent "$(basename "$entry") never asks its linter to fix files" '"--fix"|"fix"|--fix=' "$(grep -E '^(arguments|listing) ' "$entry")"
 done
+expect 'personal PHPStan helpers carry no type docblocks' '^$' "$(grep -rn -E '@(param|return)' "$repository_root/resources/payload/.agents/linters/phpstan" || true)"
 rm "$user_registry/knot.toml"
 
 if command -v uv >/dev/null 2>&1 || python3 -m pip --version >/dev/null 2>&1; then

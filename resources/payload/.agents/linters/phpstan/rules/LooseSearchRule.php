@@ -48,9 +48,6 @@ final class LooseSearchRule implements Rule
         ];
     }
 
-    /**
-     * @param array<Arg> $arguments
-     */
     private function isStrict(array $arguments): bool
     {
         foreach ($arguments as $position => $argument) {

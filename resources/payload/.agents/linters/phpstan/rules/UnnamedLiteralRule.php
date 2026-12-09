@@ -26,7 +26,6 @@ use PhpParser\Node\Stmt\Case_;
 use PhpParser\Node\Stmt\EnumCase;
 use PHPStan\Analyser\Scope;
 use PHPStan\Node\FileNode;
-use PHPStan\Rules\IdentifierRuleError;
 use PHPStan\Rules\Rule;
 use PHPStan\Rules\RuleErrorBuilder;
 
@@ -67,11 +66,6 @@ final class UnnamedLiteralRule implements Rule
         return $this->literalErrors($node->getNodes(), []);
     }
 
-    /**
-     * @param array<Node> $nodes
-     * @param list<Node> $ancestors
-     * @return list<IdentifierRuleError>
-     */
     private function literalErrors(array $nodes, array $ancestors): array
     {
         $errors = [];
@@ -90,9 +84,6 @@ final class UnnamedLiteralRule implements Rule
         return $errors;
     }
 
-    /**
-     * @param list<Node> $ancestors
-     */
     private function isNamed(Int_|Float_ $literal, array $ancestors): bool
     {
         $parents = array_reverse($ancestors);

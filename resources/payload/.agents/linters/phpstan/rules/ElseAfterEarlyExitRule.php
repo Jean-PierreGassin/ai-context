@@ -48,9 +48,6 @@ final class ElseAfterEarlyExitRule implements Rule
         return $errors;
     }
 
-    /**
-     * @param array<Stmt> $statements
-     */
     private function exits(array $statements): bool
     {
         $last = end($statements);

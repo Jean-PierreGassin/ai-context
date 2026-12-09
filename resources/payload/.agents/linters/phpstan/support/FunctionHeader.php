@@ -35,9 +35,6 @@ final class FunctionHeader
         return $function->getEndLine() - self::line($function) + 1;
     }
 
-    /**
-     * @return list<Node>
-     */
     public static function children(Node $node): array
     {
         $children = [];

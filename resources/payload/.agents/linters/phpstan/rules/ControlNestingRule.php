@@ -16,7 +16,6 @@ use PhpParser\Node\Stmt\TryCatch;
 use PhpParser\Node\Stmt\While_;
 use PHPStan\Analyser\Scope;
 use PHPStan\Node\FileNode;
-use PHPStan\Rules\IdentifierRuleError;
 use PHPStan\Rules\Rule;
 use PHPStan\Rules\RuleErrorBuilder;
 
@@ -48,10 +47,6 @@ final class ControlNestingRule implements Rule
         return $this->nestingErrors($node->getNodes(), 0);
     }
 
-    /**
-     * @param array<Node> $nodes
-     * @return list<IdentifierRuleError>
-     */
     private function nestingErrors(array $nodes, int $depth): array
     {
         $errors = [];
