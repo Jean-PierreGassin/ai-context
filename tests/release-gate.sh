@@ -155,7 +155,14 @@ done
 conversation "$(assistant "$question")" "$(human 'yes')" "$(tool_call 'gh pr view 12')" '{"type":"attachment","attachment":{}}'
 expect 'the agent'"'"'s own turn after the yes still allows' allow "$(decision "$script" "$skill")"
 
-for answer in 'no' 'not yet' "don't" 'wait' 'yes, but wait for the smoke tests' 'no, do not deploy' 'nope'; do
+conversation "$(assistant 'Merged. **Release `example/app` `0123abc` to production?**')" "$(human 'Yes, release example/app 0123abc.')"
+expect 'a yes naming the release in a markdown question allows' allow "$(decision "$script" "$skill")"
+conversation "$(assistant 'Merged 0123abc into example/app; the production deploy is on hold. Want me to keep watching?')" "$(human 'yes')"
+expect 'a yes to a merge report whose question is about something else is denied' deny "$(decision "$script" "$skill")"
+conversation "$(assistant 'Shall I release app now?')" "$(human 'yes')"
+expect 'a question naming only the bare repository name is denied' deny "$(decision "$script" "$skill")"
+for answer in 'no' 'not yet' "don't" 'wait' 'yes, but wait for the smoke tests' 'no, do not deploy' 'nope' \
+  'the deploy looks risky today' "I'd rather release tomorrow" 'let me check with the team before we ship' 'go check staging first'; do
   conversation "$(assistant "$question")" "$(human "$answer")"
   expect "the answer '$answer' is denied" deny "$(decision "$script" "$skill")"
 done

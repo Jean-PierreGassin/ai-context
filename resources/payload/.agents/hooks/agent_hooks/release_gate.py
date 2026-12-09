@@ -17,6 +17,7 @@ APPROVE_SEGMENT = re.compile(r"(?:^|/)approve(?:[/?#]|$)", re.IGNORECASE)
 CIRCLECI_APPROVE_URL = re.compile(r"circleci[^/\s]*/\S*?/approve(?:[/?#]|$)", re.IGNORECASE)
 RELEASE_WORDS = re.compile(r"\b(?:release|deploy|ship|production)", re.IGNORECASE)
 SHORT_SHA_LENGTH = 7
+SENTENCE_BREAK = re.compile(r"(?<=[.!?])\s+|\n")
 UNKNOWN = "an unknown "
 DENIAL = (
     "Release to production only with the watch-pr skill's scripts/release.py, after the user says yes in chat; "
@@ -97,17 +98,19 @@ def ask_first(repository: str, commit: str) -> str:
 
 
 def asks_about(repository: str, commit: str) -> Callable[[str], bool]:
-    name = repository.lower().rpartition("/")[2]
-    bare_name = re.compile(r"(?<![\w./-])" + re.escape(name) + r"(?![\w/-])")
     short_sha = commit[:SHORT_SHA_LENGTH].lower() if len(commit) >= SHORT_SHA_LENGTH else ""
 
-    def check(reply: str) -> bool:
-        lowered = reply.lower()
-        names_release = repository.lower() in lowered or bool(bare_name.search(lowered)) or bool(short_sha and short_sha in lowered)
+    def is_release_question(sentence: str) -> bool:
+        lowered = sentence.lower().strip().rstrip("*_`) ")
+        names_release = repository.lower() in lowered or bool(short_sha and short_sha in lowered)
 
-        return "?" in reply and bool(RELEASE_WORDS.search(reply)) and names_release
+        return lowered.endswith("?") and bool(RELEASE_WORDS.search(lowered)) and names_release
 
-    return check
+    return lambda reply: any(is_release_question(sentence) for sentence in SENTENCE_BREAK.split(reply))
+
+
+def named_words(repository: str, commit: str) -> frozenset[str]:
+    return frozenset(chat_approval.WORD.findall((repository + " " + commit + " " + commit[:SHORT_SHA_LENGTH]).lower()))
 
 
 def is_wrapper(command: shell.SimpleCommand) -> bool:
@@ -131,7 +134,7 @@ def main(arguments: list[str]) -> int:
     transcript = str(hook_event.get("transcript_path") or "")
 
     for repository, commit in releases:
-        if not chat_approval.approved(transcript, asks_about(repository, commit)):
+        if not chat_approval.approved(transcript, asks_about(repository, commit), named_words(repository, commit)):
             event.deny(ask_first(repository, commit))
             return 0
 

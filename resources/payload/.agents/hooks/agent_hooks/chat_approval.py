@@ -6,8 +6,9 @@ from collections.abc import Callable
 from typing import Any
 
 AFFIRMATIVES = {"yes", "yep", "yeah", "go", "release", "deploy", "ship", "approve", "approved"}
-NEGATIONS = {"no", "nope", "nah", "not", "dont", "cant", "wont", "never", "wait", "hold", "stop", "cancel", "later"}
+FILLERS = {"please", "ahead", "it", "now", "do", "ok", "okay", "sure", "to", "prod", "production", "thanks", "the", "and"}
 NOT_TYPED_PREFIXES = (
+    "[system notification",
     "<task-notification",
     "<system-reminder",
     "<agent-message",
@@ -22,7 +23,7 @@ NOT_TYPED_PREFIXES = (
 )
 NOT_TYPED_MARKERS = ("hook blocking error", "hook feedback")
 AGENT_TURN_PREFIXES = ("base directory for this skill",)
-WORD = re.compile(r"[a-z']+")
+WORD = re.compile(r"[a-z0-9']+")
 
 
 def read_entries(path: str) -> list[dict[str, Any]]:
@@ -99,14 +100,14 @@ def last_reply(entries: list[dict[str, Any]]) -> str:
     return ""
 
 
-def is_affirmative(text: str) -> bool:
-    words = WORD.findall(text.lower().replace("’", "'"))
-    negated = any(word.endswith("n't") or word.replace("'", "") in NEGATIONS for word in words)
+def is_affirmative(text: str, named: frozenset[str] = frozenset()) -> bool:
+    words = WORD.findall(text.lower())
+    allowed = AFFIRMATIVES | FILLERS | named
 
-    return "?" not in text and not negated and any(word in AFFIRMATIVES for word in words)
+    return "?" not in text and any(word in AFFIRMATIVES for word in words) and all(word in allowed for word in words)
 
 
-def approved(transcript_path: str, asks_about: Callable[[str], bool]) -> bool:
+def approved(transcript_path: str, asks_about: Callable[[str], bool], named: frozenset[str] = frozenset()) -> bool:
     entries = read_entries(transcript_path)
     typed = [index for index, entry in enumerate(entries) if is_typed_by_user(entry)]
 
@@ -118,4 +119,4 @@ def approved(transcript_path: str, asks_about: Callable[[str], bool]) -> bool:
     if not all(is_agent_turn(entry) for entry in entries[answer_index + 1 :]):
         return False
 
-    return asks_about(last_reply(entries[:answer_index])) and is_affirmative(user_text(entries[answer_index]) or "")
+    return asks_about(last_reply(entries[:answer_index])) and is_affirmative(user_text(entries[answer_index]) or "", named)
