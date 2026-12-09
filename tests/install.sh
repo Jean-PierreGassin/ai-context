@@ -24,6 +24,7 @@ readonly ownership_root="$fixture_root/ownership-target"
 readonly release_root="$fixture_root/release"
 readonly upgrade_root="$fixture_root/upgrade"
 readonly upgrade_home="$fixture_root/upgrade-home"
+readonly bytecode_home="$fixture_root/bytecode-home"
 
 scope=project
 caller_dir=
@@ -103,9 +104,15 @@ assert_posting_gates() {
     "Bash(gh pr edit *--add-reviewer*)", "Bash(gh api *comments*POST*)", "Bash(gh api *POST*reviews*)",
     "Bash(gh api *requested_reviewers*PATCH*)", "Bash(gh api *repos/*comments* -f *)", "Bash(gh api *repos/*reviews* --input *)",
     "mcp__*slack*__*send*", "mcp__*slack*__*schedule_message*"] | all(. as $rule | $ask | index($rule) != null)' "$settings_path"
-  assert_jq '[.permissions.ask[] | select(test("^Bash[(]gh (pr|issue|api) |^mcp__") | not)] | length == 0' "$settings_path"
-  assert_jq '.permissions.allow == ["EnterWorktree", "Bash(git push:*)", "Bash(gh pr create:*)", "Bash(gh pr merge:*)"]' "$settings_path"
-  assert_jq '.permissions.deny == ["Edit(.env)", "Edit(**/.env)"] and .permissions.defaultMode == "auto"' "$settings_path"
+  assert_jq '[(.permissions.allow + .permissions.deny)[] | select(test("^Bash[(]gh (pr (comment|review|edit)|issue|api) |^mcp__"))] | length == 0' \
+    "$settings_path"
+}
+
+assert_payload_adds_only_posting_gates() {
+  local payload_settings="$payload_root/.claude/settings.json"
+  assert_jq '[.permissions.ask[] | select(test("^Bash[(]gh (pr|issue|api) |^mcp__") | not)] | length == 0' "$payload_settings"
+  assert_jq '.permissions.allow == ["EnterWorktree", "Bash(git push:*)", "Bash(gh pr create:*)"]' "$payload_settings"
+  assert_jq '.permissions.deny == ["Edit(.env)", "Edit(**/.env)"] and .permissions.defaultMode == "auto"' "$payload_settings"
 }
 
 # ---------- Project install ----------
@@ -113,7 +120,7 @@ assert_posting_gates() {
 create_project_fixture() {
   mkdir -p "$project_root/.claude" "$project_root/.codex"
   printf '# Existing\n' >"$project_root/CLAUDE.md"
-  printf '{"enabledPlugins":{"custom@example":true},"permissions":{"deny":["Read(private.txt)"]}}\n' >"$project_root/.claude/settings.json"
+  printf '{"enabledPlugins":{"custom@example":true},"permissions":{"allow":["Bash(foo:*)","Bash(gh pr merge:*)"],"ask":["Bash(aws:*)"],"deny":["Read(private.txt)","Read(.env)","Read(**/*secrets*)"]}}\n' >"$project_root/.claude/settings.json"
   printf 'model = "custom"\napproval_policy = "never"\n\n[marketplaces.team]\nsource = "private"\n\n[tui]\ncustom = true\n' >"$project_root/.codex/config.toml"
 }
 
@@ -151,14 +158,20 @@ test_project_install() {
   assert_every_skill_resource_installed
 
   assert_jq '.enabledPlugins["custom@example"] == true' "$project_root/.claude/settings.json"
-  assert_jq '.permissions.deny | index("Read(private.txt)") == null' "$project_root/.claude/settings.json"
+  assert_jq '.permissions.deny | index("Read(private.txt)") != null' "$project_root/.claude/settings.json"
+  assert_jq '.permissions.allow | index("Bash(foo:*)") != null' "$project_root/.claude/settings.json"
+  assert_jq '.permissions.allow | index("Bash(gh pr merge:*)") != null' "$project_root/.claude/settings.json"
+  assert_jq '.permissions.ask | index("Bash(aws:*)") != null' "$project_root/.claude/settings.json"
+  assert_jq '.permissions.deny | index("Read(.env)") != null and index("Read(**/*secrets*)") != null' "$project_root/.claude/settings.json"
+  assert_jq '.permissions.ask | index("Bash(gh pr merge:*)") != null' "$project_root/.claude/settings.json"
   assert_jq '.permissions.deny | index("Edit(.env)") != null' "$project_root/.claude/settings.json"
   assert_posting_gates "$project_root/.claude/settings.json"
+  assert_payload_adds_only_posting_gates
   assert_toml 'data["model"] == "custom"' "$project_root/.codex/config.toml"
   assert_toml 'data["marketplaces"]["team"]["source"] == "private"' "$project_root/.codex/config.toml"
   assert_toml 'data["approval_policy"] == "never"' "$project_root/.codex/config.toml"
   assert_toml 'data["tui"]["custom"] is True and data["tui"]["status_line_use_colors"] is True' "$project_root/.codex/config.toml"
-  jq -e '[.hooks[][]?.hooks[].command | select(contains("$(git rev-parse --show-toplevel)/.agents/hooks/"))] | length == 1' \
+  jq -e '[.hooks[][]?.hooks[].command | select(contains("$(git rev-parse --show-toplevel)/.agents/hooks/"))] | length == 3' \
     "$project_root/.codex/hooks.json" >/dev/null
 }
 
@@ -273,6 +286,56 @@ test_fresh_install_rolls_back_to_nothing() {
   caller_dir="$project_root"
 }
 
+upgrade_keeps_users_permission_entries() {
+  jq '.permissions.allow += ["Bash(release-tool:*)"]' "$release_root/resources/payload/.claude/settings.json" >"$fixture_root/release-settings"
+  mv "$fixture_root/release-settings" "$release_root/resources/payload/.claude/settings.json"
+  run_release_install
+  jq '.permissions.allow += ["Bash(foo:*)"]' "$upgrade_root/.claude/settings.json" >"$fixture_root/user-settings"
+  mv "$fixture_root/user-settings" "$upgrade_root/.claude/settings.json"
+  jq '.permissions.allow -= ["Bash(release-tool:*)"]' "$release_root/resources/payload/.claude/settings.json" >"$fixture_root/release-settings"
+  mv "$fixture_root/release-settings" "$release_root/resources/payload/.claude/settings.json"
+  run_release_install
+  assert_jq '.permissions.allow | index("Bash(release-tool:*)") == null and index("Bash(foo:*)") != null' "$upgrade_root/.claude/settings.json"
+  jq '.permissions.ask += ["Bash(aws:*)"]' "$upgrade_root/.claude/settings.json" >"$fixture_root/user-settings"
+  mv "$fixture_root/user-settings" "$upgrade_root/.claude/settings.json"
+  run_release_install
+  assert_jq '.permissions.ask | index("Bash(aws:*)") != null' "$upgrade_root/.claude/settings.json"
+}
+
+upgrade_installs_no_bytecode() {
+  mkdir -p "$release_root/resources/payload/.agents/hooks/agent_hooks/__pycache__"
+  printf 'bytecode' >"$release_root/resources/payload/.agents/hooks/agent_hooks/__pycache__/main.cpython-314.pyc"
+  printf 'bytecode' >"$release_root/resources/payload/.agents/checks/stray.pyc"
+  run_release_install
+  [[ -z "$(find "$upgrade_root" -name __pycache__ -o -name '*.pyc')" ]] || fail 'install copied Python bytecode'
+}
+
+upgrade_keeps_hand_edited_files() {
+  local hook_path="$1"
+
+  printf '# local edit\n' >>"$upgrade_root/$hook_path"
+  printf '# another release\n' >>"$release_root/resources/payload/$hook_path"
+  run_release_install
+  grep -Fxq '# local edit' "$upgrade_root/$hook_path" \
+    || fail 'upgrade replaced a hand-edited managed file without confirmation'
+}
+
+upgrade_updates_global_instructions() {
+  scope=global
+  HOME="$upgrade_home"
+  export HOME
+  run_release_install
+  printf '\nnext release\n' >>"$release_root/resources/payload/AGENTS.md"
+  run_release_install
+  grep -Fxq 'next release' "$upgrade_home/.agents/AGENTS.md" \
+    || fail 'upgrade left the unmodified global instructions at their previous release'
+  [[ -z "$(find "$upgrade_home" -name __pycache__ -o -name '*.pyc')" ]] || fail 'global install copied Python bytecode'
+  HOME="$previous_home"
+  export HOME
+  scope=project
+  caller_dir="$project_root"
+}
+
 test_upgrade_updates_unmodified_managed_files() {
   local hook_path='.agents/hooks/agent_hooks/main.py'
 
@@ -286,20 +349,63 @@ test_upgrade_updates_unmodified_managed_files() {
   cmp -s "$release_root/resources/payload/$hook_path" "$upgrade_root/$hook_path" \
     || fail 'upgrade left an unmodified managed file at its previous release'
 
-  printf '# local edit\n' >>"$upgrade_root/$hook_path"
-  printf '# another release\n' >>"$release_root/resources/payload/$hook_path"
-  run_release_install
-  grep -Fxq '# local edit' "$upgrade_root/$hook_path" \
-    || fail 'upgrade replaced a hand-edited managed file without confirmation'
+  upgrade_keeps_users_permission_entries
+  upgrade_installs_no_bytecode
+  upgrade_keeps_hand_edited_files "$hook_path"
+  upgrade_updates_global_instructions
+}
+
+run_installed_entry_points() {
+  local work="$bytecode_home/work" hooks="$bytecode_home/.agents/hooks" checks="$bytecode_home/.agents/checks"
+
+  mkdir -p "$work"
+  git -C "$work" init -q
+  printf 'if (x) return;\n' >"$work/edited.ts"
+  jq -nc --arg path "$work/edited.ts" --arg cwd "$work" '{session_id: "bytecode", cwd: $cwd, tool_name: "Edit", tool_input: {file_path: $path}}' >"$fixture_root/edit-event"
+  jq -nc --arg cwd "$work" '{session_id: "bytecode", cwd: $cwd, tool_input: {command: "git commit --no-verify -m x"}}' >"$fixture_root/bash-event"
+  (
+    cd "$work"
+    sh "$hooks/verify-changes.sh" before-tool <"$fixture_root/edit-event"
+    sh "$hooks/verify-changes.sh" edit <"$fixture_root/edit-event"
+    sh "$hooks/verify-changes.sh" turn <"$fixture_root/edit-event"
+    sh "$hooks/block-no-verify.sh" <"$fixture_root/bash-event"
+    bash "$hooks/migration-generator.sh" claude "$work" <"$fixture_root/edit-event"
+    python3 "$checks/style-check.py" edited.ts
+    python3 "$checks/structure-style-check.py" edited.ts
+    python3 "$bytecode_home/.agents/skills/review-code/scripts/attribute-findings.py" --help
+    python3 "$bytecode_home/.claude/skills/review-code/scripts/attribute-findings.py" --help
+  ) >/dev/null 2>&1 || true
+}
+
+test_installed_entry_points_write_no_bytecode() {
+  scope=global
+  HOME="$bytecode_home"
+  export HOME
+  mkdir -p "$bytecode_home"
+  run_install >/dev/null
+  run_installed_entry_points
+  [[ -z "$(find "$bytecode_home/.agents" "$bytecode_home/.claude" -name __pycache__ -o -name '*.pyc')" ]] \
+    || fail 'an installed entry point wrote bytecode beside the installed files'
+  HOME="$previous_home"
+  export HOME
+  scope=project
+  caller_dir="$project_root"
+}
+
+test_install_removes_bytecode_caches() {
+  local output cache
 
   scope=global
-  HOME="$upgrade_home"
+  HOME="$bytecode_home"
   export HOME
-  run_release_install
-  printf '\nnext release\n' >>"$release_root/resources/payload/AGENTS.md"
-  run_release_install
-  grep -Fxq 'next release' "$upgrade_home/.agents/AGENTS.md" \
-    || fail 'upgrade left the unmodified global instructions at their previous release'
+  for cache in .agents/checks .agents/hooks/agent_hooks .claude/skills/write-code; do
+    mkdir -p "$bytecode_home/$cache/__pycache__"
+    printf 'bytecode' >"$bytecode_home/$cache/__pycache__/stale.cpython-314.pyc"
+  done
+  output="$(run_install 2>&1)"
+  [[ -z "$(find "$bytecode_home/.agents" "$bytecode_home/.claude" -name __pycache__)" ]] \
+    || fail 'install left bytecode caches in the folders it manages'
+  ! grep -q __pycache__ <<<"$output" || fail 'install reported the bytecode caches it removed'
   HOME="$previous_home"
   export HOME
   scope=project
@@ -315,7 +421,7 @@ test_global_install() {
   printf 'keep\n' >"$global_root/.agents/skills/write-plan/assets/notes.md"
   printf '# Personal\n' >"$global_root/.claude/CLAUDE.md"
   # shellcheck disable=SC2016 # $defaults is a literal autoMode token, not a shell expansion
-  printf '{"enabledPlugins":{"personal@example":true},"autoMode":{"environment":["$defaults","mine"]},"hooks":{"Stop":[{"matcher":"","hooks":[{"type":"command","command":"~/.claude/hooks/play-sound.sh"}]},{"matcher":"mine","hooks":[{"type":"command","command":"~/mine/play-sound.sh"}]}],"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"~/mine/audit.sh"}]}]}}\n' >"$global_root/.claude/settings.json"
+  printf '{"enabledPlugins":{"personal@example":true},"permissions":{"ask":["Bash(aws:*)"],"deny":["Read(.env)","Read(**/*secrets*)"]},"autoMode":{"environment":["$defaults","mine"]},"hooks":{"Stop":[{"matcher":"","hooks":[{"type":"command","command":"~/.claude/hooks/play-sound.sh"}]},{"matcher":"mine","hooks":[{"type":"command","command":"~/mine/play-sound.sh"}]}],"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"~/mine/audit.sh"}]}]}}\n' >"$global_root/.claude/settings.json"
   printf '[marketplaces.personal]\nsource = "local"\n' >"$global_root/.codex/config.toml"
   printf '{"hooks":{"PreToolUse":[{"matcher":"^(apply_patch|Edit|Write)$","hooks":[{"type":"command","command":"bash ~/.codex/hooks/migration-generator.sh","timeout":10}]}],"Stop":[{"hooks":[{"type":"command","command":"bash ~/.codex/hooks/play-sound.sh","timeout":10}]},{"hooks":[{"type":"command","command":"~/.local/bin/plannotator","timeout":345600}]}]}}\n' >"$global_root/.codex/hooks.json"
 
@@ -346,6 +452,8 @@ test_global_install() {
     || fail 'global reinstall replaced a current skill file under a non-C collation'
 
   [[ "$(cat "$global_root/.claude/CLAUDE.md")" == '@~/.agents/AGENTS.md' ]]
+  assert_jq '.permissions.ask | index("Bash(aws:*)") != null' "$global_root/.claude/settings.json"
+  assert_jq '.permissions.deny | index("Read(.env)") != null and index("Read(**/*secrets*)") != null' "$global_root/.claude/settings.json"
   ! grep -Fq '# Personal' "$global_root/.claude/CLAUDE.md" \
     || fail 'global install kept the personal CLAUDE.md content'
   [[ -f "$global_root/.agents/AGENTS.md" ]]
@@ -380,7 +488,7 @@ test_global_install() {
   assert_jq '[.hooks.PreToolUse[].hooks[].command | select(test("mine/audit[.]sh"))] | length == 1' \
     "$global_root/.claude/settings.json"
   assert_toml 'data["marketplaces"]["personal"]["source"] == "local"' "$global_root/.codex/config.toml"
-  jq -e '[.hooks[][]?.hooks[].command | select(contains("$HOME/.agents/hooks/"))] | length == 1' \
+  jq -e '[.hooks[][]?.hooks[].command | select(contains("$HOME/.agents/hooks/"))] | length == 3' \
     "$global_root/.codex/hooks.json" >/dev/null
   jq -e '[.hooks[][]?.hooks[].command | select(contains(".codex/hooks/"))] | length == 0' \
     "$global_root/.codex/hooks.json" >/dev/null
@@ -475,6 +583,8 @@ main() {
   test_fresh_install_rolls_back_to_nothing
   test_upgrade_updates_unmodified_managed_files
   test_global_install
+  test_installed_entry_points_write_no_bytecode
+  test_install_removes_bytecode_caches
   test_doctor_passes_on_the_installed_project
   test_version_rollback_removes_new_paths
   test_invalid_json_is_refused

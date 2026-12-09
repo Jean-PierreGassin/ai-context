@@ -7,6 +7,7 @@ import pathlib
 import re
 import shlex
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -49,10 +50,11 @@ class Check:
     command: str
 
 
-STYLE_CHECK_COMMAND = "python3 -I " + shlex.quote(str(CHECKS_DIRECTORY / "style-check.py")) + " $FILES"
+PYTHON_COMMAND = "python3 -I" + (" -X pycache_prefix=" + shlex.quote(sys.pycache_prefix) if sys.pycache_prefix else " -B")
+STYLE_CHECK_COMMAND = PYTHON_COMMAND + " " + shlex.quote(str(CHECKS_DIRECTORY / "style-check.py")) + " $FILES"
 BUNDLED_CHECKS = [
     Check("edit", "*", "*", STYLE_CHECK_COMMAND),
-    Check("turn", "*", "*.php", "python3 -I " + shlex.quote(str(CHECKS_DIRECTORY / "phpstan" / "check.py")) + " $FILES"),
+    Check("turn", "*", "*.php", PYTHON_COMMAND + " " + shlex.quote(str(CHECKS_DIRECTORY / "phpstan" / "check.py")) + " $FILES"),
 ]
 HANDOFF_STYLE_CHECK = Check("handoff", "*", "*", STYLE_CHECK_COMMAND)
 TURN_STYLE_CHECK = Check("turn", "*", "*", STYLE_CHECK_COMMAND)
@@ -480,12 +482,18 @@ def turn_style_store(hook_event: dict[str, Any]) -> JsonStore:
     return JsonStore("verify-changes", event.agent_name(hook_event) + "-turn-style")
 
 
-def finished_subagents(hook_event: dict[str, Any], edited_roots: dict[str, list[str]]) -> list[str]:
-    transcript = pathlib.Path(str(hook_event.get("transcript_path") or ""))
-    ended = set(background_tasks.task_store(hook_event).load().get("ended", []))
+def finished_subagents(hook_event: dict[str, Any], edited_roots: dict[str, list[str]], current: background_tasks.Snapshot) -> list[str]:
     own_agent = editing_agent(hook_event)
+    candidates = [agent for agent in edited_roots if agent and agent != own_agent]
 
-    return sorted(agent for agent in edited_roots if agent and agent != own_agent and background_tasks.has_finished(transcript, agent, ended))
+    if not candidates:
+        return []
+
+    transcript = pathlib.Path(str(hook_event.get("transcript_path") or ""))
+    paused = background_tasks.paused_agents(current)
+    ended = set(background_tasks.task_store(hook_event).load().get("ended", []))
+
+    return sorted(agent for agent in candidates if agent not in paused and background_tasks.has_finished(transcript, agent, ended))
 
 
 def session_roots(hook_event: dict[str, Any], edited_roots: dict[str, list[str]], finished: list[str]) -> list[str]:
@@ -596,7 +604,7 @@ def located(hook_event: dict[str, Any], root: str, failure: str) -> str:
     return failure if is_working_repository else "In " + root + ", " + failure
 
 
-def turn_style_report(config: Config, hook_event: dict[str, Any]) -> str:
+def turn_style_report(config: Config, hook_event: dict[str, Any], current: background_tasks.Snapshot) -> str:
     if hook_event.get("stop_hook_active"):
         return ""
 
@@ -604,7 +612,7 @@ def turn_style_report(config: Config, hook_event: dict[str, Any]) -> str:
     checked = store.load()
     sizes = transcript_sizes(hook_event)
     edited_roots = edited_roots_store(hook_event).load()
-    finished = finished_subagents(hook_event, edited_roots)
+    finished = finished_subagents(hook_event, edited_roots, current)
     is_unchanged = checked.get("complete") and checked.get("finished", []) == finished
 
     if is_unchanged and not ran_tools_since(checked.get("transcripts", {}), sizes):
@@ -732,9 +740,10 @@ def run_turn(settings: Settings, hook_event: dict[str, Any]) -> None:
         return
 
     state.clear()
-    background_report = background_tasks.report(hook_event)
+    current = background_tasks.snapshot(hook_event)
+    background_report = background_tasks.report(hook_event, current)
     found_reports = [
-        turn_style_report(settings.config, hook_event),
+        turn_style_report(settings.config, hook_event, current),
         kept_findings_report(settings.config, hook_event),
         *completion_reports(settings, hook_event, bool(changes)),
         background_report,

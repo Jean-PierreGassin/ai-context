@@ -30,6 +30,7 @@ Usage:
   ai-context doctor [--project | --global]
   ai-context history [--project | --global]
   ai-context rollback [snapshot] [--project | --global]
+  ai-context hooks status
   ai-context help [command]
 
 Install targets the current project by default. Existing configuration is merged,
@@ -85,6 +86,16 @@ shows a selector. A non-interactive terminal restores the latest snapshot.
 Rollback saves the current state first, so another rollback can undo the action.
 EOF
       ;;
+    hooks)
+      cat <<'EOF'
+Usage: ai-context hooks status
+
+Summarise the hook run log: runs per hook in the last day and week, crashes,
+runs that did not finish, blocks, findings, and median and 95th percentile
+durations. Hooks configured in the global and current project Claude settings
+that have not run in the last week are listed.
+EOF
+      ;;
     *) fail "unknown help topic: $1" ;;
   esac
 }
@@ -118,6 +129,11 @@ case "$command_name" in
   -h | --help)
     usage
     exit 0
+    ;;
+  hooks)
+    [[ $# -eq 1 && "$1" == status ]] || fail 'usage: ai-context hooks status'
+    exec python3 -I -X pycache_prefix="${XDG_CACHE_HOME:-$HOME/.cache}/agent-hooks" "$repository_root/scripts/hook_status.py" \
+      --settings "$HOME/.claude/settings.json" --settings "$caller_dir/.claude/settings.json"
     ;;
   install | doctor | history | rollback) ;;
   *) fail "unknown command: $command_name" ;;
