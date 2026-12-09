@@ -30,7 +30,7 @@ Usage:
   ai-context doctor [--project | --global]
   ai-context history [--project | --global]
   ai-context rollback [snapshot] [--project | --global]
-  ai-context linters add <language>
+  ai-context linters add <language> [--sample file] -- <linter> [arguments]
   ai-context linters hooks [directory]
   ai-context hooks status
   ai-context help [command]
@@ -90,13 +90,16 @@ EOF
       ;;
     linters)
       cat <<'EOF'
-Usage: ai-context linters add <language>
+Usage: ai-context linters add <language> [--sample file] -- <linter> [arguments] [{files}]
+       ai-context linters add shell
        ai-context linters hooks [directory]
 
-add writes a linter registry entry for a language from its standard linter to
-${XDG_CONFIG_HOME:-~/.config}/agents/linters/<language>.toml. The style check
-uses it from the next run. Map the linter's rule ids under [rules] to report
-them in the style check's wording.
+add runs the linter on the project's files in that language, or the --sample
+files, and writes ${XDG_CONFIG_HOME:-~/.config}/agents/linters/<language>.toml
+only when its output reads as SARIF or as path:line: message lines ending in a
+rule id, with a finding on those files. Otherwise nothing is written. The style
+check uses the entry from the next run. Map the linter's rule ids under [rules]
+to report them in the style check's wording.
 
 hooks lists the project's commit hook runners and the registered linters each
 one runs.

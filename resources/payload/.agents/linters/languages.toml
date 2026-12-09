@@ -1,15 +1,6 @@
 [go]
 language = "Go"
 extensions = [".go"]
-template = '''
-[linter]
-name = "golangci-lint"
-format = "pattern"
-pattern = '^(?P<path>[^:]+):(?P<line>\d+):\d+: (?P<message>.+) \((?P<rule>[\w-]+)\)$'
-path = "golangci-lint"
-root = ["go.mod"]
-arguments = ["run", "--output.text.path=stdout", "--output.text.print-issued-lines=false", "--output.text.colors=false", "--show-stats=false", "{files}"]
-'''
 
 [shell]
 language = "Shell"
@@ -34,55 +25,19 @@ executable = "bin/shellcheck"
 language = "Ruby"
 extensions = [".rb", ".rake"]
 shebangs = ["ruby"]
-template = '''
-[linter]
-name = "rubocop"
-format = "pattern"
-pattern = '^(?P<path>[^:]+):(?P<line>\d+):\d+: \w: (?:\[Correctable\] )?(?P<rule>[\w/]+): (?P<message>.+)$'
-project = ["bin/rubocop"]
-path = "rubocop"
-root = ["Gemfile"]
-arguments = ["--format", "emacs", "--force-exclusion", "--no-autocorrect", "{files}"]
-'''
 
 [swift]
 language = "Swift"
 extensions = [".swift"]
-template = '''
-[linter]
-name = "swiftlint"
-format = "pattern"
-pattern = '^(?P<path>[^:]+):(?P<line>\d+):(?:\d+:)? \w+: (?P<message>.+) \((?P<rule>\w+)\)$'
-path = "swiftlint"
-arguments = ["lint", "--quiet", "--reporter", "xcode", "{files}"]
-exit_codes = [0, 2]
-'''
 
 [kotlin]
 language = "Kotlin"
 extensions = [".kt", ".kts"]
-template = '''
-[linter]
-name = "ktlint"
-format = "pattern"
-pattern = '^(?P<path>[^:]+):(?P<line>\d+):\d+: (?P<message>.+) \((?P<rule>[\w:-]+)\)$'
-path = "ktlint"
-arguments = ["--reporter=plain", "--relative", "{files}"]
-'''
 
 [lua]
 language = "Lua"
 extensions = [".lua"]
 shebangs = ["lua"]
-template = '''
-[linter]
-name = "luacheck"
-format = "pattern"
-pattern = '^(?P<path>[^:]+):(?P<line>\d+):\d+: \((?P<rule>[WE]\d+)\) (?P<message>.+)$'
-path = "luacheck"
-arguments = ["--formatter", "plain", "--codes", "--no-color", "{files}"]
-exit_codes = [0, 1, 2]
-'''
 
 [java]
 language = "Java"

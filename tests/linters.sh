@@ -519,6 +519,7 @@ added_all "${other_files[@]}"
 : >"$temporary_root/notices"
 VERIFY_CHANGES_NOTICES="$temporary_root/notices" run_in "$other_project" turn "$style_check" "${other_files[@]}" >/dev/null
 expect 'a language without a linter is noted' 'No linter for Go; regex rules only\.' "$(cat "$temporary_root/notices")"
+expect 'the note says how to add the linter' 'ai-context linters add go -- <linter command>' "$(cat "$temporary_root/notices")"
 expect 'each language is noted once per run' '^1$' "$(grep -c 'No linter for Shell' "$temporary_root/notices")"
 expect_absent 'prose and data files are not noted' 'Markdown|JSON' "$(cat "$temporary_root/notices")"
 
@@ -529,6 +530,43 @@ expect 'adding a language writes a registry entry' 'agents/linters/shell.toml' "
 expect 'the scaffold is a valid entry from the standard linter' 'shellcheck pattern' "$(python3 -c 'import sys, tomllib; entry = tomllib.load(open(sys.argv[1], "rb")); print(entry["linter"]["name"], entry["linter"]["format"])' "$user_registry/shell.toml")"
 expect 'adding a language twice keeps the first entry' 'already' "$("$cli" linters add shell 2>&1 || true)"
 expect 'a language without a known linter is refused' 'No standard linter' "$("$cli" linters add klingon 2>&1 || true)"
+
+readonly add_project="$temporary_root/add-go"
+new_project "$add_project"
+mkdir -p "$add_project/src"
+printf 'package main\n\nfunc unused() {}\n' >"$add_project/src/main.go"
+printf '# Notes\n' >"$add_project/README.md"
+commit_fixtures "$add_project"
+cat >"$stub_bin/gostub" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"$STUB_RECORD/gostub-runs"
+for file in "$@"; do
+  [[ "$file" == *.go ]] && printf '%s:3:6: func unused is unused (unused)\n' "$file"
+done
+printf '1 issues:\n* unused: 1\n'
+exit 1
+EOF
+cat >"$stub_bin/garbled" <<'EOF'
+#!/usr/bin/env bash
+printf 'something went sideways\n'
+exit 1
+EOF
+chmod +x "$stub_bin/gostub" "$stub_bin/garbled"
+expect 'a language without a verified linter asks for its command' 'linters add go -- ' "$("$cli" linters add go 2>&1 || true)"
+add_status=0
+add_output="$(cd "$add_project" && PATH="$stub_bin:$PATH" "$cli" linters add go -- garbled check 2>&1)" || add_status=$?
+expect 'a linter whose output cannot be read is refused' 'could not read' "$add_output"
+expect 'a refused linter exits non-zero' '^1$' "$add_status"
+expect_absent 'a refused linter writes no entry' 'go\.toml' "$(ls "$user_registry")"
+add_output="$(cd "$add_project" && PATH="$stub_bin:$PATH" "$cli" linters add go -- gostub run 2>&1 || true)"
+expect 'a linter is run on the project'"'"'s files before its entry is written' 'run src/main\.go' "$(cat "$STUB_RECORD/gostub-runs" 2>/dev/null || true)"
+expect 'a verified linter gets an entry' 'agents/linters/go\.toml' "$add_output"
+expect 'the entry reads the format the linter printed' "gostub pattern \['run', '\{files\}'\] \[0, 1\]" "$(python3 -c 'import sys, tomllib; linter = tomllib.load(open(sys.argv[1], "rb"))["linter"]; print(linter["name"], linter["format"], linter["arguments"], linter["exit_codes"])' "$user_registry/go.toml" 2>&1)"
+printf 'unused = "passthrough"\n' >>"$user_registry/go.toml"
+added_all "$add_project/src/main.go"
+output="$(PATH="$stub_bin:$PATH" run_in "$add_project" turn "$style_check" "$add_project/src/main.go")"
+expect 'the written entry reports through the style check' 'src/main\.go:3 func unused is unused' "$output"
+rm "$user_registry/go.toml"
 
 cat >"$stub_bin/shellcheck" <<'EOF'
 #!/usr/bin/env bash
@@ -568,7 +606,7 @@ first_notices="$(
   write_go first.go
   turn_go
 )"
-expect 'a language without a linter is noted to the user' '"systemMessage": "No linter for Go; regex rules only\."' "$first_notices"
+expect 'a language without a linter is noted to the user' '"systemMessage": "No linter for Go; regex rules only\. Add one with ai-context linters add go -- <linter command>\."' "$first_notices"
 expect_absent 'the note does not block' '"decision"' "$first_notices"
 expect 'the note is shown once' '^1$' "$(grep -o 'No linter for Go' <<<"$first_notices" | wc -l | tr -d ' ')"
 second_notices="$(

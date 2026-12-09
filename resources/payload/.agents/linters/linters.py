@@ -26,6 +26,8 @@ RULES_PATH = LINTERS_DIRECTORY / "rules.toml"
 LANGUAGES_PATH = LINTERS_DIRECTORY / "languages.toml"
 HOOKS_PATH = LINTERS_DIRECTORY / "hooks.toml"
 FOREIGN_PATH = LINTERS_DIRECTORY / "foreign.toml"
+FORMATS_PATH = LINTERS_DIRECTORY / "formats.toml"
+SAMPLE_FILES = 20
 SET_ATTRIBUTE_VALUES = {"set", "true"}
 ATTRIBUTE_FIELDS = 3
 SWITCH_VARIABLE = "AGENTS_LINTERS"
@@ -1065,7 +1067,7 @@ def grouped(paths: list[str], report: Report) -> dict[tuple[Entry, Invocation], 
         language = "" if entry else known_language(path)
 
         if language:
-            report.note(f"No linter for {language}; regex rules only.")
+            report.note(f"No linter for {language}; regex rules only. Add one with ai-context linters add {language.lower()} -- <linter command>.")
 
         if not entry:
             continue
@@ -1205,21 +1207,83 @@ def current_phase() -> str:
     return phase if phase in PHASE_TIMEOUT_SECONDS else DEFAULT_PHASE
 
 
-def scaffold(key: str, settings: dict[str, Any]) -> str:
+def language_header(settings: dict[str, Any]) -> str:
     header = [f"language = {json.dumps(settings['language'])}", f"extensions = {json.dumps(settings.get('extensions', []))}"]
     header += [f"shebangs = {json.dumps(settings['shebangs'])}"] if settings.get("shebangs") else []
 
-    return "\n".join(header) + "\n\n" + settings["template"].strip() + "\n\n[rules]\n"
+    return "\n".join(header)
 
 
-def add_language(name: str) -> int:
+def scaffold(settings: dict[str, Any]) -> str:
+    return language_header(settings) + "\n\n" + settings["template"].strip() + "\n\n[rules]\n"
+
+
+@functools.cache
+def load_formats() -> dict[str, dict[str, Any]]:
+    return tomllib.loads(FORMATS_PATH.read_text())
+
+
+def sample_paths(settings: dict[str, Any], samples: list[str]) -> list[Path]:
+    if samples:
+        return [Path(sample).resolve() for sample in samples]
+
+    listed = git_value(Path.cwd(), "ls-files", "-z").split("\0")
+    extensions = tuple(settings.get("extensions", ()))
+
+    return [Path(name).resolve() for name in listed if extensions and name.endswith(extensions)][:SAMPLE_FILES]
+
+
+def linter_settings(command: list[str], format_settings: dict[str, Any], exit_code: int) -> dict[str, Any]:
+    program, *rest = command
+    location = {"project": [program]} if "/" in program else {"path": program}
+    arguments = rest if FILES_PLACEHOLDER in rest else [*rest, FILES_PLACEHOLDER]
+
+    return {"name": Path(program).name, **format_settings, **location, "arguments": arguments, "exit_codes": sorted({0, exit_code})}
+
+
+def verified_linter(key: str, settings: dict[str, Any], command: list[str], samples: list[Path]) -> dict[str, Any] | None:
+    program = Path(command[0]).name
+
+    if not samples:
+        print(f"No {settings['language']} files here to run {program} on; pass --sample with a file it reports on", file=sys.stderr)
+        return None
+
+    header = {name: settings[name] for name in ("language", "extensions", "shebangs") if name in settings}
+    probe = entry_from(key, {**header, "linter": linter_settings(command, {"format": "pattern"}, 0)})
+    invocation = locate(probe, samples[0])
+
+    if not invocation:
+        print(f"{program} was not found", file=sys.stderr)
+        return None
+
+    files = {str(sample) for sample in samples}
+    completed = executed(probe, invocation, arguments_for(probe, invocation, [os.path.relpath(sample, invocation.root) for sample in samples]), PHASE_TIMEOUT_SECONDS[DEFAULT_PHASE])
+
+    for format_settings in load_formats().values():
+        linter = linter_settings(command, format_settings, completed.returncode)
+        candidate = entry_from(key, {**header, "linter": {**linter, "passthrough": [""]}})
+
+        if any(finding.path in files for finding in FORMATS[candidate.format](candidate, completed, invocation, files).findings):
+            return linter
+
+    print(f"Nothing was written: could not read {program}'s output on {len(samples)} files as SARIF or as path:line: message lines with a rule id. Pass --sample with a file it reports on, or a command that prints one of those.\n{output_tail(completed)}", file=sys.stderr)
+
+    return None
+
+
+def generated(settings: dict[str, Any], linter: dict[str, Any]) -> str:
+    lines = [f"{toml_key(name)} = {toml_value(value)}" for name, value in linter.items()]
+
+    return language_header(settings) + "\n\n[linter]\n" + "\n".join(lines) + "\n\n[rules]\n"
+
+
+def add_language(name: str, command: list[str], samples: list[str]) -> int:
     languages = load_languages()
     key = next((key for key, settings in languages.items() if name.lower() in (key, settings["language"].lower())), "")
     settings = languages.get(key, {})
 
-    if "template" not in settings:
-        known = ", ".join(sorted(key for key, settings in languages.items() if "template" in settings))
-        print(f"No standard linter is known for {name}. Write its registry entry by hand, or add one of: {known}", file=sys.stderr)
+    if not settings:
+        print(f"No standard linter is known for {name}. Write its registry entry by hand.", file=sys.stderr)
         return 1
 
     target = private_directory() / f"{key}.toml"
@@ -1228,7 +1292,16 @@ def add_language(name: str) -> int:
         print(f"{settings['language']} already has a registry entry", file=sys.stderr)
         return 1
 
-    content = scaffold(key, settings)
+    if not command and "template" not in settings:
+        print(f"Give the command that lints {settings['language']} files, run on this project's files before anything is written: ai-context linters add {key} -- <linter> <arguments> [{{files}}]", file=sys.stderr)
+        return 1
+
+    linter = verified_linter(key, settings, command, sample_paths(settings, samples)) if command else None
+
+    if command and not linter:
+        return 1
+
+    content = generated(settings, linter) if linter else scaffold(settings)
     entry = entry_from(key, tomllib.loads(content))
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(content)
@@ -1318,12 +1391,15 @@ def main(arguments: list[str]) -> int:
     parser = argparse.ArgumentParser(prog="ai-context linters", description="Run the personal linters, or add a language to their registry.")
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("check", help="lint files, reporting findings on the lines listed in $ADDED_LINES").add_argument("paths", nargs="*")
-    commands.add_parser("add", help="write a registry entry for a language from its standard linter").add_argument("language")
+    adding = commands.add_parser("add", help="write a registry entry for a language from its linter command, after reading its output on the project's files")
+    adding.add_argument("language")
+    adding.add_argument("--sample", action="append", default=[], help="a file the linter reports on (default: the project's files in that language)")
     commands.add_parser("hooks", help="list the project's commit hook runners and the registered linters they run").add_argument("directory", nargs="?", default=".")
-    options = parser.parse_args(arguments)
+    separator = arguments.index("--") if "--" in arguments else len(arguments)
+    options = parser.parse_args(arguments[:separator])
 
     if options.command == "add":
-        return add_language(options.language)
+        return add_language(options.language, arguments[separator + 1 :], options.sample)
 
     if options.command == "hooks":
         return hooks(options.directory)

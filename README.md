@@ -197,7 +197,9 @@ Rules you keep out of this repository live in the same private directory, `${XDG
 
 A private rule is reported in its own message when its identifier starts with `private.` (PHPStan) or `private/` (ESLint).
 
-A changed file in a language with no entry gets the regex rules and one note to you per language per session, `No linter for <language>; regex rules only.`, shown beside the turn without blocking it. `languages.toml` lists the languages that are noted, so prose and data files are not, and the standard linter for each. To add a language, run `ai-context linters add <language>`: it writes `${XDG_CONFIG_HOME:-$HOME/.config}/agents/linters/<language>.toml` from that linter, used from the next run. Map its rule ids under `[rules]` to report them in the style check's wording. Languages without a standard linter listed are refused; write their entry by hand. The hook never picks or installs a linter on its own beyond the registry.
+A changed file in a language with no entry gets the regex rules and one note to you per language per session, `No linter for <language>; regex rules only.` with the command to add one, shown beside the turn without blocking it. `languages.toml` lists the languages that are noted, so prose and data files are not.
+
+To add a language the first time you use it, run `ai-context linters add <language> -- <linter> <arguments> [{files}]` in a project that has files in it. The command runs the linter on the project's files (or the `--sample` files you name) and writes `${XDG_CONFIG_HOME:-$HOME/.config}/agents/linters/<language>.toml` only when one of the formats in `formats.toml` (SARIF, or `path:line: message` lines ending in a bracketed or parenthesised rule id) reads a finding on those files from that output. Otherwise it writes nothing and exits 1, so pick a sample the linter reports on, or arguments that print one of those formats. The entry is used from the next run; map its rule ids under `[rules]` to report them in the style check's wording. Shell keeps a verified ShellCheck entry, written by `ai-context linters add shell` alone. The hook never picks or installs a linter on its own beyond the registry.
 
 To add a rule:
 
@@ -244,7 +246,7 @@ em-dash —
 ai-context doctor [--global]               # check an installation
 ai-context history [--global]              # list saved versions
 ai-context rollback [SNAPSHOT_ID] [--global]  # restore a version
-ai-context linters add LANGUAGE            # add a language to the personal linters
+ai-context linters add LANGUAGE -- LINTER  # add a language once its linter's output reads
 ai-context linters hooks [DIRECTORY]       # list commit hook runners and their linters
 ai-context hooks status                    # summarise hook runs
 ```
