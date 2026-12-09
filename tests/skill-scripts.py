@@ -202,8 +202,13 @@ class SkillScriptsTests(unittest.TestCase):
         (repo / "a.txt").write_text("two\n")
         subprocess.run(["git", "commit", "-am", "update a"], cwd=repo, check=True, capture_output=True)
 
+        stub_bin = self.tmp / "stub-bin"
+        stub_bin.mkdir()
+        (stub_bin / "gh").write_text("#!/bin/sh\necho '[]'\n")
+        (stub_bin / "gh").chmod(0o755)
+        hermetic = {"PATH": f"{stub_bin}{os.pathsep}{os.environ['PATH']}", "XDG_STATE_HOME": str(self.tmp / "state")}
         diff_script = SKILLS_ROOT / "review-code" / "scripts" / "diff-context.py"
-        diff_res = run(["python3", str(diff_script), "main"], cwd=repo)
+        diff_res = run(["python3", str(diff_script), "main"], cwd=repo, env=hermetic)
         self.assertEqual(diff_res.returncode, 0, diff_res.stderr)
         self.assertIn("Range: main...HEAD", diff_res.stdout)
         self.assertIn("update a", diff_res.stdout)

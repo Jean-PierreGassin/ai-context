@@ -45,6 +45,16 @@ GROUPS = {
     "unverified": "unverified",
     "unattributed": "unattributed",
 }
+NEAR_LINES = 3
+NO_CODE_EVIDENCE = "no code evidence"
+REPRODUCED_ON_HEAD = frozenset({
+    "passes on base",
+    "fails on base too",
+    "unverified: base could not load the test",
+    "unverified: test file is new on this branch",
+    "unverified: fails differently on base",
+})
+THREAD_VERDICTS = ("holds", "fixed", "answered")
 TEST_RUNNERS = {"pytest", "phpunit", "pest", "paratest", "vitest", "jest", "mocha", "rspec", "playwright"}
 TEST_SUBCOMMAND_TOOLS = {"go", "cargo", "npm", "pnpm", "yarn", "bun", "deno", "dotnet", "mix", "composer"}
 TEST_MODULES = {"pytest", "unittest"}
@@ -595,24 +605,103 @@ def attribute_one(finding: object, review: ReviewRange) -> dict:
     return finding
 
 
+def snippet_near_line(finding: dict, review: ReviewRange) -> bool:
+    snippet, line = finding.get("snippet"), cited_line(finding)
+
+    if not finding.get("file") or not isinstance(snippet, str) or not snippet.strip() or line is None:
+        return False
+
+    path = relative_path(finding["file"], review.root)
+    change = review.change_at(path)
+    head_text = review.text("head", change.head_path if change else path)
+
+    return any(span.start - NEAR_LINES <= line < span.stop + NEAR_LINES for span in occurrences(head_text, snippet))
+
+
+def has_code_evidence(finding: dict, review: ReviewRange) -> bool:
+    if finding.get("reproduction_result") in REPRODUCED_ON_HEAD:
+        return True
+
+    evidence = finding.get("evidence")
+
+    if isinstance(evidence, dict) and evidence.get("removed_by_change"):
+        return True
+
+    try:
+        return snippet_near_line(finding, review)
+    except (TypeError, ValueError):
+        return False
+
+
+def require_code_evidence(finding: dict, review: ReviewRange) -> None:
+    if finding.get("confidence") != "confirmed" or has_code_evidence(finding, review):
+        return
+
+    finding["confidence"] = "plausible"
+    finding["downgraded"] = NO_CODE_EVIDENCE
+
+
 def attribute(findings: list[object], review: ReviewRange) -> list[dict]:
     reproduce([finding for finding in findings if isinstance(finding, dict)], review)
+    attributed = [attribute_one(finding, review) for finding in findings]
 
-    return [attribute_one(finding, review) for finding in findings]
+    for finding in attributed:
+        require_code_evidence(finding, review)
+
+    return attributed
 
 
-def read_findings(source: str) -> list[object]:
+def has_verdict(verdict: object) -> bool:
+    if not isinstance(verdict, dict) or verdict.get("verdict") not in THREAD_VERDICTS:
+        return False
+
+    reason = verdict.get("reason")
+
+    return isinstance(reason, str) and reason.strip() != ""
+
+
+def unjudged(thread: dict) -> dict:
+    details = dict(thread)
+    identifier = details.pop("id")
+
+    return {"thread": identifier, **details, "attribution": "unverified", "error": "no verdict with a reason"}
+
+
+def judge_threads(threads: list[dict], verdicts: list[object]) -> tuple[list[dict], list[dict]]:
+    verdicts_by_thread = {verdict.get("id"): verdict for verdict in verdicts if has_verdict(verdict)}
+    judged, unjudged_threads = [], []
+
+    for thread in threads:
+        verdict = verdicts_by_thread.get(thread["id"])
+
+        if verdict is None:
+            unjudged_threads.append(unjudged(thread))
+            continue
+
+        judged.append({**thread, "verdict": verdict["verdict"], "reason": verdict["reason"]})
+
+    return judged, unjudged_threads
+
+
+def read_findings(source: str) -> tuple[list[object], list[object]]:
     try:
         data = json.loads(source)
     except json.JSONDecodeError as error:
         raise SystemExit(f"attribute-findings: findings are not JSON: {error}")
 
     findings = data.get("findings", []) if isinstance(data, dict) else data
+    verdicts = data.get("threads", []) if isinstance(data, dict) else []
 
     if not isinstance(findings, list):
         raise SystemExit("attribute-findings: expected a list of findings")
 
-    return findings
+    return findings, verdicts if isinstance(verdicts, list) else []
+
+
+def could_not_run(root: pathlib.Path, context: dict[str, object]) -> list[str]:
+    lookup_failure = [f"pull request lookup: {context['error']}"] if "error" in context else []
+
+    return diff_context.missing_dependencies(root) + lookup_failure
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -620,23 +709,33 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("base", nargs="?", help="Branch base ref (defaults to the detected trunk)")
     parser.add_argument("--head", help="Head ref (defaults to the working tree, uncommitted and untracked files included)")
     parser.add_argument("--findings", type=argparse.FileType(), default=sys.stdin, help="Findings JSON file (defaults to stdin)")
+    parser.add_argument("--pr", help="Pull request number or URL (defaults to the open pull request for the head branch)")
     arguments = parser.parse_args(argv)
 
     root = pathlib.Path(subprocess.check_output(["git", "rev-parse", "--show-toplevel"], text=True).strip())
     base = arguments.base or diff_context.detect_base(root)
-    merge_base = diff_context.git(root, "merge-base", base, arguments.head or "HEAD").stdout.strip()
+    head_reference = arguments.head or "HEAD"
+    merge_base = diff_context.git(root, "merge-base", base, head_reference).stdout.strip()
 
     if not merge_base:
-        raise SystemExit(f"attribute-findings: no merge base between {base} and {arguments.head or 'HEAD'}")
+        raise SystemExit(f"attribute-findings: no merge base between {base} and {head_reference}")
 
-    findings = read_findings(arguments.findings.read())
+    findings, verdicts = read_findings(arguments.findings.read())
+    head_sha = diff_context.git(root, "rev-parse", "--verify", f"{head_reference}^{{commit}}").stdout.strip()
+    checkout_sha = diff_context.git(root, "rev-parse", "HEAD").stdout.strip()
+    checkout_branch = diff_context.git(root, "rev-parse", "--abbrev-ref", "HEAD").stdout.strip()
+    head_branch = checkout_branch if head_sha == checkout_sha else arguments.head
+    context = diff_context.pull_request_context(head_branch, head_sha, arguments.pr)
     review = ReviewRange(root, merge_base, arguments.head)
     clear_stale_scratch(review)
     collect_changes(review)
     attributed = attribute(findings, review)
+    judged_threads, unjudged_threads = judge_threads(context.get("threads", []), verdicts)
 
-    report: dict[str, object] = {"base": base, "merge_base": merge_base, "head": arguments.head or "working tree"}
+    report: dict[str, object] = {"could_not_run": could_not_run(root, context), "base": base, "merge_base": merge_base, "head": arguments.head or "working tree"}
     report.update({group: [finding for finding in attributed if GROUPS[finding["attribution"]] == group] for group in GROUPS.values()})
+    report["unverified"] += unjudged_threads
+    report["threads"] = judged_threads
     print(json.dumps(report, indent=2))
 
     return 0

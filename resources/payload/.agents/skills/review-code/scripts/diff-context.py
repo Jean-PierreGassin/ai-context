@@ -1,10 +1,48 @@
 #!/usr/bin/env python3
-"""Print base ref, merge-base, diff range, commits, and diffstat for code review."""
+"""Print base ref, merge-base, diff range, commits, diffstat, missing dependencies and pull request context for code review."""
 from __future__ import annotations
 
+import argparse
+import contextlib
+import json
+import os
 import pathlib
+import re
+import shutil
 import subprocess
 import sys
+
+LOCKFILE_DEPENDENCIES = {
+    "composer.lock": ("vendor",),
+    "package-lock.json": ("node_modules",),
+    "npm-shrinkwrap.json": ("node_modules",),
+    "pnpm-lock.yaml": ("node_modules",),
+    "yarn.lock": ("node_modules", ".pnp.cjs"),
+    "bun.lock": ("node_modules",),
+    "bun.lockb": ("node_modules",),
+}
+PULL_REQUEST_FIELDS = "number,url,baseRefName,headRefName,headRefOid"
+PULL_REQUEST_URL = re.compile(r"^https?://(?P<host>[^/]+)/(?P<owner>[^/]+)/(?P<name>[^/]+)/pull/\d+")
+DELETED_AUTHOR = "ghost"
+THREADS_QUERY = """
+query($owner: String!, $name: String!, $number: Int!, $cursor: String) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      reviewThreads(first: 100, after: $cursor) {
+        pageInfo { hasNextPage endCursor }
+        nodes {
+          id isResolved isOutdated path line
+          comments(first: 100) { pageInfo { hasNextPage } nodes { author { login } body } }
+        }
+      }
+    }
+  }
+}
+"""
+
+
+class LookupFailed(Exception):
+    pass
 
 
 def git(cwd: pathlib.Path, *args: str) -> subprocess.CompletedProcess[str]:
@@ -18,12 +56,219 @@ def detect_base(repo_root: pathlib.Path) -> str:
     raise SystemExit("diff-context: could not detect base branch; pass <base-ref>")
 
 
+def missing_dependencies(repo_root: pathlib.Path) -> list[str]:
+    tracked = [pathlib.PurePosixPath(path) for path in git(repo_root, "ls-files", "-z").stdout.split("\0") if path]
+    missing = []
+
+    for lockfile in tracked:
+        folders = LOCKFILE_DEPENDENCIES.get(lockfile.name)
+
+        if folders and not any((repo_root / lockfile.parent / folder).exists() for folder in folders):
+            missing.append(f"{lockfile.parent / folders[0]}/ is missing for {lockfile}".removeprefix("./"))
+
+    return missing
+
+
+def context_path(head_sha: str) -> pathlib.Path:
+    state_home = os.environ.get("XDG_STATE_HOME", pathlib.Path.home() / ".local" / "state")
+
+    return pathlib.Path(state_home) / "agents" / "review-code" / f"{head_sha}.json"
+
+
+def gh_json(*arguments: str) -> object:
+    completed = subprocess.run(["gh", *arguments], capture_output=True, text=True)
+
+    if completed.returncode != 0:
+        raise LookupFailed(f"gh {' '.join(arguments[:2])} failed: {completed.stderr.strip()}")
+
+    try:
+        return json.loads(completed.stdout)
+    except json.JSONDecodeError as error:
+        raise LookupFailed(f"gh {' '.join(arguments[:2])} returned no JSON: {error}")
+
+
+def summary(pull_request: dict) -> dict[str, object]:
+    return {
+        "number": pull_request["number"],
+        "url": pull_request["url"],
+        "base": pull_request["baseRefName"],
+        "head": pull_request["headRefName"],
+        "head_sha": pull_request.get("headRefOid", ""),
+    }
+
+
+def find_pull_request(branch: str, head_sha: str, reference: str | None) -> dict[str, object] | None:
+    if reference:
+        return summary(gh_json("pr", "view", reference, "--json", PULL_REQUEST_FIELDS))
+
+    if branch == "HEAD":
+        return None
+
+    candidates = gh_json("pr", "list", "--head", branch, "--json", PULL_REQUEST_FIELDS)
+    matching = [candidate for candidate in candidates if candidate.get("headRefOid") == head_sha] or candidates
+
+    return summary(matching[0]) if matching else None
+
+
+def repository_of(pull_request: dict[str, object]) -> tuple[str, str, str]:
+    parts = PULL_REQUEST_URL.match(str(pull_request["url"]))
+
+    if not parts:
+        raise LookupFailed(f"not a pull request URL: {pull_request['url']}")
+
+    return parts["host"], parts["owner"], parts["name"]
+
+
+def pull_requests_with(repository: str, side: str, branch: str) -> list[dict[str, object]]:
+    return [summary(item) for item in gh_json("pr", "list", "--repo", repository, f"--{side}", branch, "--json", PULL_REQUEST_FIELDS)]
+
+
+def stack_of(pull_request: dict[str, object], repository: str) -> dict[str, list[dict[str, object]]]:
+    below, pending, visited = [], [pull_request["base"]], {pull_request["head"]}
+
+    while pending:
+        branch = pending.pop()
+
+        if branch in visited:
+            continue
+
+        visited.add(branch)
+        parents = pull_requests_with(repository, "head", branch)
+        below.extend(parents)
+        pending.extend(parent["base"] for parent in parents)
+
+    return {"below": below, "above": pull_requests_with(repository, "base", str(pull_request["head"]))}
+
+
+def comment_summary(comment: dict) -> dict[str, str]:
+    author = comment.get("author") or {"login": DELETED_AUTHOR}
+
+    return {"author": author["login"], "body": comment["body"]}
+
+
+def thread_summary(node: dict) -> dict[str, object]:
+    comments = node["comments"]
+
+    return {
+        "id": node["id"],
+        "path": node.get("path"),
+        "line": node.get("line"),
+        "outdated": node.get("isOutdated", False),
+        "comments": [comment_summary(comment) for comment in comments["nodes"]],
+        "more_comments": comments["pageInfo"]["hasNextPage"],
+    }
+
+
+def unresolved_threads(host: str, owner: str, name: str, number: int) -> list[dict[str, object]]:
+    threads, cursor = [], None
+    variables = ["-f", f"query={THREADS_QUERY}", "-f", f"owner={owner}", "-f", f"name={name}", "-F", f"number={number}"]
+
+    while True:
+        page_variables = ["-f", f"cursor={cursor}"] if cursor else []
+        response = gh_json("api", "graphql", "--hostname", host, *variables, *page_variables)
+        page = response["data"]["repository"]["pullRequest"]["reviewThreads"]
+        threads.extend(thread_summary(node) for node in page["nodes"] if not node["isResolved"])
+
+        if not page["pageInfo"]["hasNextPage"]:
+            return threads
+
+        cursor = page["pageInfo"]["endCursor"]
+
+
+def fetch_pull_request_context(branch: str, head_sha: str, reference: str | None) -> dict[str, object]:
+    if not shutil.which("gh"):
+        raise LookupFailed("gh is not installed")
+
+    pull_request = find_pull_request(branch, head_sha, reference)
+
+    if pull_request is None:
+        return {"head_sha": head_sha, "branch": branch, "pull_request": None, "stack": {"below": [], "above": []}, "threads": []}
+
+    host, owner, name = repository_of(pull_request)
+    stack = stack_of(pull_request, f"{host}/{owner}/{name}")
+    threads = unresolved_threads(host, owner, name, int(pull_request["number"]))
+
+    return {"head_sha": head_sha, "branch": branch, "pull_request": pull_request, "stack": stack, "threads": threads}
+
+
+def refresh_pull_request_context(branch: str, head_sha: str, reference: str | None) -> dict[str, object]:
+    try:
+        context = fetch_pull_request_context(branch, head_sha, reference)
+    except (LookupFailed, KeyError, TypeError) as error:
+        return {"error": str(error) if isinstance(error, LookupFailed) else f"unexpected gh output: {error!r}"}
+
+    path = context_path(head_sha)
+
+    with contextlib.suppress(OSError):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(context, indent=2))
+
+    return context
+
+
+def pull_request_context(branch: str, head_sha: str, reference: str | None) -> dict[str, object]:
+    path = context_path(head_sha)
+    saved = json.loads(path.read_text()) if reference is None and path.is_file() else {}
+
+    if saved.get("branch") == branch:
+        return saved
+
+    return refresh_pull_request_context(branch, head_sha, reference)
+
+
+def print_pull_request_context(context: dict[str, object], head_sha: str) -> None:
+    if "error" in context:
+        print(f"Pull request: lookup failed: {context['error']}")
+        return
+
+    pull_request = context["pull_request"]
+
+    if pull_request is None:
+        print("Pull request: none for this branch")
+        return
+
+    print(f"Pull request: #{pull_request['number']} {pull_request['url']} ({pull_request['head']} into {pull_request['base']})")
+
+    if pull_request["head_sha"] != head_sha:
+        print(f"  Its head {pull_request['head_sha']} is not this checkout's HEAD {head_sha}")
+
+    for side in ("below", "above"):
+        if context["stack"][side]:
+            print(f"Stack {side}:")
+
+        for item in context["stack"][side]:
+            print(f"  #{item['number']} {item['head']} into {item['base']} {item['url']}")
+
+    print(f"Unresolved review threads: {len(context['threads'])}")
+
+    for thread in context["threads"]:
+        print(f"  {thread['id']} {thread['path']}:{thread['line']}{' (outdated)' if thread['outdated'] else ''}")
+
+        if thread["more_comments"]:
+            print("    Only the first 100 comments are listed: open the thread for the rest")
+
+        for comment in thread["comments"]:
+            first_line, *more_lines = comment["body"].strip().splitlines() or [""]
+            print(f"    {comment['author']}: {first_line}")
+
+            for line in more_lines:
+                print(f"      {line}".rstrip())
+
+    print(f"Context: {context_path(head_sha)}")
+
+
 def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Print the review range and its pull request context.")
+    parser.add_argument("base", nargs="?", help="Base ref (defaults to the detected trunk)")
+    parser.add_argument("--pr", help="Pull request number or URL (defaults to the open pull request for this branch)")
+    arguments = parser.parse_args(argv)
+
     repo_root = pathlib.Path(
         subprocess.check_output(["git", "rev-parse", "--show-toplevel"], text=True).strip()
     )
-    base = argv[0] if argv else detect_base(repo_root)
+    base = arguments.base or detect_base(repo_root)
     head_branch = git(repo_root, "rev-parse", "--abbrev-ref", "HEAD").stdout.strip()
+    head_sha = git(repo_root, "rev-parse", "HEAD").stdout.strip()
     merge_base = git(repo_root, "merge-base", base, "HEAD").stdout.strip()
     diff_range = f"{base}...HEAD"
 
@@ -49,6 +294,14 @@ def main(argv: list[str] | None = None) -> int:
         print("Uncommitted:")
         for line in wt_status.splitlines():
             print(f"  {line}")
+
+    missing = missing_dependencies(repo_root)
+    if missing:
+        print("Missing dependencies:")
+        for line in missing:
+            print(f"  {line}")
+
+    print_pull_request_context(refresh_pull_request_context(head_branch, head_sha, arguments.pr), head_sha)
 
     return 0
 

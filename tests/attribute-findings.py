@@ -14,6 +14,7 @@ import sys
 import tempfile
 import unittest
 from types import ModuleType
+from unittest import mock
 
 sys.dont_write_bytecode = True
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -24,6 +25,7 @@ ROUNDED_LINE_TOTAL = 'round(item["price"] * item["quantity"], 2)'
 FILLER = "".join(f"STEP_{number} = {number}\n" for number in range(8))
 VALUE_TEST = "import unittest\n\nimport app\n\n\nclass AppTest(unittest.TestCase):\n    def test_value(self):\n        self.assertEqual(app.VALUE, 2)\n"
 RUN_VALUE_TEST = "python3 -m unittest tests/test_app.py"
+PASSING_TEST = "import unittest\n\n\nclass PassingTest(unittest.TestCase):\n    def test_passes(self):\n        self.assertTrue(True)\n"
 NEW_PACKAGE_TEST = "import unittest\n\nfrom newpkg import VALUE\n\n\nclass NewPackageTest(unittest.TestCase):\n    def test_value(self):\n        self.assertEqual(VALUE, 2)\n"
 TREE_TEST = "import pathlib\nimport unittest\n\n\nclass TreeTest(unittest.TestCase):\n    def test_package_is_absent(self):\n        self.assertFalse(pathlib.Path(\"newpkg\").exists())\n"
 DEPENDENCY_TEST = (
@@ -42,6 +44,37 @@ GIT_PATH_REFUSING_RUNNER = (
 )
 UNCLONABLE = "unverified: ignored folders cannot be cloned copy-on-write here"
 CLONE_NOFOLLOW = 1
+DIFF_CONTEXT = SCRIPT.parent / "diff-context.py"
+GH_STUB = """#!/usr/bin/env python3
+import json
+import os
+import sys
+
+arguments = sys.argv[1:]
+responses_file = os.environ.get("GH_STUB_RESPONSES")
+responses = json.loads(open(responses_file).read()) if responses_file else {}
+
+
+def option(name):
+    return arguments[arguments.index(name) + 1] if name in arguments else ""
+
+
+cursor = next((argument.split("=", 1)[1] for argument in arguments if argument.startswith("cursor=")), "")
+is_list = arguments[:2] == ["pr", "list"]
+
+if is_list:
+    key = f"head {option('--head')}" if "--head" in arguments else f"base {option('--base')}"
+elif arguments[:2] == ["pr", "view"]:
+    key = f"view {arguments[2]}"
+else:
+    key = f"threads {cursor}"
+
+response = responses.get(key, {"stdout": "[]"} if is_list else {"status": 1, "stderr": "unexpected call"})
+sys.stdout.write(response.get("stdout", ""))
+sys.stderr.write(response.get("stderr", ""))
+sys.exit(response.get("status", 0))
+"""
+PR_URL = "https://github.com/example/shop/pull/{}"
 
 
 def git(repo: pathlib.Path, *arguments: str) -> str:
@@ -112,17 +145,91 @@ def finished_process_id() -> int:
     return process.pid
 
 
+def pull_request(number: int, base: str, head: str, head_sha: str = "") -> dict[str, object]:
+    return {"number": number, "url": PR_URL.format(number), "baseRefName": base, "headRefName": head, "headRefOid": head_sha}
+
+
+def comment(author: str | None, body: str) -> dict[str, object]:
+    return {"author": None if author is None else {"login": author}, "body": body}
+
+
+def thread(identifier: str, resolved: bool, comments: list[dict[str, object]]) -> dict[str, object]:
+    return {
+        "id": identifier,
+        "isResolved": resolved,
+        "isOutdated": False,
+        "path": "app.py",
+        "line": 2,
+        "comments": {"pageInfo": {"hasNextPage": False}, "nodes": comments},
+    }
+
+
+def threads_page(threads: list[dict[str, object]], next_cursor: str | None) -> dict[str, object]:
+    page_info = {"hasNextPage": next_cursor is not None, "endCursor": next_cursor}
+    review_threads = {"pageInfo": page_info, "nodes": threads}
+
+    return {"stdout": json.dumps({"data": {"repository": {"pullRequest": {"reviewThreads": review_threads}}}})}
+
+
+def listed(*pull_requests: dict[str, object]) -> dict[str, object]:
+    return {"stdout": json.dumps(list(pull_requests))}
+
+
 class AttributeFindingsTests(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = pathlib.Path(tempfile.mkdtemp(prefix="attribute-findings-test-"))
         self.repo = self.tmp / "repo"
         self.repo.mkdir()
+        self.stub_bin = self.tmp / "stub-bin"
+        self.stub_bin.mkdir()
+        (self.stub_bin / "gh").write_text(GH_STUB)
+        (self.stub_bin / "gh").chmod(0o755)
+        self.state_home = self.tmp / "state"
+        environment = {"XDG_STATE_HOME": str(self.state_home), "PATH": f"{self.stub_bin}{os.pathsep}{os.environ['PATH']}"}
+        patched_environment = mock.patch.dict(os.environ, environment)
+        patched_environment.start()
+        self.addCleanup(patched_environment.stop)
+        os.environ.pop("GH_STUB_RESPONSES", None)
         git(self.repo, "init", "-b", "main")
         git(self.repo, "config", "user.name", "Test")
         git(self.repo, "config", "user.email", "test@example.com")
 
     def tearDown(self) -> None:
         shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def respond(self, responses: dict[str, dict[str, object]]) -> None:
+        responses_file = self.tmp / "gh-responses.json"
+        responses_file.write_text(json.dumps(responses))
+        os.environ["GH_STUB_RESPONSES"] = str(responses_file)
+
+    def head_sha(self) -> str:
+        return git(self.repo, "rev-parse", "HEAD").strip()
+
+    def diff_context(self, *arguments: str) -> str:
+        completed = subprocess.run(["python3", str(DIFF_CONTEXT), "main", *arguments], cwd=self.repo, capture_output=True, text=True)
+        self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
+
+        return completed.stdout
+
+    def commit_stacked_part(self) -> None:
+        self.commit_base({"app.py": "VALUE = 1\n"})
+        git(self.repo, "checkout", "-b", "part-2")
+        self.commit_head({"app.py": "VALUE = 1\nSECRET = 1\n"})
+        part_two = pull_request(12, "part-1", "part-2", self.head_sha())
+        self.respond({
+            "head part-2": listed(part_two),
+            "view 12": {"stdout": json.dumps(part_two)},
+            "head part-1": listed(pull_request(11, "main", "part-1")),
+            "base part-2": listed(pull_request(13, "part-2", "part-3")),
+            "threads ": threads_page(
+                [
+                    thread("THREAD_A", False, [comment(None, "This column is never read"), comment("author", "Part three reads it")]),
+                    thread("THREAD_RESOLVED", True, [comment("bot", "Already settled")]),
+                ],
+                "page-2",
+            ),
+            "threads page-2": threads_page([thread("THREAD_B", False, [comment("bot", "The lock is never released")])], None),
+        })
 
     def commit_base(self, files: dict[str, str]) -> None:
         write(self.repo, files)
@@ -135,9 +242,9 @@ class AttributeFindingsTests(unittest.TestCase):
         git(self.repo, "add", "-A")
         git(self.repo, "commit", "-m", "head")
 
-    def attribute(self, findings: list[object]) -> dict[str, list[dict[str, object]]]:
+    def attribute(self, findings: list[object] | dict[str, object], *arguments: str) -> dict[str, list[dict[str, object]]]:
         completed = subprocess.run(
-            ["python3", str(SCRIPT), "main"],
+            ["python3", str(SCRIPT), "main", *arguments],
             cwd=self.repo,
             input=json.dumps(findings),
             capture_output=True,
@@ -447,6 +554,161 @@ class AttributeFindingsTests(unittest.TestCase):
 
         self.assertEqual(self.reproduction_results(report), ["unverified: no writable folder next to the checkout"])
         self.assertEqual(len(git(self.repo, "worktree", "list").splitlines()), 1)
+
+    def test_missing_dependency_folders_lead_the_report(self) -> None:
+        self.commit_base({
+            ".gitignore": "node_modules/\n.pnp.cjs\n",
+            "composer.lock": "{}\n",
+            "web/package-lock.json": "{}\n",
+            "tools/yarn.lock": "\n",
+            "app.py": "VALUE = 1\n",
+        })
+        self.commit_head({"app.py": "VALUE = 1\nSECRET = 1\n"})
+        write(self.repo, {"web/node_modules/.package-lock.json": "{}\n", "tools/.pnp.cjs": "\n"})
+
+        report = self.attribute([finding("app.py", 2, "SECRET = 1")])
+
+        self.assertEqual(next(iter(report)), "could_not_run")
+        self.assertEqual(report["could_not_run"], ["vendor/ is missing for composer.lock"])
+        self.assertIn("Missing dependencies:\n  vendor/ is missing for composer.lock\n", self.diff_context())
+
+    def test_a_complete_checkout_has_nothing_it_could_not_run(self) -> None:
+        self.commit_base({".gitignore": "vendor/\n", "composer.lock": "{}\n", "app.py": "VALUE = 1\n"})
+        self.commit_head({"app.py": "VALUE = 1\nSECRET = 1\n"})
+        write(self.repo, {"vendor/autoload.php": "<?php\n"})
+
+        report = self.attribute([finding("app.py", 2, "SECRET = 1")])
+
+        self.assertEqual(report["could_not_run"], [])
+        self.assertNotIn("Missing dependencies", self.diff_context())
+
+    def test_diff_context_lists_the_stack_and_unresolved_threads_and_saves_them(self) -> None:
+        self.commit_stacked_part()
+
+        for arguments in ((), ("--pr", "12")):
+            with self.subTest(arguments=arguments):
+                output = self.diff_context(*arguments)
+
+                self.assertIn(f"Pull request: #12 {PR_URL.format(12)} (part-2 into part-1)", output)
+                self.assertIn(f"Stack below:\n  #11 part-1 into main {PR_URL.format(11)}\n", output)
+                self.assertIn(f"Stack above:\n  #13 part-3 into part-2 {PR_URL.format(13)}\n", output)
+                self.assertIn("Unresolved review threads: 2\n  THREAD_A app.py:2\n    ghost: This column is never read\n    author: Part three reads it\n", output)
+                self.assertIn("  THREAD_B app.py:2\n    bot: The lock is never released\n", output)
+                self.assertNotIn("THREAD_RESOLVED", output)
+
+        saved = json.loads((self.state_home / "agents" / "review-code" / f"{self.head_sha()}.json").read_text())
+        self.assertEqual([item["number"] for item in saved["stack"]["below"]], [11])
+        self.assertEqual([item["number"] for item in saved["stack"]["above"]], [13])
+        self.assertEqual([item["id"] for item in saved["threads"]], ["THREAD_A", "THREAD_B"])
+
+    def test_every_unresolved_thread_needs_a_verdict(self) -> None:
+        self.commit_stacked_part()
+        self.diff_context()
+        verdicts = [
+            {"id": "THREAD_A", "verdict": "answered", "reason": "The next part of the stack reads the column"},
+            {"id": "THREAD_B", "verdict": "holds", "reason": ""},
+        ]
+
+        report = self.attribute({"findings": [finding("app.py", 2, "SECRET = 1")], "threads": verdicts})
+
+        self.assertEqual([(item["id"], item["verdict"]) for item in report["threads"]], [("THREAD_A", "answered")])
+        self.assertEqual([(item["thread"], item["error"]) for item in report["unverified"]], [("THREAD_B", "no verdict with a reason")])
+        self.assertEqual(report["unverified"][0]["comments"], [{"author": "bot", "body": "The lock is never released"}])
+
+    def test_threads_are_checked_without_running_diff_context_first(self) -> None:
+        self.commit_stacked_part()
+
+        report = self.attribute([finding("app.py", 2, "SECRET = 1")])
+
+        self.assertEqual([item["thread"] for item in report["unverified"]], ["THREAD_A", "THREAD_B"])
+        self.assertTrue((self.state_home / "agents" / "review-code" / f"{self.head_sha()}.json").is_file())
+
+    def test_head_given_as_head_still_finds_the_branch_pull_request(self) -> None:
+        self.commit_stacked_part()
+
+        report = self.attribute([finding("app.py", 2, "SECRET = 1")], "--head", "HEAD")
+
+        self.assertEqual([item["thread"] for item in report["unverified"]], ["THREAD_A", "THREAD_B"])
+
+    def test_context_saved_for_another_branch_at_the_same_commit_is_not_reused(self) -> None:
+        self.commit_stacked_part()
+        saved = self.state_home / "agents" / "review-code" / f"{self.head_sha()}.json"
+        saved.parent.mkdir(parents=True)
+        saved.write_text(json.dumps({"head_sha": self.head_sha(), "branch": "other", "pull_request": None, "stack": {"below": [], "above": []}, "threads": []}))
+
+        report = self.attribute([finding("app.py", 2, "SECRET = 1")])
+
+        self.assertEqual([item["thread"] for item in report["unverified"]], ["THREAD_A", "THREAD_B"])
+
+    def test_a_failed_pull_request_lookup_is_reported(self) -> None:
+        self.commit_base({"app.py": "VALUE = 1\n"})
+        self.commit_head({"app.py": "VALUE = 1\nSECRET = 1\n"})
+        self.respond({"head feature": {"status": 1, "stderr": "HTTP 502"}})
+
+        report = self.attribute([finding("app.py", 2, "SECRET = 1")])
+
+        self.assertEqual(report["could_not_run"], ["pull request lookup: gh pr list failed: HTTP 502"])
+        self.assertIn("Pull request: lookup failed: gh pr list failed: HTTP 502", self.diff_context())
+
+    def test_a_missing_gh_is_reported(self) -> None:
+        self.commit_base({"app.py": "VALUE = 1\n"})
+        self.commit_head({"app.py": "VALUE = 1\nSECRET = 1\n"})
+        bare_bin = self.tmp / "bare-bin"
+        bare_bin.mkdir()
+
+        for tool in ("git", "python3"):
+            (bare_bin / tool).symlink_to(shutil.which(tool))
+
+        os.environ["PATH"] = str(bare_bin)
+        report = self.attribute([finding("app.py", 2, "SECRET = 1")])
+
+        self.assertEqual(report["could_not_run"], ["pull request lookup: gh is not installed"])
+
+    def test_confirmed_needs_code_evidence(self) -> None:
+        self.commit_base({
+            "app.py": f"VALUE = 1\n{FILLER}{FILLER}",
+            "guard.py": "def purge(confirmed):\n    if not confirmed:\n        return\n    delete_everything()\n",
+            "tests/test_app.py": VALUE_TEST,
+            "tests/test_passing.py": PASSING_TEST,
+        })
+        self.commit_head({
+            "app.py": f"VALUE = 1\n{FILLER}{FILLER}SECRET = 1\n",
+            "guard.py": "def purge(confirmed):\n    delete_everything()\n",
+        })
+        secret_line = 18
+
+        def labelled(problem: str, item: dict[str, object]) -> dict[str, object]:
+            return {**item, "problem": problem}
+
+        report = self.attribute([
+            labelled("at the line", finding("app.py", secret_line, "SECRET = 1")),
+            labelled("near the line", finding("app.py", secret_line - 3, "SECRET = 1")),
+            labelled("far from the line", finding("app.py", 2, "SECRET = 1")),
+            labelled("snippet absent", finding("app.py", secret_line, "SECRET = 2")),
+            labelled("no snippet", {**finding("app.py", secret_line, ""), "snippet": None}),
+            labelled("removed line", finding("guard.py", 2, "if not confirmed:")),
+            labelled("branch level", {"failure": "failure", "rule": "rule", "confidence": "confirmed"}),
+            labelled("branch level reproduced", {"failure": "failure", "rule": "rule", "confidence": "confirmed", "reproduction": RUN_VALUE_TEST}),
+            labelled("reproduction passes on head", {**finding("app.py", secret_line, "SECRET = 2"), "reproduction": "python3 -m unittest tests/test_passing.py"}),
+            labelled("plausible", {**finding("app.py", 2, "SECRET = 1"), "confidence": "plausible"}),
+        ])
+
+        confidences = {item["problem"]: (item["confidence"], item.get("downgraded")) for item in report["findings"] + report["not_caused_by_this_change"]}
+        self.assertEqual(
+            confidences,
+            {
+                "at the line": ("confirmed", None),
+                "near the line": ("confirmed", None),
+                "far from the line": ("plausible", "no code evidence"),
+                "snippet absent": ("plausible", "no code evidence"),
+                "no snippet": ("plausible", "no code evidence"),
+                "removed line": ("confirmed", None),
+                "branch level": ("plausible", "no code evidence"),
+                "branch level reproduced": ("confirmed", None),
+                "reproduction passes on head": ("plausible", "no code evidence"),
+                "plausible": ("plausible", None),
+            },
+        )
 
 
 if __name__ == "__main__":
