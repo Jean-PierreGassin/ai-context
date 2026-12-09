@@ -62,44 +62,62 @@ open_event() {
     | sh "$hook"
 }
 
-note_for() {
-  printf 'To edit %s, open it with Read first; a shell read doesn.t count' "$1"
+readonly not_read_error='File has not been read yet. Read it first before writing to it.'
+
+edit_failure() {
+  local path="$1" error="${2:-$not_read_error}" session="${3:-main}" agent="${4:-}" tool="${5:-Edit}"
+
+  jq -nc --arg cwd "$project" --arg path "$path" --arg error "$error" --arg session "$session" --arg agent "$agent" --arg tool "$tool" \
+    '{session_id: $session, cwd: $cwd, hook_event_name: "PostToolUseFailure", tool_name: $tool, tool_input: {file_path: $path}, error: $error}
+      + (if $agent == "" then {} else {agent_id: $agent} end)' \
+    | sh "$hook"
 }
 
-expect 'a cat of a tracked file adds a note' \
-  "\"hookEventName\": \"PostToolUse\".*$(note_for "$project/src/app.py")" "$(bash_event 'cat src/app.py')"
-expect 'the same file is noted once a session' '^$' "$(bash_event 'cat src/app.py')"
-expect 'a sed print adds a note' "$(note_for "$project/src/first.py")" "$(bash_event 'sed -n 1,20p src/first.py')"
-expect 'a head with a count adds a note' "$(note_for "$project/src/second.py")" "$(bash_event "head -n 5 $project/src/second.py")"
-expect 'a read after cd resolves the path' "$(note_for "$project/src/relative.py")" "$(bash_event 'cd docs && tail -3 ../src/relative.py')"
-expect 'a read piped onward adds a note' "$(note_for "$project/src/piped.py")" "$(bash_event 'cat -n src/piped.py | head -20')"
-expect 'a read with errors discarded adds a note' "$(note_for "$project/src/quiet.py")" "$(bash_event 'nl src/quiet.py 2>/dev/null')"
-expect 'a read after a semicolon adds a note' "$(note_for "$project/src/listed.py")" "$(bash_event 'ls src;sed -n 2,4p src/listed.py')"
-expect 'a read in a substitution adds a note' "$(note_for "$project/src/substituted.py")" "$(bash_event 'body=$(cat src/substituted.py)')"
-expect 'a quoted > is a file operand, not a redirect' "$(note_for "$project/src/quoted.py")" "$(bash_event "cat src/quoted.py '>' copy.py")"
-expect 'a read on a later line adds a note' "$(note_for "$project/src/multiline.py")" "$(bash_event "$(printf 'ls\n  head -5 src/multiline.py')")"
+read_then_edit() {
+  local command="$1" path="$2" session="${3:-main}" agent="${4:-}"
 
-open_event Read "$project/src/known.py"
-expect 'a file opened with Read is not noted' '^$' "$(bash_event 'cat src/known.py')"
-expect 'recording a Read prints nothing' '^$' "$(open_event Read "$project/src/known.py")"
-open_event Write "$project/src/written.py"
-expect 'a file written with Write is not noted' '^$' "$(bash_event 'sed -n 1p src/written.py')"
+  printf 'read:[%s] ' "$(bash_event "$command" "$session" "$agent")"
+  edit_failure "$path" "$not_read_error" "$session" "$agent"
+}
 
-expect 'another session gets its own note' "$(note_for "$project/src/app.py")" "$(bash_event 'cat src/app.py' other)"
-expect 'a subagent gets its own note' "$(note_for "$project/src/agent.py")" "$(bash_event 'cat src/agent.py' main helper)"
-expect 'the subagent note does not cover the main agent' "$(note_for "$project/src/agent.py")" "$(bash_event 'cat src/agent.py')"
+hint_for() {
+  printf '^read:\\[\\] .*"hookEventName": "PostToolUseFailure".*You read %s in the shell, which does not count as opening it: open it with Read, then edit it' "$1"
+}
 
-expect 'an untracked file is silent' '^$' "$(bash_event 'cat untracked.txt')"
-expect 'an ignored log is silent' '^$' "$(bash_event 'tail -n 50 build.log')"
-expect 'a file outside a repository is silent' '^$' "$(bash_event "cat $outside/scratch.py")"
-expect 'an in-place sed is silent' '^$' "$(bash_event "sed -i '' 's/a/b/' src/edited.py")"
-expect 'a sed script is not taken for a file' '^$' "$(bash_event 'sed -n src/other.py')"
-expect 'a redirect into a file is silent' '^$' "$(bash_event 'cat src/redirected.py > copy.py')"
-expect 'a heredoc write is silent' '^$' "$(bash_event "$(printf 'cat > src/heredoc.py <<EOF\nx\nEOF')")"
-expect 'a grep is silent' '^$' "$(bash_event 'grep -n line src/grepped.py')"
-expect 'a read from a pipe is silent' '^$' "$(bash_event 'git show HEAD:src/other.py | sed -n 1,5p')"
+silent_read() {
+  printf '^read:\\[\\] $'
+}
+
+expect 'a cat stays silent until an edit of that file fails' "$(hint_for "$project/src/app.py")" "$(read_then_edit 'cat src/app.py' "$project/src/app.py")"
+expect 'the hint is given once per file' '^$' "$(edit_failure "$project/src/app.py")"
+expect 'a sed print is recorded' "$(hint_for "$project/src/first.py")" "$(read_then_edit 'sed -n 1,20p src/first.py' "$project/src/first.py")"
+expect 'a head with a count is recorded' "$(hint_for "$project/src/second.py")" "$(read_then_edit "head -n 5 $project/src/second.py" "$project/src/second.py")"
+expect 'a read after cd resolves the path' "$(hint_for "$project/src/relative.py")" "$(read_then_edit 'cd docs && tail -3 ../src/relative.py' "$project/src/relative.py")"
+expect 'a read piped onward is recorded' "$(hint_for "$project/src/piped.py")" "$(read_then_edit 'cat -n src/piped.py | head -20' "$project/src/piped.py")"
+expect 'a read with errors discarded is recorded' "$(hint_for "$project/src/quiet.py")" "$(read_then_edit 'nl src/quiet.py 2>/dev/null' "$project/src/quiet.py")"
+expect 'a read after a semicolon is recorded' "$(hint_for "$project/src/listed.py")" "$(read_then_edit 'ls src;sed -n 2,4p src/listed.py' "$project/src/listed.py")"
+expect 'a read in a substitution is recorded' "$(hint_for "$project/src/substituted.py")" "$(read_then_edit 'body=$(cat src/substituted.py)' "$project/src/substituted.py")"
+expect 'a quoted > is a file operand, not a redirect' "$(hint_for "$project/src/quoted.py")" "$(read_then_edit "cat src/quoted.py '>' copy.py" "$project/src/quoted.py")"
+expect 'a read on a later line is recorded' "$(hint_for "$project/src/multiline.py")" "$(read_then_edit "$(printf 'ls\n  head -5 src/multiline.py')" "$project/src/multiline.py")"
+expect 'a failed Write gets the hint too' "$(hint_for "$project/src/written.py")" \
+  "$(printf 'read:[%s] ' "$(bash_event 'sed -n 1p src/written.py')")$(edit_failure "$project/src/written.py" "$not_read_error" main '' Write)"
+
+expect 'another session has its own record' "$(silent_read)" "$(read_then_edit 'ls' "$project/src/agent.py" other)"
+expect 'a subagent has its own record' "$(hint_for "$project/src/agent.py")" "$(read_then_edit 'cat src/agent.py' "$project/src/agent.py" main helper)"
+expect 'the subagent read does not cover the main agent' "$(silent_read)" "$(read_then_edit 'ls' "$project/src/agent.py")"
+
+expect 'a failed edit of a file never read in the shell is silent' "$(silent_read)" "$(read_then_edit 'ls' "$project/src/known.py")"
+expect 'another edit error is silent' '^$' "$(bash_event 'cat src/other.py')$(edit_failure "$project/src/other.py" 'String to replace not found in file.')"
+expect 'an untracked file is silent' "$(silent_read)" "$(read_then_edit 'cat untracked.txt' "$project/untracked.txt")"
+expect 'an ignored log is silent' "$(silent_read)" "$(read_then_edit 'tail -n 50 build.log' "$project/build.log")"
+expect 'a file outside a repository is silent' "$(silent_read)" "$(read_then_edit "cat $outside/scratch.py" "$outside/scratch.py")"
+expect 'an in-place sed is not a read' "$(silent_read)" "$(read_then_edit "sed -i '' 's/a/b/' src/edited.py" "$project/src/edited.py")"
+expect 'a sed script is not taken for a file' "$(silent_read)" "$(read_then_edit 'sed -n src/heredoc.py' "$project/src/heredoc.py")"
+expect 'a redirect into a file is not a read' "$(silent_read)" "$(read_then_edit 'cat src/redirected.py > copy.py' "$project/src/redirected.py")"
+expect 'a grep is not a read' "$(silent_read)" "$(read_then_edit 'grep -n line src/grepped.py' "$project/src/grepped.py")"
 expect 'a directory is silent' '^$' "$(bash_event 'cat src')"
 expect 'an unexpanded variable is silent' '^$' "$(bash_event 'cat "$UNSET_SHELL_READS_DIR/src/other.py"')"
+expect 'recording a Read prints nothing' '^$' "$(open_event Read "$project/src/known.py")"
 expect 'output mentioning cat is silent' '^$' "$(bash_event 'echo pets' main '' 'the cat sat; sed and head')"
 
 if ((failures > 0)); then

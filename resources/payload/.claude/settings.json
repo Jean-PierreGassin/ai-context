@@ -190,17 +190,6 @@
         ]
       },
       {
-        "matcher": "Read|Write",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "sh \"$CLAUDE_PROJECT_DIR/.agents/hooks/shell-reads.sh\"",
-            "timeout": 5,
-            "async": true
-          }
-        ]
-      },
-      {
         "matcher": "Edit|Write|MultiEdit|NotebookEdit",
         "hooks": [
           {
@@ -223,6 +212,16 @@
           {
             "type": "command",
             "command": "sh \"$CLAUDE_PROJECT_DIR/.agents/hooks/explain-tool-errors.sh\"",
+            "timeout": 5
+          }
+        ]
+      },
+      {
+        "matcher": "Edit|Write|MultiEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh \"$CLAUDE_PROJECT_DIR/.agents/hooks/shell-reads.sh\"",
             "timeout": 5
           }
         ]

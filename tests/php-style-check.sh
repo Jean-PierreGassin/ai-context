@@ -93,6 +93,14 @@ expect_absent 'helpers the edit did not add are left alone' 'helper or dataset a
 output="$(run_check tests/Feature/HelperBottomTest.php '<?php\n\ndeclare(strict_types=1);\n\nit("works", function () {\n    expect(makeBottomUser())\n        ->toBeNull();\n});\n\nfunction makeBottomUser(): null\n{\n    return null;\n}\n\ndataset("amounts", [1, 2]);\n')"
 expect_absent 'helpers and datasets below the tests are silent' 'helper or dataset above' "$output"
 
+output="$(run_check Nested.php '<?php\n(new Platform)->sync($settings, $user);\n$client = (new Client)\n    ->withToken($token);\n    (new Client)\nreturn (new Client)->get();\nsend(new Message($text));\nsend(new Message(new Body($text)));\n$this->handle((new Message)->build());\nexpect(new Client)->toBeObject();\nif ((new Gate)->allows($user)) {\n')"
+expect_absent 'a parenthesised new at the start of a statement is not an argument' 'Nested.php:[2-6] ' "$output"
+expect_absent 'a sole simple new with arguments is silent' 'Nested.php:7 ' "$output"
+expect 'new nested in new is still flagged' 'Nested.php:8 new inside an argument list' "$output"
+expect 'a parenthesised new passed to a call is still flagged' 'Nested.php:9 new inside an argument list' "$output"
+expect_absent 'a sole simple new argument is silent' 'Nested.php:10 ' "$output"
+expect_absent 'a parenthesised new in a condition is not an argument' 'Nested.php:11 new' "$output"
+
 output="$(run_check NewFile.php '<?php\n\nfinal class NewFile\n{\n}\n')"
 expect 'a new file needs strict types' 'NewFile.php:1 new file without declare\(strict_types=1\)' "$output"
 
