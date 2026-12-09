@@ -191,7 +191,11 @@ prompt unconfirmed >/dev/null
 name unconfirmed 'Tooling - Refactor - hardening foundations' >/dev/null
 expect 'the title is set at the next prompt' '"sessionTitle"' "$(prompt unconfirmed)"
 expect 'an unconfirmed title is retried once' '"sessionTitle"' "$(prompt unconfirmed)"
-expect 'an unconfirmed title is not retried twice' '^$' "$(prompt unconfirmed)"
+unconfirmed_notice="$(prompt unconfirmed)"
+expect 'an unconfirmed title is not retried twice' '^[^"]*[{]"systemMessage": ' "$unconfirmed_notice"
+expect 'an unconfirmed title is reported once, with the command to set it' \
+  'did not change to [^T]*Tooling - Refactor - hardening foundations.*/rename Tooling - Refactor - hardening foundations' "$unconfirmed_notice"
+expect 'an unconfirmed title is not reported again' '^$' "$(prompt unconfirmed)"
 
 printf '{"type":"user","message":{"content":"what is a \\"custom-title\\" record?"}}\n' >"$(transcript mentions)"
 expect 'a transcript that only mentions custom-title is still asked' '"additionalContext"' "$(prompt mentions)"
@@ -213,18 +217,13 @@ for job in "$running_job:working" "$stopped_job:stopped"; do
   mkdir -p "$CLAUDE_CONFIG_DIR/jobs/${job:0:8}"
   jq -n --arg session "${job%%:*}" --arg state "${job##*:}" '{sessionId: $session, state: $state, name: "auto words", nameSource: "auto"}' \
     >"$CLAUDE_CONFIG_DIR/jobs/${job:0:8}/state.json"
+  job_hash_before="$(cksum <"$CLAUDE_CONFIG_DIR/jobs/${job:0:8}/state.json")"
   prompt "${job%%:*}" >/dev/null
   name "${job%%:*}" 'Billing - Bug fix - fixing rounding' >/dev/null
-  prompt "${job%%:*}" >/dev/null
-  prompt "${job%%:*}" >/dev/null
-  expect "the hook never writes the state file of a ${job##*:} job before the title is retried" '"auto words"' \
-    "$(jq -c '.name' "$CLAUDE_CONFIG_DIR/jobs/${job:0:8}/state.json")"
-  prompt "${job%%:*}" >/dev/null
+  for _ in 1 2 3 4; do prompt "${job%%:*}" >/dev/null; done
+  expect "the hook never writes the state file of a ${job##*:} job" "^$job_hash_before\$" \
+    "$(cksum <"$CLAUDE_CONFIG_DIR/jobs/${job:0:8}/state.json")"
 done
-expect 'a running job keeps its state file when the title is unconfirmed' '"auto words" "auto"' \
-  "$(jq -r '[.name, .nameSource] | map(@json) | join(" ")' "$CLAUDE_CONFIG_DIR/jobs/abcdef12/state.json")"
-expect 'a stopped job is renamed in its state file when the title is unconfirmed' '"Billing - Bug fix - fixing rounding" "user" "stopped"' \
-  "$(jq -r '[.name, .nameSource, .state] | map(@json) | join(" ")' "$CLAUDE_CONFIG_DIR/jobs/abcdef34/state.json")"
 
 for headless in sdk-cli sdk-ts mcp; do
   expect "a $headless run is never asked" '^$' "$(CLAUDE_CODE_ENTRYPOINT=$headless prompt "headless-$headless")"

@@ -9,7 +9,6 @@ import shlex
 import shutil
 import subprocess
 import sys
-import tempfile
 from typing import Any
 
 from agent_hooks import event, locations, repository, state
@@ -23,7 +22,6 @@ REJECTION_LIMIT = 2
 JOB_ID_LENGTH = 8
 SET_ARGUMENT_COUNT = 3
 USAGE_STATUS = 2
-FINISHED_JOB_STATES = frozenset({"done", "failed", "stopped"})
 SEPARATOR = " - "
 TICKET_KEY = re.compile(r"[A-Z][A-Z0-9]+-[0-9]+")
 CAPITAL = re.compile(r"[A-Z]")
@@ -162,25 +160,6 @@ def load_job(session_id: str) -> dict[str, Any]:
     return job if isinstance(job, dict) and job.get("sessionId") == session_id else {}
 
 
-def rename_finished_job(session_id: str, name: str) -> bool:
-    job = load_job(session_id)
-
-    if job.get("state") not in FINISHED_JOB_STATES:
-        return False
-
-    path = job_state_path(session_id)
-    job.update(name=name, nameSource="user")
-    handle, temporary_path = tempfile.mkstemp(dir=path.parent, prefix=".session-name.")
-
-    with os.fdopen(handle, "w") as output:
-        json.dump(job, output, indent=2)
-
-    os.chmod(temporary_path, path.stat().st_mode & 0o777)
-    os.replace(temporary_path, path)
-
-    return True
-
-
 def named_by_user(session_id: str, transcript_path: str) -> bool:
     return load_job(session_id).get("nameSource") == "user" or bool(custom_titles(transcript_path))
 
@@ -290,7 +269,7 @@ def on_start(hook_event: dict[str, Any]) -> None:
         print(json.dumps({"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": ask(session_id, stored["area"])}}))
 
 
-def title_output(stored: dict[str, Any], session_id: str) -> dict[str, Any]:
+def title_output(stored: dict[str, Any]) -> dict[str, Any]:
     name = stored["name"]
 
     if stored.get("title_settled"):
@@ -302,11 +281,11 @@ def title_output(stored: dict[str, Any], session_id: str) -> dict[str, Any]:
 
     if stored.get("title_attempts", 0) < TITLE_ATTEMPTS:
         stored["title_attempts"] = stored.get("title_attempts", 0) + 1
-        return {"hookEventName": "UserPromptSubmit", "sessionTitle": name}
+        return {"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "sessionTitle": name}}
 
-    stored["title_settled"] = "job" if rename_finished_job(session_id, name) else "unconfirmed"
+    stored["title_settled"] = "unconfirmed"
 
-    return {}
+    return {"systemMessage": "The session title did not change to " + json.dumps(name) + "; set it with /rename " + name}
 
 
 def on_prompt(hook_event: dict[str, Any]) -> None:
@@ -319,7 +298,7 @@ def on_prompt(hook_event: dict[str, Any]) -> None:
         stored["transcript"] = str(hook_event.get("transcript_path") or stored.get("transcript") or "")
 
         if stored.get("name"):
-            return title_output(stored, session_id)
+            return title_output(stored)
 
         if stored.get("asks", 0) >= ASK_LIMIT or not is_unnamed(stored, session_id, stored["transcript"]):
             return {}
@@ -327,12 +306,12 @@ def on_prompt(hook_event: dict[str, Any]) -> None:
         stored["asks"] = stored.get("asks", 0) + 1
         area = stored_area(stored, str(hook_event.get("cwd") or os.getcwd()))
 
-        return {"hookEventName": "UserPromptSubmit", "additionalContext": ask(session_id, area)}
+        return {"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": ask(session_id, area)}}
 
     output = store(session_id).update(decide)
 
     if output:
-        print(json.dumps({"hookSpecificOutput": output}))
+        print(json.dumps(output))
 
 
 def run_rex(*arguments: str) -> subprocess.CompletedProcess[str] | None:
