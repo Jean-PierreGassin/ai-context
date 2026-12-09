@@ -11,7 +11,6 @@ trap 'rm -rf "$temporary_root"' EXIT
 readonly hook="$repository_root/resources/payload/.agents/hooks/block-sed-in-place.sh"
 export XDG_STATE_HOME="$temporary_root/state"
 readonly python_stub="$temporary_root/python-stub"
-export XDG_STATE_HOME="$temporary_root/state"
 
 mkdir -p "$python_stub"
 cat >"$python_stub/python3" <<'EOF'
