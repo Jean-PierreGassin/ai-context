@@ -171,6 +171,7 @@ Languages are data. Each one is an entry in `registry/<language>.toml`, and an e
 - `language`, `extensions`, `shebangs` and `excluded`: which files it covers
 - `[linter]`:
   - `name`, `slow = true` to keep it off edits, and `warm = true` to run it in the background at session start
+  - `span = "source"`: for a linter whose reported length counts only code lines (Clippy), the function's span runs from its header to its matching closing brace, or to the next line indented no deeper than the header, instead of the reported length
   - `project`: paths of the project's own copy, searched upward from the file, with an optional `version = { file, minimum }` gate
   - `path`: the binary to look for on `PATH`
   - `root` and `requires`: marker files for the directory it runs in

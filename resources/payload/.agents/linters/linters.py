@@ -31,6 +31,7 @@ FORMATS_PATH = LINTERS_DIRECTORY / "formats.toml"
 SAMPLE_FILES = 20
 SET_ATTRIBUTE_VALUES = {"set", "true"}
 ATTRIBUTE_FIELDS = 3
+STRING_OR_COMMENT = re.compile(r'"(?:\\.|[^"\\])*"|//.*$')
 SWITCH_VARIABLE = "AGENTS_LINTERS"
 PHASE_VARIABLE = "VERIFY_CHANGES_PHASE"
 NOTICES_VARIABLE = "VERIFY_CHANGES_NOTICES"
@@ -76,6 +77,7 @@ class Entry:
     name: str
     is_slow: bool
     is_warmed: bool
+    span: str
     format: str
     project: tuple[str, ...]
     version_file: str
@@ -214,6 +216,7 @@ def entry_from(key: str, settings: dict[str, Any]) -> Entry:
         name=linter["name"],
         is_slow=bool(linter.get("slow", False)),
         is_warmed=bool(linter.get("warm", False)),
+        span=linter.get("span", "length"),
         format=linter["format"],
         project=tuple(linter.get("project", ())),
         version_file=version.get("file", ""),
@@ -1208,7 +1211,45 @@ def collect(report: Report, entry: Entry, outcome: Outcome, given: dict[str, str
     for real_path, findings in by_path.items():
         path = given[real_path]
         lines = source_lines(real_path)
-        report.findings[path] += [formatted(finding, path, lines) for finding in selected(findings, numbers.get(path, set()))]
+        spanned = [replace(finding, end=source_end(lines, finding.line)) if entry.span == "source" and finding.end > finding.line else finding for finding in findings]
+        report.findings[path] += [formatted(finding, path, lines) for finding in selected(spanned, numbers.get(path, set()))]
+
+
+def brace_end(lines: list[str], start: int) -> int | None:
+    depth = 0
+    is_open = False
+
+    for number in range(start, len(lines) + 1):
+        for character in STRING_OR_COMMENT.sub("", lines[number - 1]):
+            depth += (character == "{") - (character == "}")
+            is_open = is_open or character == "{"
+
+            if is_open and depth == 0:
+                return number
+
+    return None
+
+
+def indented_end(lines: list[str], start: int) -> int:
+    indent = len(lines[start - 1]) - len(lines[start - 1].lstrip())
+    end = start
+
+    for number in range(start + 1, len(lines) + 1):
+        text = lines[number - 1]
+
+        if text.strip() and len(text) - len(text.lstrip()) <= indent:
+            break
+
+        end = number if text.strip() else end
+
+    return end
+
+
+def source_end(lines: list[str], start: int) -> int:
+    if not 0 < start <= len(lines):
+        return start
+
+    return brace_end(lines, start) or indented_end(lines, start)
 
 
 def lint(paths: list[str], numbers: dict[str, set[int]], phase: str = DEFAULT_PHASE) -> Report:

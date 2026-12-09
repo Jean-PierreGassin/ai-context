@@ -1476,6 +1476,21 @@ EOF
     output="$(run_in "$rust_project" turn "$style_check" "$rust_project/src/orphan.rs")"
     expect 'a file outside the crate falls back to the regex rules' 'orphan.rs:4 else after an early exit' "$output"
 
+    {
+      printf 'pub fn spaced() -> Vec<u32> {\n    let mut parts = Vec::new();\n'
+      for number in $(seq 1 48); do
+        printf '    parts.push(%s);\n' "$number"
+      done
+      for number in $(seq 1 20); do
+        printf '    // step %s\n\n' "$number"
+      done
+      printf '    parts.push(99);\n    parts\n}\n'
+    } >"$rust_project/src/spaced.rs"
+    printf 'mod spaced;\n' >>"$rust_project/src/lib.rs"
+    added_lines "$rust_project/src/spaced.rs" 91
+    output="$(lint_in "$rust_project" turn "$rust_project/src/spaced.rs")"
+    expect 'a line added past Clippy'"'"'s code-line count still grows the function' 'spaced.rs:1 function of 51 lines, more than 50' "$output"
+
     printf 'too-many-lines-threshold = 200\ndisallowed-names = ["toto"]\n' >"$rust_project/clippy.toml"
     commit_fixtures "$rust_project"
     added_all "$rust_project/src/lib.rs" "$rust_project/src/build.rs"

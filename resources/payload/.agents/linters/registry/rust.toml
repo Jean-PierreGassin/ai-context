@@ -4,6 +4,7 @@ extensions = [".rs"]
 [linter]
 name = "clippy"
 slow = true
+span = "source"
 format = "cargo-json"
 path = "cargo"
 root = ["Cargo.toml"]
