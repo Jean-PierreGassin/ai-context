@@ -1,25 +1,19 @@
 #!/usr/bin/env python3
 from __future__ import annotations
 
+import importlib
 import json
 import pathlib
 import re
 import sys
 
-REPOSITORY_ROOT = pathlib.Path(__file__).resolve().parent.parent
-SKILLS_ROOT = REPOSITORY_ROOT / "resources" / "payload" / ".agents" / "skills"
-EVALS_ROOT = REPOSITORY_ROOT / "evals" / "skills"
+sys.dont_write_bytecode = True
+evals_corpus = importlib.import_module("evals_corpus")
+CATEGORIES = evals_corpus.CATEGORIES
+EVALS_ROOT = evals_corpus.EVALS_ROOT
+REPOSITORY_ROOT = evals_corpus.REPOSITORY_ROOT
+SKILLS_ROOT = evals_corpus.SKILLS_ROOT
 
-CATEGORIES = frozenset(
-    {
-        "normal",
-        "counterexample",
-        "project-precedence",
-        "proportionality",
-        "composition",
-        "regression",
-    }
-)
 SUPPORTING_DIRECTORIES = ("references", "assets", "examples", "scripts")
 SUPPORTING_PATH = re.compile(
     rf"(?:{'|'.join(SUPPORTING_DIRECTORIES)})/[A-Za-z0-9][A-Za-z0-9._/-]*\.[A-Za-z0-9]+"

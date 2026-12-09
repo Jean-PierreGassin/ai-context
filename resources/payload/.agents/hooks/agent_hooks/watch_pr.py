@@ -96,9 +96,7 @@ def push_context(command: shell.SimpleCommand, working_directory: str) -> str:
     if subcommand != "push":
         return ""
 
-    base = command.directory or working_directory
-    git_directory = global_options.value("-C")
-    directory = shell.resolve(base, git_directory, command.variables) if git_directory else base
+    directory = shell.git_directory(command.directory or working_directory, global_options, command.variables)
 
     if not directory or not os.path.isdir(directory):
         return ""

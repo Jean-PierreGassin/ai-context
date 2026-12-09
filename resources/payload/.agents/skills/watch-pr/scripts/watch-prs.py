@@ -304,12 +304,7 @@ def parse_pull(text: str, repository: str | None) -> Pull:
 
 
 def config_lines(name: str) -> list[str]:
-    config = locations.config_file(name)
-
-    if not config.is_file():
-        return []
-
-    lines = (line.strip() for line in config.read_text(encoding="utf-8").splitlines())
+    lines = (line.strip() for line in locations.config_lines(name))
 
     return [line for line in lines if line and not line.startswith("#")]
 

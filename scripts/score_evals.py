@@ -2,23 +2,13 @@
 from __future__ import annotations
 
 import argparse
-import hashlib
+import importlib
 import json
 import pathlib
 import sys
 
-REPOSITORY_ROOT = pathlib.Path(__file__).resolve().parent.parent
-EVALS_ROOT = REPOSITORY_ROOT / "evals" / "skills"
-CATEGORIES = frozenset(
-    {
-        "normal",
-        "counterexample",
-        "project-precedence",
-        "proportionality",
-        "composition",
-        "regression",
-    }
-)
+sys.dont_write_bytecode = True
+evals_corpus = importlib.import_module("evals_corpus")
 
 
 class InvalidResults(ValueError):
@@ -46,22 +36,11 @@ def require_boolean(value, location: str) -> bool:
 
 def load_corpus(category: str | None) -> dict[str, dict]:
     corpus = {}
-    for skill_root in sorted(EVALS_ROOT.iterdir()):
-        if not skill_root.is_dir():
-            continue
+    for skill_root in evals_corpus.skill_eval_roots():
         triggers = load_json(skill_root / "triggers.json")
         behaviour = load_json(skill_root / "behaviour.json")
-        skill_path = (
-            REPOSITORY_ROOT
-            / "resources"
-            / "payload"
-            / ".agents"
-            / "skills"
-            / skill_root.name
-            / "SKILL.md"
-        )
         corpus[skill_root.name] = {
-            "hash": hashlib.sha256(skill_path.read_bytes()).hexdigest(),
+            "hash": evals_corpus.skill_hash(skill_root.name),
             "triggers": {case["query"]: case["should_trigger"] for case in triggers},
             "behaviour": {
                 case["id"]: case["expectations"]
@@ -252,7 +231,7 @@ def read_selection(document: dict) -> dict:
     if not isinstance(selection, dict) or set(selection) != {"behaviour_category"}:
         raise InvalidResults("selection must contain only behaviour_category")
     category = selection["behaviour_category"]
-    if category is not None and category not in CATEGORIES:
+    if category is not None and category not in evals_corpus.CATEGORIES:
         raise InvalidResults(f"selection.behaviour_category is unknown: {category!r}")
     return selection
 

@@ -2,22 +2,13 @@
 from __future__ import annotations
 
 import argparse
-import hashlib
+import importlib
 import json
 import pathlib
 import sys
 
-REPOSITORY_ROOT = pathlib.Path(__file__).resolve().parent.parent
-EVALS_ROOT = REPOSITORY_ROOT / "evals" / "skills"
-SKILLS_ROOT = REPOSITORY_ROOT / "resources" / "payload" / ".agents" / "skills"
-CATEGORIES = (
-    "normal",
-    "counterexample",
-    "project-precedence",
-    "proportionality",
-    "composition",
-    "regression",
-)
+sys.dont_write_bytecode = True
+evals_corpus = importlib.import_module("evals_corpus")
 
 
 def read_json(path: pathlib.Path):
@@ -28,12 +19,10 @@ def prepare(category: str | None = None) -> dict:
     skill_hashes = {}
     trigger_tasks = []
     behaviour_tasks = []
-    for skill_root in sorted(EVALS_ROOT.iterdir()):
-        if not skill_root.is_dir():
-            continue
+    for skill_root in evals_corpus.skill_eval_roots():
         skill = skill_root.name
-        skill_content = (SKILLS_ROOT / skill / "SKILL.md").read_text()
-        skill_hashes[skill] = hashlib.sha256(skill_content.encode()).hexdigest()
+        skill_content = evals_corpus.skill_document(skill).read_text()
+        skill_hashes[skill] = evals_corpus.skill_hash(skill)
         triggers = read_json(skill_root / "triggers.json")
         behaviour = read_json(skill_root / "behaviour.json")["evals"]
         trigger_tasks.extend(
@@ -71,7 +60,7 @@ def prepare(category: str | None = None) -> dict:
 def parse_arguments() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Export blind provider-independent skill eval tasks")
     parser.add_argument("--output", type=pathlib.Path)
-    parser.add_argument("--category", choices=CATEGORIES)
+    parser.add_argument("--category", choices=evals_corpus.CATEGORIES)
     return parser.parse_args()
 
 

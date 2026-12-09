@@ -52,6 +52,7 @@ expect 'removing the worktree the session is in is denied' \
 expect 'removing it after cd in the same command is denied' '"deny"' "$(check "cd $project && git worktree remove .worktrees/feature")"
 expect 'removing it with git -C is denied' '"deny"' "$(check "git -C $project worktree remove --force .worktrees/feature")"
 expect 'removing it from a subdirectory is denied' '"deny"' "$(check "git -C $project worktree remove .worktrees/feature" "$worktree/src/deep")"
+expect 'repeated git -C options resolve in turn' '"deny"' "$(check "git -C $project -C . worktree remove .worktrees/feature" "$worktree/src/deep")"
 expect 'removing it through a symlink is denied' '"deny"' "$(check "git worktree remove $real_root/link/.worktrees/feature")"
 expect 'removing it through the unresolved temporary path is denied' '"deny"' "$(check "rm -rf $temporary_root/project/.worktrees/feature")"
 expect 'removing it from the session cwd given unresolved is denied' '"deny"' "$(check "rm -rf $worktree" "$temporary_root/project/.worktrees/feature")"
