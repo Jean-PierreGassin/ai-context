@@ -58,6 +58,7 @@ expect 'removing it from the session cwd given unresolved is denied' '"deny"' "$
 expect 'removing a parent with rm -rf is denied' '"deny"' "$(check "rm -rf $project")"
 expect 'removing it with rm -fr is denied' '"deny"' "$(check "rm -fr ../feature")"
 expect 'removing it with rm -R is denied' '"deny"' "$(check "rm -R -f $worktree")"
+expect 'a Codex event is checked' '"deny"' "$(jq -nc --arg cwd "$worktree" --arg command "git worktree remove $worktree" '{session_id: "codex-session", cwd: $cwd, tool_input: {command: $command}}' | sh "$hook" codex)"
 expect 'removing it with rm --recursive is denied' '"deny"' "$(check "rm --recursive --force $worktree/")"
 expect 'removing it with safe-remove is denied' '"deny"' "$(check "bash $safe_remove $worktree")"
 

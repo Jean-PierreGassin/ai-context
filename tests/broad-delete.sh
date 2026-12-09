@@ -76,6 +76,7 @@ expect 'a mktemp variable used before its assignment is denied' "$denied" "$(che
 expect 'a mktemp variable reassigned to home is denied' "$denied" "$(check 'tmp=$(mktemp -d); tmp=$HOME; rm -rf "$tmp"')"
 expect 'a mktemp variable reassigned to a command is denied' "$denied" "$(check 'tmp=$(mktemp -d); tmp=$(pwd); rm -rf "$tmp"')"
 expect 'the parent of a mktemp folder is denied' "$denied" "$(check 'tmp=$(mktemp -d); rm -rf "$tmp/.."')"
+expect 'a Codex event is checked' "$denied" "$(jq -nc --arg cwd "$project" '{session_id: "codex-session", cwd: $cwd, tool_input: {command: "rm -rf build/*"}}' | sh "$hook" codex)"
 expect 'the parent of a guarded variable is denied' "$denied" "$(check 'rm -rf "${dir:?}/.."')"
 expect 'a quoted mktemp path with a suffix leaves later commands checked' "$denied" "$(check 'd="$(mktemp -d)/x"; find . -type f -delete')"
 expect 'a mktemp path with a suffix is not a mktemp folder' "$denied" "$(check 'd=$(mktemp -d)/x; rm -rf "$d"')"
