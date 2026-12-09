@@ -27,6 +27,8 @@ record_failure() {
 }
 
 # shellcheck disable=SC1091 # source path is resolved from the repository root at runtime
+source "$repository_root/scripts/lib/files.sh"
+# shellcheck disable=SC1091
 source "$repository_root/scripts/lib/retired.sh"
 
 manifest="$temporary_root/retired.txt"

@@ -46,27 +46,6 @@ desired_skill_paths() {
   fi
 }
 
-remove_empty_skill_parents() {
-  local parent_path="$1" skill_root="$2"
-  while [[ "$parent_path" != "$target_root/$skill_root" ]]; do
-    rmdir "$parent_path" 2>/dev/null || break
-    parent_path="$(dirname "$parent_path")"
-  done
-}
-
-reject_symlinked_skill_parent() {
-  local parent_path display_path="$2"
-  parent_path="$(dirname "$1")"
-  while [[ "$parent_path" != "$target_root" ]]; do
-    if [[ -L "$parent_path" ]]; then
-      record_failure "refused symlinked parent for owned file $display_path"
-      return 0
-    fi
-    parent_path="$(dirname "$parent_path")"
-  done
-  return 1
-}
-
 remove_stale_owned_skills() {
   local stale_path target_path display_path skill_root
   local previous_paths desired_paths
@@ -84,7 +63,7 @@ remove_stale_owned_skills() {
     [[ -n "$stale_path" ]] || continue
     target_path="$target_root/$stale_path"
     if [[ "$scope" == global ]]; then display_path="$home_display/$stale_path"; else display_path="$stale_path"; fi
-    if reject_symlinked_skill_parent "$target_path" "$display_path"; then continue; fi
+    if reject_symlinked_parent "$target_path" "$target_root" "owned file $display_path"; then continue; fi
     if [[ -d "$target_path" && ! -L "$target_path" ]]; then
       record_failure "refused directory at owned file path $display_path"
       continue
@@ -97,7 +76,7 @@ remove_stale_owned_skills() {
       .agents/skills/*) skill_root='.agents/skills' ;;
       .claude/skills/*) skill_root='.claude/skills' ;;
     esac
-    remove_empty_skill_parents "$(dirname "$target_path")" "$skill_root"
+    remove_empty_parents "$(dirname "$target_path")" "$target_root/$skill_root"
   done < <(LC_ALL=C comm -23 "$previous_paths" "$desired_paths")
   rm -f "$previous_paths" "$desired_paths"
 }
