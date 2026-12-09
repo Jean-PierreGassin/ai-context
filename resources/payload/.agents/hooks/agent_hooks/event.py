@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 from typing import Any
 
@@ -21,6 +22,20 @@ def agent_name(event: dict[str, Any]) -> str:
     agent_id = file_safe(str(event.get("agent_id") or ""))
 
     return session_name(event) + ("-agent-" + agent_id if agent_id else "")
+
+
+def command(event: dict[str, Any]) -> str:
+    return str((event.get("tool_input") or {}).get("command") or "")
+
+
+def working_directory(event: dict[str, Any]) -> str:
+    return str(event.get("cwd") or os.getcwd())
+
+
+def is_headless() -> bool:
+    entrypoint = os.environ.get("CLAUDE_CODE_ENTRYPOINT", "cli")
+
+    return entrypoint.startswith("sdk-") or entrypoint == "mcp"
 
 
 JOINED_FIELDS = {"reason", "systemMessage"}
@@ -47,10 +62,6 @@ def decide(permission: str, reason: str) -> None:
 
 def deny(reason: str) -> None:
     decide("deny", reason)
-
-
-def ask(reason: str) -> None:
-    decide("ask", reason)
 
 
 def block(reason: str) -> None:

@@ -57,11 +57,10 @@ def advice(module: str, has_uv: bool) -> str:
 
 
 def context(hook_event: dict[str, Any]) -> str:
-    command = str(hook_event.get("tool_input", {}).get("command", ""))
     output = str(hook_event.get("error") or "") + json.dumps(hook_event.get("tool_response") or "")
     modules = dict.fromkeys(match.split(".")[0] for match in MISSING_MODULE.findall(output))
 
-    if not modules or not runs_python(command):
+    if not modules or not runs_python(event.command(hook_event)):
         return ""
 
     has_uv = shutil.which("uv") is not None

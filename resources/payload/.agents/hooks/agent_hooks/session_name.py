@@ -87,8 +87,7 @@ def main_checkout(directory: str) -> str:
 
 
 def listed_areas() -> list[tuple[str, list[str]]]:
-    config = locations.config_file(HOOK_NAME)
-    lines = config.read_text().splitlines() if config.is_file() else []
+    lines = locations.config_lines(HOOK_NAME)
     areas = []
 
     for line in lines:
@@ -118,12 +117,6 @@ def stored_area(stored: dict[str, Any], directory: str) -> str:
         stored["area"] = area_for(directory)
 
     return str(stored["area"])
-
-
-def is_headless() -> bool:
-    entrypoint = os.environ.get("CLAUDE_CODE_ENTRYPOINT", "cli")
-
-    return entrypoint.startswith("sdk-") or entrypoint == "mcp"
 
 
 def store(session_id: str) -> state.JsonStore:
@@ -226,14 +219,8 @@ def terminal_owner(session_id: str) -> dict[str, Any]:
 
 def rex_session_view(location: dict[str, Any]) -> dict[str, Any]:
     rex_session = str(location.get("session_id") or "")
-    completed = run_rex("session", "inspect", rex_session, "--json") if rex_session else None
 
-    try:
-        view = json.loads(completed.stdout) if completed and completed.returncode == 0 else {}
-    except ValueError:
-        return {}
-
-    return view if isinstance(view, dict) else {}
+    return rex_json("session", "inspect", rex_session, "--json") if rex_session else {}
 
 
 def is_unnamed(stored: dict[str, Any], session_id: str, transcript_path: str) -> bool:
@@ -246,12 +233,12 @@ def is_unnamed(stored: dict[str, Any], session_id: str, transcript_path: str) ->
 def on_start(hook_event: dict[str, Any]) -> None:
     session_id = str(hook_event.get("session_id") or "")
 
-    if is_headless() or not session_id:
+    if event.is_headless() or not session_id:
         return
 
     claim_terminal(session_id)
     transcript_path = str(hook_event.get("transcript_path") or "")
-    directory = str(hook_event.get("cwd") or os.getcwd())
+    directory = event.working_directory(hook_event)
 
     def remember(stored: dict[str, Any]) -> dict[str, Any]:
         stored.update(transcript=transcript_path, area=area_for(directory))
@@ -260,7 +247,7 @@ def on_start(hook_event: dict[str, Any]) -> None:
     stored = store(session_id).update(remember)
 
     if hook_event.get("source") == "compact" and is_unnamed(stored, session_id, transcript_path):
-        print(json.dumps({"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": ask(session_id, stored["area"])}}))
+        event.add_context("SessionStart", ask(session_id, stored["area"]))
 
 
 def title_output(stored: dict[str, Any]) -> dict[str, Any]:
@@ -285,7 +272,7 @@ def title_output(stored: dict[str, Any]) -> dict[str, Any]:
 def on_prompt(hook_event: dict[str, Any]) -> None:
     session_id = str(hook_event.get("session_id") or "")
 
-    if is_headless() or not session_id:
+    if event.is_headless() or not session_id:
         return
 
     def decide(stored: dict[str, Any]) -> dict[str, Any]:
@@ -298,14 +285,11 @@ def on_prompt(hook_event: dict[str, Any]) -> None:
             return {}
 
         stored["asks"] = stored.get("asks", 0) + 1
-        area = stored_area(stored, str(hook_event.get("cwd") or os.getcwd()))
+        area = stored_area(stored, event.working_directory(hook_event))
 
         return {"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": ask(session_id, area)}}
 
-    output = store(session_id).update(decide)
-
-    if output:
-        print(json.dumps(output))
+    event.respond(store(session_id).update(decide))
 
 
 def run_rex(*arguments: str) -> subprocess.CompletedProcess[str] | None:
@@ -322,15 +306,19 @@ def run_rex(*arguments: str) -> subprocess.CompletedProcess[str] | None:
         return None
 
 
-def rex_location() -> dict[str, Any]:
-    completed = run_rex("whoami", "--json")
+def rex_json(*arguments: str) -> dict[str, Any]:
+    completed = run_rex(*arguments)
 
     try:
-        location = json.loads(completed.stdout) if completed and completed.returncode == 0 else {}
+        parsed = json.loads(completed.stdout) if completed and completed.returncode == 0 else {}
     except ValueError:
         return {}
 
-    return location if isinstance(location, dict) else {}
+    return parsed if isinstance(parsed, dict) else {}
+
+
+def rex_location() -> dict[str, Any]:
+    return rex_json("whoami", "--json")
 
 
 def renamed(*arguments: str) -> bool:
@@ -389,14 +377,7 @@ def close_if_empty(location: dict[str, Any], rex_session: str) -> str:
 
 
 def area_session(area: str, current: str = "") -> str:
-    completed = run_rex("session", "list", "--json")
-
-    try:
-        listed = json.loads(completed.stdout) if completed and completed.returncode == 0 else {}
-    except ValueError:
-        return ""
-
-    sessions = listed.get("sessions") if isinstance(listed, dict) else None
+    sessions = rex_json("session", "list", "--json").get("sessions")
     matching = [str(session.get("session_id")) for session in sessions or [] if isinstance(session, dict) and session.get("label") == area]
 
     return max((session for session in matching if session != current), default="")
@@ -453,7 +434,7 @@ def count_rejection(stored: dict[str, Any]) -> int:
 def refusal(session_id: str, name: str) -> str:
     stored = store(session_id).load()
 
-    if is_headless():
+    if event.is_headless():
         return "Headless and SDK sessions are not named."
 
     caller = os.environ.get("CLAUDE_CODE_SESSION_ID", "")
@@ -491,7 +472,7 @@ def set_name(session_id: str, name: str) -> int:
         print(refused, file=sys.stderr)
         return 1
 
-    store(session_id).update(lambda stored: stored.update(name=name))
+    store(session_id).merge({"name": name})
     print("Named the session " + json.dumps(name) + ". The session title changes at the next prompt." + rename_rex(session_id, name))
 
     return 0

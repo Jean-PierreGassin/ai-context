@@ -61,17 +61,11 @@ def edits_in_place(arguments: list[str]) -> bool:
 
 
 def has_in_place_sed(command: str) -> bool:
-    for simple_command in shell.commands(command):
-        script = shell.inline_script(simple_command)
-
-        if any(edits_in_place(sed_words) for sed_words in sed_arguments(simple_command)) or (script and has_in_place_sed(script)):
-            return True
-
-    return False
+    return any(edits_in_place(sed_words) for simple_command in shell.nested_commands(command) for sed_words in sed_arguments(simple_command))
 
 
 def main(arguments: list[str]) -> int:
-    if has_in_place_sed(event.read_event().get("tool_input", {}).get("command", "")):
+    if has_in_place_sed(event.command(event.read_event())):
         event.deny(REASON)
 
     return 0
