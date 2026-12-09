@@ -255,6 +255,8 @@ class ReleaseTests(unittest.TestCase):
 
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("deploy is blocked, not on hold", result.stderr)
+        self.assertIn("Once it is on hold, ask the user again with exactly: Release example/app at " + SHORT_SHA + " to production?", result.stderr)
+        self.assertNotIn("Run this again", result.stderr)
         self.assertEqual(self.approvals(), [])
 
     def test_a_build_job_with_the_approve_name_is_refused(self) -> None:

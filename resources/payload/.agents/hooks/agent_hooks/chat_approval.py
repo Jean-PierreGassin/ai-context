@@ -9,6 +9,7 @@ AFFIRMATIVES = {"yes", "yep", "yeah", "go", "release", "deploy", "ship", "approv
 FILLERS = {"please", "ahead", "it", "now", "do", "ok", "okay", "sure", "to", "prod", "production", "thanks", "the", "and"}
 HUMAN = "human"
 QUEUED_COMMAND = "queued_command"
+INTERRUPTED = "[Request interrupted by user"
 WORD = re.compile(r"[a-z0-9']+")
 
 
@@ -56,11 +57,12 @@ def human_text(entry: dict[str, Any]) -> str | None:
         return None
 
     blocks = content_blocks(entry)
+    text = "\n".join(str(block.get("text", "")) for block in blocks if block.get("type") == "text").strip()
 
-    if not is_from_human(entry.get("origin")) or not blocks or any(block.get("type") != "text" for block in blocks):
-        return None
+    if is_from_human(entry.get("origin")) or (text.startswith(INTERRUPTED) and all(block.get("type") == "text" for block in blocks)):
+        return text
 
-    return "\n".join(str(block.get("text", "")) for block in blocks).strip()
+    return None
 
 
 def assistant_text(entry: dict[str, Any]) -> str:
@@ -72,13 +74,16 @@ def assistant_text(entry: dict[str, Any]) -> str:
     return texts[-1] if texts else ""
 
 
-def commands_after(transcript_path: str, approval: str) -> list[str]:
+def commands_after(transcript_path: str, approval: str, current_call: str) -> list[str]:
     entries = read_entries(transcript_path)
     positions = [index for index, entry in enumerate(entries) if entry.get("uuid") == approval]
-    later = entries[positions[-1] + 1 :] if positions else []
-    calls = [block.get("input") or {} for entry in later if entry.get("type") == "assistant" for block in content_blocks(entry) if block.get("type") == "tool_use"]
+    following = entries[positions[-1] + 1 :] if positions else []
+    later = [block for entry in following for block in content_blocks(entry)]
+    answered = {block.get("tool_use_id") for block in later if block.get("type") == "tool_result"}
+    calls = [block for block in later if block.get("type") == "tool_use" and block.get("id") != current_call and block.get("id") in answered]
+    inputs = [call.get("input") for call in calls]
 
-    return [str(call.get("command")) for call in calls if isinstance(call, dict) and "command" in call]
+    return [str(given["command"]) for given in inputs if isinstance(given, dict) and "command" in given]
 
 
 def is_affirmative(text: str, named: frozenset[str] = frozenset()) -> bool:

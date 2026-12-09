@@ -105,10 +105,24 @@ peer() {
   jq -nc --arg text "$1" '{type: "user", isMeta: true, message: {role: "user", content: $text}, origin: {kind: "peer", from: "agent-1"}, promptSource: "system"}'
 }
 
+image_message() {
+  jq -nc --arg text "$1" --arg uuid "u$RANDOM$RANDOM" \
+    '{type: "user", uuid: $uuid, message: {role: "user", content: [{type: "text", text: $text}, {type: "image", source: {type: "base64", media_type: "image/png", data: "AAAA"}}]}, origin: {kind: "human"}, promptSource: "typed"}'
+}
+
+interrupt() {
+  jq -nc --arg text "${1:-[Request interrupted by user]}" --arg uuid "u$RANDOM$RANDOM" '{type: "user", uuid: $uuid, message: {role: "user", content: [{type: "text", text: $text}]}}'
+}
+
+in_flight() {
+  jq -nc --arg command "$1" --arg tool "${tool:-Bash}" \
+    '{type: "assistant", message: {role: "assistant", content: [{type: "tool_use", id: "toolu_current", name: $tool, input: {command: $command}}]}}'
+}
+
 run_with() {
   local hook_script="$1" command="$2" cwd="${3:-$skill}"
-  jq -nc --arg command "$command" --arg cwd "$cwd" --arg transcript "$transcript" \
-    '{session_id: "session", transcript_path: $transcript, cwd: $cwd, hook_event_name: "PreToolUse", tool_name: "Bash", tool_input: {command: $command}}' \
+  jq -nc --arg command "$command" --arg cwd "$cwd" --arg transcript "$transcript" --arg tool "${tool:-Bash}" \
+    '{session_id: "session", transcript_path: $transcript, cwd: $cwd, hook_event_name: "PreToolUse", tool_name: $tool, tool_use_id: "toolu_current", tool_input: {command: $command}}' \
     | sh "$hook_script"
 }
 
@@ -142,7 +156,9 @@ expect 'a missing transcript is denied' deny "$(decision "$script")"
 
 conversation "$(human 'merge it')" "$(assistant "$question")" "$(human 'yes')"
 expect 'a yes to the exact question allows the canonical command' allow "$(decision "$script")"
-conversation "$(human 'merge it')" "$(assistant "$question")" "$(human 'yes')"
+conversation "$(human 'merge it')" "$(assistant "$question")" "$(human 'yes')" "$(in_flight "$script")"
+expect 'the call being decided, already in the transcript, does not use up the yes' allow "$(decision "$script")"
+conversation "$(human 'merge it')" "$(assistant "$question")" "$(human 'yes')" "$(in_flight "$script")"
 expect 'the allow says the user approved in chat' 'The user approved releasing example/app at 0123abc in chat.' "$(reason "$script")"
 expect 'the yes is used once' deny "$(decision "$script")"
 expect 'the second run says the yes was used' 'That yes was already used for a release. Ask again in your reply before releasing again.' "$(reason "$script")"
@@ -152,18 +168,33 @@ expect 'a release already run after the yes uses it up, even without the record'
 conversation "$(human 'merge it')" "$(assistant "$question")" "$(human 'yes')" "$(tool_call 'cat scripts/release.py')"
 expect 'reading the script after the yes does not use it up' allow "$(decision "$script")"
 
-conversation "$(assistant "$question")" "$(human 'Yes')"
+conversation "$(assistant "$question")" "$(human 'Yes')" "$(in_flight "$relative")"
 expect 'a relative path resolved from the working folder allows' allow "$(decision "$relative")"
-conversation "$(assistant "$question")" "$(human 'yes')"
+conversation "$(assistant "$question")" "$(human 'yes')" "$(in_flight "python3 $skill/scripts/release.py example/app 0123abcdef0123456789")"
 expect 'a full sha starting with the one asked about allows' allow "$(decision "python3 $skill/scripts/release.py example/app 0123abcdef0123456789")"
-conversation "$(assistant 'Release example/app at 0123abcdef0123456789 to production?')" "$(human 'go ahead')"
+conversation "$(assistant 'Release example/app at 0123abcdef0123456789 to production?')" "$(human 'go ahead')" "$(in_flight "$script")"
 expect 'a short sha the question names in full allows' allow "$(decision "$script")"
-conversation "$(assistant "$question")" "$(human_blocks 'Ship it')"
+conversation "$(assistant "$question")" "$(human_blocks 'Ship it')" "$(in_flight "$script")"
 expect 'a yes in text blocks allows' allow "$(decision "$script")"
-conversation "$(assistant "$question")" "$(queued 'yes, release example/app 0123abc')"
+conversation "$(assistant "$question")" "$(image_message 'yes')" "$(in_flight "$script")"
+expect 'a yes typed with a pasted image allows' allow "$(decision "$script")"
+conversation "$(assistant "$question")" "$(queued 'yes, release example/app 0123abc')" "$(in_flight "$script")"
 expect 'a yes typed while the agent works allows' allow "$(decision "$script")"
-conversation "$(assistant "$question")" "$(human 'yes')" "$(tool_call 'gh pr view 12')" "$(notification '<task-notification>done</task-notification>')" "$(meta 'Stop hook feedback: check')"
+conversation "$(assistant "$question")" "$(human 'yes')" "$(tool_call 'gh pr view 12')" "$(notification '<task-notification>done</task-notification>')" \
+  "$(meta 'Stop hook feedback: check')" "$(in_flight "$script")"
 expect 'notifications and hook feedback after the yes neither void nor approve' allow "$(decision "$script")"
+conversation "$(assistant "$question  ")" "$(human 'yes')" "$(in_flight "$script")"
+expect 'whitespace after the question allows' allow "$(decision "$script")"
+tool=Monitor
+conversation "$(assistant 'Merged #12.')"
+expect 'the release script through Monitor without a yes is denied' deny "$(decision "$script")"
+expect 'a raw approval through Monitor is denied' deny "$(decision 'circleci api api/v2/workflow/1111/approve/2222 -X POST')"
+conversation "$(assistant "$question")" "$(human 'yes')" "$(in_flight "$script")"
+expect 'the release script through Monitor after a yes allows' allow "$(decision "$script")"
+tool=PowerShell
+conversation "$(assistant 'Merged #12.')"
+expect 'the release script through PowerShell without a yes is denied' deny "$(decision "$script")"
+tool=Bash
 
 for answer in 'no' 'not yet' "don't" 'wait' 'yes, but wait for the smoke tests' 'the deploy looks risky today' \
   "I'd rather release tomorrow" 'let me check with the team before we ship' 'go check staging first' 'release?'; do
@@ -173,7 +204,10 @@ done
 for asked in 'Should I skip the release of example/app at 0123abc?' 'Should I hold off deploying example/app 0123abc until Monday?' \
   'Did the deploy of example/app at 0123abc fail?' 'Release example/app-admin at 0123abc to production?' \
   'Release example/app at 0999fff to production?' 'Release example/app at 0123abc to production? Release example/app at 0123abc to production?' \
-  'Merged 0123abc into example/app; the production deploy is on hold. Want me to keep watching?' 'Release `example/app` at `0123abc` to production?'; do
+  'Merged 0123abc into example/app; the production deploy is on hold. Want me to keep watching?' 'Release `example/app` at `0123abc` to production?' \
+  'Release example/app at 0123abc to production? Or should I wait for the smoke tests first?' \
+  'Once staging is green I will ask: Release example/app at 0123abc to production? For now, want me to keep watching staging?' \
+  'Release example/app at 0123abc to production? The smoke tests passed.'; do
   conversation "$(assistant "$asked")" "$(human 'yes')"
   expect "a yes to '$asked' is denied" deny "$(decision "$script")"
 done
@@ -184,6 +218,15 @@ conversation "$(assistant "$question")" "$(human 'yes')" "$(assistant 'Releasing
 expect 'a stop typed while the agent works voids the yes' deny "$(decision "$script")"
 conversation "$(assistant "$question")" "$(human 'yes')" "$(human 'actually, what does it change?')"
 expect 'a later human message voids the yes' deny "$(decision "$script")"
+conversation "$(assistant "$question")" "$(human 'yes')" "$(tool_call 'gh pr checks 12')" "$(image_message 'wait, the site is down, see this')"
+expect 'a later message with a pasted image voids the yes' deny "$(decision "$script")"
+conversation "$(assistant "$question")" "$(image_message 'what is this error?')"
+expect 'a pasted image whose text is not a yes is denied' deny "$(decision "$script")"
+for stop in '[Request interrupted by user]' '[Request interrupted by user for tool use]'; do
+  conversation "$(assistant "$question")" "$(human 'yes')" "$(tool_call 'gh pr checks 12')" "$(interrupt "$stop")" \
+    "$(notification '<task-notification>build done</task-notification>')" "$(assistant 'The build finished.')"
+  expect "an interrupt ($stop) after the yes voids it" deny "$(decision "$script")"
+done
 conversation "$(human 'merge it')" "$(assistant "$question")" "$(sdk_prompt 'yes')"
 expect 'a headless prompt is not the user' deny "$(decision "$script")"
 conversation "$(human 'merge it')" "$(assistant "$question")" "$(compact_summary 'yes')"

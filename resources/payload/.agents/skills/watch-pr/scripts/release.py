@@ -187,7 +187,7 @@ def provider_for(settings: Settings) -> Provider:
     return PROVIDERS[settings.provider]()
 
 
-def approval_job(provider: Provider, workflows: list[Workflow], settings: Settings) -> tuple[str, Job]:
+def approval_job(provider: Provider, workflows: list[Workflow], settings: Settings, question: str) -> tuple[str, Job]:
     named = [(workflow, job) for workflow in workflows for job in provider.jobs(workflow.id) if job.name == settings.approve and job.kind == "approval"]
     approved = [(workflow, job) for workflow, job in named if job.status == "success"]
 
@@ -207,7 +207,10 @@ def approval_job(provider: Provider, workflows: list[Workflow], settings: Settin
     workflow, job = latest[0]
 
     if job.status != "on_hold":
-        raise Refusal(settings.approve + " is " + job.status + ", not on hold, in workflow " + workflow.id + ", the newest for this commit. Run this again once it is on hold.")
+        raise Refusal(
+            settings.approve + " is " + job.status + ", not on hold, in workflow " + workflow.id + ", the newest for this commit. "
+            "The user's yes is used up. Once it is on hold, ask the user again with exactly: " + question
+        )
 
     return workflow.id, job
 
@@ -310,7 +313,7 @@ def release(repository: str, commit: str) -> int:
     if not workflows:
         raise Refusal("No " + provider.label + " workflow reported on " + short + " in its commit statuses or check runs ran on " + default_branch + ".")
 
-    workflow, job = approval_job(provider, workflows, settings)
+    workflow, job = approval_job(provider, workflows, settings, "Release " + repository + " at " + short + " to production?")
     print(repository + " " + short + " is on " + default_branch + "; " + provider.label + " workflow " + workflow + ".", flush=True)
 
     if job.status == "success":

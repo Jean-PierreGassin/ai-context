@@ -175,7 +175,7 @@ test_project_install() {
   assert_jq '[.hooks.PreToolUse[] | select(.matcher == "Bash") | .hooks[].command | select(test("merge-gate[.]sh"))] | length == 1' \
     "$project_root/.claude/settings.json"
   [[ -f "$project_root/.agents/hooks/merge-gate.sh" && -f "$project_root/.agents/hooks/agent_hooks/merge_gate.py" ]]
-  assert_jq '[.hooks.PreToolUse[] | select(.matcher == "Bash") | .hooks[] | select(.command | test("release-gate[.]sh")) | .onFailure] == ["block"]' \
+  assert_jq '[.hooks.PreToolUse[] | {matcher, hook: .hooks[]} | select(.hook.command | test("release-gate[.]sh")) | [.matcher, .hook.onFailure]] == [["Bash|Monitor|PowerShell", "block"]]' \
     "$project_root/.claude/settings.json"
   [[ -f "$project_root/.agents/hooks/release-gate.sh" && -f "$project_root/.agents/hooks/agent_hooks/release_gate.py" ]]
   [[ -f "$project_root/.agents/skills/watch-pr/scripts/release.py" ]]

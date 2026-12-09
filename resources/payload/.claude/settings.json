@@ -112,13 +112,18 @@
           },
           {
             "type": "command",
-            "command": "sh \"$CLAUDE_PROJECT_DIR/.agents/hooks/release-gate.sh\"",
+            "command": "sh \"$CLAUDE_PROJECT_DIR/.agents/hooks/review-trigger.sh\"",
             "timeout": 5,
             "onFailure": "block"
-          },
+          }
+        ]
+      },
+      {
+        "matcher": "Bash|Monitor|PowerShell",
+        "hooks": [
           {
             "type": "command",
-            "command": "sh \"$CLAUDE_PROJECT_DIR/.agents/hooks/review-trigger.sh\"",
+            "command": "sh \"$CLAUDE_PROJECT_DIR/.agents/hooks/release-gate.sh\"",
             "timeout": 5,
             "onFailure": "block"
           }

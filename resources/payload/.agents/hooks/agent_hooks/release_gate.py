@@ -172,9 +172,12 @@ def same_commit(first: str, second: str) -> bool:
 
 def asks_about(repository: str, commit: str) -> Callable[[str], bool]:
     def check(reply: str) -> bool:
-        questions = QUESTION.findall(reply)
+        questions = list(QUESTION.finditer(reply))
 
-        return len(questions) == 1 and questions[0][0].lower() == repository.lower() and same_commit(questions[0][1], commit)
+        if len(questions) != 1 or reply[questions[0].end() :].strip():
+            return False
+
+        return questions[0][1].lower() == repository.lower() and same_commit(questions[0][2], commit)
 
     return check
 
@@ -197,7 +200,7 @@ def use_approval(approval: str) -> None:
         used.write(approval + "\n")
 
 
-def decide(command_line: str, directory: str | None, transcript: str) -> None:
+def decide(command_line: str, directory: str | None, transcript: str, current_call: str) -> None:
     commands = list(all_commands(command_line, directory))
     denials = [denial for denial in map(ci_denial, commands) if denial]
 
@@ -216,7 +219,7 @@ def decide(command_line: str, directory: str | None, transcript: str) -> None:
 
     if not approval:
         event.deny(ask_first(repository, commit))
-    elif approval in used_approvals() or any(canonical(earlier, directory)[0] for earlier in chat_approval.commands_after(transcript, approval)):
+    elif approval in used_approvals() or any(canonical(earlier, directory)[0] for earlier in chat_approval.commands_after(transcript, approval, current_call)):
         event.deny(USED)
     else:
         use_approval(approval)
@@ -227,6 +230,6 @@ def main(arguments: list[str]) -> int:
     hook_event = event.read_event()
     command_line = str(hook_event.get("tool_input", {}).get("command", ""))
 
-    decide(command_line, hook_event.get("cwd") or None, str(hook_event.get("transcript_path") or ""))
+    decide(command_line, hook_event.get("cwd") or None, str(hook_event.get("transcript_path") or ""), str(hook_event.get("tool_use_id") or ""))
 
     return 0
