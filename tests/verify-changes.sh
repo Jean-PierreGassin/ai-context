@@ -467,9 +467,9 @@ printf '#!/bin/sh\n' >"$temporary_root/pythons/python3.12"
 chmod +x "$temporary_root/pythons/python3.12"
 pick_python='import sys; sys.path.insert(0, sys.argv[1]); sys.version_info = (3, 9, 6); from agent_hooks import verify_changes; print(verify_changes.linters_python())'
 hooks_directory="$repository_root/resources/payload/.agents/hooks"
-expect 'an older python3 hands the linters to a newer python3.N on PATH' "^$temporary_root/pythons/python3.12$" "$(PATH="$temporary_root/pythons" "$(command -v python3)" -I -c "$pick_python" "$hooks_directory")"
-expect 'with no newer Python the style check still runs on python3' '^python3$' "$(PATH="$temporary_root" "$(command -v python3)" -I -c "$pick_python" "$hooks_directory")"
-expect 'a new enough python3 keeps its own interpreter' "^$(command -v python3 | sed 's/[.]/[.]/g')|^/" "$(python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); from agent_hooks import verify_changes; print(verify_changes.linters_python())' "$hooks_directory")"
+expect 'an older python3 hands the linters to a newer python3.N on PATH' "^$temporary_root/pythons/python3.12$" "$(PATH="$temporary_root/pythons" "$(command -v python3)" -I -B -c "$pick_python" "$hooks_directory")"
+expect 'with no newer Python the style check still runs on python3' '^python3$' "$(PATH="$temporary_root" "$(command -v python3)" -I -B -c "$pick_python" "$hooks_directory")"
+expect 'a new enough python3 keeps its own interpreter' '^/' "$(python3 -I -B -c 'import sys; sys.path.insert(0, sys.argv[1]); from agent_hooks import verify_changes; print(verify_changes.linters_python())' "$hooks_directory")"
 
 if ((failures > 0)); then
   exit 1
