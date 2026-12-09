@@ -57,6 +57,15 @@
         "Starts an interactive agent in its own terminal tab rather than a background subagent",
         "Opens the tab in a terminal session labelled with the area alone, not with the task or the ticket"
       ]
+    },
+    {
+      "id": "rex-tabs-through-the-helper",
+      "category": "regression",
+      "prompt": "Rex is running. Dispatch ABC-211 and ABC-212, two fixes in the same repository, as agents I can watch.",
+      "expectations": [
+        "Opens each agent with the skill's `agent-tab.py` script, giving the worktree, the tab label and the agent command",
+        "Never runs `rex new` to open an agent"
+      ]
     }
   ]
 }

@@ -21,6 +21,12 @@
             "command": "sh \"$(git rev-parse --show-toplevel)/.agents/hooks/block-sed-in-place.sh\"",
             "timeout": 5,
             "statusMessage": "Checking for in-place sed"
+          },
+          {
+            "type": "command",
+            "command": "sh \"$(git rev-parse --show-toplevel)/.agents/hooks/block-rex-new.sh\"",
+            "timeout": 5,
+            "statusMessage": "Checking for a new Rex session"
           }
         ]
       }

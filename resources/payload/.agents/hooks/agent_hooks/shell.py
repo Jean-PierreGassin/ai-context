@@ -18,6 +18,7 @@ WRAPPER_OPTIONS_WITH_VALUES = {
     "sudo": {"-u", "-g", "-C", "-D", "-h", "-p", "-R", "-r", "-T", "-t", "-U"},
     "env": {"-u", "-C", "-P"},
 }
+SHELLS = {"sh", "bash", "zsh", "dash"}
 COMMAND_PREFIXES = {"then", "do", "else", "elif", "if", "while", "until", "{", "!", *WRAPPERS}
 DECLARATIONS = {"export", "local", "declare"}
 GIT_OPTIONS_WITH_VALUES = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env"}
@@ -254,6 +255,20 @@ def commands(command: str, directory: str | None = None) -> Iterator[SimpleComma
             location.directory, location.previous = saved_locations.pop()
 
     yield from finish()
+
+
+def inline_script(command: SimpleCommand) -> str:
+    if command.name not in SHELLS:
+        return ""
+
+    for index, word in enumerate(command.words[1:-1], 1):
+        if not word.startswith("-"):
+            return ""
+
+        if "c" in word[1:]:
+            return command.words[index + 1]
+
+    return ""
 
 
 def parse_arguments(

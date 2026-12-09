@@ -1,0 +1,142 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+unset CDPATH
+repository_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+readonly repository_root
+temporary_root="$(mktemp -d "${TMPDIR:-/tmp}/ai-context-agent-tab-test.XXXXXX")"
+readonly temporary_root
+trap 'rm -rf "$temporary_root"' EXIT
+
+readonly payload_copy="$temporary_root/agents with space"
+readonly helper="$payload_copy/skills/dispatch-session/scripts/agent-tab.py"
+readonly stub_bin="$temporary_root/stub-bin"
+readonly rex_calls="$temporary_root/rex-calls"
+readonly repositories="$temporary_root/repositories"
+readonly outside="$temporary_root/outside"
+export HOME="$temporary_root/home"
+export XDG_CONFIG_HOME="$temporary_root/config"
+export XDG_STATE_HOME="$temporary_root/state"
+export XDG_CACHE_HOME="$temporary_root/cache"
+export REX_STUB_CALLS="$rex_calls"
+export REX_STUB_SESSIONS="$temporary_root/sessions.json"
+export REX_STUB_FAIL=
+
+mkdir -p "$payload_copy" "$stub_bin" "$HOME" "$XDG_CONFIG_HOME/agents" "$outside"
+cp -R "$repository_root/resources/payload/.agents/." "$payload_copy/"
+
+cat >"$stub_bin/rex" <<'EOF'
+#!/bin/sh
+if [ "$1 $2" = "session list" ]; then
+  cat "$REX_STUB_SESSIONS"
+  exit 0
+fi
+printf '%s\n' "$*" >>"$REX_STUB_CALLS"
+case "$1" in "$REX_STUB_FAIL")
+  echo "rex refused $1" >&2
+  exit 1
+  ;;
+esac
+if [ "$1" = new ]; then
+  printf '{"session_id":"session:created","initial_windows":[{"window_id":"window:first","block_ids":["block:first"]}]}\n'
+else
+  printf '{"window_id":"window:added","block_ids":["block:added"]}\n'
+fi
+EOF
+chmod +x "$stub_bin/rex"
+
+git init -q "$repositories/seat-map"
+git -C "$repositories/seat-map" -c user.name=test -c user.email=test@example.com commit -q --allow-empty -m init
+git -C "$repositories/seat-map" worktree add -q "$repositories/worktrees/fix-rounding" -b fix-rounding
+
+failures=0
+
+expect() {
+  local label="$1" expected="$2" actual="$3"
+
+  if [[ "$actual" == "$expected" ]]; then
+    return
+  fi
+
+  printf 'FAIL %s:\n  expected %s\n  got      %s\n' "$label" "$expected" "$actual" >&2
+  failures=$((failures + 1))
+}
+
+sessions() {
+  printf '%s' "$1" >"$REX_STUB_SESSIONS"
+}
+
+open_tab() {
+  local status=0 output
+
+  : >"$rex_calls"
+  output="$(PATH="$stub_bin:$PATH" python3 "$helper" "$@" 2>&1)" || status=$?
+  printf '%s\n%s' "$status" "$output"
+}
+
+calls() {
+  cat "$rex_calls"
+}
+
+physical() {
+  (cd "$1" && pwd -P)
+}
+
+seat_map="$(physical "$repositories/seat-map")"
+fix_rounding="$(physical "$repositories/worktrees/fix-rounding")"
+outside_folder="$(physical "$outside")"
+
+sessions '{"sessions":[
+  {"session_id":"session:01a","label":"Seat-Map"},
+  {"session_id":"session:01c","label":"Seat-Map"},
+  {"session_id":"session:01b","label":"Seat-Map"},
+  {"session_id":"session:01d","label":"Seat-Map work"},
+  {"session_id":"session:01e","label":"seat-map"}]}'
+expect 'a tab opens in the newest session labelled exactly with the area' $'0\nsession:01c window:added' \
+  "$(open_tab "$seat_map" 'Bug fix - invoice rounding' -- claude --model sonnet)"
+expect 'the tab is labelled, runs the command in the folder and keeps focus where it was' \
+  "window new -s session:01c --focus=false --cwd $seat_map --json Bug fix - invoice rounding -- claude --model sonnet" "$(calls)"
+
+expect 'a worktree opens a tab in its main checkout area' $'0\nsession:01c window:added' \
+  "$(open_tab "$fix_rounding" 'Feature - row labels' -- claude)"
+expect 'the worktree tab starts in the worktree' \
+  "window new -s session:01c --focus=false --cwd $fix_rounding --json Feature - row labels -- claude" "$(calls)"
+
+expect 'a relative folder is resolved' $'0\nsession:01c window:added' "$(cd "$repositories" && open_tab seat-map 'Docs - setup' -- claude)"
+expect 'the relative folder is passed as an absolute path' \
+  "window new -s session:01c --focus=false --cwd $seat_map --json Docs - setup -- claude" "$(calls)"
+
+sessions '{"sessions":[{"session_id":"session:01d","label":"Seat-Map work"}]}'
+expect 'without an area session, one is created labelled with the area' $'0\nsession:created window:first' \
+  "$(open_tab "$seat_map" 'Bug fix - invoice rounding' -- claude)"
+expect 'the new area session starts with the tab' \
+  "new Seat-Map --window Bug fix - invoice rounding --cwd $seat_map --json -- claude" "$(calls)"
+
+printf 'Storefront: %s/seat-*\n' "$repositories" >"$XDG_CONFIG_HOME/agents/session-name"
+sessions '{"sessions":[{"session_id":"session:01f","label":"Storefront"}]}'
+expect 'the area list decides the area' $'0\nsession:01f window:added' "$(open_tab "$seat_map" 'Spike - basket' -- claude)"
+rm "$XDG_CONFIG_HOME/agents/session-name"
+
+sessions '{"sessions":[{"session_id":"session:01a","label":"Seat-Map"}]}'
+expect 'outside a repository a session labelled with the tab label is created' $'0\nsession:created window:first' \
+  "$(open_tab "$outside" 'Spike - notes' -- claude)"
+expect 'outside a repository the tab label names the session' "new Spike - notes --window Spike - notes --cwd $outside_folder --json -- claude" "$(calls)"
+
+expect 'a missing command is a usage error' '2' "$(open_tab "$seat_map" 'Bug fix - x' | head -n 1)"
+expect 'an empty command is a usage error' '2' "$(open_tab "$seat_map" 'Bug fix - x' -- | head -n 1)"
+expect 'an empty label is a usage error' '2' "$(open_tab "$seat_map" '' -- claude | head -n 1)"
+expect 'a folder that does not exist is refused' $'2\nnot a folder: '"$temporary_root/missing" \
+  "$(open_tab "$temporary_root/missing" 'Bug fix - x' -- claude)"
+expect 'a usage error calls no rex' '' "$(calls)"
+
+expect 'a refused tab is reported' $'1\nrex refused window' "$(REX_STUB_FAIL=window open_tab "$seat_map" 'Bug fix - x' -- claude)"
+
+expect 'the helper keeps its state in the XDG state folder' 'yes' "$([[ -d "$XDG_STATE_HOME/agents/agent-tab" ]] && echo yes)"
+expect 'the helper writes nothing to the home folder' '' "$(find "$HOME" -mindepth 1)"
+expect 'the helper writes no bytecode into the payload' '' "$(find "$payload_copy" -name __pycache__)"
+
+if ((failures > 0)); then
+  exit 1
+fi
+
+printf 'agent-tab tests passed\n'

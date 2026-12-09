@@ -51,10 +51,11 @@ Later installs update packaged skill files and remove only stale files it previo
 
 ## Hooks
 
-Rules a machine can check run as hooks. Rules that need judgement are plain-English instructions in `AGENTS.md`. Five more hooks:
+Rules a machine can check run as hooks. Rules that need judgement are plain-English instructions in `AGENTS.md`. Six more hooks:
 
 - `migration-generator` refuses a hand-written Laravel migration and points to `php artisan make:migration`.
 - `block-sed-in-place` refuses `sed -i` in any form (`-i ''`, `-i.bak`, `-I`, `--in-place`, combined flags, through `xargs`, `find -exec` or `sh -c`) and points to Edit or Write. In-place `sed` differs between GNU and BSD, and the edit tools keep every change visible. It only reads the command and never runs anything; read-only `sed` is allowed.
+- `block-rex-new` refuses an agent's `rex new` or `rex session new` (also through wrappers, `cd` and `sh -c`) whose `-c` folder, or working directory, has an area, and points to `agent-tab.py`, so agents share the area's session instead of opening one per task. Sessions on another server (`-S`) and folders with no area are allowed; your own commands never pass through it.
 - `explain-tool-errors` adds one line after a failed shell command whose output shows a BSD flag given to a GNU tool: `stat -f` formats and `cp -c`. Each hint comes once per session and agent.
 - `watch-pr` tells Claude to keep watching a pull request with the `watch-pr` skill after it opens one with `gh pr create`, marks one ready with `gh pr ready`, or pushes a branch whose pull request is open. A push counts only once the remote-tracking branch matches the pushed commit, so a rejected push, a tag push or a deletion says nothing. It asks `gh pr view` only after a push, gives it 3 seconds, and stays silent when `gh` is missing or signed out.
 - `session-name` names each interactive Claude session once, as `<TICKET-KEY> - <Area> - <what it does>`, or `<Area> - <Kind> - <what it does>` without a ticket. Headless and SDK runs (`claude -p`, `CLAUDE_CODE_ENTRYPOINT` `sdk-*` or `mcp`) are skipped.
@@ -70,6 +71,8 @@ Website: ~/code/website ~/code/website-*
 Storefront: */storefront
 Tooling
 ```
+
+The `dispatch-session` skill opens each agent as a tab of its area's Rex session with `python3 ~/.agents/skills/dispatch-session/scripts/agent-tab.py <dir> <label> -- <command>`. It resolves the area for the folder, picks the newest session labelled exactly with it or creates one, opens the tab there without taking focus, and prints the session and window ids. A folder with no area gets a new session labelled with the tab's label.
 
 The installer turns off Rex's own session naming, which asks for lowercase-hyphen labels, by adding `--feature-session-naming=false` to Rex's Claude and Codex `SessionStart` hooks and its skill stubs in `.claude/skills/rex` and `.agents/skills/rex`, as `rex skill setup --session-naming=false` would. Rollback undoes each of these only while it still holds what the install wrote, and names any it leaves. A project install leaves out the `session-name` hook, and says so, while Rex in your home directory still asks for its own names; `ai-context install --global` turns that off.
 
