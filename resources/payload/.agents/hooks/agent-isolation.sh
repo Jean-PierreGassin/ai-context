@@ -1,9 +1,0 @@
-#!/bin/sh
-input="$(cat)"
-
-case "$input" in
-  *isolation*worktree*) ;;
-  *) exit 0 ;;
-esac
-
-printf '%s' "$input" | exec python3 -I -S -X pycache_prefix="${XDG_CACHE_HOME:-$HOME/.cache}/agent-hooks" "$(dirname "$0")/agent_hooks/main.py" agent-isolation "$@"

@@ -102,11 +102,6 @@
           },
           {
             "type": "command",
-            "command": "sh \"$CLAUDE_PROJECT_DIR/.agents/hooks/foreground-sleep.sh\"",
-            "timeout": 5
-          },
-          {
-            "type": "command",
             "command": "sh \"$CLAUDE_PROJECT_DIR/.agents/hooks/block-rex-new.sh\"",
             "timeout": 5
           },
@@ -125,16 +120,6 @@
             "type": "command",
             "command": "sh \"$CLAUDE_PROJECT_DIR/.agents/hooks/verify-changes.sh\" before-tool",
             "timeout": 10
-          }
-        ]
-      },
-      {
-        "matcher": "Agent|Task",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "sh \"$CLAUDE_PROJECT_DIR/.agents/hooks/agent-isolation.sh\"",
-            "timeout": 5
           }
         ]
       }

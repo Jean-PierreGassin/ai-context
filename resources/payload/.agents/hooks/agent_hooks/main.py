@@ -7,13 +7,11 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
 
 HOOK_MODULES = {
-    "agent-isolation": "agent_hooks.agent_isolation",
     "block-no-verify": "agent_hooks.block_no_verify",
     "block-rex-new": "agent_hooks.block_rex_new",
     "block-sed-in-place": "agent_hooks.block_sed_in_place",
     "broad-delete": "agent_hooks.broad_delete",
     "explain-tool-errors": "agent_hooks.explain_tool_errors",
-    "foreground-sleep": "agent_hooks.foreground_sleep",
     "keep-cwd": "agent_hooks.keep_cwd",
     "merge-gate": "agent_hooks.merge_gate",
     "missing-module": "agent_hooks.missing_module",
@@ -23,11 +21,9 @@ HOOK_MODULES = {
     "watch-pr": "agent_hooks.watch_pr",
 }
 HOOK_EVENTS = {
-    "agent-isolation": "PreToolUse",
     "block-no-verify": "PreToolUse",
     "block-rex-new": "PreToolUse",
     "broad-delete": "PreToolUse",
-    "foreground-sleep": "PreToolUse",
     "keep-cwd": "PreToolUse",
     "merge-gate": "PreToolUse",
     "missing-module": "PostToolUseFailure",
