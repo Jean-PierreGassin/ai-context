@@ -82,6 +82,11 @@ tasks:
     cmds:
       - ./bin/ai-context --task-run --caller-dir '{{.CALLER_DIR}}' rollback --help
 
+  hooks:status:
+    desc: Summarise hook runs
+    cmds:
+      - ./bin/ai-context --task-run --caller-dir '{{.CALLER_DIR}}' hooks status
+
   test:
     desc: Run the regression suite
     cmds:
@@ -95,8 +100,11 @@ tasks:
       - bash ./tests/retired-managed-files.sh
       - bash ./tests/verify-changes.sh
       - bash ./tests/block-no-verify.sh
+      - bash ./tests/block-sed-in-place.sh
+      - bash ./tests/explain-tool-errors.sh
       - bash ./tests/watch-pr.sh
       - bash ./tests/session-name.sh
+      - bash ./tests/hook-health.sh
       - bash ./tests/background-tasks.sh
       - bash ./tests/weakening.sh
       - bash ./tests/php-style-check.sh

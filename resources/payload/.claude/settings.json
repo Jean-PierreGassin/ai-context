@@ -5,15 +5,16 @@
     "allow": [
       "EnterWorktree",
       "Bash(git push:*)",
-      "Bash(gh pr create:*)",
-      "Bash(gh pr merge:*)"
+      "Bash(gh pr create:*)"
     ],
     "deny": [
       "Edit(.env)",
       "Edit(**/.env)"
     ],
     "defaultMode": "auto",
-    "ask": []
+    "ask": [
+      "Bash(gh pr merge:*)"
+    ]
   },
   "autoMode": {
     "allow": [
@@ -21,7 +22,7 @@
       "Creating local git commits in the working repository without asking first: the user lets Claude commit finished, checked work without approval.",
       "Pushing the current branch to the working repository's own remote once the user has approved the push in this session. Approving a Plannotator review does not count as approving the push.",
       "Opening a pull request with gh pr create in the working repository once the push has been approved, without asking again.",
-      "Merging a pull request with gh pr merge in the working repository when the user asked in this session for that pull request to be merged: that request is the human approval.",
+      "Merging a pull request with gh pr merge only through its permission prompt: the user approves each merge there, even one they asked for earlier in the session.",
       "Creating and removing git worktrees under .claude/worktrees/ and deleting their local and remote branches once their commits are pushed or merged."
     ]
   },
@@ -49,6 +50,12 @@
           {
             "type": "command",
             "command": "sh \"$CLAUDE_PROJECT_DIR/.agents/hooks/block-no-verify.sh\"",
+            "timeout": 5,
+            "onFailure": "block"
+          },
+          {
+            "type": "command",
+            "command": "sh \"$CLAUDE_PROJECT_DIR/.agents/hooks/block-sed-in-place.sh\"",
             "timeout": 5
           }
         ]
@@ -116,6 +123,18 @@
             "type": "command",
             "command": "sh \"$CLAUDE_PROJECT_DIR/.agents/hooks/verify-changes.sh\" edit",
             "timeout": 30
+          }
+        ]
+      }
+    ],
+    "PostToolUseFailure": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh \"$CLAUDE_PROJECT_DIR/.agents/hooks/explain-tool-errors.sh\"",
+            "timeout": 5
           }
         ]
       }

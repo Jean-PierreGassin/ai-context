@@ -26,12 +26,14 @@ dropped_hook_scripts='[]'
 readonly payload_root="$repository_root/resources/payload"
 readonly legacy_ownership="$repository_root/resources/previous-owned-skill-paths.txt"
 readonly retired_managed_files="$repository_root/resources/retired-managed-files.txt"
+readonly legacy_permissions="$repository_root/resources/previous-owned-permissions.txt"
 target_root="$(resolve_target_root "$scope" "$caller_dir")"
 readonly target_root
 
 # Claude Code reads skills from its own root, so every canonical skill path is also installed under .claude/skills.
 desired_skill_paths() {
-  find "$payload_root/.agents/skills" -type f -print \
+  payload_files "$payload_root/.agents/skills" \
+    | tr '\0' '\n' \
     | sed "s|^$payload_root/||" \
     | sed -e 'p' -e 's|^\.agents/|.claude/|' \
     | sort
@@ -100,6 +102,23 @@ remove_stale_owned_skills() {
   rm -f "$previous_paths" "$desired_paths"
 }
 
+managed_directories() {
+  payload_files "$payload_root" \
+    | tr '\0' '\n' \
+    | sed "s|^$payload_root/||" \
+    | awk -F/ 'NF > 2 { print $1 "/" $2 }' \
+    | sed -e 'p' -e 's|^\.agents/skills$|.claude/skills|' \
+    | LC_ALL=C sort -u
+}
+
+remove_bytecode_caches() {
+  local managed_directory
+  while IFS= read -r managed_directory; do
+    [[ -d "$target_root/$managed_directory" && ! -L "$target_root/$managed_directory" ]] || continue
+    find "$target_root/$managed_directory" -name __pycache__ -type d -prune -exec rm -rf -- {} +
+  done < <(managed_directories)
+}
+
 install_claude_skills() {
   local display_prefix="$1" source_path
   while IFS= read -r -d '' source_path; do
@@ -108,7 +127,7 @@ install_claude_skills() {
       "$source_path" \
       "$target_root/.claude/skills/$relative_path" \
       "${display_prefix}.claude/skills/$relative_path"
-  done < <(find "$payload_root/.agents/skills" -type f -print0 | sort -z)
+  done < <(payload_files "$payload_root/.agents/skills")
 }
 
 install_project() {
@@ -122,7 +141,7 @@ install_project() {
         ;;
     esac
     copy_managed_file "$source_path" "$target_root/$relative_path" "$relative_path"
-  done < <(find "$payload_root" -type f -print0 | sort -z)
+  done < <(payload_files "$payload_root")
   install_claude_skills ''
 
   ensure_import "$target_root/CLAUDE.md" '@AGENTS.md' 'CLAUDE.md'
@@ -151,14 +170,16 @@ install_project() {
   rm -f "$skill_ignore"
 }
 
-install_global() {
+install_global_instructions() {
   local global_instructions
   global_instructions="$temporary_root/agents"
   absolutise_agents_paths "$payload_root/AGENTS.md" "$global_instructions"
   copy_managed_file "$global_instructions" "$target_root/.agents/AGENTS.md" "$home_display/.agents/AGENTS.md"
   copy_managed_file "$global_instructions" "$target_root/.codex/AGENTS.md" "$home_display/.codex/AGENTS.md"
   rm -f "$global_instructions"
+}
 
+install_global_payload_files() {
   while IFS= read -r -d '' source_path; do
     local relative_path="${source_path#"$payload_root/.agents/"}"
     case "$relative_path" in
@@ -175,13 +196,13 @@ install_global() {
           "$home_display/.agents/$relative_path"
         ;;
     esac
-  done < <(find "$payload_root/.agents" -type f -print0 | sort -z)
+  done < <(payload_files "$payload_root/.agents")
 
   while IFS= read -r -d '' source_path; do
     local relative_path="${source_path#"$payload_root/.claude/"}"
     if [[ "$relative_path" == settings.json ]]; then continue; fi
     copy_managed_file "$source_path" "$target_root/.claude/$relative_path" "$home_display/.claude/$relative_path"
-  done < <(find "$payload_root/.claude" -type f -print0 | sort -z)
+  done < <(payload_files "$payload_root/.claude")
   install_claude_skills "$home_display/"
 
   local global_claude_instructions
@@ -189,7 +210,9 @@ install_global() {
   printf '@~/.agents/AGENTS.md\n' >"$global_claude_instructions"
   copy_managed_file "$global_claude_instructions" "$target_root/.claude/CLAUDE.md" "$home_display/.claude/CLAUDE.md"
   rm -f "$global_claude_instructions"
+}
 
+install_global_configuration() {
   local global_claude_settings global_codex_hooks
   global_claude_settings="$temporary_root/claude-settings"
   global_codex_hooks="$temporary_root/codex-hooks"
@@ -204,6 +227,12 @@ install_global() {
   rm -f "$global_claude_settings" "$global_codex_hooks"
 }
 
+install_global() {
+  install_global_instructions
+  install_global_payload_files
+  install_global_configuration
+}
+
 install_structured_configuration() {
   local claude_settings_source="$1"
   local display_prefix="$2"
@@ -213,7 +242,8 @@ install_structured_configuration() {
     replace_config_file "$payload_root/.codex/config.toml" "$target_root/.codex/config.toml" "${display_prefix}.codex/config.toml"
     replace_config_file "$codex_hooks_source" "$target_root/.codex/hooks.json" "${display_prefix}.codex/hooks.json"
   else
-    merge_json_file "$claude_settings_source" "$target_root/.claude/settings.json" "${display_prefix}.claude/settings.json"
+    merge_json_file "$claude_settings_source" "$target_root/.claude/settings.json" "${display_prefix}.claude/settings.json" \
+      "$temporary_root/owned-permissions"
     merge_toml_file "$payload_root/.codex/config.toml" "$target_root/.codex/config.toml" "${display_prefix}.codex/config.toml"
     merge_json_file "$codex_hooks_source" "$target_root/.codex/hooks.json" "${display_prefix}.codex/hooks.json"
   fi
@@ -285,7 +315,8 @@ save_pre_install_version() {
     --target "$target_root" \
     --payload "$snapshot_payload_root" \
     --state-root "$state_root" \
-    --legacy-ownership "$legacy_ownership")"
+    --legacy-ownership "$legacy_ownership" \
+    --legacy-permissions "$legacy_permissions")"
   snapshot_state="$(python3 "$repository_root/scripts/state.py" history \
     --scope "$scope" \
     --target "$target_root" \
@@ -307,6 +338,7 @@ apply_installation() {
 
   render_section 'Applying changes'
   save_pre_install_version
+  remove_bytecode_caches
   run_install
 
   if [[ "$failure_count" -gt 0 ]]; then
@@ -315,7 +347,7 @@ apply_installation() {
   fi
   python3 "$repository_root/scripts/state.py" set-ownership \
     --scope "$scope" --target "$target_root" --payload "$payload_root" --state-root "$state_root" \
-    --installed-paths "$temporary_root/installed-paths"
+    --installed-paths "$temporary_root/installed-paths" --legacy-permissions "$legacy_permissions"
   printf '\n'
   success "Installed: $changed_count changed, $skipped_count unchanged"
   if ! command -v plannotator >/dev/null 2>&1; then
@@ -329,6 +361,9 @@ main() {
   python3 "$repository_root/scripts/state.py" installed-hashes \
     --scope "$scope" --target "$target_root" --payload "$payload_root" \
     --state-root "$(resolve_state_root)" >"$temporary_root/installed-hashes"
+  python3 "$repository_root/scripts/state.py" owned-permissions \
+    --scope "$scope" --target "$target_root" --payload "$payload_root" \
+    --state-root "$(resolve_state_root)" --legacy-permissions "$legacy_permissions" >"$temporary_root/owned-permissions"
   : >"$temporary_root/installed-paths"
 
   plan_installation
