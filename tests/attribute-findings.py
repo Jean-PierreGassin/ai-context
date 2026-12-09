@@ -61,11 +61,16 @@ def option(name):
 
 cursor = next((argument.split("=", 1)[1] for argument in arguments if argument.startswith("cursor=")), "")
 is_list = arguments[:2] == ["pr", "list"]
+side = "--head" if "--head" in arguments else "--base"
 
 if is_list:
-    key = f"head {option('--head')}" if "--head" in arguments else f"base {option('--base')}"
+    key = f"{side[2:]} {option(side)} {option('--state') or 'open'}"
 elif arguments[:2] == ["pr", "view"]:
     key = f"view {arguments[2]}"
+elif arguments[:2] == ["repo", "view"]:
+    key = f"repo {arguments[2]}"
+elif arguments[:2] == ["auth", "status"]:
+    key = "auth"
 else:
     key = f"threads {cursor}"
 
@@ -145,8 +150,10 @@ def finished_process_id() -> int:
     return process.pid
 
 
-def pull_request(number: int, base: str, head: str, head_sha: str = "") -> dict[str, object]:
-    return {"number": number, "url": PR_URL.format(number), "baseRefName": base, "headRefName": head, "headRefOid": head_sha}
+def pull_request(number: int, base: str, head: str, **fields: object) -> dict[str, object]:
+    defaults = {"headRefOid": "", "state": "OPEN", "isCrossRepository": False}
+
+    return {"number": number, "url": PR_URL.format(number), "baseRefName": base, "headRefName": head, **defaults, **fields}
 
 
 def comment(author: str | None, body: str) -> dict[str, object]:
@@ -214,17 +221,19 @@ class AttributeFindingsTests(unittest.TestCase):
     def add_remote(self) -> None:
         git(self.repo, "remote", "add", "origin", "https://github.com/example/shop.git")
 
-    def commit_stacked_part(self) -> None:
+    def commit_stacked_part(self, overrides: dict[str, dict[str, object]] | None = None) -> None:
         self.commit_base({"app.py": "VALUE = 1\n"})
         self.add_remote()
         git(self.repo, "checkout", "-b", "part-2")
         self.commit_head({"app.py": "VALUE = 1\nSECRET = 1\n"})
-        part_two = pull_request(12, "part-1", "part-2", self.head_sha())
+        part_two = pull_request(12, "part-1", "part-2", headRefOid=self.head_sha())
         self.respond({
-            "head part-2": listed(part_two),
+            "head part-2 open": listed(part_two),
             "view 12": {"stdout": json.dumps(part_two)},
-            "head part-1": listed(pull_request(11, "main", "part-1")),
-            "base part-2": listed(pull_request(13, "part-2", "part-3")),
+            "repo github.com/example/shop": {"stdout": json.dumps({"defaultBranchRef": {"name": "main"}})},
+            "head part-1 all": listed(pull_request(11, "main", "part-1"), pull_request(99, "main", "part-1", isCrossRepository=True)),
+            "head main all": listed(pull_request(5, "release", "main", state="MERGED")),
+            "base part-2 open": listed(pull_request(13, "part-2", "part-3"), pull_request(98, "part-2", "part-3", isCrossRepository=True)),
             "threads ": threads_page(
                 [
                     thread("THREAD_A", False, [comment(None, "This column is never read"), comment("author", "Part three reads it")]),
@@ -233,7 +242,11 @@ class AttributeFindingsTests(unittest.TestCase):
                 "page-2",
             ),
             "threads page-2": threads_page([thread("THREAD_B", False, [comment("bot", "The lock is never released")])], None),
+            **(overrides or {}),
         })
+
+    def saved_context(self) -> pathlib.Path:
+        return self.state_home / "agents" / "review-code" / f"{self.head_sha()}.json"
 
     def commit_base(self, files: dict[str, str]) -> None:
         write(self.repo, files)
@@ -594,13 +607,13 @@ class AttributeFindingsTests(unittest.TestCase):
                 output = self.diff_context(*arguments)
 
                 self.assertIn(f"Pull request: #12 {PR_URL.format(12)} (part-2 into part-1)", output)
-                self.assertIn(f"Stack below:\n  #11 part-1 into main {PR_URL.format(11)}\n", output)
-                self.assertIn(f"Stack above:\n  #13 part-3 into part-2 {PR_URL.format(13)}\n", output)
+                self.assertIn(f"Stack below:\n  #11 open part-1 into main {PR_URL.format(11)}\n", output)
+                self.assertIn(f"Stack above:\n  #13 open part-3 into part-2 {PR_URL.format(13)}\n", output)
                 self.assertIn("Unresolved review threads: 2\n  THREAD_A app.py:2\n    ghost: This column is never read\n    author: Part three reads it\n", output)
                 self.assertIn("  THREAD_B app.py:2\n    bot: The lock is never released\n", output)
                 self.assertNotIn("THREAD_RESOLVED", output)
 
-        saved = json.loads((self.state_home / "agents" / "review-code" / f"{self.head_sha()}.json").read_text())
+        saved = json.loads(self.saved_context().read_text())
         self.assertEqual([item["number"] for item in saved["stack"]["below"]], [11])
         self.assertEqual([item["number"] for item in saved["stack"]["above"]], [13])
         self.assertEqual([item["id"] for item in saved["threads"]], ["THREAD_A", "THREAD_B"])
@@ -625,7 +638,7 @@ class AttributeFindingsTests(unittest.TestCase):
         report = self.attribute([finding("app.py", 2, "SECRET = 1")])
 
         self.assertEqual([item["thread"] for item in report["unverified"]], ["THREAD_A", "THREAD_B"])
-        self.assertTrue((self.state_home / "agents" / "review-code" / f"{self.head_sha()}.json").is_file())
+        self.assertTrue(self.saved_context().is_file())
 
     def test_head_given_as_head_still_finds_the_branch_pull_request(self) -> None:
         self.commit_stacked_part()
@@ -636,7 +649,7 @@ class AttributeFindingsTests(unittest.TestCase):
 
     def test_context_saved_for_another_branch_at_the_same_commit_is_not_reused(self) -> None:
         self.commit_stacked_part()
-        saved = self.state_home / "agents" / "review-code" / f"{self.head_sha()}.json"
+        saved = self.saved_context()
         saved.parent.mkdir(parents=True)
         saved.write_text(json.dumps({"head_sha": self.head_sha(), "branch": "other", "pull_request": None, "stack": {"below": [], "above": []}, "threads": []}))
 
@@ -654,10 +667,103 @@ class AttributeFindingsTests(unittest.TestCase):
         self.assertEqual(without_option["unverified"], [])
         self.assertEqual([item["thread"] for item in with_option["unverified"]], ["THREAD_A", "THREAD_B"])
 
+    def test_stack_below_shows_closed_pull_requests_and_stops_at_a_merged_one(self) -> None:
+        self.commit_stacked_part({
+            "head part-1 all": listed(pull_request(9, "part-0", "part-1", state="CLOSED")),
+            "head part-0 all": listed(pull_request(8, "older", "part-0", state="MERGED")),
+            "head older all": listed(pull_request(7, "main", "older")),
+        })
+
+        output = self.diff_context()
+
+        self.assertIn(f"Stack below:\n  #9 closed part-1 into part-0 {PR_URL.format(9)}\n  #8 merged part-0 into older {PR_URL.format(8)}\n", output)
+        self.assertNotIn("#7", output)
+
+    def test_a_stack_lookup_that_reaches_its_limit_is_flagged(self) -> None:
+        built_on_it = [pull_request(number, "part-2", f"part-3-{number}") for number in range(100, 150)]
+        self.commit_stacked_part({"base part-2 open": listed(*built_on_it)})
+
+        output = self.diff_context()
+
+        self.assertIn("Stack lookup reached the 50 pull request limit for: base part-2\n", output)
+        self.assertEqual(json.loads(self.saved_context().read_text())["stack"]["limit_reached"], ["base part-2"])
+
+    def test_a_pull_request_whose_head_is_another_commit_is_not_this_checkout(self) -> None:
+        self.commit_stacked_part({"head part-2 open": listed(pull_request(12, "part-1", "part-2", headRefOid="0" * 40))})
+
+        report = self.attribute([finding("app.py", 2, "SECRET = 1")])
+
+        self.assertEqual(report["unverified"], [])
+        self.assertIn("Pull request: none for this branch", self.diff_context())
+
+    def test_a_remote_on_another_host_has_no_pull_request_to_look_up(self) -> None:
+        self.commit_base({"app.py": "VALUE = 1\n"})
+        self.commit_head({"app.py": "VALUE = 1\nSECRET = 1\n"})
+        git(self.repo, "remote", "add", "origin", "git@git.example.com:team/shop.git")
+        self.respond({"head feature open": {"status": 1, "stderr": "none of the git remotes point to a known GitHub host"}})
+
+        report = self.attribute([finding("app.py", 2, "SECRET = 1")])
+
+        self.assertEqual(report["could_not_run"], [])
+        self.assertIn("Pull request: none for this branch", self.diff_context())
+
+    def test_pr_option_checks_verdicts_against_the_threads_the_reviewer_saw(self) -> None:
+        self.commit_stacked_part()
+        self.diff_context("--pr", "12")
+        responses_file = pathlib.Path(os.environ["GH_STUB_RESPONSES"])
+        later_threads = threads_page([thread("THREAD_LATER", False, [comment("bot", "Raised after the review")])], None)
+        self.respond({**json.loads(responses_file.read_text()), "threads ": later_threads})
+        verdicts = [{"id": identifier, "verdict": "fixed", "reason": "The branch removed it"} for identifier in ("THREAD_A", "THREAD_B")]
+
+        report = self.attribute({"findings": [], "threads": verdicts}, "--pr", "12")
+
+        self.assertEqual(report["unverified"], [])
+        self.assertEqual([item["id"] for item in report["threads"]], ["THREAD_A", "THREAD_B"])
+
+    def test_an_unreadable_saved_context_is_fetched_again_and_replaced_whole(self) -> None:
+        self.commit_stacked_part()
+        self.saved_context().parent.mkdir(parents=True)
+        self.saved_context().write_text("{")
+
+        report = self.attribute([finding("app.py", 2, "SECRET = 1")])
+
+        self.assertEqual([item["thread"] for item in report["unverified"]], ["THREAD_A", "THREAD_B"])
+        self.assertEqual(sorted(path.name for path in self.saved_context().parent.iterdir()), [self.saved_context().name])
+        self.assertEqual(json.loads(self.saved_context().read_text())["pull_request"]["number"], 12)
+
+    def test_a_short_snippet_is_evidence_only_as_a_whole_line(self) -> None:
+        self.commit_base({"app.py": "VALUE = 1\n"})
+        self.commit_head({"app.py": "VALUE = 1\nSECRET = 1\nRESULT = compute_total(price, quantity)\n"})
+
+        report = self.attribute([
+            finding("app.py", 2, "="),
+            finding("app.py", 2, "SECRET"),
+            finding("app.py", 2, "SECRET = 1"),
+            finding("app.py", 3, "compute_total(price, quantity)"),
+        ])
+
+        self.assertEqual(
+            [(item["snippet"], item["confidence"]) for item in report["findings"]],
+            [("=", "plausible"), ("SECRET", "plausible"), ("SECRET = 1", "confirmed"), ("compute_total(price, quantity)", "confirmed")],
+        )
+
+    def test_a_test_the_head_cannot_load_is_no_evidence(self) -> None:
+        broken_test = "import missing_module\n"
+        self.commit_base({"app.py": "VALUE = 1\n", "tests/test_broken.py": broken_test})
+        self.commit_head({"app.py": "VALUE = 1\nSECRET = 1\n", "tests/test_new_broken.py": broken_test})
+
+        report = self.attribute([
+            finding("app.py", 2, "SECRET = 2", reproduction="python3 -m unittest tests/test_broken.py"),
+            finding("app.py", 2, "SECRET = 2", reproduction="python3 -m unittest tests/test_new_broken.py"),
+        ])
+
+        self.assertEqual(self.reproduction_results(report), ["unverified: head could not load the test"] * 2)
+        self.assertEqual([(item["confidence"], item.get("downgraded")) for item in report["findings"]], [("plausible", "no code evidence")] * 2)
+
     def test_a_repository_without_a_remote_has_no_pull_request_to_look_up(self) -> None:
         self.commit_base({"app.py": "VALUE = 1\n"})
         self.commit_head({"app.py": "VALUE = 1\nSECRET = 1\n"})
-        self.respond({"head feature": {"status": 1, "stderr": "no git remotes found"}})
+        self.respond({"head feature open": {"status": 1, "stderr": "no git remotes found"}})
 
         report = self.attribute([finding("app.py", 2, "SECRET = 1")])
 
@@ -668,7 +774,7 @@ class AttributeFindingsTests(unittest.TestCase):
         self.commit_base({"app.py": "VALUE = 1\n"})
         self.commit_head({"app.py": "VALUE = 1\nSECRET = 1\n"})
         self.add_remote()
-        self.respond({"head feature": {"status": 1, "stderr": "HTTP 502"}})
+        self.respond({"head feature open": {"status": 1, "stderr": "HTTP 502"}})
 
         report = self.attribute([finding("app.py", 2, "SECRET = 1")])
 

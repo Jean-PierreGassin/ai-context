@@ -11,6 +11,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 
 LOCKFILE_DEPENDENCIES = {
     "composer.lock": ("vendor",),
@@ -21,8 +22,11 @@ LOCKFILE_DEPENDENCIES = {
     "bun.lock": ("node_modules",),
     "bun.lockb": ("node_modules",),
 }
-PULL_REQUEST_FIELDS = "number,url,baseRefName,headRefName,headRefOid"
+PULL_REQUEST_FIELDS = "number,url,state,baseRefName,headRefName,headRefOid,isCrossRepository"
 PULL_REQUEST_URL = re.compile(r"^https?://(?P<host>[^/]+)/(?P<owner>[^/]+)/(?P<name>[^/]+)/pull/\d+")
+REMOTE_HOST = re.compile(r"^(?:[\w+.-]+://)?(?:[^@/]+@)?(?P<host>[^/:]+)")
+DEFAULT_GITHUB_HOST = "github.com"
+STACK_LIST_LIMIT = 50
 DELETED_AUTHOR = "ghost"
 THREADS_QUERY = """
 query($owner: String!, $name: String!, $number: Int!, $cursor: String) {
@@ -91,6 +95,7 @@ def summary(pull_request: dict) -> dict[str, object]:
     return {
         "number": pull_request["number"],
         "url": pull_request["url"],
+        "state": pull_request.get("state", "OPEN"),
         "base": pull_request["baseRefName"],
         "head": pull_request["headRefName"],
         "head_sha": pull_request.get("headRefOid", ""),
@@ -105,9 +110,25 @@ def find_pull_request(branch: str, head_sha: str, reference: str | None) -> dict
         return None
 
     candidates = gh_json("pr", "list", "--head", branch, "--json", PULL_REQUEST_FIELDS)
-    matching = [candidate for candidate in candidates if candidate.get("headRefOid") == head_sha] or candidates
+    matching = [candidate for candidate in candidates if candidate.get("headRefOid") == head_sha]
 
     return summary(matching[0]) if matching else None
+
+
+def remote_hosts(repo_root: pathlib.Path) -> set[str]:
+    remotes = git(repo_root, "config", "--get-regexp", r"^remote\..*\.url$").stdout.splitlines()
+    urls = [remote.split(" ", 1)[-1] for remote in remotes]
+
+    return {match["host"] for url in urls if (match := REMOTE_HOST.match(url))}
+
+
+def github_hosts() -> set[str]:
+    try:
+        signed_in = gh_json("auth", "status", "--json", "hosts")["hosts"]
+    except (LookupFailed, KeyError, TypeError):
+        return {DEFAULT_GITHUB_HOST}
+
+    return {DEFAULT_GITHUB_HOST, *signed_in}
 
 
 def repository_of(pull_request: dict[str, object]) -> tuple[str, str, str]:
@@ -119,12 +140,18 @@ def repository_of(pull_request: dict[str, object]) -> tuple[str, str, str]:
     return parts["host"], parts["owner"], parts["name"]
 
 
-def pull_requests_with(repository: str, side: str, branch: str) -> list[dict[str, object]]:
-    return [summary(item) for item in gh_json("pr", "list", "--repo", repository, f"--{side}", branch, "--json", PULL_REQUEST_FIELDS)]
+def pull_requests_with(repository: str, side: str, branch: str, state: str) -> tuple[list[dict[str, object]], bool]:
+    filters = [f"--{side}", branch, "--state", state, "--limit", str(STACK_LIST_LIMIT)]
+    listed = gh_json("pr", "list", "--repo", repository, *filters, "--json", PULL_REQUEST_FIELDS)
+    same_repository = [summary(item) for item in listed if not item.get("isCrossRepository")]
+
+    return same_repository, len(listed) >= STACK_LIST_LIMIT
 
 
-def stack_of(pull_request: dict[str, object], repository: str) -> dict[str, list[dict[str, object]]]:
-    below, pending, visited = [], [pull_request["base"]], {pull_request["head"]}
+def stack_of(pull_request: dict[str, object], repository: str) -> dict[str, list]:
+    default_branch = gh_json("repo", "view", repository, "--json", "defaultBranchRef")["defaultBranchRef"]["name"]
+    below, limit_reached = [], []
+    pending, visited = [pull_request["base"]], {pull_request["head"], default_branch}
 
     while pending:
         branch = pending.pop()
@@ -133,11 +160,15 @@ def stack_of(pull_request: dict[str, object], repository: str) -> dict[str, list
             continue
 
         visited.add(branch)
-        parents = pull_requests_with(repository, "head", branch)
+        parents, is_limited = pull_requests_with(repository, "head", branch, "all")
         below.extend(parents)
-        pending.extend(parent["base"] for parent in parents)
+        pending.extend(parent["base"] for parent in parents if parent["state"] != "MERGED")
+        limit_reached.extend([f"head {branch}"] if is_limited else [])
 
-    return {"below": below, "above": pull_requests_with(repository, "base", str(pull_request["head"]))}
+    above, is_limited = pull_requests_with(repository, "base", str(pull_request["head"]), "open")
+    limit_reached.extend([f"base {pull_request['head']}"] if is_limited else [])
+
+    return {"below": below, "above": above, "limit_reached": limit_reached}
 
 
 def comment_summary(comment: dict) -> dict[str, str]:
@@ -176,14 +207,17 @@ def unresolved_threads(host: str, owner: str, name: str, number: int) -> list[di
 
 
 def without_pull_request(branch: str, head_sha: str) -> dict[str, object]:
-    return {"head_sha": head_sha, "branch": branch, "pull_request": None, "stack": {"below": [], "above": []}, "threads": []}
+    return {"head_sha": head_sha, "branch": branch, "pull_request": None, "stack": {"below": [], "above": [], "limit_reached": []}, "threads": []}
 
 
 def fetch_pull_request_context(branch: str, head_sha: str, reference: str | None) -> dict[str, object]:
-    if reference is None and not git(pathlib.Path.cwd(), "remote").stdout.strip():
+    has_gh = shutil.which("gh") is not None
+    known_hosts = github_hosts() if has_gh else {DEFAULT_GITHUB_HOST}
+
+    if reference is None and not remote_hosts(pathlib.Path.cwd()) & known_hosts:
         return without_pull_request(branch, head_sha)
 
-    if not shutil.which("gh"):
+    if not has_gh:
         raise LookupFailed("gh is not installed")
 
     pull_request = find_pull_request(branch, head_sha, reference)
@@ -204,20 +238,43 @@ def refresh_pull_request_context(branch: str, head_sha: str, reference: str | No
     except (LookupFailed, KeyError, TypeError) as error:
         return {"error": str(error) if isinstance(error, LookupFailed) else f"unexpected gh output: {error!r}"}
 
-    path = context_path(head_sha)
-
-    with contextlib.suppress(OSError):
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(context, indent=2))
+    save_context(context, context_path(head_sha))
 
     return context
 
 
-def pull_request_context(branch: str, head_sha: str, reference: str | None) -> dict[str, object]:
-    path = context_path(head_sha)
-    saved = json.loads(path.read_text()) if reference is None and path.is_file() else {}
+def save_context(context: dict[str, object], path: pathlib.Path) -> None:
+    with contextlib.suppress(OSError):
+        path.parent.mkdir(parents=True, exist_ok=True)
 
-    if saved.get("branch") == branch:
+        with tempfile.NamedTemporaryFile("w", dir=path.parent, prefix=f".{path.name}.", delete=False) as temporary:
+            temporary.write(json.dumps(context, indent=2))
+
+        os.replace(temporary.name, path)
+
+
+def read_saved_context(path: pathlib.Path) -> dict[str, object]:
+    try:
+        saved = json.loads(path.read_text())
+    except (OSError, json.JSONDecodeError):
+        return {}
+
+    return saved if isinstance(saved, dict) else {}
+
+
+def describes(saved: dict[str, object], branch: str, reference: str | None) -> bool:
+    if reference is None:
+        return saved.get("branch") == branch
+
+    pull_request = saved.get("pull_request") or {}
+
+    return reference in (str(pull_request.get("number")), pull_request.get("url"))
+
+
+def pull_request_context(branch: str, head_sha: str, reference: str | None) -> dict[str, object]:
+    saved = read_saved_context(context_path(head_sha))
+
+    if saved and describes(saved, branch, reference):
         return saved
 
     return refresh_pull_request_context(branch, head_sha, reference)
@@ -244,7 +301,10 @@ def print_pull_request_context(context: dict[str, object], head_sha: str) -> Non
             print(f"Stack {side}:")
 
         for item in context["stack"][side]:
-            print(f"  #{item['number']} {item['head']} into {item['base']} {item['url']}")
+            print(f"  #{item['number']} {item['state'].lower()} {item['head']} into {item['base']} {item['url']}")
+
+    if context["stack"]["limit_reached"]:
+        print(f"Stack lookup reached the {STACK_LIST_LIMIT} pull request limit for: {', '.join(context['stack']['limit_reached'])}")
 
     print(f"Unresolved review threads: {len(context['threads'])}")
 

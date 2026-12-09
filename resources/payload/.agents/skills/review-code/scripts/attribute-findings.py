@@ -46,6 +46,7 @@ GROUPS = {
     "unattributed": "unattributed",
 }
 NEAR_LINES = 3
+MEANINGFUL_SNIPPET_CHARACTERS = 12
 NO_CODE_EVIDENCE = "no code evidence"
 REPRODUCED_ON_HEAD = frozenset({
     "passes on base",
@@ -430,6 +431,9 @@ def reproduction_result(command: str, checkouts: Checkouts) -> str:
     if head.status == 0:
         return "unverified: passes on head"
 
+    if LOAD_ERROR.search(head.output):
+        return "unverified: head could not load the test"
+
     base = run_reproduction(command, checkouts.base_tree)
 
     if base.status == 0:
@@ -614,8 +618,19 @@ def snippet_near_line(finding: dict, review: ReviewRange) -> bool:
     path = relative_path(finding["file"], review.root)
     change = review.change_at(path)
     head_text = review.text("head", change.head_path if change else path)
+    spans = occurrences(head_text, snippet)
 
-    return any(span.start - NEAR_LINES <= line < span.stop + NEAR_LINES for span in occurrences(head_text, snippet))
+    if len(normalise(snippet)) < MEANINGFUL_SNIPPET_CHARACTERS:
+        spans = [span for span in spans if is_whole_lines(head_text, span, snippet)]
+
+    return any(span.start - NEAR_LINES <= line < span.stop + NEAR_LINES for span in spans)
+
+
+def is_whole_lines(text: str, span: range, snippet: str) -> bool:
+    lines = text.splitlines()
+    wanted = [normalise(line) for line in snippet.splitlines() if normalise(line)]
+
+    return [normalise(lines[number - 1]) for number in span] == wanted
 
 
 def has_code_evidence(finding: dict, review: ReviewRange) -> bool:
