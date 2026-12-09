@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# shellcheck disable=SC2016 # check commands hold literal $FILES and replies hold literal Markdown backticks
 set -euo pipefail
 
 unset CDPATH
@@ -382,6 +383,77 @@ jq -nc '{type: "user", message: {content: "<task-notification>\n<task-id>pauser<
 expect 'a paused subagent'"'"'s repository is left to it at the parent'"'"'s turn' '^$' "$(family_turn)"
 jq -nc '{type: "assistant", message: {content: [{type: "tool_use", id: "toolu_stop", name: "TaskStop", input: {task_id: "pauser"}}]}}' >>"$family_transcript"
 expect 'a stopped subagent'"'"'s repository is checked at the parent'"'"'s turn' '"decision": "block".*In [^"]*pauser-project, python3 on[^"]*late.ts:1 if without braces' "$(family_turn)"
+
+cat >"$XDG_CONFIG_HOME/agents/verify-changes" <<'EOF'
+format * src/*.txt perl -pi -e 's/messy/tidy/' $FILES
+turn * src/*.txt ! grep -l messy $FILES
+EOF
+printf 'messy\n' >"$project/src/format.txt"
+run_hook edit '{"session_id":"format","tool_input":{"file_path":"'"$project"'/src/format.txt"}}' >/dev/null
+format_output="$(run_hook turn '{"session_id":"format"}')"
+expect 'a formatter fixes a changed file at the turn instead of blocking' '^\{"systemMessage": "Formatted at the end of the turn: src/format.txt"\}$' "$format_output"
+expect 'the formatter rewrote the file' '^tidy$' "$(cat "$project/src/format.txt")"
+run_hook edit '{"session_id":"format","tool_input":{"file_path":"'"$project"'/src/format.txt"}}' >/dev/null
+expect 'a formatter that changes nothing is silent' '^$' "$(run_hook turn '{"session_id":"format"}')"
+printf 'messy\n' >"$project/src/format.txt"
+printf 'broken\n' >"$project/src/flagged.txt"
+printf 'turn * src/flagged.txt ! grep -l broken $FILES\n' >>"$XDG_CONFIG_HOME/agents/verify-changes"
+run_hook edit '{"session_id":"format","tool_input":{"file_path":"'"$project"'/src/format.txt"}}' >/dev/null
+run_hook edit '{"session_id":"format","tool_input":{"file_path":"'"$project"'/src/flagged.txt"}}' >/dev/null
+expect 'a blocked turn still says what the formatter changed' '"decision": "block".*Formatted at the end of the turn: src/format.txt.*flagged.txt' "$(run_hook turn '{"session_id":"format"}')"
+
+readonly kept_project="$temporary_root/kept-project"
+readonly kept_state="$XDG_STATE_HOME/agents/verify-changes/kept-kept-findings.json"
+
+kept_edit() {
+  local file="$1" content="$2" event
+  event='{"session_id":"kept","tool_name":"Edit","tool_use_id":"'"$RANDOM"'","cwd":"'"$kept_project"'","tool_input":{"file_path":"'"$kept_project/$file"'"}}'
+  run_hook before-tool "$event"
+  printf '%b' "$content" >"$kept_project/$file"
+  run_hook edit "$event"
+}
+
+kept_turn() {
+  local message="$1" active="${2:-false}"
+  run_hook turn '{"session_id":"kept","cwd":"'"$kept_project"'","stop_hook_active":'"$active"',"last_assistant_message":"'"$message"'"}'
+}
+
+: >"$XDG_CONFIG_HOME/agents/verify-changes"
+git init -q -b main "$kept_project"
+printf 'export const ready = true;\n' >"$kept_project/kept.ts"
+git -C "$kept_project" add -A
+git -C "$kept_project" -c user.name=test -c user.email=test@example.com -c commit.gpgsign=false commit -q -m base
+git -C "$kept_project" update-ref refs/remotes/origin/main HEAD
+git -C "$kept_project" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main
+
+expect 'a keepable finding says how to keep it' '"decision": "block".*Kept findings heading.*kept.ts:2 comment' "$(kept_edit kept.ts 'export const ready = true;\n// the vendor rounds down\n')"
+expect 'a reply that does not hand off is not asked for kept findings' '^$' "$(kept_turn 'I added the rounding note.')"
+expect 'a handoff reply that leaves a finding unlisted blocks' '"decision": "block".*Kept findings.*kept.ts:2 comment' "$(kept_turn 'Done.')"
+expect 'a listed location that only shares a file name suffix does not count' '"decision": "block".*kept.ts:2 comment' "$(kept_turn 'Done.\n\nKept findings:\n- `ept.ts:2`: the vendor contract needs the note')"
+expect 'a handoff reply that lists the kept finding passes' '^$' "$(kept_turn 'Done.\n\n**Kept findings**\n- `kept.ts:2` comment: the vendor contract needs the note')"
+expect 'the kept finding is recorded with its rule and reason' '"location": "kept.ts:2".*"rule": "comment.*"reason": "comment: the vendor contract needs the note"' "$(cat "$kept_state")"
+expect 'a later handoff reply must list it again' '"decision": "block".*kept.ts:2 comment.*the vendor contract needs the note' "$(kept_turn 'All set.')"
+kept_edit kept.ts 'export const ready = true;\n' >/dev/null
+expect 'a fixed finding is no longer asked for' '^$' "$(kept_turn 'Done.')"
+kept_edit kept.ts 'export const ready = true;\n// the vendor rounds up\n' >/dev/null
+expect 'a new finding listed as kept passes' '^$' "$(kept_turn 'Done.\n\nKept findings:\n- `kept.ts:2` comment: the vendor contract needs the note')"
+printf 'export const ready = true;\n' >"$kept_project/kept.ts"
+expect 'a recorded finding whose line is gone never blocks' '^$' "$(kept_turn 'All set.')"
+kept_edit kept.ts 'export const ready = true;\n' >/dev/null
+
+printf 'strict if without braces\n' >"$XDG_CONFIG_HOME/agents/style-check"
+expect 'a strict finding offers no keep option' '"decision": "block".*cannot be kept.*guard.ts:1 if without braces' "$(kept_edit guard.ts 'if (ready) return;\n')"
+expect 'a strict finding blocks even when listed as kept' '"decision": "block".*cannot be kept.*guard.ts:1' "$(kept_turn 'I left it.\n\nKept findings:\n- guard.ts:1: early return reads better')"
+expect 'a strict finding does not block the retried stop' '^$' "$(kept_turn 'I left it.' true)"
+expect 'a strict finding blocks once, not every later turn' '^$' "$(kept_turn 'Still there.')"
+(cd "$kept_project" && sh "$hook" handoff >/dev/null || true)
+expect 'a strict finding fails every handoff' 'Handoff checks failed.*guard.ts:1' "$(cd "$kept_project" && sh "$hook" handoff || true)"
+kept_edit guard.ts 'if (ready) {\n    return;\n}\n' >/dev/null
+expect 'a fixed strict finding is silent' '^$' "$(kept_turn 'Fixed it.')"
+kept_edit zz.ts 'if (late) return;\n' >/dev/null
+kept_edit aa.ts "$(for number in $(seq 1 16); do printf '// note %s\\n' "$number"; done)export const noted = true;\n" >/dev/null
+expect 'a strict finding past the capped findings list still blocks' '"decision": "block".*cannot be kept.*zz.ts:1' "$(kept_turn 'Still there.')"
+rm "$XDG_CONFIG_HOME/agents/style-check"
 
 if ((failures > 0)); then
   exit 1

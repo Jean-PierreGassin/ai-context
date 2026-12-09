@@ -5,7 +5,7 @@ import re
 import subprocess
 import tempfile
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 MAXIMUM_COMPARED_BYTES = 2_000_000
 HUNK_HEADER = re.compile(r"^@@ -\S+ \+(\d+)")
@@ -21,6 +21,7 @@ class AddedLine:
 class AddedLines:
     all: list[AddedLine]
     not_moved: list[AddedLine]
+    removed: list[str] = field(default_factory=list)
 
 
 def read_text(path: str) -> str:
@@ -69,7 +70,7 @@ def parse_diff(diff: str) -> AddedLines:
 
     not_moved = [line for line in added if not take_moved(line, removed_text)]
 
-    return AddedLines(added, not_moved)
+    return AddedLines(added, not_moved, list(removed_text.elements()))
 
 
 def take_moved(line: AddedLine, removed_text: Counter[str]) -> bool:

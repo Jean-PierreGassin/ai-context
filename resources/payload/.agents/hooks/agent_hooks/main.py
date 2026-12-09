@@ -11,6 +11,7 @@ HOOK_MODULES = {
     "block-rex-new": "agent_hooks.block_rex_new",
     "block-sed-in-place": "agent_hooks.block_sed_in_place",
     "explain-tool-errors": "agent_hooks.explain_tool_errors",
+    "merge-gate": "agent_hooks.merge_gate",
     "session-name": "agent_hooks.session_name",
     "verify-changes": "agent_hooks.verify_changes",
     "watch-pr": "agent_hooks.watch_pr",
@@ -18,6 +19,7 @@ HOOK_MODULES = {
 HOOK_EVENTS = {
     "block-no-verify": "PreToolUse",
     "block-rex-new": "PreToolUse",
+    "merge-gate": "PreToolUse",
     "session-name prompt": "UserPromptSubmit",
     "session-name start": "SessionStart",
     "verify-changes before-tool": "PreToolUse",
@@ -25,7 +27,7 @@ HOOK_EVENTS = {
     "verify-changes turn": "Stop",
     "watch-pr": "PostToolUse",
 }
-FAIL_CLOSED_HOOKS = {"block-no-verify"}
+FAIL_CLOSED_HOOKS = {"block-no-verify", "merge-gate"}
 UNLOGGED_COMMANDS = {"session-name set", "verify-changes handoff"}
 
 
