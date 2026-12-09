@@ -2,8 +2,10 @@ from __future__ import annotations
 
 import contextlib
 import fnmatch
+import itertools
 import os
 import pathlib
+import re
 import shlex
 import shutil
 import signal
@@ -24,6 +26,12 @@ PARALLEL_CHECK_PHASES = {"edit", "turn"}
 CHECK_TIMEOUT_SECONDS = {"edit": 150, "format": 150, "turn": 150, "handoff": 600}
 REPORTED_OUTPUT_LINES = 40
 LABELLED_FILES = 3
+COMMAND_SEPARATOR = re.compile(r";|&&|\|\||\|")
+REDIRECT = re.compile(r"^\d*[<>]")
+FILES_VARIABLE = re.compile(r"\$\{?\w+\}?")
+COMMAND_PREFIXES = {"!", "nice", "env", "exec", "command", "time", "timeout"}
+INTERPRETER = re.compile(r"python[\d.]*|php|node|bash|sh|zsh|ruby|perl|bun|deno")
+SHELL_WORDS = {"true", "false", "exit", "echo", "printf", "[", "[[", "test", ":", "for", "do", "done", "if", "then", "else", "fi", "while"}
 SKIPPED_EXIT_CODES = {0, 126, 127}
 CHECKS_DIRECTORY = pathlib.Path(__file__).resolve().parents[2] / "checks"
 LINTERS_PATH = CHECKS_DIRECTORY.parent / "linters" / "linters.py"
@@ -179,10 +187,23 @@ def run_check(config: Config, root: str, check: Check, files: list[str], environ
     return check_label(check, files) + ":\n" + "\n".join(output_lines[-REPORTED_OUTPUT_LINES:])
 
 
+def segment_tool(segment: str) -> str:
+    words = [word.strip("'\"") for word in segment.split() if not REDIRECT.match(word)]
+    command_words = list(itertools.dropwhile(lambda word: word in COMMAND_PREFIXES or "=" in word, words))
+
+    if not command_words:
+        return ""
+
+    tool_name = os.path.basename(command_words[0])
+    arguments = [word for word in command_words[1:] if not word.startswith("-") and "=" not in word and not FILES_VARIABLE.fullmatch(word)]
+
+    return os.path.basename(arguments[0]) if INTERPRETER.fullmatch(tool_name) and arguments else tool_name
+
+
 def check_label(check: Check, files: list[str]) -> str:
-    words = check.command.split()
-    paths = [word.strip("'\"") for word in words if "/" in word and not word.startswith(("-", "$("))]
-    tool_name = os.path.basename(paths[-1] if paths else words[0])
+    tools = [segment_tool(segment) for segment in COMMAND_SEPARATOR.split(check.command)]
+    named = [tool for tool in tools if tool and tool not in SHELL_WORDS]
+    tool_name = named[-1] if named else check.command.split()[0]
     more = len(files) - LABELLED_FILES
     shown = ", ".join(files[:LABELLED_FILES]) + (f" and {more} more" if more > 0 else "")
 

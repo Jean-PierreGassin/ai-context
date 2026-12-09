@@ -492,6 +492,11 @@ print(check_runner.run_check(check_runner.Config("", []), ".", check, sys.argv[3
 expect 'the style check is named by its script, with a short file list' '^style-check\.py on a\.txt, b\.txt, c\.txt and 2 more:$' "$(python3 -I -B -c "$check_label" "$hooks_directory" '' a.txt b.txt c.txt d.txt e.txt)"
 expect 'a configured check is named by the tool it runs' '^pint on a\.php:$' "$(python3 -I -B -c "$check_label" "$hooks_directory" 'files=$(printf "%s\n" $FILES | grep -v x); [ -z "$files" ] || ./vendor/bin/pint $files' a.php)"
 expect 'a bare command is named by its first word' '^eslint on a\.ts, b\.ts:$' "$(python3 -I -B -c "$check_label" "$hooks_directory" 'eslint $FILES' a.ts b.ts)"
+expect 'a redirect target is not the tool' '^eslint on a\.ts:$' "$(python3 -I -B -c "$check_label" "$hooks_directory" 'eslint $FILES 2>/dev/null' a.ts)"
+expect 'an interpreter is named by what it runs' '^artisan on a\.php:$' "$(python3 -I -B -c "$check_label" "$hooks_directory" 'php artisan test tests/Feature' a.php)"
+expect 'interpreter options and environment are skipped' '^pest on a\.php:$' "$(python3 -I -B -c "$check_label" "$hooks_directory" 'CACHE_DRIVER=memcached php -d memory_limit=2G ./vendor/bin/pest --compact $FILES' a.php)"
+expect 'a script under a variable path is named by its file' '^check\.py on a\.php:$' "$(python3 -I -B -c "$check_label" "$hooks_directory" 'python3 -I "$HOME/.config/agents/phpstan/check.py" $files' a.php)"
+expect 'a trailing false is not the tool' '^date on a\.txt:$' "$(python3 -I -B -c "$check_label" "$hooks_directory" 'date +%N; false' a.txt)"
 
 if ((failures > 0)); then
   exit 1
