@@ -15,8 +15,39 @@ HEREDOC = re.compile(r"<<<\s*(['\"]?)(\w+)\1[ \t]*\n.*?\n[ \t]*\2\b", re.DOTALL)
 CHAINED_LINKS = re.compile(r"->\w+\((?:[^()]|\([^()]*\))*\)->")
 PROPERTY_THEN_CALL = re.compile(r"(?:\$\w+|\))(?:\??->\w+){2,}\s*\(")
 NEW_AFTER_COMMA = re.compile(r",\s*new\s")
-NEW_IN_ARGUMENTS = re.compile(r"\(\s*new\s")
-SOLE_SIMPLE_NEW = re.compile(r"\(\s*new\s+[\w\\]+\(\s*[\w$:>'\".-]*\s*\)\s*\)")
+NEW_KEYWORD = re.compile(r"\bnew\s")
+SOLE_SIMPLE_NEW = re.compile(r"\(\s*new\s+[\w\\]+(?:\(\s*[\w$:>'\".-]*\s*\))?\s*\)")
+TOKEN_BEFORE_PAREN = re.compile(r"([\w\\]+|[)\]])\s*$")
+NON_CALL_KEYWORDS = {
+    "and",
+    "array",
+    "case",
+    "catch",
+    "clone",
+    "echo",
+    "else",
+    "elseif",
+    "fn",
+    "for",
+    "foreach",
+    "function",
+    "if",
+    "include",
+    "instanceof",
+    "list",
+    "match",
+    "new",
+    "or",
+    "print",
+    "require",
+    "return",
+    "switch",
+    "throw",
+    "use",
+    "while",
+    "xor",
+    "yield",
+}
 CONTROL_BLOCK = re.compile(r"^\s*(if|foreach|for|while|switch|try|do)\b\s*[({]")
 STRING_LITERAL = re.compile(r"\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*'")
 MAXIMUM_LINE_LENGTH = 120
@@ -105,11 +136,48 @@ def has_argument_after_open_paren(text: str) -> bool:
     return bool(open_positions) and plain_text[open_positions[-1] + 1 :].strip() not in ("", ",")
 
 
+def open_parens_before(text: str, end: int) -> list[int]:
+    open_positions: list[int] = []
+
+    for position, character in enumerate(text[:end]):
+        if character == "(":
+            open_positions.append(position)
+
+        if character == ")" and open_positions:
+            open_positions.pop()
+
+    return open_positions
+
+
+def is_call_paren(text: str, position: int) -> bool:
+    token = TOKEN_BEFORE_PAREN.search(text[:position])
+
+    if not token:
+        return False
+
+    word = token.group(1)
+
+    return word in (")", "]") or (word.lower() not in NON_CALL_KEYWORDS and not word[0].isdigit())
+
+
+def is_nested_new(text: str, position: int) -> bool:
+    open_positions = open_parens_before(text, position)
+    calls = [index for index in open_positions if is_call_paren(text, index)]
+
+    if not calls:
+        return False
+
+    is_direct_argument = calls[-1] == open_positions[-1]
+
+    return not (is_direct_argument and SOLE_SIMPLE_NEW.match(text[calls[-1] :]))
+
+
 def nested_new_finding(line: str) -> str:
     if NEW_AFTER_COMMA.search(line):
         return "new inside a multi-argument list (hoist it)"
 
-    nested = [match for match in NEW_IN_ARGUMENTS.finditer(line) if not SOLE_SIMPLE_NEW.match(line[match.start() :])]
+    plain_line = STRING_LITERAL.sub('""', line)
+    nested = [match for match in NEW_KEYWORD.finditer(plain_line) if is_nested_new(plain_line, match.start())]
 
     return "new inside an argument list (hoist it unless it is the sole, simple argument)" if nested else ""
 
