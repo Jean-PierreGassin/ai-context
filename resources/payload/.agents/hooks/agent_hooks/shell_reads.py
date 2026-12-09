@@ -18,6 +18,7 @@ OPTIONS_WITH_VALUES = {
 IN_PLACE_FLAGS = {"-i", "-I", "--in-place"}
 SCRIPT_OPTIONS = {"-e", "-f", "--expression", "--file"}
 DISCARDED_OUTPUTS = {"/dev/null", "1", "2", "-"}
+OUTPUT_REDIRECTS = shell.REDIRECTS - {"<", "<<<", "<&"}
 
 
 class Record:
@@ -44,29 +45,15 @@ class Record:
             record.write("".join(path + "\n" for path in paths))
 
 
-def without_redirects(words: list[str]) -> list[str] | None:
-    kept: list[str] = []
-    remaining = iter(words)
-
-    for word in remaining:
-        if word not in shell.REDIRECTS:
-            kept.append(word)
-            continue
-
-        target = next(remaining, "")
-
-        if word not in ("<", "<<<") and target not in DISCARDED_OUTPUTS:
-            return None
-
-    return kept
+def writes_output_to_file(words: list[str]) -> bool:
+    return any(word in OUTPUT_REDIRECTS and target not in DISCARDED_OUTPUTS for word, target in zip(words, words[1:]))
 
 
 def read_operands(command: shell.SimpleCommand) -> list[str]:
-    words = without_redirects(command.words)
-
-    if command.name not in OPTIONS_WITH_VALUES or words is None:
+    if command.name not in OPTIONS_WITH_VALUES or writes_output_to_file(command.words):
         return []
 
+    words = shell.without_redirects(command.words)
     arguments = shell.parse_arguments(words[1:], OPTIONS_WITH_VALUES[command.name])
     operands = [operand for operand in arguments.operands if operand not in ("-", shell.HEREDOC_WORD)]
 
