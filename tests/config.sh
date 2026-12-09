@@ -90,7 +90,7 @@ jq -e '.permissions.allow == ["Bash(foo:*)","Bash(git push:*)","Bash(gh pr creat
 jq -e '.permissions.ask[0] == "Bash(mine:*)" and (.permissions.ask | index("Bash(gh pr merge:*)") == null)' "$target" >/dev/null
 jq -e '[.hooks.PreToolUse[] | select(.matcher == "Bash") | .hooks[].command | select(test("merge-gate[.]sh"))] | length == 1' "$target" >/dev/null
 jq -e '.permissions.deny == ["Read(secrets/**)","Edit(.env)","Edit(**/.env)"]' "$target" >/dev/null
-jq -e '[.autoMode.allow[] | select(test("gh pr merge"))] | length > 0 and all(test("merge gate"))' "$target" >/dev/null
+jq -e '[.autoMode.allow[] | select(test("gh pr merge"))] | length > 0 and all(test("the user asked for"))' "$target" >/dev/null
 
 printf '%s\n' '{"permissions":{"allow":["Bash(foo:*)","Bash(gh pr merge:*)"]}}' >"$target"
 merge_json_file "$repository_root/resources/payload/.claude/settings.json" "$target" '.claude/settings.json'

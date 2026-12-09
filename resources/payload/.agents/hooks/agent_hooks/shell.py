@@ -12,12 +12,16 @@ ASSIGNMENT = re.compile(r"\w+=")
 COMMAND_SEPARATORS = {";", "&", "&&", "||", "|", "\n"}
 SUBSHELL_OPENERS = {"(", "$("}
 REDIRECTS = {"<", ">", ">>", "<<<", ">&", "<&", ">|"}
-WRAPPERS = {"command", "env", "time", "exec", "nohup", "sudo", "xargs"}
+WRAPPERS = {"command", "env", "time", "exec", "nohup", "sudo", "xargs", "timeout", "nice"}
 WRAPPER_OPTIONS_WITH_VALUES = {
     "xargs": {"-I", "-J", "-L", "-n", "-P", "-s", "-E", "-d", "-a", "-R", "-S"},
     "sudo": {"-u", "-g", "-C", "-D", "-h", "-p", "-R", "-r", "-T", "-t", "-U"},
     "env": {"-u", "-C", "-P"},
+    "timeout": {"-s", "-k", "--signal", "--kill-after"},
+    "nice": {"-n", "--adjustment"},
 }
+WRAPPER_OPERANDS = {"timeout": 1}
+SHELLS = {"sh", "bash", "zsh", "dash"}
 COMMAND_PREFIXES = {"then", "do", "else", "elif", "if", "while", "until", "{", "!", *WRAPPERS}
 DECLARATIONS = {"export", "local", "declare"}
 GIT_OPTIONS_WITH_VALUES = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env"}
@@ -211,6 +215,8 @@ def without_prefixes(words: list[Word], variables: dict[str, str]) -> list[str]:
             if option.text in WRAPPER_OPTIONS_WITH_VALUES.get(prefix.text, ()) and words:
                 words.pop(0)
 
+        del words[: WRAPPER_OPERANDS.get(prefix.text, 0)]
+
     return assignments
 
 
@@ -254,6 +260,30 @@ def commands(command: str, directory: str | None = None) -> Iterator[SimpleComma
             location.directory, location.previous = saved_locations.pop()
 
     yield from finish()
+
+
+def inline_script(command: SimpleCommand) -> str:
+    if command.name not in SHELLS:
+        return ""
+
+    for index, word in enumerate(command.words[1:-1], 1):
+        if not word.startswith("-"):
+            return ""
+
+        if "c" in word[1:]:
+            return command.words[index + 1]
+
+    return ""
+
+
+def nested_commands(command: str, directory: str | None = None) -> Iterator[SimpleCommand]:
+    for simple_command in commands(command, directory):
+        yield simple_command
+
+        script = inline_script(simple_command)
+
+        if script:
+            yield from nested_commands(script, simple_command.directory)
 
 
 def parse_arguments(

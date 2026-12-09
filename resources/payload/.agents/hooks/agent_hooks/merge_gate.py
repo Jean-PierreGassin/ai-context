@@ -1,68 +1,37 @@
 from __future__ import annotations
 
-import json
 import os
-import pathlib
 import re
-from typing import Any
+import subprocess
+from collections.abc import Iterator
 
 from agent_hooks import event, locations, repository, shell
 
-DENY_REASON = "Merging is the user's call. Ask them first."
-ASK_REASON = "Merging is the user's call, and the latest request did not ask for this merge."
+REASON = "Merging is the user's call. Ask them first."
 HEADLESS_ENTRYPOINTS = ("sdk-", "mcp")
+GH_TIMEOUT_SECONDS = 3
+UNKNOWN_REPOSITORY = ""
+PULL_REQUEST_MERGE = ["pr", "merge"]
+MERGE_ARGUMENTS_START = 1 + len(PULL_REQUEST_MERGE)
+API_SUBCOMMAND = ["api"]
+API_ARGUMENTS_START = 1 + len(API_SUBCOMMAND)
 MERGE_OPTIONS_WITH_VALUES = frozenset(
     {"-R", "--repo", "-b", "--body", "-F", "--body-file", "-t", "--subject", "-A", "--author-email", "--match-head-commit"}
 )
-REPOSITORY_PATH = re.compile(r"(?:github\.com[:/])?(?P<owner>[\w.-]+)/(?P<name>[\w.-]+?)(?:\.git)?/?$")
-PULL_REQUEST_URL = re.compile(r"github\.com/(?P<owner>[\w.-]+)/(?P<name>[\w.-]+)/pull/\d+")
-MERGE_REQUEST = re.compile(
-    r"\bmerge\b(?!\s+(?:the\s+)?(?:origin/|upstream/)?(?:main|master|trunk|develop)\b)"
-    r"|\bkeep merging\b"
-    r"|\b(?:ensure|make sure)\s+(?:it|they|this|that|everything|all)(?:['’]s|['’]re|\s+is|\s+are|\s+gets?)?\s+merged\b",
-    re.IGNORECASE,
+API_OPTIONS_WITH_VALUES = frozenset(
+    {"-X", "--method", "-H", "--header", "-f", "--raw-field", "-F", "--field", "--input", "-q", "--jq", "-t", "--template", "--hostname", "--cache", "-p", "--preview"}
 )
-NEGATION = re.compile(r"\b(?:don['’]?t|do not|doesn['’]t|not|never|no|without|before|until|after|shouldn['’]t|won['’]t|can['’]t|cannot)\b[^.!?;\n]*$", re.IGNORECASE)
-CLAUSE = re.compile(r"[^.!?,;\n]*(?:[.!?,;]+|\n|$)")
-CLAUSE_OPENER = r"^\s*(?:(?:ok|okay|yes|yep|so|and|then|but|great|cool|sure|now|just)\s+)*"
-POLITE_REQUEST = re.compile(CLAUSE_OPENER + r"(?:can|could|would|will)\s+you\b|\bplease\b", re.IGNORECASE)
-QUESTION = re.compile(
-    CLAUSE_OPENER + r"(?:what|why|how|when|where|who|which|whether"
-    r"|do\s+(?:we|you|i|they)\b"
-    r"|(?:should|shall|can|could|would|will|may|might|must|does|did|is|are|was|were|have|has)\s+(?:we|you|i|it|they|this|that|these|those)\b)",
-    re.IGNORECASE,
-)
-INTERRUPTION = "[Request interrupted"
-MERGE_SUBCOMMAND = ["pr", "merge"]
-ARGUMENTS_START = 1 + len(MERGE_SUBCOMMAND)
+PUSH_OPTIONS_WITH_VALUES = frozenset({"--repo", "--receive-pack", "--exec", "-o", "--push-option"})
+PUSH_EVERY_BRANCH = {"--all", "--mirror", "--branches"}
+REPOSITORY_URL = re.compile(r"(?:^|[/:])(?P<owner>[\w.-]+)/(?P<name>[\w.-]+?)(?:\.git)?/?$")
+PULL_REQUEST_URL = re.compile(r"/(?P<owner>[\w.-]+)/(?P<name>[\w.-]+)/pull/\d+")
+API_MERGE_PATH = re.compile(r"^/?repos/(?P<owner>[^/]+)/(?P<name>[^/]+)/pulls/\d+/merge/?$")
+PLACEHOLDERS = {"{owner}", ":owner", "{repo}", ":repo"}
+BRANCH_REF_PREFIX = "refs/heads/"
 
 
-def merge_commands(command: str, directory: str | None) -> list[shell.SimpleCommand]:
-    return [simple for simple in shell.commands(command, directory) if simple.name == "gh" and simple.words[1:ARGUMENTS_START] == MERGE_SUBCOMMAND]
-
-
-def repository_from_path(path: str) -> str:
-    match = REPOSITORY_PATH.search(path.strip())
-
-    return (match["owner"] + "/" + match["name"]).lower() if match else ""
-
-
-def target_repository(command: shell.SimpleCommand) -> str:
-    arguments = shell.parse_arguments(command.words[ARGUMENTS_START:], MERGE_OPTIONS_WITH_VALUES)
-    named = arguments.value("-R", "--repo")
-
-    if named:
-        return repository_from_path(named)
-
-    urls = [PULL_REQUEST_URL.search(operand) for operand in arguments.operands]
-    url = next((match for match in urls if match), None)
-
-    if url:
-        return (url["owner"] + "/" + url["name"]).lower()
-
-    directory = command.directory or ""
-
-    return repository_from_path(repository.git(directory, "remote", "get-url", "origin")) if os.path.isdir(directory) else ""
+def is_headless() -> bool:
+    return os.environ.get("CLAUDE_CODE_ENTRYPOINT", "").startswith(HEADLESS_ENTRYPOINTS)
 
 
 def allowed_repositories() -> set[str]:
@@ -72,80 +41,132 @@ def allowed_repositories() -> set[str]:
     return {line.strip().lower() for line in lines if line.strip()}
 
 
-def prompt_text(record: dict[str, Any]) -> str:
-    if record.get("type") != "user" or record.get("isMeta") or record.get("toolUseResult") is not None:
-        return ""
+def repository_from_url(url: str) -> str:
+    match = REPOSITORY_URL.search(url.strip())
 
-    content = record.get("message", {}).get("content")
-    blocks = [{"type": "text", "text": content}] if isinstance(content, str) else content or []
-    text = "\n".join(block.get("text", "") for block in blocks if isinstance(block, dict) and block.get("type") == "text").strip()
-
-    return "" if text.startswith(("<", INTERRUPTION)) else text
+    return (match["owner"] + "/" + match["name"]).lower() if match else UNKNOWN_REPOSITORY
 
 
-def session_transcript(transcript: pathlib.Path) -> pathlib.Path:
-    return transcript.parent.parent.with_suffix(".jsonl") if transcript.parent.name == "subagents" else transcript
+def remote_repository(directory: str, remote: str) -> str:
+    return repository_from_url(repository.git(directory, "remote", "get-url", remote) or remote)
 
 
-def latest_prompt(transcript: pathlib.Path) -> str:
+def gh_default_repository(command: shell.SimpleCommand) -> str:
+    assigned = dict(assignment.split("=", 1) for assignment in command.assignments)
+    named = assigned.get("GH_REPO") or command.variables.get("GH_REPO")
+
+    if named:
+        return repository_from_url(named)
+
+    if command.directory is None:
+        return UNKNOWN_REPOSITORY
+
+    resolved = repository.git(command.directory, "config", "--get-regexp", r"^remote\..*\.gh-resolved$").splitlines()
+    remotes = [key.removeprefix("remote.").removesuffix(".gh-resolved") for key, _, value in (line.partition(" ") for line in resolved) if value == "base"]
+
+    return remote_repository(command.directory, remotes[0] if remotes else "origin")
+
+
+def pull_request_merge(command: shell.SimpleCommand) -> str:
+    arguments = shell.parse_arguments(command.words[MERGE_ARGUMENTS_START:], MERGE_OPTIONS_WITH_VALUES)
+    named = arguments.value("-R", "--repo")
+    urls = [match for match in map(PULL_REQUEST_URL.search, arguments.operands) if match]
+
+    if named:
+        return repository_from_url(named)
+
+    if urls:
+        return (urls[0]["owner"] + "/" + urls[0]["name"]).lower()
+
+    return gh_default_repository(command)
+
+
+def api_merge(command: shell.SimpleCommand) -> Iterator[str]:
+    arguments = shell.parse_arguments(command.words[API_ARGUMENTS_START:], API_OPTIONS_WITH_VALUES)
+    paths = [match for match in map(API_MERGE_PATH.match, arguments.operands) if match]
+
+    if not paths or arguments.value("-X", "--method").upper() != "PUT":
+        return
+
+    owner, name = paths[0]["owner"], paths[0]["name"]
+
+    yield gh_default_repository(command) if {owner, name} & PLACEHOLDERS else (owner + "/" + name).lower()
+
+
+def default_branch(directory: str, remote: str, target: str) -> str:
+    head = repository.git(directory, "symbolic-ref", "--quiet", "--short", "refs/remotes/" + remote + "/HEAD")
+
+    if head:
+        return head.removeprefix(remote + "/")
+
     try:
-        lines = transcript.read_text(errors="replace").splitlines()
-    except OSError:
+        result = subprocess.run(
+            ["gh", "repo", "view", target, "--json", "defaultBranchRef", "--jq", ".defaultBranchRef.name"],
+            capture_output=True,
+            text=True,
+            timeout=GH_TIMEOUT_SECONDS,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
         return ""
 
-    for line in reversed(lines):
-        try:
-            text = prompt_text(json.loads(line))
-        except ValueError:
-            continue
-
-        if text:
-            return text
-
-    return ""
+    return result.stdout.strip() if result.returncode == 0 else ""
 
 
-def is_question(clause: str) -> bool:
-    if POLITE_REQUEST.search(clause):
-        return False
+def destination(refspec: str, current_branch: str) -> str:
+    source, separator, target = refspec.removeprefix("+").partition(":")
+    branch = target if separator else source
 
-    return clause.rstrip().endswith("?") or bool(QUESTION.match(clause))
-
-
-def instructs_merge(clause: str) -> bool:
-    return not is_question(clause) and any(not NEGATION.search(clause[: request.start()]) for request in MERGE_REQUEST.finditer(clause))
+    return current_branch if branch == "HEAD" else branch.removeprefix(BRANCH_REF_PREFIX)
 
 
-def asks_to_merge(prompt: str) -> bool:
-    return any(instructs_merge(clause.group()) for clause in CLAUSE.finditer(prompt))
+def push_to_default_branch(command: shell.SimpleCommand, allowed: set[str]) -> Iterator[str]:
+    global_options, subcommand, push_words = shell.git_invocation(command.words)
+
+    if subcommand != "push":
+        return
+
+    named_directory = global_options.value("-C")
+    directory = shell.resolve(command.directory, named_directory, command.variables) if named_directory else command.directory
+
+    if directory is None:
+        yield UNKNOWN_REPOSITORY
+        return
+
+    arguments = shell.parse_arguments(push_words, PUSH_OPTIONS_WITH_VALUES)
+    current_branch = repository.git(directory, "branch", "--show-current")
+    upstream_remote = repository.git(directory, "config", "branch." + current_branch + ".remote") if current_branch else ""
+    remote = arguments.operands[0] if arguments.operands else upstream_remote or "origin"
+    target = remote_repository(directory, remote)
+
+    if target in allowed:
+        return
+
+    branch = default_branch(directory, remote, target)
+    refspecs = arguments.operands[1:] or [current_branch]
+
+    if not branch or arguments.flags & PUSH_EVERY_BRANCH or any(destination(refspec, current_branch) == branch for refspec in refspecs):
+        yield target
 
 
-def is_headless() -> bool:
-    return os.environ.get("CLAUDE_CODE_ENTRYPOINT", "").startswith(HEADLESS_ENTRYPOINTS)
+def merges(command: shell.SimpleCommand, allowed: set[str]) -> Iterator[str]:
+    if command.name == "gh" and command.words[1:MERGE_ARGUMENTS_START] == PULL_REQUEST_MERGE:
+        yield pull_request_merge(command)
+    elif command.name == "gh" and command.words[1:API_ARGUMENTS_START] == API_SUBCOMMAND:
+        yield from api_merge(command)
+    elif command.name == "git":
+        yield from push_to_default_branch(command, allowed)
 
 
 def main(arguments: list[str]) -> int:
+    if not is_headless():
+        return 0
+
     hook_event = event.read_event()
-    command = hook_event.get("tool_input", {}).get("command", "")
-    merges = merge_commands(command, hook_event.get("cwd") or None)
-
-    if not merges:
-        return 0
-
     allowed = allowed_repositories()
+    commands = shell.nested_commands(hook_event.get("tool_input", {}).get("command", ""), hook_event.get("cwd") or None)
 
-    if all(target_repository(merge) in allowed for merge in merges):
-        event.decide("allow", "Merging is pre-approved for this repository.")
-        return 0
-
-    if asks_to_merge(latest_prompt(session_transcript(pathlib.Path(str(hook_event.get("transcript_path") or ""))))):
-        event.decide("allow", "The user asked for this merge.")
-        return 0
-
-    if is_headless():
-        event.deny(DENY_REASON)
-        return 0
-
-    event.ask(ASK_REASON)
+    if any(target not in allowed for command in commands for target in merges(command, allowed)):
+        event.deny(REASON)
 
     return 0

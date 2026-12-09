@@ -11,18 +11,33 @@ trap 'rm -rf "$temporary_root"' EXIT
 readonly hook="$repository_root/resources/payload/.agents/hooks/merge-gate.sh"
 readonly shop="$temporary_root/shop"
 readonly other="$temporary_root/other"
-readonly session_dir="$temporary_root/project"
-readonly transcript="$session_dir/session.jsonl"
-readonly subagent_transcript="$session_dir/session/subagents/agent-helper.jsonl"
+readonly bare="$temporary_root/bare"
+readonly python_stub="$temporary_root/python-stub"
+readonly gh_stub="$temporary_root/gh-stub"
+readonly allowed="$temporary_root/config/agents/merge-allowed"
 export XDG_CONFIG_HOME="$temporary_root/config"
 export XDG_STATE_HOME="$temporary_root/state"
-export CLAUDE_CODE_ENTRYPOINT=cli
+export CLAUDE_CODE_ENTRYPOINT=sdk-cli
+unset GH_REPO
 
-mkdir -p "$XDG_CONFIG_HOME/agents" "$(dirname "$subagent_transcript")"
-git init -q "$shop"
-git -C "$shop" remote add origin git@github.com:acme/shop.git
-git init -q "$other"
-git -C "$other" remote add origin https://github.com/acme/other.git
+mkdir -p "$XDG_CONFIG_HOME/agents" "$python_stub" "$gh_stub"
+printf '#!/bin/sh\necho python-started\n' >"$python_stub/python3"
+printf '#!/bin/sh\nexit 1\n' >"$gh_stub/gh"
+chmod +x "$python_stub/python3" "$gh_stub/gh"
+
+repository() {
+  local path="$1" url="$2" default_branch="$3"
+  git init -q -b "$default_branch" "$path"
+  git -C "$path" -c user.name=test -c user.email=test@example.com -c commit.gpgsign=false commit -q --allow-empty -m base
+  git -C "$path" remote add origin "$url"
+  git -C "$path" update-ref "refs/remotes/origin/$default_branch" HEAD
+  git -C "$path" symbolic-ref "refs/remotes/origin/HEAD" "refs/remotes/origin/$default_branch"
+}
+
+repository "$shop" git@github.com:acme/shop.git trunk
+repository "$other" https://github.com/acme/other.git develop
+git init -q -b work "$bare"
+git -C "$bare" remote add origin git@github.com:acme/bare.git
 
 failures=0
 
@@ -37,80 +52,72 @@ expect() {
   failures=$((failures + 1))
 }
 
-prompt() {
-  jq -nc --arg text "$1" '{type: "user", message: {role: "user", content: $text}}'
-}
-
-say() {
-  prompt "$1" >>"$transcript"
-  jq -nc '{type: "assistant", message: {content: [{type: "text", text: "On it."}]}}' >>"$transcript"
+run() {
+  local command="$1" cwd="${2:-$shop}"
+  jq -nc --arg command "$command" --arg cwd "$cwd" \
+    '{session_id: "session", transcript_path: "/tmp/merge/session.jsonl", cwd: $cwd, tool_name: "Bash", tool_input: {command: $command}}' \
+    | sh "$hook"
 }
 
 decision() {
-  local command="$1" path="${2:-$transcript}" agent="${3:-}"
-  jq -nc --arg command "$command" --arg path "$path" --arg cwd "$shop" --arg agent "$agent" \
-    '{session_id: "session", agent_id: $agent, transcript_path: $path, cwd: $cwd, tool_name: "Bash", tool_input: {command: $command}}' \
-    | sh "$hook" | jq -rs '.[0].hookSpecificOutput.permissionDecision // "none"'
+  run "$@" | jq -rs '.[0].hookSpecificOutput.permissionDecision // "none"'
 }
 
-: >"$transcript"
-say 'Please do both and merge them.'
-expect 'an explicit request to merge allows the merge' allow "$(decision 'gh pr merge 12 --squash')"
-expect 'a merge behind a wrapper is still decided' allow "$(decision 'env GH_TOKEN=x gh pr merge 12')"
+expect 'a headless merge is denied' deny "$(decision 'gh pr merge 12 --squash')"
+expect 'the denial says why' "Merging is the user's call. Ask them first." "$(run 'gh pr merge 12' | jq -r '.hookSpecificOutput.permissionDecisionReason')"
+expect 'an mcp run is headless' deny "$(CLAUDE_CODE_ENTRYPOINT=mcp decision 'gh pr merge 12')"
+expect 'an interactive merge is left to the permission flow' none "$(CLAUDE_CODE_ENTRYPOINT=cli decision 'gh pr merge 12')"
+expect 'an unset entrypoint is left to the permission flow' none "$(CLAUDE_CODE_ENTRYPOINT='' decision 'gh pr merge 12')"
 expect 'other gh commands are left alone' none "$(decision 'gh pr view 12')"
+expect 'a merge behind env is denied' deny "$(decision 'env GH_TOKEN=x gh pr merge 12')"
+expect 'a merge behind timeout is denied' deny "$(decision 'timeout -k 5 60 gh pr merge 12')"
+expect 'a merge behind nice is denied' deny "$(decision 'nice -n 5 gh pr merge 12')"
+expect 'a merge inside sh -c is denied' deny "$(decision "sh -c 'gh pr merge 12'")"
+expect 'a merge inside bash -lc is denied' deny "$(decision "bash -lc \"cd $other && gh pr merge 3\"")"
+expect 'a merge after another command is denied' deny "$(decision 'gh pr view 12 && gh pr merge 12')"
+expect 'merging through the API is denied' deny "$(decision 'gh api -X PUT repos/acme/shop/pulls/12/merge')"
+expect 'merging through the API with placeholders is denied' deny "$(decision 'gh api --method=PUT repos/{owner}/{repo}/pulls/12/merge -f merge_method=squash')"
+expect 'reading the merge status through the API is left alone' none "$(decision 'gh api repos/acme/shop/pulls/12/merge')"
 
-say 'Push it and keep merging until everything is done.'
-expect 'a standing request to keep merging allows the merge' allow "$(decision 'gh pr merge 12')"
-say "Please push that change up and ensure it's merged."
-expect 'a request to make sure it is merged allows the merge' allow "$(decision 'gh pr merge 12')"
-say '1370 merged'
-expect 'a report that something merged is not a request' ask "$(decision 'gh pr merge 12')"
+printf 'acme/shop\n' >"$allowed"
+expect 'an allowed repository merges headless' none "$(decision 'gh pr merge 12')"
+expect 'an allowed repository merges through the API' none "$(decision 'gh api -X PUT repos/{owner}/{repo}/pulls/12/merge')"
+expect 'the -R repository decides' deny "$(decision 'gh pr merge 12 -R acme/other')"
+expect 'GH_REPO decides' deny "$(decision 'GH_REPO=acme/other gh pr merge 12')"
+expect 'an exported GH_REPO decides' deny "$(decision 'export GH_REPO=acme/other; gh pr merge 12')"
+expect 'a pull request URL names its repository' deny "$(decision 'gh pr merge https://github.com/acme/other/pull/3')"
+expect 'the cd target decides' deny "$(decision "cd $other && gh pr merge 3")"
+expect 'the API path decides' deny "$(decision 'gh api -X PUT repos/acme/other/pulls/3/merge')"
+git -C "$shop" remote add upstream git@github.com:acme/base.git
+git -C "$shop" config remote.upstream.gh-resolved base
+expect 'the gh default repository decides' deny "$(decision 'gh pr merge 12')"
+printf 'acme/base\n' >"$allowed"
+expect 'an allowed gh default repository merges headless' none "$(decision 'gh pr merge 12')"
+git -C "$shop" remote remove upstream
+rm "$allowed"
 
-for question in 'Should we merge it?' 'Can we merge it now?' 'Should I merge it' 'Are we ready to merge?' 'Is it ready to merge?' \
-  'Looks good. Do we merge it now' 'Merge it?'; do
-  say "$question"
-  expect "a question asks: $question" ask "$(decision 'gh pr merge 12')"
-done
-for instruction in 'Yes, merge it in.' 'Do both and merge them.' 'do it all in one go, check it and merge it in.' 'Looks good. Can you check CI? Then merge it.' \
-  'Is that a flaky test? Can you just fix it and merge it in please?' 'Okay, could you merge that and install it globally?' \
-  'fix 10067 and then merge it in, these are all non behaviour changing changes right?' 'Ok, can you merge it in' 'Would you merge it once CI is green'; do
-  say "$instruction"
-  expect "an instruction allows: $instruction" allow "$(decision 'gh pr merge 12')"
-done
+expect 'a headless push to the default branch is denied' deny "$(decision 'git push origin HEAD:trunk')"
+expect 'a forced push to the default branch is denied' deny "$(decision 'git push --force origin HEAD:refs/heads/trunk')"
+expect 'deleting the default branch is denied' deny "$(decision 'git push origin :trunk')"
+expect 'pushing the default branch by name is denied' deny "$(decision 'git push origin +trunk')"
+expect 'pushing every branch is denied' deny "$(decision 'git push --all origin')"
+expect 'a bare push from the default branch is denied' deny "$(decision 'git push')"
+expect 'a push hidden after another command is denied' deny "$(decision 'gh pr merge 12 --auto || git push --force origin HEAD:trunk')"
+expect 'the default branch comes from the pushed repository' deny "$(decision "git -C $other push origin HEAD:develop")"
+expect 'a branch named like another default branch is left alone' none "$(decision 'git push origin HEAD:develop')"
+git -C "$shop" switch -q -c feature
+expect 'a bare push from a feature branch is left alone' none "$(decision 'git push')"
+expect 'a feature branch push is left alone' none "$(decision 'git push -u origin feature')"
+expect 'an interactive push is left to the permission flow' none "$(CLAUDE_CODE_ENTRYPOINT=cli decision 'git push origin HEAD:trunk')"
+printf 'acme/shop\n' >"$allowed"
+expect 'an allowed repository pushes to its default branch headless' none "$(decision 'git push origin HEAD:trunk')"
+rm "$allowed"
+expect 'an unresolvable default branch is denied' deny "$(PATH="$gh_stub:$PATH" decision 'git push origin HEAD:work' "$bare")"
 
-say "Fix the tests, but don't merge yet."
-expect 'a negated request asks' ask "$(decision 'gh pr merge 12')"
-say "Fix the tests, but don’t merge it yet."
-expect 'a negation with a typographic apostrophe asks' ask "$(decision 'gh pr merge 12')"
-say "Push it and make sure it’s merged."
-expect 'a typographic apostrophe still reads as a request' allow "$(decision 'gh pr merge 12')"
-say 'Run the suite before merging.'
-expect 'merging named as a later step asks' ask "$(decision 'gh pr merge 12')"
-say 'Merge main into the branch and rerun the tests.'
-expect 'merging trunk into a branch is not a request to merge the pull request' ask "$(decision 'gh pr merge 12')"
-say '[Request interrupted by user]'
-expect 'an interruption is not a prompt' ask "$(decision 'gh pr merge 12')"
-
-printf 'acme/shop\n' >"$XDG_CONFIG_HOME/agents/merge-allowed"
-expect 'an allowed repository merges without a prompt' allow "$(decision 'gh pr merge 12')"
-expect 'the -R repository decides' ask "$(decision 'gh pr merge 12 -R acme/other')"
-expect 'a pull request URL names its repository' ask "$(decision 'gh pr merge https://github.com/acme/other/pull/3')"
-expect 'the cd target decides' ask "$(decision "cd $other && gh pr merge 3")"
-printf 'acme/other\n' >"$XDG_CONFIG_HOME/agents/merge-allowed"
-expect 'an allowed cd target merges without a prompt' allow "$(decision "cd $other && gh pr merge 3")"
-rm "$XDG_CONFIG_HOME/agents/merge-allowed"
-
-expect 'a headless session without a request is denied' deny "$(CLAUDE_CODE_ENTRYPOINT=sdk-cli decision 'gh pr merge 12')"
-expect 'a headless denial says why' "Merging is the user's call. Ask them first." "$(
-  jq -nc --arg path "$transcript" --arg cwd "$shop" '{session_id: "session", transcript_path: $path, cwd: $cwd, tool_name: "Bash", tool_input: {command: "gh pr merge 12"}}' \
-    | CLAUDE_CODE_ENTRYPOINT=sdk-cli sh "$hook" | jq -r '.hookSpecificOutput.permissionDecisionReason'
-)"
-
-say 'Ship it: merge it in.'
-prompt 'Fix the failing check on PR 12.' >"$subagent_transcript"
-expect 'a subagent inherits the parent session'"'"'s request' allow "$(decision 'gh pr merge 12' "$subagent_transcript" helper)"
-say 'Thanks, that is all for now.'
-expect 'a subagent asks when the parent session did not ask to merge' ask "$(decision 'gh pr merge 12' "$subagent_transcript" helper)"
+expect 'python is not started for an interactive session' '' "$(CLAUDE_CODE_ENTRYPOINT=cli PATH="$python_stub:$PATH" run 'gh pr merge 12')"
+expect 'python is not started when only the folder says merge' '' "$(PATH="$python_stub:$PATH" run 'ls' "$temporary_root/merge")"
+expect 'python is started for a headless merge' python-started "$(PATH="$python_stub:$PATH" run 'gh pr merge 12')"
+expect 'python is started for a headless push' python-started "$(PATH="$python_stub:$PATH" run 'git push')"
 
 if ((failures > 0)); then
   exit 1

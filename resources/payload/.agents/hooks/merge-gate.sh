@@ -1,8 +1,15 @@
 #!/bin/sh
 input="$(cat)"
 
-case "$input" in
-  *merge*) ;;
+case "${CLAUDE_CODE_ENTRYPOINT:-}" in
+  sdk-* | mcp) ;;
+  *) exit 0 ;;
+esac
+
+command="$(printf '%s' "$input" | grep -oE '"command"[[:space:]]*:[[:space:]]*"([^"\\]|\\.)*"')"
+
+case "$command" in
+  *merge* | *push*) ;;
   *) exit 0 ;;
 esac
 
