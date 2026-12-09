@@ -102,6 +102,7 @@ tasks:
       - bash ./tests/block-no-verify.sh
       - bash ./tests/block-sed-in-place.sh
       - bash ./tests/block-rex-new.sh
+      - bash ./tests/review-trigger.sh
       - bash ./tests/agent-tab.sh
       - bash ./tests/explain-tool-errors.sh
       - bash ./tests/watch-pr.sh
