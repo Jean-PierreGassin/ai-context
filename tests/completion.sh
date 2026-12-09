@@ -14,6 +14,8 @@ readonly project="$temporary_root/my-app"
 readonly docs="$temporary_root/docs-site"
 export XDG_CONFIG_HOME="$temporary_root/config"
 export XDG_STATE_HOME="$temporary_root/state"
+export XDG_CACHE_HOME="$temporary_root/cache"
+export AGENTS_LINTERS=off
 
 mkdir -p "$XDG_CONFIG_HOME/agents" "$project/src" "$docs"
 git -C "$project" init -q

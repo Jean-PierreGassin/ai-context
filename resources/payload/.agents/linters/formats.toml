@@ -1,0 +1,10 @@
+[sarif]
+format = "sarif"
+
+[bracketed-rule]
+format = "pattern"
+pattern = '^(?P<path>[^:\s][^:]*):(?P<line>\d+):(?:\d+:)? (?:\w+: )?(?P<message>.+) \[(?P<rule>[^\]\s]+)\]$'
+
+[parenthesised-rule]
+format = "pattern"
+pattern = '^(?P<path>[^:\s][^:]*):(?P<line>\d+):(?:\d+:)? (?:\w+: )?(?P<message>.+) \((?P<rule>[^)\s]+)\)$'
