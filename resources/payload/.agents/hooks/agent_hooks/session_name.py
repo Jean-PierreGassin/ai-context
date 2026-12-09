@@ -29,11 +29,13 @@ TICKET_KEY = re.compile(r"[A-Z][A-Z0-9]+-[0-9]+")
 CAPITAL = re.compile(r"[A-Z]")
 SLUG = re.compile(r"[a-z0-9]+(-[a-z0-9]+)+")
 WORD_START = re.compile(r"(^|[-_ ])([a-z])")
+KINDS = ("Bug fix", "Feature", "Refactor", "Docs", "Spike")
+KIND_LIST = ", ".join(KINDS[:-1]) + " or " + KINDS[-1]
 EXAMPLE = "ABC-140 - Event resolution - adjusting the gate"
 FORMAT = "`<TICKET-KEY> - <Area> - <what it does>`, or `<Area> - <Kind> - <what it does>` without a ticket"
 EXAMPLES = "`" + EXAMPLE + "` or `Billing - Bug fix - invoice rounding`"
 RULES = (
-    "Area starts with a capital letter and is the app or topic. Kind is the type of change, such as Bug fix, Feature, Refactor, Docs or Spike. "
+    "Area starts with a capital letter and is the app or topic. Kind is the type of change, one of " + KIND_LIST + ", written exactly so. "
     "Neither is a path or a lowercase-hyphen slug."
 )
 
@@ -53,9 +55,13 @@ def problem(name: str) -> str:
     if any("/" in part or SLUG.fullmatch(part) for part in parts[:-1]):
         return "the area or kind is a path or a lowercase-hyphen slug"
 
-    area = parts[1] if TICKET_KEY.fullmatch(parts[0]) else parts[0]
+    has_ticket = bool(TICKET_KEY.fullmatch(parts[0]))
+    area = parts[1] if has_ticket else parts[0]
 
-    return "" if CAPITAL.match(area) else "the area must start with a capital letter"
+    if not CAPITAL.match(area):
+        return "the area must start with a capital letter"
+
+    return "" if has_ticket or parts[1] in KINDS else "the kind must be one of " + KIND_LIST
 
 
 def tab_label(name: str) -> str:
