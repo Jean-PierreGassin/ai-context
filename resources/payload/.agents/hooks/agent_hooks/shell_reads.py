@@ -4,7 +4,7 @@ import os
 from collections.abc import Iterator
 from typing import Any
 
-from agent_hooks import event, shell
+from agent_hooks import event, locations, shell
 
 HOOK_NAME = "shell-reads"
 OPENING_TOOLS = {"Read", "Write"}
@@ -23,8 +23,8 @@ OUTPUT_REDIRECTS = shell.REDIRECTS - {"<", "<<<", "<&"}
 
 class Record:
     def __init__(self, agent: str, kind: str) -> None:
-        state_home = os.environ.get("XDG_STATE_HOME", os.path.expanduser("~/.local/state"))
-        self.path = os.path.join(state_home, "agents", HOOK_NAME, agent + "." + kind)
+        self.directory = locations.state_directory(HOOK_NAME)
+        self.path = self.directory / (agent + "." + kind)
 
     def paths(self) -> set[str]:
         try:
@@ -34,12 +34,11 @@ class Record:
             return set()
 
     def add(self, paths: list[str]) -> None:
-        if not os.path.exists(self.path):
-            from agent_hooks import locations, state
+        if not self.path.exists():
+            from agent_hooks import state
 
-            directory = locations.state_directory(HOOK_NAME)
-            directory.mkdir(parents=True, exist_ok=True)
-            state.forget_expired(directory)
+            self.directory.mkdir(parents=True, exist_ok=True)
+            state.forget_expired(self.directory)
 
         with open(self.path, "a") as record:
             record.write("".join(path + "\n" for path in paths))
