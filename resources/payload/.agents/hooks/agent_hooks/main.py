@@ -16,6 +16,7 @@ HOOK_MODULES = {
     "merge-gate": "agent_hooks.merge_gate",
     "missing-module": "agent_hooks.missing_module",
     "release-gate": "agent_hooks.release_gate",
+    "review-trigger": "agent_hooks.review_trigger",
     "session-name": "agent_hooks.session_name",
     "shell-reads": "agent_hooks.shell_reads",
     "verify-changes": "agent_hooks.verify_changes",
@@ -29,6 +30,7 @@ HOOK_EVENTS = {
     "merge-gate": "PreToolUse",
     "missing-module": "PostToolUseFailure",
     "release-gate": "PreToolUse",
+    "review-trigger": "PreToolUse",
     "session-name prompt": "UserPromptSubmit",
     "session-name start": "SessionStart",
     "shell-reads": "PostToolUse",
@@ -38,7 +40,7 @@ HOOK_EVENTS = {
     "verify-changes session-start": "SessionStart",
     "watch-pr": "PostToolUse",
 }
-FAIL_CLOSED_HOOKS = {"block-no-verify", "merge-gate", "release-gate"}
+CRASH_DECISIONS = {"block-no-verify": "deny", "merge-gate": "deny", "release-gate": "deny", "review-trigger": "ask"}
 UNLOGGED_COMMANDS = {"session-name set", "verify-changes handoff"}
 
 
@@ -61,7 +63,7 @@ def main() -> int:
     if hook_label in UNLOGGED_COMMANDS:
         return run_hook()
 
-    return health.run(health.Hook(hook_label, HOOK_EVENTS.get(hook_label, ""), hook_name in FAIL_CLOSED_HOOKS), run_hook)
+    return health.run(health.Hook(hook_label, HOOK_EVENTS.get(hook_label, ""), CRASH_DECISIONS.get(hook_name, "")), run_hook)
 
 
 if __name__ == "__main__":

@@ -13,9 +13,14 @@ COMMAND_SEPARATORS = {";", "&", "&&", "||", "|", "\n"}
 SUBSHELL_OPENERS = {"(", "$("}
 REDIRECTS = {"<", ">", ">>", "<<<", ">&", "<&", ">|"}
 RECURSIVE_FLAGS = {"-r", "-R", "--recursive"}
-WRAPPERS = {"command", "env", "time", "exec", "nohup", "sudo", "xargs", "timeout", "nice"}
+WRAPPERS = {"command", "env", "time", "exec", "nohup", "sudo", "xargs", "timeout", "nice", "stdbuf", "caffeinate"}
 WRAPPER_OPTIONS_WITH_VALUES = {
-    "xargs": {"-I", "-J", "-L", "-n", "-P", "-s", "-E", "-d", "-a", "-R", "-S"},
+    "xargs": {
+        "-I", "-J", "-L", "-n", "-P", "-s", "-E", "-d", "-a", "-R", "-S",
+        "--max-args", "--max-lines", "--max-procs", "--max-chars", "--delimiter", "--arg-file", "--process-slot-var",
+    },
+    "stdbuf": {"-i", "-o", "-e"},
+    "caffeinate": {"-t", "-w"},
     "sudo": {"-u", "-g", "-C", "-D", "-h", "-p", "-R", "-r", "-T", "-t", "-U"},
     "env": {"-u", "-C", "-P"},
     "timeout": {"-s", "-k", "--signal", "--kill-after"},

@@ -1,13 +1,14 @@
 from __future__ import annotations
 
 import os
+import re
 from collections.abc import Iterator
 from typing import Any
 
 from agent_hooks import event, locations, shell
 
 HOOK_NAME = "shell-reads"
-OPENING_TOOLS = {"Read", "Write"}
+NOT_READ_ERROR = re.compile(r"has not been read yet", re.IGNORECASE)
 OPTIONS_WITH_VALUES = {
     "cat": frozenset(),
     "head": frozenset({"-n", "-c", "--lines", "--bytes"}),
@@ -83,34 +84,46 @@ def is_tracked(path: str) -> bool:
     return completed.returncode == 0
 
 
-def notes(hook_event: dict[str, Any]) -> list[str]:
+def record_shell_reads(hook_event: dict[str, Any]) -> None:
     command = str(hook_event.get("tool_input", {}).get("command", ""))
     working_directory = str(hook_event.get("cwd") or os.getcwd())
+    record = Record(event.agent_name(hook_event), "read")
+    known = record.paths()
+    read = sorted({os.path.realpath(path) for path in read_files(command, working_directory)} - known)
+    tracked = [path for path in read if is_tracked(path)]
+
+    if tracked:
+        record.add(tracked)
+
+
+def failed_edit_hint(hook_event: dict[str, Any]) -> str:
+    if not NOT_READ_ERROR.search(str(hook_event.get("error", ""))):
+        return ""
+
+    path = str(hook_event.get("tool_input", {}).get("file_path", ""))
+    key = os.path.realpath(path) if path else ""
     agent = event.agent_name(hook_event)
-    known = Record(agent, "opened").paths() | Record(agent, "noted").paths()
-    candidates = {os.path.realpath(path): path for path in read_files(command, working_directory)}
-    unread = {key: path for key, path in candidates.items() if key not in known and is_tracked(key)}
 
-    if unread:
-        Record(agent, "noted").add(list(unread))
+    if not key or key not in Record(agent, "read").paths() or key in Record(agent, "hinted").paths():
+        return ""
 
-    return ["To edit " + path + ", open it with Read first; a shell read doesn't count." for path in unread.values()]
+    Record(agent, "hinted").add([key])
+
+    return "You read " + path + " in the shell, which does not count as opening it: open it with Read, then edit it."
 
 
 def main(arguments: list[str]) -> int:
     hook_event = event.read_event()
 
-    if hook_event.get("tool_name") in OPENING_TOOLS:
-        path = str(hook_event.get("tool_input", {}).get("file_path", ""))
+    if hook_event.get("hook_event_name") == "PostToolUseFailure":
+        hint = failed_edit_hint(hook_event)
 
-        if path:
-            Record(event.agent_name(hook_event), "opened").add([os.path.realpath(path)])
+        if hint:
+            event.add_context("PostToolUseFailure", hint)
 
         return 0
 
-    found = notes(hook_event)
-
-    if found:
-        event.add_context("PostToolUse", "\n".join(found))
+    if hook_event.get("tool_name") == "Bash":
+        record_shell_reads(hook_event)
 
     return 0

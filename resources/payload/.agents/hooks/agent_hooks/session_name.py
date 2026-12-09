@@ -31,13 +31,15 @@ TICKET_KEY = re.compile(r"[A-Z][A-Z0-9]+-[0-9]+")
 CAPITAL = re.compile(r"[A-Z]")
 SLUG = re.compile(r"[a-z0-9]+(-[a-z0-9]+)+")
 WORD_START = re.compile(r"(^|[-_ ])([a-z])")
-KINDS = ("Bug fix", "Feature", "Refactor", "Docs", "Spike")
+KINDS = ("Bug fix", "Feature", "Refactor", "Chore", "Docs", "Review", "Investigation", "Spike")
 KIND_LIST = ", ".join(KINDS[:-1]) + " or " + KINDS[-1]
 EXAMPLE = "ABC-140 - Report export - adjusting the gate"
 FORMAT = "`<TICKET-KEY> - <Area> - <what it does>`, or `<Area> - <Kind> - <what it does>` without a ticket"
 EXAMPLES = "`" + EXAMPLE + "` or `Billing - Bug fix - invoice rounding`"
 RULES = (
-    "Area starts with a capital letter and is the app or topic. Kind is the type of change, one of " + KIND_LIST + ", written exactly so. "
+    "Area starts with a capital letter and is the app or topic. Kind is the type of work, one of " + KIND_LIST + ", written exactly so: "
+    "Feature adds behaviour people use, Chore changes settings, limits, data or tooling without new behaviour, "
+    "Review checks someone's change, Investigation finds out what happened, Spike tries out how something could be built. "
     "Neither is a path or a lowercase-hyphen slug."
 )
 
@@ -177,7 +179,8 @@ def ask(session_id: str, area: str) -> str:
         "Name this session once a request identifies the work (a greeting is not enough), before anything else that turn. "
         "It is named once and keeps that name. Format: " + FORMAT + ", such as " + EXAMPLES + ". " + RULES + area_hint + " "
         "It sets the session title and, inside a terminal multiplexer it knows, the tab label `<Kind> - <what it does>` "
-        "and, for a session that still has the label Rex generated, the session label to the area. "
+        "and, for a session that still has the label Rex generated, the session label to the area, "
+        "or moves the tab into the session that already carries the area. "
         "Do not rename the session or tab any other way. Run, with your name in place of the example, quoted for the shell: `" + command + "`"
     )
 
@@ -358,6 +361,13 @@ def rename_rex(session_id: str, name: str) -> str:
     if not may_label_session(location, area):
         return " Renamed the Rex tab; the session label stays as it is." if renamed_tab else " Rex refused the tab label; carry on with the task."
 
+    home = area_session(area, rex_session)
+
+    if home and renamed("window", "move", "-s", rex_session, rex_window, "--to", home, "--focus"):
+        moved = " Renamed the Rex tab and moved it" if renamed_tab else " Rex refused the tab label, but the tab moved"
+
+        return moved + " into the " + json.dumps(area) + " session and " + close_if_empty(location, rex_session) + "."
+
     renamed_session = renamed("session", "rename", rex_session, area)
     outcomes = {
         (True, True): " Renamed the Rex tab and labelled the session " + json.dumps(area) + ".",
@@ -367,6 +377,29 @@ def rename_rex(session_id: str, name: str) -> str:
     }
 
     return outcomes[(renamed_session, renamed_tab)]
+
+
+def close_if_empty(location: dict[str, Any], rex_session: str) -> str:
+    left = rex_session_view(location)
+
+    if left.get("session_id") == rex_session and not left.get("windows") and renamed("session", "kill", rex_session):
+        return "closed the empty one"
+
+    return "left the old session open"
+
+
+def area_session(area: str, current: str = "") -> str:
+    completed = run_rex("session", "list", "--json")
+
+    try:
+        listed = json.loads(completed.stdout) if completed and completed.returncode == 0 else {}
+    except ValueError:
+        return ""
+
+    sessions = listed.get("sessions") if isinstance(listed, dict) else None
+    matching = [str(session.get("session_id")) for session in sessions or [] if isinstance(session, dict) and session.get("label") == area]
+
+    return max((session for session in matching if session != current), default="")
 
 
 def may_label_session(location: dict[str, Any], area: str) -> bool:
