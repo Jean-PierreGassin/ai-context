@@ -392,11 +392,17 @@ started_at="$(date +%s)"
 output="$(cd "$turn_project" && printf '{"session_id":"warm","cwd":"%s","hook_event_name":"SessionStart","source":"startup"}' "$turn_project" | STUB_SLEEP=3 XDG_STATE_HOME="$temporary_root/state" sh "$hook" session-start)"
 expect 'the session-start warm-up returns at once' '^[0-2]$' "$(($(date +%s) - started_at))"
 expect 'the session-start warm-up prints nothing' '^$' "$output"
+sleep 1
+(cd "$turn_project" && printf '{"session_id":"warm-again","cwd":"%s"}' "$turn_project" | STUB_SLEEP=3 XDG_STATE_HOME="$temporary_root/state" sh "$hook" session-start)
 for _ in $(seq 1 50); do
   [[ -s "$STUB_RECORD/phpstan-runs" ]] && break
   sleep 0.2
 done
+sleep 4
 expect 'the warm-up runs PHPStan in the background' 'ran' "$(cat "$STUB_RECORD/phpstan-runs" 2>/dev/null || true)"
+expect 'a second warm-up skips a repository already warming' '^1$' "$(wc -l <"$STUB_RECORD/phpstan-runs" | tr -d ' ')"
+expect 'the warm-up lock lives in the state directory' 'warm-' "$(ls "$temporary_root/state/agents/linters" 2>/dev/null || true)"
+expect 'no warm-up is left running' '^$' "$(pgrep -f "linters.py warm $turn_project" || true)"
 (cd "$turn_project" && printf '{"session_id":"warm-turn","cwd":"%s"}' "$turn_project" | XDG_STATE_HOME="$temporary_root/state" sh "$hook" turn) >/dev/null
 expect 'the warm-up uses the turn check'"'"'s configuration and cache' '^1$' "$(sort -u "$STUB_RECORD/phpstan-configurations" | wc -l | tr -d ' ')"
 expect 'the turn ran after the warm-up' '^2$' "$(wc -l <"$STUB_RECORD/phpstan-configurations" | tr -d ' ')"

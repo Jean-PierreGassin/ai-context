@@ -170,6 +170,10 @@ def cache_home() -> Path:
     return Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "agents" / "linters"
 
 
+def state_home() -> Path:
+    return Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state") / "agents" / "linters"
+
+
 def private_directory() -> Path:
     return Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "agents" / "linters"
 
@@ -1448,7 +1452,22 @@ def warm(directory: str) -> int:
     if os.environ.get(SWITCH_VARIABLE) == "off" or not root_name or not entries:
         return 0
 
-    candidates = [path for path in warm_candidates(Path(root_name)) if any(entry.matches(path) for entry in entries)]
+    lock_path = state_home() / f"warm-{root_hash(Path(root_name))}.lock"
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+
+    with lock_path.open("w") as lock_file:
+        try:
+            fcntl.flock(lock_file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return 0
+
+        warm_root(Path(root_name), entries)
+
+    return 0
+
+
+def warm_root(root: Path, entries: list[Entry]) -> None:
+    candidates = [path for path in warm_candidates(root) if any(entry.matches(path) for entry in entries)]
 
     for (entry, invocation), files in grouped(owned_paths(candidates[:SAMPLE_FILES]), Report()).items():
         if not entry.is_warmed or (invocation.source == "pinned" and not is_provisioned(entry)):
@@ -1458,8 +1477,6 @@ def warm(directory: str) -> int:
 
         with suppress(subprocess.TimeoutExpired, OSError):
             executed(entry, invocation, arguments_for(entry, invocation, relative_files), PHASE_TIMEOUT_SECONDS[DEFAULT_PHASE])
-
-    return 0
 
 
 def main(arguments: list[str]) -> int:
