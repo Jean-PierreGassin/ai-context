@@ -9,6 +9,8 @@ from agent_hooks import event, shell
 
 MISSING_MODULE = re.compile(r"ModuleNotFoundError: No module named '([\w.]+)'")
 PYTHON = re.compile(r"python(\d+(\.\d+)?)?")
+MODULE_OPTION = "-m"
+TEST_RUNNERS = {"pytest", "unittest", "nose2"}
 PACKAGES = {
     "attr": "attrs",
     "bs4": "beautifulsoup4",
@@ -31,8 +33,14 @@ PACKAGES = {
 SHARED_INTERPRETER = "Don't pip install into the shared interpreter."
 
 
+def runs_test_module(words: list[str]) -> bool:
+    return any(option == MODULE_OPTION and module in TEST_RUNNERS for option, module in zip(words, words[1:]))
+
+
 def runs_python(command_line: str) -> bool:
-    return any(PYTHON.fullmatch(command.name) for command in shell.commands(command_line))
+    pythons = [command for command in shell.commands(command_line) if PYTHON.fullmatch(command.name)]
+
+    return bool(pythons) and not any(runs_test_module(command.words) for command in pythons)
 
 
 def advice(module: str, has_uv: bool) -> str:

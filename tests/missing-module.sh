@@ -67,6 +67,9 @@ expect 'without uv a throwaway environment is suggested' 'python3 -m venv.*pyyam
 reject 'without uv the advice does not mention uv' 'uv run' "$(failure 'python3 script.py' yaml "$without_uv")"
 expect 'a module missing inside a container is silent' '^$' "$(failure 'docker exec api python -c "import evaluate"' evaluate)"
 expect 'a module missing under pytest is silent' '^$' "$(failure 'pytest tests' app)"
+expect 'a module missing under python -m pytest is silent' '^$' "$(failure 'python3 -m pytest tests' app)"
+expect 'a module missing under python -m unittest is silent' '^$' "$(failure 'python -B -m unittest discover' app)"
+expect 'a script run beside a test runner is silent' '^$' "$(failure 'python3 setup.py && python3 -m pytest' app)"
 expect 'another failure is silent' '^$' "$(
   jq -nc '{hook_event_name: "PostToolUseFailure", tool_name: "Bash", tool_input: {command: "python3 x.py"}, error: "Exit code 2\nSyntaxError: invalid syntax", is_interrupt: false}' \
     | PATH="$with_uv" "$with_uv/sh" "$hook"
