@@ -98,6 +98,8 @@ expect 'a push after cd adds context' 'watch-pr' "$(run "cd $project && git push
 
 commit 'elsewhere work'
 expect 'a push with -C adds context' 'watch-pr' "$(run "git -C $project push" "$temporary_root")"
+commit 'more elsewhere work'
+expect 'repeated git -C options resolve in turn' 'watch-pr' "$(run "git -C $project -C . push" "$temporary_root")"
 
 git -C "$project" switch -q -c lonely
 commit 'lonely work'

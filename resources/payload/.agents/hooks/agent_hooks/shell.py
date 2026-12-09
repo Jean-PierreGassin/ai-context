@@ -370,3 +370,10 @@ def git_invocation(words: list[str]) -> tuple[Arguments, str, list[str]]:
     subcommand = global_options.operands[0] if global_options.operands else ""
 
     return global_options, subcommand, global_options.operands[1:]
+
+
+def git_directory(directory: str | None, global_options: Arguments, variables: dict[str, str]) -> str | None:
+    for named_directory in global_options.values.get("-C", []):
+        directory = resolve(directory, named_directory, variables)
+
+    return directory

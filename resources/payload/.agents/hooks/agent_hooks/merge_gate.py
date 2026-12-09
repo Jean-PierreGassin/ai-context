@@ -153,8 +153,7 @@ def push_to_default_branch(command: shell.SimpleCommand, allowed: set[str]) -> I
     if subcommand != "push":
         return
 
-    named_directory = global_options.value("-C")
-    directory = shell.resolve(command.directory, named_directory, command.variables) if named_directory else command.directory
+    directory = shell.git_directory(command.directory, global_options, command.variables)
 
     if directory is None:
         yield UNKNOWN_REPOSITORY
