@@ -95,6 +95,11 @@ jq -e '[.hooks.PreToolUse[] | select(.matcher == "Bash|Monitor|PowerShell") | .h
 jq -e '.permissions.deny == ["Read(secrets/**)","Edit(.env)","Edit(**/.env)"]' "$target" >/dev/null
 jq -e '[.autoMode.allow[] | select(test("gh pr merge"))] | length > 0 and all(test("the user asked for"))' "$target" >/dev/null
 
+jq '.hooks.PreToolUse |= map(if .matcher == "Bash|Monitor|PowerShell" then .hooks |= map(select(.command | test("release-gate[.]sh"))) elif .matcher == "Bash" then .hooks += [{"type": "command", "command": "sh \"$CLAUDE_PROJECT_DIR/.agents/hooks/merge-gate.sh\""}, {"type": "command", "command": "sh \"$CLAUDE_PROJECT_DIR/.agents/hooks/review-trigger.sh\""}] else . end)' \
+  "$repository_root/resources/payload/.claude/settings.json" >"$target"
+merge_json_file "$repository_root/resources/payload/.claude/settings.json" "$target" '.claude/settings.json'
+jq -e '[.hooks.PreToolUse[] | .matcher as $matcher | .hooks[] | select(.command | test("(merge-gate|review-trigger)[.]sh")) | $matcher] == ["Bash|Monitor|PowerShell", "Bash|Monitor|PowerShell"]' "$target" >/dev/null
+
 printf '%s\n' '{"permissions":{"allow":["Bash(foo:*)","Bash(gh pr merge:*)"]}}' >"$target"
 merge_json_file "$repository_root/resources/payload/.claude/settings.json" "$target" '.claude/settings.json'
 jq -e '.permissions.allow | index("Bash(foo:*)") != null and index("Bash(gh pr merge:*)") != null' "$target" >/dev/null
