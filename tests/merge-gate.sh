@@ -66,11 +66,14 @@ expect 'a request to make sure it is merged allows the merge' allow "$(decision 
 say '1370 merged'
 expect 'a report that something merged is not a request' ask "$(decision 'gh pr merge 12')"
 
-for question in 'Should we merge it?' 'Can you merge it' 'Are we ready to merge?' 'Ok, can you merge it in' 'Looks good. Do we merge it now'; do
+for question in 'Should we merge it?' 'Can we merge it now?' 'Should I merge it' 'Are we ready to merge?' 'Is it ready to merge?' \
+  'Looks good. Do we merge it now' 'Merge it?'; do
   say "$question"
   expect "a question asks: $question" ask "$(decision 'gh pr merge 12')"
 done
-for instruction in 'Yes, merge it in.' 'Do both and merge them.' 'do it all in one go, check it and merge it in.' 'Looks good. Can you check CI? Then merge it.'; do
+for instruction in 'Yes, merge it in.' 'Do both and merge them.' 'do it all in one go, check it and merge it in.' 'Looks good. Can you check CI? Then merge it.' \
+  'Is that a flaky test? Can you just fix it and merge it in please?' 'Okay, could you merge that and install it globally?' \
+  'fix 10067 and then merge it in, these are all non behaviour changing changes right?' 'Ok, can you merge it in' 'Would you merge it once CI is green'; do
   say "$instruction"
   expect "an instruction allows: $instruction" allow "$(decision 'gh pr merge 12')"
 done

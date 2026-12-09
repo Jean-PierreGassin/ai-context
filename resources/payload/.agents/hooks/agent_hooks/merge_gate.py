@@ -23,9 +23,11 @@ MERGE_REQUEST = re.compile(
     re.IGNORECASE,
 )
 NEGATION = re.compile(r"\b(?:don['’]?t|do not|doesn['’]t|not|never|no|without|before|until|after|shouldn['’]t|won['’]t|can['’]t|cannot)\b[^.!?;\n]*$", re.IGNORECASE)
-SENTENCE = re.compile(r"[^.!?\n]*(?:[.!?]+|\n|$)")
+CLAUSE = re.compile(r"[^.!?,;\n]*(?:[.!?,;]+|\n|$)")
+CLAUSE_OPENER = r"^\s*(?:(?:ok|okay|yes|yep|so|and|then|but|great|cool|sure|now|just)\s+)*"
+POLITE_REQUEST = re.compile(CLAUSE_OPENER + r"(?:can|could|would|will)\s+you\b|\bplease\b", re.IGNORECASE)
 QUESTION = re.compile(
-    r"^\s*(?:\w+,\s*)*(?:what|why|how|when|where|who|which|whether"
+    CLAUSE_OPENER + r"(?:what|why|how|when|where|who|which|whether"
     r"|do\s+(?:we|you|i|they)\b"
     r"|(?:should|shall|can|could|would|will|may|might|must|does|did|is|are|was|were|have|has)\s+(?:we|you|i|it|they|this|that|these|those)\b)",
     re.IGNORECASE,
@@ -103,16 +105,19 @@ def latest_prompt(transcript: pathlib.Path) -> str:
     return ""
 
 
-def is_question(sentence: str) -> bool:
-    return sentence.rstrip().endswith("?") or bool(QUESTION.match(sentence))
+def is_question(clause: str) -> bool:
+    if POLITE_REQUEST.search(clause):
+        return False
+
+    return clause.rstrip().endswith("?") or bool(QUESTION.match(clause))
 
 
-def instructs_merge(sentence: str) -> bool:
-    return not is_question(sentence) and any(not NEGATION.search(sentence[: request.start()]) for request in MERGE_REQUEST.finditer(sentence))
+def instructs_merge(clause: str) -> bool:
+    return not is_question(clause) and any(not NEGATION.search(clause[: request.start()]) for request in MERGE_REQUEST.finditer(clause))
 
 
 def asks_to_merge(prompt: str) -> bool:
-    return any(instructs_merge(sentence.group()) for sentence in SENTENCE.finditer(prompt))
+    return any(instructs_merge(clause.group()) for clause in CLAUSE.finditer(prompt))
 
 
 def is_headless() -> bool:
