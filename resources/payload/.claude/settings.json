@@ -122,6 +122,16 @@
             "timeout": 10
           }
         ]
+      },
+      {
+        "matcher": "Agent|Task",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh \"$CLAUDE_PROJECT_DIR/.agents/hooks/agent-isolation.sh\"",
+            "timeout": 5
+          }
+        ]
       }
     ],
     "SessionStart": [

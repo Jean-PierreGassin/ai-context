@@ -7,6 +7,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
 
 HOOK_MODULES = {
+    "agent-isolation": "agent_hooks.agent_isolation",
     "block-no-verify": "agent_hooks.block_no_verify",
     "block-sed-in-place": "agent_hooks.block_sed_in_place",
     "broad-delete": "agent_hooks.broad_delete",
@@ -21,6 +22,7 @@ HOOK_MODULES = {
     "watch-pr": "agent_hooks.watch_pr",
 }
 HOOK_EVENTS = {
+    "agent-isolation": "PreToolUse",
     "block-no-verify": "PreToolUse",
     "broad-delete": "PreToolUse",
     "foreground-sleep": "PreToolUse",
