@@ -58,7 +58,6 @@ BUNDLED_CHECKS = [
 HANDOFF_STYLE_CHECK = Check("handoff", "*", "*", STYLE_CHECK_COMMAND)
 TURN_STYLE_CHECK = Check("turn", "*", "*", STYLE_CHECK_COMMAND)
 STYLE_FINDINGS_SHOWN = 15
-SECONDS_PER_MINUTE = 60
 STATUS_PATH_FIELDS = {"1": 8, "2": 9, "u": 10}
 WORKTREE_STATUS = ["--no-optional-locks", "status", "--porcelain=v2", "-z", "--branch", "--no-ahead-behind", "--untracked-files=all"]
 TOOL_USE_MARKER = b'"type":"tool_use"'
@@ -69,7 +68,6 @@ FINDING_LOCATION = re.compile(r"^- (.*?:\d+) ")
 class Config:
     environment: str
     checks: list[Check]
-    paused_limit_seconds: int = background_tasks.DEFAULT_PAUSED_LIMIT_SECONDS
 
 
 @dataclass(frozen=True)
@@ -90,7 +88,6 @@ def load_config() -> Config:
 
     environment = ""
     checks = list(BUNDLED_CHECKS)
-    paused_limit_seconds = background_tasks.DEFAULT_PAUSED_LIMIT_SECONDS
 
     for line in config_path.read_text().splitlines():
         parts = line.split(None, 3)
@@ -99,14 +96,10 @@ def load_config() -> Config:
             environment = line.split(None, 1)[1] if len(parts) > 1 else ""
             continue
 
-        if parts[:1] == ["paused-limit"] and len(parts) == 2 and parts[1].isdigit():
-            paused_limit_seconds = int(parts[1]) * SECONDS_PER_MINUTE
-            continue
-
         if len(parts) == 4 and parts[0] in PHASES:
             checks.append(Check(*parts))
 
-    return Config(environment, checks, paused_limit_seconds)
+    return Config(environment, checks)
 
 
 def turn_state(hook_event: dict[str, Any]) -> JsonStore:
@@ -665,7 +658,7 @@ def run_turn(settings: Settings, hook_event: dict[str, Any]) -> None:
 
     state.clear()
     current = background_tasks.snapshot(hook_event)
-    background_report = background_tasks.report(hook_event, current, settings.config.paused_limit_seconds)
+    background_report = background_tasks.report(hook_event, current)
     found_reports = [turn_style_report(settings.config, hook_event, current), *completion_reports(settings, hook_event), background_report]
     reports = [report for report in found_reports if report]
 

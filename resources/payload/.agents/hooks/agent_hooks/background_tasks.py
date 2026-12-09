@@ -6,7 +6,6 @@ import pathlib
 import re
 import shutil
 import subprocess
-import time
 from dataclasses import dataclass
 from typing import Any
 
@@ -20,7 +19,6 @@ NOTIFIED_STATUS = re.compile(r"<status>(\w+)</status>")
 STOPPING_TOOLS = {"TaskStop": "task_id", "KillShell": "shell_id"}
 STOPPED_STATUSES = {"failed", "killed", "stopped"}
 LSOF_TIMEOUT_SECONDS = 5
-DEFAULT_PAUSED_LIMIT_SECONDS = 30 * 60
 LABEL_LENGTH = 80
 
 
@@ -288,28 +286,6 @@ def paused_agents(current: Snapshot) -> set[str]:
     return {current.owner(item) for item in current.running if current.is_paused(item)}
 
 
-def lingering(hook_event: dict[str, Any], current: Snapshot, limit_seconds: int, now: float) -> list[RunningTask]:
-    paused: dict[str, list[RunningTask]] = {}
-
-    for item in current.running:
-        if current.is_paused(item):
-            paused.setdefault(current.owner(item), []).append(item)
-
-    def track(stored: dict[str, Any]) -> list[str]:
-        previous = stored.get("paused") if isinstance(stored.get("paused"), dict) else {}
-        tracked = {}
-
-        for agent, items in paused.items():
-            live = sorted(item.task for item in items)
-            tracked[agent] = previous[agent] if previous.get(agent, {}).get("tasks") == live else {"tasks": live, "since": now}
-
-        stored["paused"] = tracked
-
-        return [agent for agent, entry in tracked.items() if now - entry["since"] > limit_seconds]
-
-    return [item for agent in task_store(hook_event).update(track) for item in paused[agent]]
-
-
 def describe(running: RunningTask) -> str:
     listening = ", listening on " + ", ".join(running.ports) if running.ports else ""
     name = running.label + " (task " + running.task + ")" if running.label else "task " + running.task
@@ -317,7 +293,7 @@ def describe(running: RunningTask) -> str:
     return "- " + name + ": " + ", ".join(running.processes) + listening
 
 
-def report(hook_event: dict[str, Any], current: Snapshot, paused_limit_seconds: int = DEFAULT_PAUSED_LIMIT_SECONDS) -> str:
+def report(hook_event: dict[str, Any], current: Snapshot) -> str:
     running_ids = {item.task for item in current.running}
     finished_tasks = [task for task in current.tasks if task not in running_ids]
 
@@ -326,14 +302,15 @@ def report(hook_event: dict[str, Any], current: Snapshot, paused_limit_seconds: 
 
     reported = ReportedOnce("verify-changes", event.session_name(hook_event))
     unreported = set(reported.unreported(["background " + item.task for item in current.running]))
-    own = [item for item in current.running if not current.is_paused(item) and "background " + item.task in unreported]
-    overdue = [item for item in lingering(hook_event, current, paused_limit_seconds, time.time()) if "background " + item.task in unreported]
-    found = own + overdue
+    found = [item for item in current.running if not current.is_paused(item) and "background " + item.task in unreported]
 
     if not found:
         return ""
 
     reported.keep_new(["background " + item.task for item in found], len(found))
-    lines = [describe(item) for item in own] + ["- still running under a paused subagent: " + describe(item).removeprefix("- ") for item in overdue]
 
-    return "These background commands are still running:\n" + "\n".join(lines) + "\nStop each one before you finish, or say in one line why it keeps running."
+    return (
+        "These background commands you started are still running:\n"
+        + "\n".join(describe(item) for item in found)
+        + "\nStop each one before you finish, or say in one line why it keeps running."
+    )

@@ -199,10 +199,10 @@ expect 'a stop looks up the holders of the commands'"'"' output once' '^1$' "$(g
 
 readonly background_state="$XDG_STATE_HOME/agents/verify-changes/$session-background.json"
 
-backdate_pause() {
-  local agent="$1" minutes="$2" updated="$temporary_root/background-state"
+pass_time() {
+  local minutes="$1" updated="$temporary_root/background-state"
 
-  jq --arg agent "$agent" --argjson seconds "$((minutes * 60))" '.paused[$agent].since -= $seconds' "$background_state" >"$updated"
+  jq --argjson seconds "$((minutes * 60))" 'walk(if type == "object" and (.since | type) == "number" then .since -= $seconds else . end)' "$background_state" >"$updated"
   mv "$updated" "$background_state"
 }
 
@@ -210,26 +210,11 @@ readonly lingering_transcript="$temporary_root/projects/app/$session/subagents/a
 launch "$lingering_transcript" blinger "Run the preview server"
 keep_running blinger
 notify_waiting six
-expect 'a paused subagent'"'"'s command is left to it at first' '^$' "$(stop)"
-backdate_pause six 29
-expect 'a paused subagent'"'"'s command unchanged for 29 minutes is left to it' '^$' "$(stop)"
-backdate_pause six 2
-expect 'a paused subagent'"'"'s command unchanged for over 30 minutes is reported' '"decision": "block".*still running under a paused subagent: Run the preview server' "$(stop)"
-expect 'a paused subagent'"'"'s lingering command is reported once' '^$' "$(stop)"
-
-readonly changing_transcript="$temporary_root/projects/app/$session/subagents/agent-seven.jsonl"
-launch "$changing_transcript" bfirst "Build the docs"
-keep_running bfirst
-notify_waiting seven
-stop >/dev/null
-backdate_pause seven 31
-launch "$changing_transcript" bsecond "Build the site"
-keep_running bsecond
-expect 'a paused subagent whose commands changed starts its wait again' '^$' "$(stop)"
-
-printf 'paused-limit 5\n' >"$XDG_CONFIG_HOME/agents/verify-changes"
-backdate_pause seven 6
-expect 'the wait before reporting a paused subagent is configurable' '"decision": "block".*still running under a paused subagent: Build the docs.*still running under a paused subagent: Build the site' "$(stop)"
+expect 'a paused subagent'"'"'s command is left to it' '^$' "$(stop)"
+pass_time 31
+expect 'a paused subagent'"'"'s command running for over 30 minutes is left to it' '^$' "$(stop)"
+pass_time 600
+expect 'a paused subagent'"'"'s command running for hours is left to it' '^$' "$(stop)"
 
 if ((failures > 0)); then
   exit 1
