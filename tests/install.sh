@@ -179,7 +179,7 @@ test_project_install() {
   assert_toml 'data["marketplaces"]["team"]["source"] == "private"' "$project_root/.codex/config.toml"
   assert_toml 'data["approval_policy"] == "never"' "$project_root/.codex/config.toml"
   assert_toml 'data["tui"]["custom"] is True and data["tui"]["status_line_use_colors"] is True' "$project_root/.codex/config.toml"
-  jq -e '[.hooks[][]?.hooks[].command | select(contains("$(git rev-parse --show-toplevel)/.agents/hooks/"))] | length == 3' \
+  jq -e '[.hooks[][]?.hooks[].command | select(contains("$(git rev-parse --show-toplevel)/.agents/hooks/"))] | length == 4' \
     "$project_root/.codex/hooks.json" >/dev/null
 }
 
@@ -500,7 +500,7 @@ test_global_install() {
   assert_jq "[.hooks[][].hooks[].command | select(contains(\".agents/hooks/\"))] | length == $payload_hook_count" \
     "$global_root/.claude/settings.json"
   assert_toml 'data["marketplaces"]["personal"]["source"] == "local"' "$global_root/.codex/config.toml"
-  jq -e '[.hooks[][]?.hooks[].command | select(contains("$HOME/.agents/hooks/"))] | length == 3' \
+  jq -e '[.hooks[][]?.hooks[].command | select(contains("$HOME/.agents/hooks/"))] | length == 4' \
     "$global_root/.codex/hooks.json" >/dev/null
   jq -e '[.hooks[][]?.hooks[].command | select(contains(".codex/hooks/"))] | length == 0' \
     "$global_root/.codex/hooks.json" >/dev/null

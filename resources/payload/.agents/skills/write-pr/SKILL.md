@@ -9,7 +9,7 @@ Check `${XDG_CONFIG_HOME:-$HOME/.config}/agents/write-pr` first: the user's PR r
 
 1. Run `python3 scripts/pr-context.py [<target-ref>]` from this skill's directory for sync state, commits, files and the repo template; sync if behind.
 2. Offer a split if the branch mixes unrelated changes.
-3. Run the change-scoped checks and one `review-code` review; fix confirmed findings.
+3. Run the change-scoped checks and a `review-code` review of any commits no earlier review covered; fix confirmed findings.
 4. Forecast review gates.
 5. Fill the repo template or [body-template.md](assets/body-template.md), keeping given context unchanged.
 6. Once the push is approved (a request to open counts), open without asking again: Draft unless Ready was asked for, assigned to the author. Report title, target, state and link.
