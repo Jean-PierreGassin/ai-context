@@ -131,7 +131,7 @@ Each check line is `<phase> <repository> <path glob> <command>`:
 - `$ADDED_LINES` names a file of `path:line` entries for each line the edit added (in `edit` checks) or the branch added since it left trunk, untracked files included (in `handoff` checks)
 - `env` is an optional command run before each check, for example to load a toolchain
 
-Commands run from the repository root. `edit` checks run side by side; `format`, `turn` and `handoff` checks run one at a time per repository. A missing command is skipped.
+Commands run from the repository root. `edit` and `turn` checks run side by side, so a `turn` check must only read files; `format` and `handoff` checks run one at a time per repository. A missing command is skipped.
 
 A failed check is reported to the agent once. A finding that names a `path:line` is remembered by its file, rule and line text, so moving the line does not report it again. A failed `turn` check blocks once; after one fix attempt it is shown to you instead. State is per session, and a subagent's edits are its own: they never fail its parent's configured `turn` checks. The bundled style check at the end of a turn covers repositories a subagent edited once that subagent has finished and has no background command still running, naming the repository when it is not the working directory's.
 

@@ -38,7 +38,7 @@ from agent_hooks.tool_changes import FileChange
 
 Item = TypeVar("Item")
 PHASES = {"edit", "format", "turn", "handoff"}
-PARALLEL_CHECK_PHASES = {"edit"}
+PARALLEL_CHECK_PHASES = {"edit", "turn"}
 CHECK_TIMEOUT_SECONDS = {"edit": 150, "format": 150, "turn": 150, "handoff": 600}
 REPORTED_OUTPUT_LINES = 40
 SKIPPED_EXIT_CODES = {0, 126, 127}
