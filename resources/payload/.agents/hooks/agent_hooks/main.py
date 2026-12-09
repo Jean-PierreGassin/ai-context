@@ -10,18 +10,21 @@ HOOK_MODULES = {
     "block-no-verify": "agent_hooks.block_no_verify",
     "block-sed-in-place": "agent_hooks.block_sed_in_place",
     "explain-tool-errors": "agent_hooks.explain_tool_errors",
+    "session-name": "agent_hooks.session_name",
     "verify-changes": "agent_hooks.verify_changes",
     "watch-pr": "agent_hooks.watch_pr",
 }
 HOOK_EVENTS = {
     "block-no-verify": "PreToolUse",
+    "session-name prompt": "UserPromptSubmit",
+    "session-name start": "SessionStart",
     "verify-changes before-tool": "PreToolUse",
     "verify-changes edit": "PostToolUse",
     "verify-changes turn": "Stop",
     "watch-pr": "PostToolUse",
 }
 FAIL_CLOSED_HOOKS = {"block-no-verify"}
-UNLOGGED_COMMANDS = {"verify-changes handoff"}
+UNLOGGED_COMMANDS = {"session-name set", "verify-changes handoff"}
 
 
 def label(hook_name: str, arguments: list[str]) -> str:

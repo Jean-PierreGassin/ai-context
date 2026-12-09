@@ -51,12 +51,27 @@ Later installs update packaged skill files and remove only stale files it previo
 
 ## Hooks
 
-Rules a machine can check run as hooks. Rules that need judgement are plain-English instructions in `AGENTS.md`. Four more hooks:
+Rules a machine can check run as hooks. Rules that need judgement are plain-English instructions in `AGENTS.md`. Five more hooks:
 
 - `migration-generator` refuses a hand-written Laravel migration and points to `php artisan make:migration`.
 - `block-sed-in-place` refuses `sed -i` in any form (`-i ''`, `-i.bak`, `-I`, `--in-place`, combined flags, through `xargs`, `find -exec` or `sh -c`) and points to Edit or Write. In-place `sed` differs between GNU and BSD, and the edit tools keep every change visible. It only reads the command and never runs anything; read-only `sed` is allowed.
 - `explain-tool-errors` adds one line after a failed shell command whose output shows a BSD flag given to a GNU tool: `stat -f` formats and `cp -c`. Each hint comes once per session and agent.
 - `watch-pr` tells Claude to keep watching a pull request with the `watch-pr` skill after it opens one with `gh pr create`, marks one ready with `gh pr ready`, or pushes a branch whose pull request is open. A push counts only once the remote-tracking branch matches the pushed commit, so a rejected push, a tag push or a deletion says nothing. It asks `gh pr view` only after a push, gives it 3 seconds, and stays silent when `gh` is missing or signed out.
+- `session-name` names each interactive Claude session once, as `<TICKET-KEY> - <Area> - <what it does>`, or `<Area> - <Kind> - <what it does>` without a ticket. Headless and SDK runs (`claude -p`, `CLAUDE_CODE_ENTRYPOINT` `sdk-*` or `mcp`) are skipped.
+  - Until the session is named it asks Claude at each prompt, at most three times, and again after compaction, to name it when a request identifies the work. Claude runs the `session-name.sh set` command the ask gives it, with the path, session id and name quoted for the shell.
+  - A name has exactly three parts separated by ` - `, on one line, none empty or with extra spaces. The area (the second part after a ticket key such as `ABC-140`, otherwise the first) starts with a capital letter and contains no `/` and is not a lowercase-hyphen slug. The kind is exactly `Bug fix`, `Feature`, `Refactor`, `Docs` or `Spike`; a name with a ticket key has no kind. A refused name is asked for once more; a second refusal leaves the session unnamed.
+  - A session is named once: a stored name, a title the user set (a `custom-title` record in the transcript) or a background job the user named is never renamed.
+  - The Claude Code title is set at the next prompt, the only point a hook can set it. The next prompt checks the transcript for it and retries once. If it still does not show, the next prompt says so once, with the `/rename` command to set it by hand. The hook never writes Claude Code's own job state files.
+  - Inside the Rex terminal multiplexer the tab carries the task and the session the area. It always names its own tab `<Kind> - <what it does>` (`<TICKET-KEY> - <what it does>` with a ticket). It labels the Rex session with the repository's area only while the session still has the label Rex generated for it, such as `calm-reef`: Rex's saved session snapshot marks that label as its default (`label_is_default`), and the hook reads it read-only. A label someone chose, at `rex new` or by renaming, is never replaced, even one that looks generated. When the snapshot cannot be read, or has not caught up with a rename, the label stays as well. Several agent tabs in one repository share one area session. Only the session that started interactively in that terminal, while no other live session owns it, touches Rex, so a `claude -p` or background job that inherits `REX_BLOCK` leaves the labels alone. Rex keeps these labels: terminal titles Claude Code sets do not change them.
+  - The area is the first match in `${XDG_CONFIG_HOME:-$HOME/.config}/agents/session-name`, one area per line, optionally followed by `:` and path globs matched against the repository's main checkout, so its worktrees share its area. With no matching glob it is the main checkout's folder name with each word capitalised (`order-book` becomes `Order-Book`). Outside a repository only the tab is named. The ask tells Claude the area.
+
+```text
+Website: ~/code/website ~/code/website-*
+Storefront: */storefront
+Tooling
+```
+
+The installer turns off Rex's own session naming, which asks for lowercase-hyphen labels, by adding `--feature-session-naming=false` to Rex's Claude and Codex `SessionStart` hooks and its skill stubs in `.claude/skills/rex` and `.agents/skills/rex`, as `rex skill setup --session-naming=false` would. Rollback undoes each of these only while it still holds what the install wrote, and names any it leaves. A project install leaves out the `session-name` hook, and says so, while Rex in your home directory still asks for its own names; `ai-context install --global` turns that off.
 
 Long Claude sessions compact automatically: the installer turns auto-compact on with a 400k-token window. A per-model `autoCompactWindow` in `modelSettings` still overrides it for that model.
 
