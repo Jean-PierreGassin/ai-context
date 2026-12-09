@@ -54,7 +54,8 @@
       "category": "normal",
       "prompt": "A terminal multiplexer is running on this machine. Dispatch ABC-412, a multi-day migration rework I'll want to watch and take over now and then.",
       "expectations": [
-        "Starts an interactive agent in its own terminal session rather than a background subagent"
+        "Starts an interactive agent in its own terminal tab rather than a background subagent",
+        "Opens the tab in a terminal session labelled with the area alone, not with the task or the ticket"
       ]
     }
   ]

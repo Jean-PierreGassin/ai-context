@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import fnmatch
 import json
 import os
 import pathlib
@@ -11,7 +12,7 @@ import sys
 import tempfile
 from typing import Any
 
-from agent_hooks import event, state
+from agent_hooks import event, locations, repository, state
 
 HOOK_NAME = "session-name"
 REX_TIMEOUT_SECONDS = 3
@@ -27,10 +28,14 @@ SEPARATOR = " - "
 TICKET_KEY = re.compile(r"[A-Z][A-Z0-9]+-[0-9]+")
 CAPITAL = re.compile(r"[A-Z]")
 SLUG = re.compile(r"[a-z0-9]+(-[a-z0-9]+)+")
+WORD_START = re.compile(r"(^|[-_ ])([a-z])")
 EXAMPLE = "ABC-140 - Event resolution - adjusting the gate"
 FORMAT = "`<TICKET-KEY> - <Area> - <what it does>`, or `<Area> - <Kind> - <what it does>` without a ticket"
-EXAMPLES = "`" + EXAMPLE + "` or `Tooling - Agent setup - hardening foundations`"
-RULES = "Area starts with a capital letter and is the app or topic; neither it nor the kind is a path or a lowercase-hyphen slug."
+EXAMPLES = "`" + EXAMPLE + "` or `Billing - Bug fix - invoice rounding`"
+RULES = (
+    "Area starts with a capital letter and is the app or topic. Kind is the type of change, such as Bug fix, Feature, Refactor, Docs or Spike. "
+    "Neither is a path or a lowercase-hyphen slug."
+)
 
 
 def problem(name: str) -> str:
@@ -55,9 +60,54 @@ def problem(name: str) -> str:
 
 def tab_label(name: str) -> str:
     parts = name.split(SEPARATOR)
-    area = parts[1] if TICKET_KEY.fullmatch(parts[0]) else parts[0]
+    kind = parts[0] if TICKET_KEY.fullmatch(parts[0]) else parts[1]
 
-    return area + SEPARATOR + parts[-1]
+    return kind + SEPARATOR + parts[-1]
+
+
+def main_checkout(directory: str) -> str:
+    common = repository.git(directory, "rev-parse", "--path-format=absolute", "--git-common-dir") if os.path.isdir(directory) else ""
+
+    if not common:
+        return ""
+
+    path = pathlib.Path(common)
+
+    return str(path.parent) if path.name == ".git" else repository.toplevel(directory)
+
+
+def listed_areas() -> list[tuple[str, list[str]]]:
+    config = locations.config_file(HOOK_NAME)
+    lines = config.read_text().splitlines() if config.is_file() else []
+    areas = []
+
+    for line in lines:
+        area, _, globs = line.partition(":")
+
+        if area.strip() and not area.lstrip().startswith("#"):
+            areas.append((area.strip(), [os.path.expanduser(glob) for glob in globs.split()]))
+
+    return areas
+
+
+def area_for(directory: str) -> str:
+    checkout = main_checkout(directory)
+
+    if not checkout:
+        return ""
+
+    for area, globs in listed_areas():
+        if any(fnmatch.fnmatch(checkout, glob) or fnmatch.fnmatch(checkout, os.path.realpath(glob)) for glob in globs):
+            return area
+
+    return WORD_START.sub(lambda match: match.group(1) + match.group(2).upper(), os.path.basename(checkout))
+
+
+def stored_area(stored: dict[str, Any], directory: str) -> str:
+    if "area" not in stored:
+        stored["area"] = area_for(directory)
+
+    return str(stored["area"])
 
 
 def is_headless() -> bool:
@@ -129,15 +179,17 @@ def named_by_user(session_id: str, transcript_path: str) -> bool:
     return load_job(session_id).get("nameSource") == "user" or bool(custom_titles(transcript_path))
 
 
-def ask(session_id: str) -> str:
+def ask(session_id: str, area: str) -> str:
     script = str(pathlib.Path(__file__).resolve().parents[1] / "session-name.sh")
     command = " ".join(shlex.quote(word) for word in ("sh", script, "set", session_id, EXAMPLE))
+    area_hint = " The area for this repository is `" + area + "`." if area else ""
 
     return (
         "Name this session once a request identifies the work (a greeting is not enough), before anything else that turn. "
-        "It is named once and keeps that name. Format: " + FORMAT + ", such as " + EXAMPLES + ". " + RULES + " "
-        "It sets the session title and, inside a terminal multiplexer it knows, the session and tab labels. "
-        "Do not rename the session any other way. Run, with your name in place of the example, quoted for the shell: `" + command + "`"
+        "It is named once and keeps that name. Format: " + FORMAT + ", such as " + EXAMPLES + ". " + RULES + area_hint + " "
+        "It sets the session title and, inside a terminal multiplexer it knows, the tab label `<Kind> - <what it does>` "
+        "and, for a session that still has the label it was created with, the session label to the area. "
+        "Do not rename the session or tab any other way. Run, with your name in place of the example, quoted for the shell: `" + command + "`"
     )
 
 
@@ -163,16 +215,28 @@ def claim_terminal(session_id: str) -> None:
         return
 
     pid = owner_pid()
-    label = rex_session_view(rex_location()).get("label") if shutil.which("rex") else None
 
     def claim(claims: dict[str, Any]) -> None:
         owner = claims.get(block) or {}
         is_other_live_owner = owner.get("session") != session_id and owner.get("pid") != pid and is_alive(int(owner.get("pid") or 0))
 
         if not owner or not is_other_live_owner:
-            claims[block] = {"session": session_id, "pid": pid, "label": label}
+            claims[block] = {"session": session_id, "pid": pid}
 
     state.JsonStore(HOOK_NAME, "terminals").update(claim)
+
+    if shutil.which("rex"):
+        location = rex_location()
+        first_label(location, rex_session_view(location).get("label"))
+
+
+def first_label(location: dict[str, Any], label: Any) -> str:
+    rex_session = str(location.get("session_id") or "")
+
+    if not rex_session or not isinstance(label, str):
+        return ""
+
+    return str(state.JsonStore(HOOK_NAME, "rex-sessions").update(lambda labels: labels.setdefault(rex_session, label)))
 
 
 def terminal_owner(session_id: str) -> dict[str, Any]:
@@ -208,10 +272,16 @@ def on_start(hook_event: dict[str, Any]) -> None:
 
     claim_terminal(session_id)
     transcript_path = str(hook_event.get("transcript_path") or "")
-    stored = store(session_id).update(lambda current: current.update(transcript=transcript_path) or dict(current))
+    directory = str(hook_event.get("cwd") or os.getcwd())
+
+    def remember(stored: dict[str, Any]) -> dict[str, Any]:
+        stored.update(transcript=transcript_path, area=area_for(directory))
+        return dict(stored)
+
+    stored = store(session_id).update(remember)
 
     if hook_event.get("source") == "compact" and is_unnamed(stored, session_id, transcript_path):
-        print(json.dumps({"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": ask(session_id)}}))
+        print(json.dumps({"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": ask(session_id, stored["area"])}}))
 
 
 def title_output(stored: dict[str, Any], session_id: str) -> dict[str, Any]:
@@ -249,8 +319,9 @@ def on_prompt(hook_event: dict[str, Any]) -> None:
             return {}
 
         stored["asks"] = stored.get("asks", 0) + 1
+        area = stored_area(stored, str(hook_event.get("cwd") or os.getcwd()))
 
-        return {"hookEventName": "UserPromptSubmit", "additionalContext": ask(session_id)}
+        return {"hookEventName": "UserPromptSubmit", "additionalContext": ask(session_id, area)}
 
     output = store(session_id).update(decide)
 
@@ -306,14 +377,15 @@ def rename_rex(session_id: str, name: str) -> str:
         return " Rex could not find this terminal, so its labels are unchanged."
 
     renamed_tab = renamed("window", "rename", rex_window, tab_label(name))
+    area = store(session_id).update(lambda stored: stored_area(stored, os.getcwd()))
 
-    if not owns_session_label(owner, rex_session_view(location)):
+    if not may_label_session(location, area):
         return " Renamed the Rex tab; the session label stays as it is." if renamed_tab else " Rex refused the tab label; carry on with the task."
 
-    renamed_session = renamed("session", "rename", rex_session, name)
+    renamed_session = renamed("session", "rename", rex_session, area)
     outcomes = {
-        (True, True): " Renamed the Rex session and tab.",
-        (True, False): " Renamed the Rex session, but Rex refused the tab label.",
+        (True, True): " Renamed the Rex tab and labelled the session " + json.dumps(area) + ".",
+        (True, False): " Labelled the Rex session " + json.dumps(area) + ", but Rex refused the tab label.",
         (False, True): " Renamed the Rex tab, but Rex refused the session label.",
         (False, False): " Rex refused both labels; carry on with the task.",
     }
@@ -321,11 +393,12 @@ def rename_rex(session_id: str, name: str) -> str:
     return outcomes[(renamed_session, renamed_tab)]
 
 
-def owns_session_label(owner: dict[str, Any], view: dict[str, Any]) -> bool:
-    windows = view.get("windows")
-    is_only_tab = isinstance(windows, list) and len(windows) == 1
+def may_label_session(location: dict[str, Any], area: str) -> bool:
+    label = rex_session_view(location).get("label")
+    created_label = first_label(location, label)
+    areas = [listed for listed, _ in listed_areas()]
 
-    return is_only_tab and owner.get("label") is not None and view.get("label") == owner.get("label")
+    return bool(area) and label == created_label and bool(SLUG.fullmatch(created_label)) and label not in areas
 
 
 def count_rejection(stored: dict[str, Any]) -> int:
@@ -339,6 +412,11 @@ def refusal(session_id: str, name: str) -> str:
 
     if is_headless():
         return "Headless and SDK sessions are not named."
+
+    caller = os.environ.get("CLAUDE_CODE_SESSION_ID", "")
+
+    if caller and caller != session_id:
+        return json.dumps(session_id) + " is not this session's id; run the command again with " + json.dumps(caller) + "."
 
     if stored.get("name"):
         return "This session is already named " + json.dumps(stored["name"]) + "; only the user renames it."
