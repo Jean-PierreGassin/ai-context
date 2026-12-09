@@ -19,7 +19,7 @@ def removed_operands(command: shell.SimpleCommand) -> tuple[str | None, list[str
         return command.directory, words[1:]
 
     if command.name == "rm":
-        arguments = shell.parse_arguments(shell.without_redirects(words[1:]))
+        arguments = shell.parse_arguments(shell.without_redirects(command)[1:])
 
         return command.directory, arguments.operands if arguments.flags & shell.RECURSIVE_FLAGS else []
 

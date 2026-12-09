@@ -297,17 +297,24 @@ def nested_commands(command: str, directory: str | None = None) -> Iterator[Simp
             yield from nested_commands(script, simple_command.directory)
 
 
-def without_redirects(words: list[str]) -> list[str]:
-    kept: list[str] = []
-    skips_next = False
+def redirect_positions(command: SimpleCommand) -> list[int]:
+    positions: list[int] = []
 
-    for word in words:
-        if not skips_next and word not in REDIRECTS:
-            kept.append(word)
+    for index, (word, is_quoted) in enumerate(zip(command.words, command.quoted)):
+        if word in REDIRECTS and not is_quoted and (not positions or positions[-1] != index - 1):
+            positions.append(index)
 
-        skips_next = word in REDIRECTS and not skips_next
+    return positions
 
-    return kept
+
+def redirects(command: SimpleCommand) -> list[tuple[str, str]]:
+    return [(command.words[index], command.words[index + 1] if index + 1 < len(command.words) else "") for index in redirect_positions(command)]
+
+
+def without_redirects(command: SimpleCommand) -> list[str]:
+    skipped = {position + offset for position in redirect_positions(command) for offset in (0, 1)}
+
+    return [word for index, word in enumerate(command.words) if index not in skipped]
 
 
 def parse_arguments(

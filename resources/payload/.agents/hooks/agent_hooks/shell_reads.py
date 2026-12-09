@@ -44,15 +44,15 @@ class Record:
             record.write("".join(path + "\n" for path in paths))
 
 
-def writes_output_to_file(words: list[str]) -> bool:
-    return any(word in OUTPUT_REDIRECTS and target not in DISCARDED_OUTPUTS for word, target in zip(words, words[1:]))
+def writes_output_to_file(command: shell.SimpleCommand) -> bool:
+    return any(operator in OUTPUT_REDIRECTS and target not in DISCARDED_OUTPUTS for operator, target in shell.redirects(command))
 
 
 def read_operands(command: shell.SimpleCommand) -> list[str]:
-    if command.name not in OPTIONS_WITH_VALUES or writes_output_to_file(command.words):
+    if command.name not in OPTIONS_WITH_VALUES or writes_output_to_file(command):
         return []
 
-    words = shell.without_redirects(command.words)
+    words = shell.without_redirects(command)
     arguments = shell.parse_arguments(words[1:], OPTIONS_WITH_VALUES[command.name])
     operands = [operand for operand in arguments.operands if operand not in ("-", shell.HEREDOC_WORD)]
 

@@ -22,7 +22,7 @@ mkdir -p "$project/src" "$project/docs" "$outside"
 git init -q -b main "$project"
 printf '*.log\n' >"$project/.gitignore"
 
-for name in app first second known written relative piped quiet other agent redirected heredoc edited grepped listed substituted multiline; do
+for name in app first second known written relative piped quiet other agent redirected heredoc edited grepped listed substituted multiline quoted; do
   printf 'line\n' >"$project/src/$name.py"
 done
 
@@ -76,6 +76,7 @@ expect 'a read piped onward adds a note' "$(note_for "$project/src/piped.py")" "
 expect 'a read with errors discarded adds a note' "$(note_for "$project/src/quiet.py")" "$(bash_event 'nl src/quiet.py 2>/dev/null')"
 expect 'a read after a semicolon adds a note' "$(note_for "$project/src/listed.py")" "$(bash_event 'ls src;sed -n 2,4p src/listed.py')"
 expect 'a read in a substitution adds a note' "$(note_for "$project/src/substituted.py")" "$(bash_event 'body=$(cat src/substituted.py)')"
+expect 'a quoted > is a file operand, not a redirect' "$(note_for "$project/src/quoted.py")" "$(bash_event "cat src/quoted.py '>' copy.py")"
 expect 'a read on a later line adds a note' "$(note_for "$project/src/multiline.py")" "$(bash_event "$(printf 'ls\n  head -5 src/multiline.py')")"
 
 open_event Read "$project/src/known.py"
