@@ -13,4 +13,4 @@ if output="$(printf '%s' "$input" | python3 -I -X pycache_prefix="${XDG_CACHE_HO
   exit 0
 fi
 
-printf '%s\n' '{"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "ask", "permissionDecisionReason": "The release-gate guard could not check this command, so the user decides whether it runs."}}'
+printf '%s\n' '{"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": "The release-gate guard could not check this command, so it is blocked. Retry it; if this keeps happening, stop and ask the user."}}'

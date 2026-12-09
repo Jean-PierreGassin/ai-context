@@ -2,9 +2,9 @@ from __future__ import annotations
 
 import os
 import re
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 
-from agent_hooks import event, locations, shell
+from agent_hooks import chat_approval, event, locations, shell
 
 SCRIPT_NAME = "release.py"
 SCRIPT_PATH = os.path.join("watch-pr", "scripts", SCRIPT_NAME)
@@ -15,12 +15,14 @@ SCRIPT_OPTIONS_WITH_VALUES = frozenset({"--interval", "--timeout"})
 HTTP_CLIENTS = {"curl", "wget", "http", "https", "xh"}
 APPROVE_SEGMENT = re.compile(r"(?:^|/)approve(?:[/?#]|$)", re.IGNORECASE)
 CIRCLECI_APPROVE_URL = re.compile(r"circleci[^/\s]*/\S*?/approve(?:[/?#]|$)", re.IGNORECASE)
-PROVIDER_LABELS = {"circleci": "CircleCI"}
+RELEASE_WORDS = re.compile(r"\b(?:release|deploy|ship|production)", re.IGNORECASE)
+SHORT_SHA_LENGTH = 7
 UNKNOWN = "an unknown "
 DENIAL = (
-    "Approve production releases with the watch-pr skill's scripts/release.py, which asks the user first; "
+    "Release to production only with the watch-pr skill's scripts/release.py, after the user says yes in chat; "
     "never call CircleCI approval endpoints or use the browser."
 )
+ALONE = "Run the release script on its own, not chained or piped with other commands, so the user's yes covers only the release."
 
 
 def spellings(command: shell.SimpleCommand) -> Iterator[str]:
@@ -63,7 +65,7 @@ def is_release_script(command: shell.SimpleCommand, path: str) -> bool:
     return resolved is None or os.path.normpath(resolved).endswith(os.sep + SCRIPT_PATH)
 
 
-def release_line(repository: str) -> tuple[str, str]:
+def release_line(repository: str) -> str:
     path = locations.config_file("release")
     lines = path.read_text().splitlines() if path.is_file() else []
 
@@ -72,25 +74,44 @@ def release_line(repository: str) -> tuple[str, str]:
 
         if fields and fields[0].lower() == repository.lower():
             approve = [field.partition("=")[2] for field in fields[2:] if field.startswith("approve=")]
-            return (fields[1] if len(fields) > 1 else ""), (approve[0] if approve else "")
+            return approve[0] if approve else ""
 
-    return "", ""
+    return ""
 
 
-def release_reason(words: list[str]) -> str:
+def release_target(words: list[str]) -> tuple[str, str]:
     operands = shell.parse_arguments(words[1:], SCRIPT_OPTIONS_WITH_VALUES).operands
-    repository = operands[0] if operands else UNKNOWN + "repository"
-    commit = operands[1] if len(operands) > 1 else UNKNOWN + "commit"
-    provider, job = release_line(repository)
-    title = "Production release of " + repository + " at " + commit + ": "
+
+    return (operands[0] if operands else UNKNOWN + "repository"), (operands[1] if len(operands) > 1 else UNKNOWN + "commit")
+
+
+def ask_first(repository: str, commit: str) -> str:
+    job = release_line(repository)
+    request = "Ask the user in your reply whether to release " + repository + " " + commit
 
     if not job:
-        return title + "no line for " + repository + " in " + str(locations.config_file("release")) + ", so the script will refuse."
+        missing = "no line for " + repository + " in " + str(locations.config_file("release")) + ", so the script will refuse."
+        return request + " and run it only after they say yes in chat. There is " + missing
 
-    return (
-        title + "approves the " + PROVIDER_LABELS.get(provider.lower(), provider) + " job " + job + ", then follows its deploy jobs. "
-        "A merge approval is not a release approval, so the user decides."
-    )
+    return request + " (job " + job + ") and run it only after they say yes in chat."
+
+
+def asks_about(repository: str, commit: str) -> Callable[[str], bool]:
+    name = repository.lower().rpartition("/")[2]
+    bare_name = re.compile(r"(?<![\w./-])" + re.escape(name) + r"(?![\w/-])")
+    short_sha = commit[:SHORT_SHA_LENGTH].lower() if len(commit) >= SHORT_SHA_LENGTH else ""
+
+    def check(reply: str) -> bool:
+        lowered = reply.lower()
+        names_release = repository.lower() in lowered or bool(bare_name.search(lowered)) or bool(short_sha and short_sha in lowered)
+
+        return "?" in reply and bool(RELEASE_WORDS.search(reply)) and names_release
+
+    return check
+
+
+def is_wrapper(command: shell.SimpleCommand) -> bool:
+    return bool(shell.inline_script(command))
 
 
 def main(arguments: list[str]) -> int:
@@ -102,11 +123,21 @@ def main(arguments: list[str]) -> int:
         event.deny(DENIAL)
         return 0
 
-    for command in commands:
-        words = script_words(command)
+    releases = [release_target(words) for command in commands for words in [script_words(command)] if words and is_release_script(command, words[0])]
 
-        if words and is_release_script(command, words[0]):
-            event.ask(release_reason(words))
+    if not releases:
+        return 0
+
+    transcript = str(hook_event.get("transcript_path") or "")
+
+    for repository, commit in releases:
+        if not chat_approval.approved(transcript, asks_about(repository, commit)):
+            event.deny(ask_first(repository, commit))
             return 0
 
+    if len(releases) != len([command for command in commands if not is_wrapper(command)]):
+        event.deny(ALONE)
+        return 0
+
+    event.decide("allow", "The user approved releasing " + " and ".join(repository + " " + commit for repository, commit in releases) + " in chat.")
     return 0
