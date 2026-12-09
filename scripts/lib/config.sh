@@ -22,7 +22,7 @@ retired_settings_env() {
 }
 
 merge_json_file() {
-  local desired_path="$1" target_path="$2" display_path="$3" merged_path
+  local desired_path="$1" target_path="$2" display_path="$3" owned_permissions_path="${4:-}" merged_path owned_permissions='{}'
   merged_path="$temporary_root/merged-json"
   if reject_unsafe_target "$target_path" "$display_path"; then
     rm -f "$merged_path"
@@ -33,8 +33,9 @@ merge_json_file() {
     record_failure "invalid or incompatible JSON in $display_path was left unchanged"
     return 0
   fi
+  if [[ -n "$owned_permissions_path" ]]; then owned_permissions="$(cat "$owned_permissions_path")"; fi
   if [[ -f "$target_path" ]]; then
-    jq -s --argjson retired "$(retired_hook_scripts)" --argjson retired_env "$(retired_settings_env)" '
+    jq -s --argjson retired "$(retired_hook_scripts)" --argjson retired_env "$(retired_settings_env)" --argjson owned "$owned_permissions" '
       def hook_scripts:
         [(.hooks // [])[]? | (.command // "") | scan("[A-Za-z0-9_.-]+[.]sh")] | unique;
       def managed_hook_scripts:
@@ -53,8 +54,20 @@ merge_json_file() {
           map(if (.hooks | type) == "array" then .hooks |= map(select(runs_retired_script | not)) else . end)
           | map(select((.hooks | type) != "array" or (.hooks | length) > 0))
         else . end;
+      def entries($settings; $list):
+        ($settings.permissions // {})[$list] | if type == "array" then . else [] end;
+      def merge_permission_list($existing; $desired; $list):
+        (entries($desired; $list)) as $wanted
+        | [entries($existing; $list)[] | select(. as $entry | ($wanted | index([$entry])) or (($owned[$list] // []) | index([$entry]) | not))] as $kept
+        | $kept + [$wanted[] | select(. as $entry | $kept | index([$entry]) | not)];
       . as [$existing, $desired]
       | $existing * $desired
+      | if ($desired.permissions | type) == "object" then
+          reduce ("allow", "ask", "deny") as $list (.;
+            if ($desired.permissions[$list] | type) == "array" then
+              .permissions[$list] = merge_permission_list($existing; $desired; $list)
+            else . end)
+        else . end
       | if ($desired.hooks | type) == "object" then
           .hooks = reduce ($desired.hooks | keys_unsorted[]) as $event (($existing.hooks // {});
             .[$event] = merge_hook_event((($existing.hooks // {})[$event] // []);

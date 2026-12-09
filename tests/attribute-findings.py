@@ -15,6 +15,7 @@ import tempfile
 import unittest
 from types import ModuleType
 
+sys.dont_write_bytecode = True
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
 SCRIPT = REPO_ROOT / "resources" / "payload" / ".agents" / "skills" / "review-code" / "scripts" / "attribute-findings.py"
 FIXTURE = REPO_ROOT / "evals" / "skills" / "review-code" / "fixtures" / "improves-pre-existing-issue"

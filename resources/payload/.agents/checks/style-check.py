@@ -6,6 +6,7 @@ from pathlib import Path
 from types import ModuleType
 
 CHECKS_DIRECTORY = Path(__file__).resolve().parent
+sys.dont_write_bytecode = sys.dont_write_bytecode or not sys.pycache_prefix
 MAXIMUM_REPORTED_FINDINGS = 15
 CATCH_ALL_FOLDERS = {"utils", "services", "common", "helpers"}
 

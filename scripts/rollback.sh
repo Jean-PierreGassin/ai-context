@@ -17,6 +17,7 @@ readonly target_root
 state_root="$(resolve_state_root)"
 readonly state_root
 readonly legacy_ownership="$repository_root/resources/previous-owned-skill-paths.txt"
+readonly legacy_permissions="$repository_root/resources/previous-owned-permissions.txt"
 
 select_snapshot() {
   local history_output="$1"
@@ -97,6 +98,7 @@ main() {
     --payload "$repository_root/resources/payload"
     --state-root "$state_root"
     --legacy-ownership "$legacy_ownership"
+    --legacy-permissions "$legacy_permissions"
     --snapshot-id "$snapshot_id"
   )
 
