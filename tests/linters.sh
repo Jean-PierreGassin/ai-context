@@ -151,6 +151,8 @@ while (($# > 0)); do
   shift
 done
 
+[[ -z "${STUB_SLEEP:-}" ]] || sleep "$STUB_SLEEP"
+printf '%s\n' "$configuration" >>"$STUB_RECORD/phpstan-configurations"
 printf 'ran\n' >>"$STUB_RECORD/phpstan-runs"
 cp "$configuration" "$STUB_RECORD/used.neon"
 
@@ -384,6 +386,24 @@ expect_absent 'the rules PHPStan covers wait with it' 'nested|ternary' "$output"
 output="$(cd "$turn_project" && printf '{"session_id":"lint","cwd":"%s"}' "$turn_project" | XDG_STATE_HOME="$temporary_root/state" sh "$hook" turn)"
 expect 'PHPStan runs at the end of the turn through the hook' 'ran' "$(cat "$STUB_RECORD/phpstan-runs" 2>/dev/null || true)"
 expect 'a turn reports linter findings in the rule wording' '"decision": "block".*app/Order.php:10 nested 4 control levels deep' "$output"
+
+rm -f "$STUB_RECORD/phpstan-runs" "$STUB_RECORD/phpstan-configurations"
+started_at="$(date +%s)"
+output="$(cd "$turn_project" && printf '{"session_id":"warm","cwd":"%s","hook_event_name":"SessionStart","source":"startup"}' "$turn_project" | STUB_SLEEP=3 XDG_STATE_HOME="$temporary_root/state" sh "$hook" session-start)"
+expect 'the session-start warm-up returns at once' '^[01]$' "$(($(date +%s) - started_at))"
+expect 'the session-start warm-up prints nothing' '^$' "$output"
+for _ in $(seq 1 50); do
+  [[ -s "$STUB_RECORD/phpstan-runs" ]] && break
+  sleep 0.2
+done
+expect 'the warm-up runs PHPStan in the background' 'ran' "$(cat "$STUB_RECORD/phpstan-runs" 2>/dev/null || true)"
+(cd "$turn_project" && printf '{"session_id":"warm-turn","cwd":"%s"}' "$turn_project" | XDG_STATE_HOME="$temporary_root/state" sh "$hook" turn) >/dev/null
+expect 'the warm-up uses the turn check'"'"'s configuration and cache' '^1$' "$(sort -u "$STUB_RECORD/phpstan-configurations" | wc -l | tr -d ' ')"
+expect 'the turn ran after the warm-up' '^2$' "$(wc -l <"$STUB_RECORD/phpstan-configurations" | tr -d ' ')"
+rm -f "$STUB_RECORD/phpstan-runs"
+(cd "$turn_project" && printf '{"session_id":"warm-off","cwd":"%s"}' "$turn_project" | AGENTS_LINTERS=off XDG_STATE_HOME="$temporary_root/state" sh "$hook" session-start)
+sleep 1
+expect 'the warm-up stays off with the personal linters' '^$' "$(cat "$STUB_RECORD/phpstan-runs" 2>/dev/null || true)"
 
 readonly stub_bin="$temporary_root/stub-bin"
 readonly empty_home="$temporary_root/home"

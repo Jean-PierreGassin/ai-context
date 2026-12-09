@@ -160,6 +160,7 @@ When the repository configures the linter, its configuration is used and only th
 | Rust, in a crate with a `Cargo.lock` | Clippy with `clippy/clippy.toml` merged over the repository's `clippy.toml` | `cargo clippy --locked` | else after an exit (`redundant_else`), function length (`too_many_lines`, counting code lines) | turn, handoff |
 
 - A linter gets 2 seconds on an edit. PHPStan and Clippy, a pinned linter not yet installed or measured, and one last measured over the budget wait for the end of the turn; the rules they cover wait with them. At a turn a linter gets 100 seconds, at a handoff 400
+- At session start, a linter marked `warm = true` (PHPStan) runs once in the background on the branch's changed files, with the same layered configuration and cache as the turn, so the first turn does not pay for compiling its container. The hook returns at once; nothing is installed, and `AGENTS_LINTERS=off` skips it. `ai-context linters warm [DIRECTORY]` runs it by hand
 - When a linter is missing, cannot be installed, fails, times out at a turn, cannot parse a file or does not check it (a path the project excludes, a Rust file outside the crate), the regex rules run for that file instead, so coverage never drops. A linter that cannot be found or installed is noted once; a failed install is retried after an hour
 - Vendored and generated files get no checks at all: files under a `vendor`, `node_modules`, `dist` or `build` folder of the repository, lockfiles, files with a generated marker such as `@generated` in their first lines, and files the repository marks `linguist-generated` or `linguist-vendored` in `.gitattributes`. The lists are data in `foreign.toml`
 - Pinned installs (`tools/`), the npm, uv and composer caches, linter caches and measured timings all live in `${XDG_CACHE_HOME:-$HOME/.cache}/agents/linters/`. Set `AGENTS_LINTERS=off` to run only the regex rules
@@ -169,7 +170,7 @@ Languages are data. Each one is an entry in `registry/<language>.toml`, and an e
 
 - `language`, `extensions`, `shebangs` and `excluded`: which files it covers
 - `[linter]`:
-  - `name`, and `slow = true` to keep it off edits
+  - `name`, `slow = true` to keep it off edits, and `warm = true` to run it in the background at session start
   - `project`: paths of the project's own copy, searched upward from the file, with an optional `version = { file, minimum }` gate
   - `path`: the binary to look for on `PATH`
   - `root` and `requires`: marker files for the directory it runs in
@@ -248,6 +249,7 @@ ai-context history [--global]              # list saved versions
 ai-context rollback [SNAPSHOT_ID] [--global]  # restore a version
 ai-context linters add LANGUAGE -- LINTER  # add a language once its linter's output reads
 ai-context linters hooks [DIRECTORY]       # list commit hook runners and their linters
+ai-context linters warm [DIRECTORY]        # fill the slow linters' caches
 ai-context hooks status                    # summarise hook runs
 ```
 

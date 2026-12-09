@@ -6,6 +6,7 @@ excluded = [".blade.php"]
 [linter]
 name = "phpstan"
 slow = true
+warm = true
 format = "phpstan-json"
 project = ["vendor/bin/phpstan"]
 path = "phpstan"

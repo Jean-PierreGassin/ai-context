@@ -15,7 +15,7 @@ import time
 import tomllib
 from collections import defaultdict
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
@@ -72,6 +72,7 @@ class Entry:
     excluded: tuple[str, ...]
     name: str
     is_slow: bool
+    is_warmed: bool
     format: str
     project: tuple[str, ...]
     version_file: str
@@ -204,6 +205,7 @@ def entry_from(key: str, settings: dict[str, Any]) -> Entry:
         excluded=tuple(settings.get("excluded", ())),
         name=linter["name"],
         is_slow=bool(linter.get("slow", False)),
+        is_warmed=bool(linter.get("warm", False)),
         format=linter["format"],
         project=tuple(linter.get("project", ())),
         version_file=version.get("file", ""),
@@ -1395,6 +1397,36 @@ def check(paths: list[str]) -> int:
     return LINTER_FAILED if report.failures else 0
 
 
+def warm_candidates(root: Path) -> list[str]:
+    base = git_value(root, "merge-base", "HEAD", "origin/HEAD") or "HEAD"
+    changed = git_value(root, "diff", "--name-only", "-z", base).split("\0")
+    untracked = git_value(root, "ls-files", "-z", "--others", "--exclude-standard").split("\0")
+    tracked = git_value(root, "ls-files", "-z").split("\0")
+
+    return [str(root / name) for name in dict.fromkeys([*changed, *untracked, *tracked]) if name and (root / name).is_file()]
+
+
+def warm(directory: str) -> int:
+    root_name = git_value(Path(directory), "rev-parse", "--show-toplevel")
+    entries = [entry for entry in load_registry() if entry.is_warmed]
+
+    if os.environ.get(SWITCH_VARIABLE) == "off" or not root_name or not entries:
+        return 0
+
+    candidates = [path for path in warm_candidates(Path(root_name)) if any(entry.matches(path) for entry in entries)]
+
+    for (entry, invocation), files in grouped(owned_paths(candidates[:SAMPLE_FILES]), Report()).items():
+        if not entry.is_warmed or (invocation.source == "pinned" and not is_provisioned(entry)):
+            continue
+
+        relative_files = [os.path.relpath(file, invocation.root) for file in files]
+
+        with suppress(subprocess.TimeoutExpired, OSError):
+            executed(entry, invocation, arguments_for(entry, invocation, relative_files), PHASE_TIMEOUT_SECONDS[DEFAULT_PHASE])
+
+    return 0
+
+
 def main(arguments: list[str]) -> int:
     parser = argparse.ArgumentParser(prog="ai-context linters", description="Run the personal linters, or add a language to their registry.")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -1403,6 +1435,7 @@ def main(arguments: list[str]) -> int:
     adding.add_argument("language")
     adding.add_argument("--sample", action="append", default=[], help="a file the linter reports on (default: the project's files in that language)")
     commands.add_parser("hooks", help="list the project's commit hook runners and the registered linters they run").add_argument("directory", nargs="?", default=".")
+    commands.add_parser("warm", help="run the linters marked warm on the project's changed files to fill their caches").add_argument("directory", nargs="?", default=".")
     separator = arguments.index("--") if "--" in arguments else len(arguments)
     options = parser.parse_args(arguments[:separator])
 
@@ -1411,6 +1444,9 @@ def main(arguments: list[str]) -> int:
 
     if options.command == "hooks":
         return hooks(options.directory)
+
+    if options.command == "warm":
+        return warm(options.directory)
 
     return check(options.paths)
 

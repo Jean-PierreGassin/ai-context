@@ -18,6 +18,7 @@ HOOK_EVENTS = {
     "verify-changes before-tool": "PreToolUse",
     "verify-changes edit": "PostToolUse",
     "verify-changes turn": "Stop",
+    "verify-changes session-start": "SessionStart",
     "watch-pr": "PostToolUse",
 }
 FAIL_CLOSED_HOOKS = {"block-no-verify"}

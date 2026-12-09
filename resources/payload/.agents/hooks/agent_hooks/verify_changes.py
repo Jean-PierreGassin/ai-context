@@ -40,6 +40,7 @@ CHECK_TIMEOUT_SECONDS = {"edit": 150, "turn": 150, "handoff": 600}
 REPORTED_OUTPUT_LINES = 40
 SKIPPED_EXIT_CODES = {0, 126, 127}
 CHECKS_DIRECTORY = pathlib.Path(__file__).resolve().parents[2] / "checks"
+LINTERS_PATH = CHECKS_DIRECTORY.parent / "linters" / "linters.py"
 NOTICES_VARIABLE = "VERIFY_CHANGES_NOTICES"
 REENTRY_VARIABLE = "AGENTS_LINTERS_ACTIVE"
 ROOT_KEY_LENGTH = 16
@@ -683,6 +684,23 @@ def new_notices(reported: ReportedOnce) -> list[str]:
     return reported.keep_new(notices, len(notices)) if notices else []
 
 
+def warm_linters(hook_event: dict[str, Any]) -> int:
+    directory = os.environ.get("CLAUDE_PROJECT_DIR") or str(hook_event.get("cwd") or os.getcwd())
+    interpreter = ["-X", "pycache_prefix=" + sys.pycache_prefix] if sys.pycache_prefix else ["-B"]
+
+    with contextlib.suppress(OSError):
+        subprocess.Popen(
+            ["python3", "-I", *interpreter, str(LINTERS_PATH), "warm", directory],
+            cwd=directory,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+
+    return 0
+
+
 def main(arguments: list[str]) -> int:
     phase = arguments[0]
 
@@ -690,6 +708,9 @@ def main(arguments: list[str]) -> int:
         return 0
 
     os.environ[REENTRY_VARIABLE] = "1"
+
+    if phase == "session-start":
+        return warm_linters(event.read_event())
 
     with collecting_notices():
         if phase == "handoff":
