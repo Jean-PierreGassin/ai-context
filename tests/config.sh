@@ -83,13 +83,14 @@ jq -e '.disableAgentView == true' "$target" >/dev/null
 jq -e '.env.MY_TOOL_HOME == "/opt/mine"' "$target" >/dev/null
 
 owned="$temporary_root/owned-permissions.json"
-printf '%s\n' '{"allow":["Bash(git push:*)","Bash(gh pr merge:*)","Bash(dropped:*)"],"ask":["Bash(git push:*)"],"deny":[]}' >"$owned"
-printf '%s\n' '{"permissions":{"allow":["Bash(foo:*)","Bash(git push:*)","Bash(gh pr create:*)","Bash(gh pr merge:*)","Bash(dropped:*)"],"ask":["Bash(git push:*)","Bash(mine:*)"],"deny":["Read(secrets/**)"]}}' >"$target"
+printf '%s\n' '{"allow":["Bash(git push:*)","Bash(gh pr merge:*)","Bash(dropped:*)"],"ask":["Bash(git push:*)","Bash(gh pr merge:*)"],"deny":[]}' >"$owned"
+printf '%s\n' '{"permissions":{"allow":["Bash(foo:*)","Bash(git push:*)","Bash(gh pr create:*)","Bash(gh pr merge:*)","Bash(dropped:*)"],"ask":["Bash(git push:*)","Bash(mine:*)","Bash(gh pr merge:*)"],"deny":["Read(secrets/**)"]}}' >"$target"
 merge_json_file "$repository_root/resources/payload/.claude/settings.json" "$target" '.claude/settings.json' "$owned"
 jq -e '.permissions.allow == ["Bash(foo:*)","Bash(git push:*)","Bash(gh pr create:*)","EnterWorktree"]' "$target" >/dev/null
-jq -e '.permissions.ask == ["Bash(mine:*)","Bash(gh pr merge:*)"]' "$target" >/dev/null
+jq -e '.permissions.ask[0] == "Bash(mine:*)" and (.permissions.ask | index("Bash(gh pr merge:*)") == null)' "$target" >/dev/null
+jq -e '[.hooks.PreToolUse[] | select(.matcher == "Bash") | .hooks[].command | select(test("merge-gate[.]sh"))] | length == 1' "$target" >/dev/null
 jq -e '.permissions.deny == ["Read(secrets/**)","Edit(.env)","Edit(**/.env)"]' "$target" >/dev/null
-jq -e '[.autoMode.allow[] | select(test("gh pr merge"))] | all(test("permission prompt"))' "$target" >/dev/null
+jq -e '[.autoMode.allow[] | select(test("gh pr merge"))] | length > 0 and all(test("the user asked for"))' "$target" >/dev/null
 
 printf '%s\n' '{"permissions":{"allow":["Bash(foo:*)","Bash(gh pr merge:*)"]}}' >"$target"
 merge_json_file "$repository_root/resources/payload/.claude/settings.json" "$target" '.claude/settings.json'
@@ -108,7 +109,7 @@ mkdir -p "$history_root"
 jq -nc --arg target "$(cd "$temporary_root" && pwd -P)" '{schema_version: 1, scope: "project", target: $target, owned_skill_paths: []}' >"$history_root/ownership.json"
 legacy_owned="$(owned_permissions)"
 jq -e '.allow | index("Bash(gh pr merge:*)") != null' <<<"$legacy_owned" >/dev/null
-jq -e '.ask | index("Bash(git push:*)") != null' <<<"$legacy_owned" >/dev/null
+jq -e '.ask | index("Bash(git push:*)") != null and index("Bash(gh pr merge:*)") != null' <<<"$legacy_owned" >/dev/null
 
 printf '{"env":{"CLAUDE_CODE_EXPERIMENTAL_CODE_MODE":"1","MY_TOOL_HOME":"/opt/mine"}}\n' >"$target"
 merge_json_file "$repository_root/resources/payload/.claude/settings.json" "$target" '.claude/settings.json'

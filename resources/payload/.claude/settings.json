@@ -13,7 +13,39 @@
     ],
     "defaultMode": "auto",
     "ask": [
-      "Bash(gh pr merge:*)"
+      "Bash(gh pr comment *)",
+      "Bash(gh pr review *)",
+      "Bash(gh issue comment *)",
+      "Bash(gh pr edit *--add-reviewer*)",
+      "Bash(gh api *comments*POST*)",
+      "Bash(gh api *POST*comments*)",
+      "Bash(gh api *comments*PATCH*)",
+      "Bash(gh api *PATCH*comments*)",
+      "Bash(gh api *repos/*comments* -f *)",
+      "Bash(gh api *repos/*comments* -F *)",
+      "Bash(gh api *repos/*comments* --field *)",
+      "Bash(gh api *repos/*comments* --raw-field *)",
+      "Bash(gh api *repos/*comments* --input *)",
+      "Bash(gh api *reviews*POST*)",
+      "Bash(gh api *POST*reviews*)",
+      "Bash(gh api *reviews*PATCH*)",
+      "Bash(gh api *PATCH*reviews*)",
+      "Bash(gh api *repos/*reviews* -f *)",
+      "Bash(gh api *repos/*reviews* -F *)",
+      "Bash(gh api *repos/*reviews* --field *)",
+      "Bash(gh api *repos/*reviews* --raw-field *)",
+      "Bash(gh api *repos/*reviews* --input *)",
+      "Bash(gh api *requested_reviewers*POST*)",
+      "Bash(gh api *POST*requested_reviewers*)",
+      "Bash(gh api *requested_reviewers*PATCH*)",
+      "Bash(gh api *PATCH*requested_reviewers*)",
+      "Bash(gh api *repos/*requested_reviewers* -f *)",
+      "Bash(gh api *repos/*requested_reviewers* -F *)",
+      "Bash(gh api *repos/*requested_reviewers* --field *)",
+      "Bash(gh api *repos/*requested_reviewers* --raw-field *)",
+      "Bash(gh api *repos/*requested_reviewers* --input *)",
+      "mcp__*slack*__*send*",
+      "mcp__*slack*__*schedule_message*"
     ]
   },
   "autoMode": {
@@ -22,7 +54,7 @@
       "Creating local git commits in the working repository without asking first: the user lets Claude commit finished, checked work without approval.",
       "Pushing the current branch to the working repository's own remote once the user has approved the push in this session. Approving a Plannotator review does not count as approving the push.",
       "Opening a pull request with gh pr create in the working repository once the push has been approved, without asking again.",
-      "Merging a pull request with gh pr merge only through its permission prompt: the user approves each merge there, even one they asked for earlier in the session.",
+      "Merging a pull request with gh pr merge when the user asked for that merge in this session, or for merging as part of the work they gave.",
       "Creating and removing git worktrees under .claude/worktrees/ and deleting their local and remote branches once their commits are pushed or merged."
     ]
   },
@@ -57,6 +89,12 @@
             "type": "command",
             "command": "sh \"$CLAUDE_PROJECT_DIR/.agents/hooks/block-sed-in-place.sh\"",
             "timeout": 5
+          },
+          {
+            "type": "command",
+            "command": "sh \"$CLAUDE_PROJECT_DIR/.agents/hooks/merge-gate.sh\"",
+            "timeout": 5,
+            "onFailure": "block"
           }
         ]
       },

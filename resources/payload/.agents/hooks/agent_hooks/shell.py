@@ -12,12 +12,19 @@ ASSIGNMENT = re.compile(r"\w+=")
 COMMAND_SEPARATORS = {";", "&", "&&", "||", "|", "\n"}
 SUBSHELL_OPENERS = {"(", "$("}
 REDIRECTS = {"<", ">", ">>", "<<<", ">&", "<&", ">|"}
-WRAPPERS = {"command", "env", "time", "exec", "nohup", "sudo", "xargs"}
+WRAPPERS = {"command", "env", "time", "exec", "nohup", "sudo", "xargs", "timeout", "nice"}
 WRAPPER_OPTIONS_WITH_VALUES = {
     "xargs": {"-I", "-J", "-L", "-n", "-P", "-s", "-E", "-d", "-a", "-R", "-S"},
     "sudo": {"-u", "-g", "-C", "-D", "-h", "-p", "-R", "-r", "-T", "-t", "-U"},
     "env": {"-u", "-C", "-P"},
+    "timeout": {"-s", "-k", "--signal", "--kill-after"},
+    "nice": {"-n", "--adjustment"},
 }
+WRAPPER_OPERANDS = {"timeout": 1}
+SHELLS = {"sh", "bash", "zsh", "dash"}
+SHELL_OPTIONS_WITH_VALUES = {"-o", "+o", "-O", "+O", "--rcfile", "--init-file"}
+SHELL_LETTERS_WITH_VALUES = {"o", "O"}
+PUSH_OPTIONS_WITH_VALUES = frozenset({"--repo", "--receive-pack", "--exec", "-o", "--push-option"})
 COMMAND_PREFIXES = {"then", "do", "else", "elif", "if", "while", "until", "{", "!", *WRAPPERS}
 DECLARATIONS = {"export", "local", "declare"}
 GIT_OPTIONS_WITH_VALUES = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env"}
@@ -211,6 +218,8 @@ def without_prefixes(words: list[Word], variables: dict[str, str]) -> list[str]:
             if option.text in WRAPPER_OPTIONS_WITH_VALUES.get(prefix.text, ()) and words:
                 words.pop(0)
 
+        del words[: WRAPPER_OPERANDS.get(prefix.text, 0)]
+
     return assignments
 
 
@@ -254,6 +263,50 @@ def commands(command: str, directory: str | None = None) -> Iterator[SimpleComma
             location.directory, location.previous = saved_locations.pop()
 
     yield from finish()
+
+
+def inline_script(command: SimpleCommand) -> str:
+    if command.name not in SHELLS:
+        return ""
+
+    remaining = command.words[1:]
+    runs_script = False
+
+    while remaining and remaining[0][:1] in ("-", "+") and remaining[0] not in ("-", "--"):
+        option = remaining.pop(0)
+        letters = "" if option.startswith("--") else option[1:]
+        runs_script = runs_script or (option.startswith("-") and "c" in letters)
+
+        if option in SHELL_OPTIONS_WITH_VALUES or SHELL_LETTERS_WITH_VALUES & set(letters):
+            del remaining[:1]
+
+    if remaining[:1] == ["--"]:
+        del remaining[:1]
+
+    return remaining[0] if runs_script and remaining else ""
+
+
+def nested_commands(command: str, directory: str | None = None) -> Iterator[SimpleCommand]:
+    for simple_command in commands(command, directory):
+        yield simple_command
+
+        script = inline_script(simple_command)
+
+        if script:
+            yield from nested_commands(script, simple_command.directory)
+
+
+def without_redirects(words: list[str]) -> list[str]:
+    kept: list[str] = []
+    skips_next = False
+
+    for word in words:
+        if not skips_next and word not in REDIRECTS:
+            kept.append(word)
+
+        skips_next = word in REDIRECTS and not skips_next
+
+    return kept
 
 
 def parse_arguments(

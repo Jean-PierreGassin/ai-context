@@ -9,6 +9,7 @@ readonly temporary_root
 trap 'rm -rf "$temporary_root"' EXIT
 
 readonly hook="$repository_root/resources/payload/.agents/hooks/block-sed-in-place.sh"
+export XDG_STATE_HOME="$temporary_root/state"
 readonly python_stub="$temporary_root/python-stub"
 
 mkdir -p "$python_stub"
@@ -75,6 +76,9 @@ denied "$(printf "sed \\\\\n  -i 's/a/b/' f.txt")"
 denied "$(printf "sed\t-i 's/a/b/' f.txt")"
 denied "sed -i 's/a/b/' f.txt" codex
 denied "sh -c \"sed -i '' 's/a/b/' f.txt\""
+denied "bash --norc -c \"sed -i 's/a/b/' f.txt\""
+denied "bash -o pipefail -c \"sed -i 's/a/b/' f.txt\""
+denied "bash -euo pipefail -c \"sed -i 's/a/b/' f.txt\""
 denied "bash -lc 'grep -c a f.txt && sed -i s/a/b/ f.txt'"
 
 allowed "sed -n '1,5p' f.txt"
