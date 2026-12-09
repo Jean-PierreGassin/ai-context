@@ -1,0 +1,965 @@
+#!/usr/bin/env python3
+"""Watch pull requests with gh and exit at the first event that needs the session."""
+from __future__ import annotations
+
+import argparse
+import contextlib
+import dataclasses
+import fcntl
+import fnmatch
+import importlib
+import json
+import math
+import os
+import pathlib
+import re
+import subprocess
+import sys
+import tempfile
+import time
+from collections.abc import Callable, Iterator
+from datetime import datetime
+from typing import Any
+
+INSTALL_ROOT_DEPTH = 4
+sys.dont_write_bytecode = sys.dont_write_bytecode or not sys.pycache_prefix
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[INSTALL_ROOT_DEPTH] / ".agents" / "hooks"))
+
+locations = importlib.import_module("agent_hooks.locations")
+review_trigger = importlib.import_module("agent_hooks.review_trigger")
+
+PROGRAM = "watch-prs"
+CONFIG_NAME = "watch-pr"
+EVENT_STATUS = 0
+ERROR_STATUS = 2
+TIMEOUT_STATUS = 3
+DEFAULT_INTERVAL = "30s"
+DEFAULT_MAXIMUM_INTERVAL = "5m"
+DEFAULT_TIMEOUT = "2h"
+MINIMUM_INTERVAL_SECONDS = 10
+BACKOFF_FACTOR = 1.5
+RATE_LIMIT_MARGIN_SECONDS = 60
+CLOCK_SKEW_SECONDS = 60
+GH_ATTEMPTS = 3
+GH_RETRY_SECONDS = 10
+GH_TIMEOUT_SECONDS = 60
+TRIGGER_ATTEMPTS = 2
+PAGE_LIMIT = 50
+SECONDS_PER_MINUTE = 60
+SHORT_SHA_LENGTH = 7
+DEFAULT_HOST = "github.com"
+DEFAULT_STATE_KEY = "default"
+STATE_KEY_VARIABLES = ("CLAUDE_CODE_SESSION_ID", "CLAUDE_SESSION_ID")
+NOISE_PREFIX = "noise "
+OPEN = "OPEN"
+CONFLICTING = "CONFLICTING"
+MERGEABLE = "MERGEABLE"
+CHANGES_REQUESTED = "CHANGES_REQUESTED"
+PENDING_REVIEW = "PENDING"
+CANCELLED = "cancelled"
+GREEN = "green: checks passed and reviews settled"
+NOTHING_LEFT = "nothing left to watch: every pull request is merged or closed"
+STILL_LIMITED = "the reviewer is still rate limited after the review was requested again; not requesting again"
+UNIT_SECONDS = {"": 1, "s": 1, "m": 60, "h": 3600}
+DURATION = re.compile(r"(\d+(?:\.\d+)?)([smh]?)")
+PULL_URL = re.compile(r"https?://(?P<host>[\w.-]+)/(?P<owner>[\w.-]+)/(?P<name>[\w.-]+)/pull/(?P<number>\d+)(?:[/?#].*)?")
+PULL_REFERENCE = re.compile(r"(?P<owner>[\w.-]+)/(?P<name>[\w.-]+)#(?P<number>\d+)")
+PULL_NUMBER = re.compile(r"#?(?P<number>\d+)")
+REPOSITORY = re.compile(r"(?:(?P<host>[\w.-]+)/)?(?P<owner>[\w.-]+)/(?P<name>[\w.-]+)")
+FILE_UNSAFE = re.compile(r"[^\w.-]")
+FAILED_CONCLUSIONS = frozenset({"FAILURE", "TIMED_OUT", "STARTUP_FAILURE", "ACTION_REQUIRED"})
+FAILED_STATES = frozenset({"FAILURE", "ERROR"})
+PENDING_STATES = frozenset({"PENDING", "EXPECTED"})
+PASSED_CONCLUSIONS = frozenset({"SUCCESS", "NEUTRAL", "SKIPPED"})
+APPROVAL_STATUSES = frozenset({"WAITING"})
+APPROVAL_DESCRIPTION = re.compile(r"on hold|approv", re.IGNORECASE)
+WAIT_SPAN = r"(?P<span>\d+(?:\.\d+)?\s*[a-z]+(?:(?:\s*,\s*|\s+and\s+)\d+(?:\.\d+)?\s*[a-z]+)*)"
+RATE_LIMIT_WAITS = (
+    re.compile(r"please\s+wait\s+\**" + WAIT_SPAN + r"\**\s+before\s+requesting\s+another\s+review", re.IGNORECASE),
+    re.compile(r"(?:next|more)\s+(?:included\s+)?reviews?\s+(?:will\s+be\s+)?available\s+in\s+(?:about\s+|approximately\s+)?" + WAIT_SPAN, re.IGNORECASE),
+)
+DURATION_PART = re.compile(r"(\d+(?:\.\d+)?)\s*(hour|hr|minute|min|second|sec)s?\b", re.IGNORECASE)
+DURATION_UNITS = {"hour": 3600, "hr": 3600, "minute": 60, "min": 60, "second": 1, "sec": 1}
+DEFAULT_NOISE = (
+    r"auto-generated reply by coderabbit",
+    r"auto-generated comment(?:: (?:summarize|rate limited))? by coderabbit",
+    r"reached your codex usage limits",
+    r"copilot was unable to review",
+    r"you.ve used your [\d,]+ reviewed lines",
+    r"^\[vc\]: #",
+    r"is attempting to deploy a commit to .* on \[vercel\]",
+)
+REVIEWER_FINDINGS = re.compile(r"^#+\s*Actionable comments\b|Actionable comments posted:\s*[1-9]", re.IGNORECASE | re.MULTILINE)
+REVIEW_FINDINGS = re.compile(r"Failed pre-merge checks", re.IGNORECASE)
+MENTION = re.compile(r"@(?P<login>[\w-]+)")
+BOT_SUFFIX = "[bot]"
+PAGE_INFO = "pageInfo { hasNextPage endCursor }"
+CHECK_FIELDS = """
+        __typename
+        ... on CheckRun { databaseId name status conclusion detailsUrl isRequired(pullRequestNumber: $number) }
+        ... on StatusContext { context state description targetUrl createdAt isRequired(pullRequestNumber: $number) }
+"""
+THREAD_FIELDS = "id isResolved path comments(last: 50) { nodes { id author { __typename login } createdAt url } }"
+QUERY = (
+    """
+query($owner: String!, $name: String!, $number: Int!) {
+  viewer { login }
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      state mergeable headRefOid reviewDecision
+      baseRef {
+        branchProtectionRule { requiredStatusCheckContexts }
+        rules(first: 50) { nodes { parameters { ... on RequiredStatusChecksParameters { requiredStatusChecks { context } } } } }
+      }
+      commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100) { """
+    + PAGE_INFO
+    + " nodes { "
+    + CHECK_FIELDS
+    + """ } } } } } }
+      comments(last: 100) { nodes { id author { __typename login } createdAt updatedAt body url } }
+      reviews(last: 100) { nodes { id author { __typename login } state body submittedAt url commit { oid } comments { totalCount } } }
+      reviewThreads(first: 100) { """
+    + PAGE_INFO
+    + " nodes { "
+    + THREAD_FIELDS
+    + """ } }
+    }
+  }
+}
+"""
+)
+CHECKS_PAGE_QUERY = (
+    "query($owner: String!, $name: String!, $number: Int!, $after: String!) { repository(owner: $owner, name: $name) { pullRequest(number: $number) {"
+    " commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100, after: $after) { "
+    + PAGE_INFO
+    + " nodes { "
+    + CHECK_FIELDS
+    + " } } } } } } } } }"
+)
+THREADS_PAGE_QUERY = (
+    "query($owner: String!, $name: String!, $number: Int!, $after: String!) { repository(owner: $owner, name: $name) { pullRequest(number: $number) {"
+    " reviewThreads(first: 100, after: $after) { "
+    + PAGE_INFO
+    + " nodes { "
+    + THREAD_FIELDS
+    + " } } } } }"
+)
+
+
+class WatchError(Exception):
+    pass
+
+
+class GhRefused(WatchError):
+    pass
+
+
+class GhTimedOut(WatchError):
+    pass
+
+
+class Clock:
+    def now(self) -> float:
+        return time.time()
+
+    def sleep(self, seconds: float) -> None:
+        time.sleep(max(seconds, 0))
+
+
+@dataclasses.dataclass(frozen=True)
+class Pull:
+    host: str
+    owner: str
+    name: str
+    number: int
+
+    @property
+    def label(self) -> str:
+        return f"{self.owner}/{self.name}#{self.number}"
+
+    @property
+    def repository(self) -> str:
+        prefix = "" if self.host == DEFAULT_HOST else self.host + "/"
+        return f"{prefix}{self.owner}/{self.name}"
+
+
+@dataclasses.dataclass(frozen=True)
+class Check:
+    key: str
+    name: str
+    pending: bool
+    failed: bool
+    passed: bool
+    awaits_approval: bool
+    required: bool
+    outcome: str
+    url: str
+
+    @property
+    def seen(self) -> str:
+        return f"{self.key}={self.outcome}"
+
+
+@dataclasses.dataclass(frozen=True)
+class Note:
+    identifier: str
+    author: str
+    is_bot: bool
+    created: float
+    updated: float
+    body: str
+    url: str
+    state: str = ""
+    commit: str = ""
+    inline: int = 0
+
+
+@dataclasses.dataclass(frozen=True)
+class Thread:
+    identifier: str
+    resolved: bool
+    path: str
+    comments: tuple[Note, ...]
+
+
+@dataclasses.dataclass(frozen=True)
+class Snapshot:
+    viewer: str
+    state: str
+    mergeable: str
+    head: str
+    decision: str
+    expected: tuple[str, ...]
+    checks: tuple[Check, ...]
+    comments: tuple[Note, ...]
+    reviews: tuple[Note, ...]
+    threads: tuple[Thread, ...]
+
+    def is_other(self, note: Note) -> bool:
+        return note.is_bot or note.author != self.viewer
+
+
+@dataclasses.dataclass
+class Baseline:
+    taken_at: float = 0
+    head: str = ""
+    conflict_head: str = ""
+    checks: set[str] = dataclasses.field(default_factory=set)
+    comments: set[str] = dataclasses.field(default_factory=set)
+    reviews: set[str] = dataclasses.field(default_factory=set)
+    threads: dict[str, bool] = dataclasses.field(default_factory=dict)
+    thread_comments: set[str] = dataclasses.field(default_factory=set)
+    registered_head: str = ""
+    registered_at: float | None = None
+    green_head: str = ""
+    ended: str = ""
+
+    def is_new(self, item: Note, seen: set[str]) -> bool:
+        return item.identifier not in seen and item.created >= self.taken_at - CLOCK_SKEW_SECONDS
+
+
+@dataclasses.dataclass
+class Request:
+    head: str
+    posted: float | None = None
+    reposted: float | None = None
+    reported: float | None = None
+
+
+def warn(text: str) -> None:
+    print(f"{PROGRAM}: warning: {text}", file=sys.stderr, flush=True)
+
+
+def duration(text: str) -> float:
+    match = DURATION.fullmatch(text.strip())
+
+    if not match:
+        raise argparse.ArgumentTypeError(f"{text!r} is not a duration such as 30s, 5m or 2h")
+
+    return float(match[1]) * UNIT_SECONDS[match[2]]
+
+
+def spoken(seconds: float) -> str:
+    for unit in ("h", "m"):
+        if seconds >= UNIT_SECONDS[unit]:
+            return f"{seconds / UNIT_SECONDS[unit]:g}{unit}"
+
+    return f"{seconds:g}s"
+
+
+def parse_pull(text: str, repository: str | None) -> Pull:
+    for pattern in (PULL_URL, PULL_REFERENCE):
+        match = pattern.fullmatch(text)
+
+        if match:
+            return Pull(match.groupdict().get("host") or DEFAULT_HOST, match["owner"], match["name"], int(match["number"]))
+
+    number = PULL_NUMBER.fullmatch(text)
+    named = REPOSITORY.fullmatch(repository or "")
+
+    if number and named:
+        return Pull(named["host"] or DEFAULT_HOST, named["owner"], named["name"], int(number["number"]))
+
+    raise ValueError(f"cannot read {text!r} as a pull request: use owner/repo#N, a pull request URL, or N with -R owner/repo")
+
+
+def config_lines(name: str) -> list[str]:
+    config = locations.config_file(name)
+
+    if not config.is_file():
+        return []
+
+    lines = (line.strip() for line in config.read_text(encoding="utf-8").splitlines())
+
+    return [line for line in lines if line and not line.startswith("#")]
+
+
+def default_state_key() -> str:
+    return next((os.environ[name] for name in STATE_KEY_VARIABLES if os.environ.get(name)), DEFAULT_STATE_KEY)
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog=PROGRAM, description="Exit at the first event on any watched pull request.")
+    parser.add_argument("pulls", nargs="+", metavar="PR", help="owner/repo#N, a pull request URL, or N with -R")
+    parser.add_argument("-R", "--repo", help="[HOST/]OWNER/REPO for pull requests given by number")
+    parser.add_argument("--until-green", action="store_true", help="also exit once checks pass and reviews are settled")
+    parser.add_argument("--ignore-check", action="append", default=[], metavar="GLOB", help="check names that never block or count")
+    parser.add_argument("--request-review", action="store_true", help="post the review trigger once per head commit")
+    parser.add_argument("--trigger", help="the review trigger to post; the first configured one by default")
+    parser.add_argument("--reset", action="store_true", help="forget what earlier runs saw and start from the current state")
+    parser.add_argument("--state-key", default=default_state_key(), help="whose baseline to keep (default: the agent session id)")
+    parser.add_argument("--interval", type=duration, default=DEFAULT_INTERVAL, help="first poll interval, at least 10s (default 30s)")
+    parser.add_argument("--max-interval", type=duration, default=DEFAULT_MAXIMUM_INTERVAL, help="longest poll interval (default 5m)")
+    parser.add_argument("--timeout", type=duration, default=DEFAULT_TIMEOUT, help="give up after this long (default 2h)")
+
+    return parser
+
+
+def noise_patterns(configured: list[str]) -> list[re.Pattern[str]]:
+    added = [line.removeprefix(NOISE_PREFIX).strip() for line in configured if line.startswith(NOISE_PREFIX)]
+
+    return [re.compile(pattern, re.IGNORECASE | re.MULTILINE) for pattern in [*DEFAULT_NOISE, *added]]
+
+
+def parse_options(arguments: list[str]) -> argparse.Namespace:
+    parser = build_parser()
+    options = parser.parse_args(arguments)
+    configured = config_lines(CONFIG_NAME)
+
+    try:
+        options.pulls = list(dict.fromkeys(parse_pull(text, options.repo) for text in options.pulls))
+        options.noise = noise_patterns(configured)
+    except (ValueError, re.error) as error:
+        parser.error(str(error))
+
+    options.ignore = [*(line for line in configured if not line.startswith(NOISE_PREFIX)), *options.ignore_check]
+
+    if options.interval < MINIMUM_INTERVAL_SECONDS:
+        parser.error(f"--interval must be at least {MINIMUM_INTERVAL_SECONDS}s")
+
+    if options.request_review:
+        triggers = review_trigger.ordered_triggers()
+        options.trigger = options.trigger or next(iter(triggers), "")
+
+        if options.trigger not in triggers:
+            parser.error(f"{options.trigger!r} is not a configured review trigger")
+
+    return options
+
+
+def gh_once(arguments: list[str]) -> str:
+    command = "gh " + " ".join(arguments[:2])
+
+    try:
+        completed = subprocess.run(["gh", *arguments], capture_output=True, text=True, stdin=subprocess.DEVNULL, check=False, timeout=GH_TIMEOUT_SECONDS)
+    except subprocess.TimeoutExpired as failure:
+        raise GhTimedOut(f"{command} did not answer within {GH_TIMEOUT_SECONDS}s") from failure
+    except OSError as failure:
+        raise WatchError("gh could not run: " + str(failure)) from failure
+
+    if completed.returncode != 0:
+        raise GhRefused(completed.stderr.strip() or command + " failed")
+
+    return completed.stdout
+
+
+def run_gh(arguments: list[str], clock: Clock) -> str:
+    for attempt in range(1, GH_ATTEMPTS):
+        try:
+            return gh_once(arguments)
+        except WatchError:
+            clock.sleep(GH_RETRY_SECONDS * attempt)
+
+    return gh_once(arguments)
+
+
+def timestamp(text: Any) -> float:
+    return datetime.fromisoformat(str(text).replace("Z", "+00:00")).timestamp() if text else 0
+
+
+def nodes(container: Any, key: str) -> list[dict[str, Any]]:
+    return ((container or {}).get(key) or {}).get("nodes") or []
+
+
+def pull_request_of(data: dict[str, Any]) -> dict[str, Any]:
+    pull_request = ((data.get("data") or {}).get("repository") or {}).get("pullRequest")
+
+    if not pull_request:
+        raise WatchError("the pull request was not found")
+
+    return pull_request
+
+
+def contexts_of(pull_request: dict[str, Any]) -> dict[str, Any]:
+    commit = (nodes(pull_request, "commits") or [{}])[0].get("commit") or {}
+
+    return (commit.get("statusCheckRollup") or {}).get("contexts") or {}
+
+
+def threads_of(pull_request: dict[str, Any]) -> dict[str, Any]:
+    return pull_request.get("reviewThreads") or {}
+
+
+def note(node: dict[str, Any]) -> Note:
+    author = node.get("author") or {}
+    login = str(author.get("login") or "ghost")
+    is_bot = author.get("__typename") == "Bot" or login.endswith(BOT_SUFFIX)
+    created = timestamp(node.get("createdAt") or node.get("submittedAt"))
+    updated = timestamp(node.get("updatedAt") or node.get("submittedAt") or node.get("createdAt"))
+    commit = str((node.get("commit") or {}).get("oid") or "")
+    inline = int((node.get("comments") or {}).get("totalCount") or 0)
+    body, url, state = str(node.get("body") or ""), str(node.get("url") or ""), str(node.get("state") or "")
+
+    return Note(str(node.get("id")), login.removesuffix(BOT_SUFFIX), is_bot, created, updated, body, url, state, commit, inline)
+
+
+def check(node: dict[str, Any]) -> Check:
+    required = bool(node.get("isRequired"))
+
+    if node.get("__typename") == "StatusContext":
+        state, name, url = str(node.get("state") or ""), str(node.get("context")), str(node.get("targetUrl") or "")
+        on_hold = state == "PENDING" and bool(APPROVAL_DESCRIPTION.search(str(node.get("description") or "")))
+        key = "|".join(["status", name, url, str(node.get("createdAt") or "")])
+
+        return Check(key, name, state in PENDING_STATES, state in FAILED_STATES, state == "SUCCESS", on_hold, required, state.lower(), url)
+
+    status, conclusion = str(node.get("status") or ""), str(node.get("conclusion") or "")
+    name, url = str(node.get("name")), str(node.get("detailsUrl") or "")
+    key = "|".join(["run", str(node.get("databaseId") or ""), name, url])
+    pending, failed, passed = status != "COMPLETED", conclusion in FAILED_CONCLUSIONS, conclusion in PASSED_CONCLUSIONS
+
+    return Check(key, name, pending, failed, passed, status in APPROVAL_STATUSES, required, (conclusion or status).lower(), url)
+
+
+def expected_checks(pull_request: dict[str, Any]) -> tuple[str, ...]:
+    base = pull_request.get("baseRef") or {}
+    protected = (base.get("branchProtectionRule") or {}).get("requiredStatusCheckContexts") or []
+    ruled = [item.get("context") for rule in nodes(base, "rules") for item in ((rule.get("parameters") or {}).get("requiredStatusChecks") or [])]
+
+    return tuple(sorted({str(name) for name in [*protected, *ruled] if name}))
+
+
+def thread(node: dict[str, Any]) -> Thread:
+    return Thread(str(node.get("id")), bool(node.get("isResolved")), str(node.get("path") or ""), tuple(map(note, nodes(node, "comments"))))
+
+
+def parse_snapshot(data: dict[str, Any], check_nodes: list[dict[str, Any]] | None = None, thread_nodes: list[dict[str, Any]] | None = None) -> Snapshot:
+    pull_request = pull_request_of(data)
+    check_nodes = (contexts_of(pull_request).get("nodes") or []) if check_nodes is None else check_nodes
+    thread_nodes = (threads_of(pull_request).get("nodes") or []) if thread_nodes is None else thread_nodes
+
+    return Snapshot(
+        str(((data.get("data") or {}).get("viewer") or {}).get("login") or ""),
+        str(pull_request.get("state") or ""),
+        str(pull_request.get("mergeable") or ""),
+        str(pull_request.get("headRefOid") or ""),
+        str(pull_request.get("reviewDecision") or ""),
+        expected_checks(pull_request),
+        tuple(map(check, check_nodes)),
+        tuple(map(note, nodes(pull_request, "comments"))),
+        tuple(map(note, nodes(pull_request, "reviews"))),
+        tuple(map(thread, thread_nodes)),
+    )
+
+
+def graphql(pull: Pull, clock: Clock, query: str, after: str = "") -> dict[str, Any]:
+    arguments = ["api", "graphql", "-f", "query=" + query, "-f", "owner=" + pull.owner, "-f", "name=" + pull.name, "-F", f"number={pull.number}"]
+    arguments += ["-f", "after=" + after] if after else []
+    arguments += ["--hostname", pull.host] if pull.host != DEFAULT_HOST else []
+
+    try:
+        data = json.loads(run_gh(arguments, clock))
+    except ValueError as error:
+        raise WatchError("gh api graphql printed no JSON") from error
+
+    return data if isinstance(data, dict) else {}
+
+
+def all_nodes(pull: Pull, clock: Clock, query: str, connection_of: Callable[[dict[str, Any]], dict[str, Any]], first: dict[str, Any]) -> list[dict[str, Any]]:
+    collected = list(first.get("nodes") or [])
+    info = first.get("pageInfo") or {}
+
+    for _ in range(PAGE_LIMIT):
+        if not info.get("hasNextPage"):
+            break
+
+        page = connection_of(pull_request_of(graphql(pull, clock, query, str(info.get("endCursor") or ""))))
+        collected += page.get("nodes") or []
+        info = page.get("pageInfo") or {}
+
+    return collected
+
+
+def fetch(pull: Pull, clock: Clock) -> Snapshot:
+    data = graphql(pull, clock, QUERY)
+    pull_request = pull_request_of(data)
+    check_nodes = all_nodes(pull, clock, CHECKS_PAGE_QUERY, contexts_of, contexts_of(pull_request))
+    thread_nodes = all_nodes(pull, clock, THREADS_PAGE_QUERY, threads_of, threads_of(pull_request))
+
+    return parse_snapshot(data, check_nodes, thread_nodes)
+
+
+def rate_limit_wait(body: str) -> float | None:
+    match = next((found for pattern in RATE_LIMIT_WAITS if (found := pattern.search(body))), None)
+    parts = DURATION_PART.findall(match["span"]) if match else []
+
+    return float(sum(float(amount) * DURATION_UNITS[unit.lower()] for amount, unit in parts)) if parts else None
+
+
+def is_noise(item: Note, patterns: list[re.Pattern[str]]) -> bool:
+    findings = REVIEWER_FINDINGS.search(item.body) or (item.state and REVIEW_FINDINGS.search(item.body))
+
+    if not item.is_bot or item.inline or item.state == CHANGES_REQUESTED or findings:
+        return False
+
+    return not item.body.strip() or any(pattern.search(item.body) for pattern in patterns)
+
+
+def workflow_of(name: str) -> str:
+    job = name.rsplit(": ", 1)[-1]
+
+    return job.split("/", 1)[0] if "/" in job else ""
+
+
+def relevant_checks(checks: tuple[Check, ...], patterns: list[str]) -> tuple[list[Check], set[str]]:
+    ignored = [item for item in checks if any(fnmatch.fnmatchcase(item.name.lower(), pattern.lower()) for pattern in patterns)]
+    considered = [item for item in checks if item not in ignored]
+    holds = {workflow_of(item.name) for item in checks if item.awaits_approval or (item.pending and item in ignored)}
+
+    return considered, holds - {""}
+
+
+def conflict_head(snapshot: Snapshot, previous: Baseline | None) -> str:
+    if snapshot.mergeable == CONFLICTING:
+        return snapshot.head
+
+    return "" if snapshot.mergeable == MERGEABLE or previous is None else previous.conflict_head
+
+
+def observe(snapshot: Snapshot, previous: Baseline | None, now: float) -> Baseline:
+    registered_at = None
+
+    if snapshot.checks:
+        kept = previous is not None and previous.registered_head == snapshot.head and previous.registered_at is not None
+        registered_at = previous.registered_at if kept else now
+
+    return Baseline(
+        now,
+        snapshot.head,
+        conflict_head(snapshot, previous),
+        {item.seen for item in snapshot.checks},
+        {item.identifier for item in snapshot.comments},
+        {item.identifier for item in snapshot.reviews},
+        {thread.identifier: thread.resolved for thread in snapshot.threads},
+        {item.identifier for thread in snapshot.threads for item in thread.comments},
+        snapshot.head,
+        registered_at,
+        previous.green_head if previous else "",
+        previous.ended if previous else "",
+    )
+
+
+def fresh_baseline(snapshot: Snapshot, now: float) -> Baseline:
+    return dataclasses.replace(observe(snapshot, None, now), conflict_head="", checks=set())
+
+
+def reviews_settled(snapshot: Snapshot) -> bool:
+    open_threads = [thread for thread in snapshot.threads if not thread.resolved and any(map(snapshot.is_other, thread.comments))]
+
+    return snapshot.decision != CHANGES_REQUESTED and not open_threads
+
+
+def checks_registered(snapshot: Snapshot, upcoming: Baseline, now: float, interval: float) -> bool:
+    if snapshot.expected:
+        return set(snapshot.expected) <= {item.name for item in snapshot.checks}
+
+    return upcoming.registered_at is not None and now - upcoming.registered_at >= interval
+
+
+def is_green(snapshot: Snapshot, considered: list[Check], holds: set[str]) -> bool:
+    required = [item for item in considered if item.required] or considered
+    passing = all(item.passed or (item.pending and (item.awaits_approval or item.name in holds)) for item in required)
+
+    return bool(required) and passing and reviews_settled(snapshot)
+
+
+def state_events(baseline: Baseline, snapshot: Snapshot) -> list[str]:
+    if snapshot.state != OPEN:
+        return [snapshot.state.lower()]
+
+    conflict = snapshot.mergeable == CONFLICTING and baseline.conflict_head != snapshot.head
+
+    return ["merge conflict with the base branch"] if conflict else []
+
+
+def check_events(baseline: Baseline, considered: list[Check]) -> list[str]:
+    required = [item for item in considered if item.required] or considered
+    changed = [item for item in considered if item.seen not in baseline.checks]
+    failed = [f"check failed: {item.name} ({item.outcome}) {item.url}".rstrip() for item in changed if item.failed]
+    cancelled = [f"check cancelled: {item.name} ({item.outcome}) {item.url}".rstrip() for item in changed if item.outcome == CANCELLED and item in required]
+
+    return failed + cancelled
+
+
+def feedback_events(baseline: Baseline, snapshot: Snapshot, absorbed: set[str], noise: list[re.Pattern[str]]) -> list[str]:
+    def is_feedback(item: Note, seen: set[str]) -> bool:
+        return baseline.is_new(item, seen | absorbed) and snapshot.is_other(item) and not is_noise(item, noise)
+
+    reviews = [item for item in snapshot.reviews if item.state != PENDING_REVIEW and is_feedback(item, baseline.reviews)]
+    comments = [item for item in snapshot.comments if is_feedback(item, baseline.comments)]
+
+    return [f"review ({item.state.lower()}) by {item.author} {item.url}" for item in reviews] + [f"comment by {item.author} {item.url}" for item in comments]
+
+
+def thread_events(baseline: Baseline, snapshot: Snapshot) -> list[str]:
+    lines = []
+
+    for thread in snapshot.threads:
+        others = [item for item in thread.comments if snapshot.is_other(item)]
+        fresh = [item for item in others if baseline.is_new(item, baseline.thread_comments)]
+        known = thread.identifier in baseline.threads
+        reopened = not thread.resolved and bool(others) and (baseline.threads[thread.identifier] if known else bool(fresh))
+
+        if reopened:
+            first = (fresh or others)[0]
+            lines.append(f"unresolved thread by {first.author} on {thread.path} {first.url}")
+            continue
+
+        lines += [f"review comment by {item.author} on {thread.path} {item.url}" for item in fresh]
+
+    return lines
+
+
+@dataclasses.dataclass
+class Poll:
+    baseline: Baseline
+    snapshot: Snapshot
+    upcoming: Baseline
+    absorbed: set[str]
+    now: float
+
+
+def pull_events(options: argparse.Namespace, poll: Poll) -> list[str]:
+    snapshot = poll.snapshot
+    lines = state_events(poll.baseline, snapshot)
+
+    if snapshot.state != OPEN:
+        poll.upcoming.ended = snapshot.state
+        return lines
+
+    considered, holds = relevant_checks(snapshot.checks, options.ignore)
+    lines += check_events(poll.baseline, considered)
+    lines += feedback_events(poll.baseline, snapshot, poll.absorbed, options.noise) + thread_events(poll.baseline, snapshot)
+    unreported = options.until_green and not lines and poll.baseline.green_head != snapshot.head
+    settled = unreported and checks_registered(snapshot, poll.upcoming, poll.now, options.interval)
+
+    if settled and is_green(snapshot, considered, holds):
+        poll.upcoming.green_head = snapshot.head
+        lines.append(GREEN)
+
+    return lines
+
+
+def say(pull: Pull, text: str) -> None:
+    print(f"{pull.label}: {text}", flush=True)
+
+
+def state_path(pull: Pull, suffix: str) -> pathlib.Path:
+    name = FILE_UNSAFE.sub("-", f"{pull.repository}-{pull.number}")
+
+    return locations.state_directory(CONFIG_NAME) / (name + suffix)
+
+
+def baseline_path(pull: Pull, key: str) -> pathlib.Path:
+    return state_path(pull, "." + FILE_UNSAFE.sub("-", key) + ".baseline.json")
+
+
+@contextlib.contextmanager
+def locked(path: pathlib.Path) -> Iterator[None]:
+    path.parent.mkdir(parents=True, exist_ok=True)
+
+    with path.with_name(path.name + ".lock").open("a", encoding="utf-8") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+
+
+def read_state(path: pathlib.Path) -> dict[str, Any]:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+    return data if isinstance(data, dict) else {}
+
+
+def write_state(path: pathlib.Path, data: dict[str, Any]) -> None:
+    with locked(path):
+        handle, temporary = tempfile.mkstemp(dir=path.parent, prefix=path.name + ".", suffix=".tmp")
+
+        try:
+            with os.fdopen(handle, "w", encoding="utf-8") as stream:
+                stream.write(json.dumps(data, sort_keys=True, default=sorted))
+
+            os.replace(temporary, path)
+        except OSError:
+            pathlib.Path(temporary).unlink(missing_ok=True)
+            raise
+
+
+def load_baseline(pull: Pull, key: str) -> Baseline | None:
+    data = read_state(baseline_path(pull, key))
+
+    try:
+        baseline = Baseline(**data) if data else None
+    except TypeError:
+        return None
+
+    if baseline is not None:
+        for name in ("checks", "comments", "reviews", "thread_comments"):
+            setattr(baseline, name, set(getattr(baseline, name)))
+
+    return baseline
+
+
+def save_baselines(baselines: dict[Pull, Baseline], key: str) -> None:
+    for pull, baseline in baselines.items():
+        try:
+            write_state(baseline_path(pull, key), dataclasses.asdict(baseline))
+        except OSError as error:
+            warn(f"could not save what {pull.label} looked like ({error}); a restart may report it again")
+
+
+def load_request(pull: Pull, head: str) -> Request:
+    data = read_state(state_path(pull, ".json"))
+
+    if data.get("head") != head:
+        return Request(head)
+
+    return Request(head, data.get("posted"), data.get("reposted"), data.get("reported"))
+
+
+def save_request(pull: Pull, request: Request) -> None:
+    try:
+        write_state(state_path(pull, ".json"), dataclasses.asdict(request))
+    except OSError as error:
+        raise WatchError(f"could not record the review request for {pull.label}: {error}") from error
+
+
+class Reviewer:
+    def __init__(self, trigger: str, clock: Clock) -> None:
+        mention = MENTION.match(trigger)
+        self.trigger = trigger
+        self.login = mention["login"].lower() if mention else ""
+        self.clock = clock
+        self.announced: set[tuple[Pull, str, float]] = set()
+
+    def is_reviewer(self, item: Note) -> bool:
+        return item.author.lower() == self.login if self.login else item.is_bot
+
+    def notices(self, snapshot: Snapshot) -> list[Note]:
+        return [item for item in snapshot.comments if self.is_reviewer(item) and rate_limit_wait(item.body) is not None]
+
+    def landed(self, pull: Pull, since: float) -> bool:
+        snapshot = fetch(pull, self.clock)
+        mine = [item for item in snapshot.comments if not item.is_bot and item.author == snapshot.viewer]
+
+        return any(item.body.strip() == self.trigger and item.created >= since - CLOCK_SKEW_SECONDS for item in mine)
+
+    def release(self, pull: Pull, request: Request, claim: str) -> None:
+        setattr(request, claim, None)
+        save_request(pull, request)
+
+    def timed_out(self, pull: Pull, request: Request, claim: str, claimed_at: float) -> bool:
+        try:
+            landed = self.landed(pull, claimed_at)
+        except WatchError as error:
+            self.release(pull, request, claim)
+            warn(f"{pull.label}: could not check whether the review request landed ({error}); the next run requests it again")
+            raise
+
+        if not landed:
+            self.release(pull, request, claim)
+
+        return landed
+
+    def post(self, pull: Pull, request: Request, claim: str) -> None:
+        if self.trigger not in review_trigger.triggers():
+            raise WatchError(f"{self.trigger!r} is no longer a configured review trigger")
+
+        for attempt in range(1, TRIGGER_ATTEMPTS + 1):
+            claimed_at = self.clock.now()
+            setattr(request, claim, claimed_at)
+            save_request(pull, request)
+
+            try:
+                gh_once(["pr", "comment", str(pull.number), "-R", pull.repository, "--body", self.trigger])
+                return
+            except GhRefused:
+                self.release(pull, request, claim)
+                raise
+            except GhTimedOut:
+                if self.timed_out(pull, request, claim, claimed_at):
+                    return
+
+                if attempt == TRIGGER_ATTEMPTS:
+                    raise
+
+    def step(self, pull: Pull, snapshot: Snapshot) -> tuple[list[str], float | None]:
+        with locked(state_path(pull, ".request")):
+            return self.locked_step(pull, snapshot)
+
+    def locked_step(self, pull: Pull, snapshot: Snapshot) -> tuple[list[str], float | None]:
+        request = load_request(pull, snapshot.head)
+
+        if request.posted is None:
+            if not any(self.is_reviewer(item) and item.commit == snapshot.head for item in snapshot.reviews):
+                self.post(pull, request, "posted")
+                say(pull, f"requested a review with {self.trigger} on {snapshot.head[:SHORT_SHA_LENGTH]}")
+
+            return [], None
+
+        since = (request.reposted or request.posted) - CLOCK_SKEW_SECONDS
+        fresh = [item for item in self.notices(snapshot) if item.updated >= since]
+
+        if not fresh:
+            return [], None
+
+        return self.after_rate_limit(pull, request, max(fresh, key=lambda item: item.updated))
+
+    def after_rate_limit(self, pull: Pull, request: Request, notice: Note) -> tuple[list[str], float | None]:
+        if request.reposted is not None:
+            reported = request.reported is not None and notice.updated <= request.reported
+            request.reported = notice.updated
+            save_request(pull, request)
+
+            return ([] if reported else [STILL_LIMITED]), None
+
+        due = notice.updated + (rate_limit_wait(notice.body) or 0) + RATE_LIMIT_MARGIN_SECONDS
+        now = self.clock.now()
+
+        if now < due:
+            if (pull, notice.identifier, notice.updated) not in self.announced:
+                self.announced.add((pull, notice.identifier, notice.updated))
+                say(pull, f"the reviewer is rate limited; requesting again in {math.ceil((due - now) / SECONDS_PER_MINUTE)}m")
+
+            return [], due
+
+        self.post(pull, request, "reposted")
+        say(pull, "requested the review again after the rate limit")
+
+        return [], None
+
+
+def poll_events(options: argparse.Namespace, reviewer: Reviewer | None, polls: dict[Pull, Poll]) -> tuple[list[str], list[float]]:
+    lines: list[str] = []
+    wake: list[float] = []
+
+    for pull, poll in polls.items():
+        if reviewer and poll.snapshot.state == OPEN:
+            found, due = reviewer.step(pull, poll.snapshot)
+            lines += [f"{pull.label}: {text}" for text in found]
+            wake += [] if due is None else [due]
+            poll.absorbed = {item.identifier for item in reviewer.notices(poll.snapshot)}
+
+        lines += [f"{pull.label}: {text}" for text in pull_events(options, poll)]
+
+    return lines, wake
+
+
+def take_polls(options: argparse.Namespace, baselines: dict[Pull, Baseline | None], clock: Clock) -> dict[Pull, Poll]:
+    started, snapshots = {}, {}
+
+    for pull in baselines:
+        started[pull] = clock.now()
+        snapshots[pull] = fetch(pull, clock)
+
+    now = clock.now()
+    polls = {}
+
+    for pull, snapshot in snapshots.items():
+        baseline = baselines[pull] or fresh_baseline(snapshot, started[pull])
+        upcoming = dataclasses.replace(observe(snapshot, baseline, now), taken_at=started[pull])
+        polls[pull] = Poll(baseline, snapshot, upcoming, set(), now)
+
+    fresh = {pull: poll.baseline for pull, poll in polls.items() if baselines[pull] is None}
+
+    if fresh:
+        save_baselines(fresh, options.state_key)
+
+    return polls
+
+
+def starting_baselines(options: argparse.Namespace) -> dict[Pull, Baseline | None]:
+    loaded = {pull: None if options.reset else load_baseline(pull, options.state_key) for pull in options.pulls}
+
+    return {pull: baseline for pull, baseline in loaded.items() if baseline is None or not baseline.ended}
+
+
+def watch(options: argparse.Namespace, clock: Clock) -> int:
+    deadline = clock.now() + options.timeout
+    reviewer = Reviewer(options.trigger, clock) if options.request_review else None
+    baselines = starting_baselines(options)
+    interval, previous = options.interval, None
+
+    if not baselines:
+        print(NOTHING_LEFT, flush=True)
+        return EVENT_STATUS
+
+    while True:
+        polls = take_polls(options, baselines, clock)
+        lines, wake = poll_events(options, reviewer, polls)
+        upcoming = {pull: poll.upcoming for pull, poll in polls.items()}
+        baselines.update(upcoming)
+
+        if lines:
+            print(*lines, sep="\n", flush=True)
+
+        save_baselines(upcoming, options.state_key)
+
+        if lines:
+            return EVENT_STATUS
+
+        now = clock.now()
+
+        if now >= deadline:
+            print(f"{PROGRAM}: no event within {spoken(options.timeout)}", file=sys.stderr)
+            return TIMEOUT_STATUS
+
+        current = [poll.snapshot for poll in polls.values()]
+        interval = options.interval if current != previous else min(interval * BACKOFF_FACTOR, options.max_interval)
+        previous = current
+        clock.sleep(min([interval, deadline - now, *(moment - now for moment in wake)]))
+
+
+def main(arguments: list[str], clock: Clock | None = None) -> int:
+    try:
+        return watch(parse_options(arguments), clock or Clock())
+    except SystemExit as exit_request:
+        return exit_request.code if isinstance(exit_request.code, int) else ERROR_STATUS
+    except (WatchError, OSError) as error:
+        print(f"{PROGRAM}: {error}", file=sys.stderr)
+        return ERROR_STATUS
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
