@@ -57,8 +57,16 @@ if [ "$1 $2" = "session list" ]; then
   exit 0
 fi
 if [ "$1 $2" = "session inspect" ]; then
-  [ "$REX_STUB_INSPECT" = fail ] && exit 1
-  printf '{"session_id":"%s","label":"%s","windows":[' "$3" "$REX_STUB_LABEL"
+  inspected="$3"
+  while read -r call; do
+    case "$call" in
+      "window move"*)
+        [ "$REX_STUB_AFTER_MOVE" = fail ] && exit 1
+        [ "$REX_STUB_AFTER_MOVE" = other ] && inspected=session:other
+        ;;
+    esac
+  done <"$REX_STUB_CALLS"
+  printf '{"session_id":"%s","label":"%s","windows":[' "$inspected" "$REX_STUB_LABEL"
   index=1
   while [ "$index" -le "$REX_STUB_WINDOWS" ]; do
     [ "$index" -gt 1 ] && printf ','
@@ -319,22 +327,29 @@ saved_label session:spare calm-reef 1
 area_sessions='{"sessions":[{"session_id":"session:spare","label":"calm-reef"},{"session_id":"session:home","label":"Order-Book"}]}'
 REX_STUB_SESSION=session:spare rex_start block:spare spare
 : >"$rex_calls"
-expect 'a new session whose area already has a session moves its tab there' $'^0\n.*moved it into the "Order-Book" session' \
+expect 'a new session whose area already has a session moves its tab there and closes the empty one' \
+  $'^0\n.*moved it into the "Order-Book" session and closed the empty one' \
   "$(REX_STUB_SESSION=session:spare REX_STUB_WINDOWS=0 REX_STUB_SESSIONS="$area_sessions" rex_name block:spare spare 'Order book - Review - checking the totals change')"
 expect 'the tab moves to the area session and the emptied session ends' \
   $'^window rename window:w1 Review - checking the totals change\nwindow move -s session:spare window:w1 --to session:home --focus\nsession kill session:spare$' "$(cat "$rex_calls")"
 
-saved_label session:unknown calm-reef 1
-REX_STUB_SESSION=session:unknown rex_start block:unknown unknown
-: >"$rex_calls"
-REX_STUB_SESSION=session:unknown REX_STUB_INSPECT=fail REX_STUB_SESSIONS="$area_sessions" rex_name block:unknown unknown 'Order book - Chore - raising the limit' >/dev/null
-expect 'a session Rex cannot inspect after the move is never ended' '^0$' "$(grep -c 'session kill' "$rex_calls" || true)"
+for after_move in fail other; do
+  saved_label "session:unsure-$after_move" calm-reef 1
+  REX_STUB_SESSION="session:unsure-$after_move" REX_STUB_WINDOWS=0 rex_start block:unsure "unsure-$after_move"
+  : >"$rex_calls"
+  unsure_output="$(REX_STUB_SESSION="session:unsure-$after_move" REX_STUB_WINDOWS=0 REX_STUB_AFTER_MOVE="$after_move" REX_STUB_SESSIONS="$area_sessions" \
+    rex_name block:unsure "unsure-$after_move" 'Order book - Chore - raising the limit')"
+  expect "a session whose inspect after the move gives '$after_move' is moved from" '^window move ' "$(grep '^window move' "$rex_calls")"
+  expect "a session whose inspect after the move gives '$after_move' is never ended" '^0$' "$(grep -c 'session kill' "$rex_calls" || true)"
+  expect "a session whose inspect after the move gives '$after_move' is reported as left open" 'left the old session open' "$unsure_output"
+done
 
 saved_label session:busy calm-reef 1
 REX_STUB_SESSION=session:busy rex_start block:busy busy
 : >"$rex_calls"
-REX_STUB_SESSION=session:busy REX_STUB_WINDOWS=1 REX_STUB_SESSIONS="$area_sessions" rex_name block:busy busy 'Order book - Investigation - checking the export' >/dev/null
+busy_output="$(REX_STUB_SESSION=session:busy REX_STUB_WINDOWS=1 REX_STUB_SESSIONS="$area_sessions" rex_name block:busy busy 'Order book - Investigation - checking the export')"
 expect 'a session that still has tabs after the move is left running' $'^window rename window:w1 Investigation - checking the export\nwindow move -s session:busy window:w1 --to session:home --focus$' "$(cat "$rex_calls")"
+expect 'a session left running is reported as left open' 'left the old session open' "$busy_output"
 
 saved_label session:refused calm-reef 1
 REX_STUB_SESSION=session:refused rex_start block:refused refused

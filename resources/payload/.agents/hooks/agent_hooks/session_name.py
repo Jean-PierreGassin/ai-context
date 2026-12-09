@@ -179,7 +179,8 @@ def ask(session_id: str, area: str) -> str:
         "Name this session once a request identifies the work (a greeting is not enough), before anything else that turn. "
         "It is named once and keeps that name. Format: " + FORMAT + ", such as " + EXAMPLES + ". " + RULES + area_hint + " "
         "It sets the session title and, inside a terminal multiplexer it knows, the tab label `<Kind> - <what it does>` "
-        "and, for a session that still has the label Rex generated, the session label to the area. "
+        "and, for a session that still has the label Rex generated, the session label to the area, "
+        "or moves the tab into the session that already carries the area. "
         "Do not rename the session or tab any other way. Run, with your name in place of the example, quoted for the shell: `" + command + "`"
     )
 
@@ -363,14 +364,9 @@ def rename_rex(session_id: str, name: str) -> str:
     home = area_session(area, rex_session)
 
     if home and renamed("window", "move", "-s", rex_session, rex_window, "--to", home, "--focus"):
-        moved = " Renamed the Rex tab and moved it into the " if renamed_tab else " Rex refused the tab label, but moved it into the "
+        moved = " Renamed the Rex tab and moved it" if renamed_tab else " Rex refused the tab label, but the tab moved"
 
-        left = rex_session_view(location)
-
-        if left.get("session_id") == rex_session and not left.get("windows"):
-            renamed("session", "kill", rex_session)
-
-        return moved + json.dumps(area) + " session."
+        return moved + " into the " + json.dumps(area) + " session and " + close_if_empty(location, rex_session) + "."
 
     renamed_session = renamed("session", "rename", rex_session, area)
     outcomes = {
@@ -383,7 +379,16 @@ def rename_rex(session_id: str, name: str) -> str:
     return outcomes[(renamed_session, renamed_tab)]
 
 
-def area_session(area: str, current: str) -> str:
+def close_if_empty(location: dict[str, Any], rex_session: str) -> str:
+    left = rex_session_view(location)
+
+    if left.get("session_id") == rex_session and not left.get("windows") and renamed("session", "kill", rex_session):
+        return "closed the empty one"
+
+    return "left the old session open"
+
+
+def area_session(area: str, current: str = "") -> str:
     completed = run_rex("session", "list", "--json")
 
     try:
