@@ -435,12 +435,17 @@ expect 'the kept finding is recorded with its rule and reason' '"location": "kep
 expect 'a later handoff reply must list it again' '"decision": "block".*kept.ts:2 comment.*the vendor contract needs the note' "$(kept_turn 'All set.')"
 kept_edit kept.ts 'export const ready = true;\n' >/dev/null
 expect 'a fixed finding is no longer asked for' '^$' "$(kept_turn 'Done.')"
+kept_edit kept.ts 'export const ready = true;\n// the vendor rounds up\n' >/dev/null
+expect 'a new finding listed as kept passes' '^$' "$(kept_turn 'Done.\n\nKept findings:\n- `kept.ts:2` comment: the vendor contract needs the note')"
+printf 'export const ready = true;\n' >"$kept_project/kept.ts"
+expect 'a turn without edits checks the recorded findings without rerunning the style check' '"decision": "block".*kept.ts:2 comment' "$(kept_turn 'All set.')"
+kept_edit kept.ts 'export const ready = true;\n' >/dev/null
 
 printf 'strict if without braces\n' >"$XDG_CONFIG_HOME/agents/style-check"
 expect 'a strict finding offers no keep option' '"decision": "block".*cannot be kept.*guard.ts:1 if without braces' "$(kept_edit guard.ts 'if (ready) return;\n')"
 expect 'a strict finding blocks even when listed as kept' '"decision": "block".*cannot be kept.*guard.ts:1' "$(kept_turn 'I left it.\n\nKept findings:\n- guard.ts:1: early return reads better')"
 expect 'a strict finding does not block the retried stop' '^$' "$(kept_turn 'I left it.' true)"
-expect 'a strict finding blocks again at the next turn' '"decision": "block".*cannot be kept.*guard.ts:1' "$(kept_turn 'Still there.')"
+expect 'a strict finding blocks once, not every later turn' '^$' "$(kept_turn 'Still there.')"
 (cd "$kept_project" && sh "$hook" handoff >/dev/null || true)
 expect 'a strict finding fails every handoff' 'Handoff checks failed.*guard.ts:1' "$(cd "$kept_project" && sh "$hook" handoff || true)"
 kept_edit guard.ts 'if (ready) {\n    return;\n}\n' >/dev/null

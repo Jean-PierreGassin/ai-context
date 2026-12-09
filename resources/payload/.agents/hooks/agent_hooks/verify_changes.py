@@ -671,8 +671,9 @@ def present_findings(config: Config, recorded: dict[str, dict[str, Any]]) -> dic
     return present
 
 
-def kept_findings_report(config: Config, hook_event: dict[str, Any]) -> str:
-    store = kept_findings.store(event.session_name(hook_event))
+def kept_findings_report(config: Config, hook_event: dict[str, Any], has_edits: bool) -> str:
+    session = event.session_name(hook_event)
+    store = kept_findings.store(session)
     recorded = store.load().get("findings", {})
 
     if not recorded:
@@ -681,21 +682,19 @@ def kept_findings_report(config: Config, hook_event: dict[str, Any]) -> str:
     message = hook_event.get("last_assistant_message") or ""
     reasons = kept_findings.listed(message)
     is_handoff = bool(message) and bool(andon.completion_claims(message))
-
-    if not is_handoff and not any(entry["strict"] for entry in recorded.values()):
-        store.update(lambda stored: stored.update({"findings": kept_findings.with_reasons(recorded, reasons)}))
-        return ""
-
-    present = kept_findings.with_reasons(present_findings(config, recorded), reasons)
+    is_rechecked = has_edits and (is_handoff or any(entry["strict"] for entry in recorded.values()))
+    present = kept_findings.with_reasons(present_findings(config, recorded) if is_rechecked else recorded, reasons)
     store.update(lambda stored: stored.update({"findings": present}))
-    strict = [entry for entry in present.values() if entry["strict"]]
     unlisted = [entry for entry in present.values() if not entry["strict"] and not kept_findings.listed_reason(reasons, entry["location"])]
 
     if hook_event.get("stop_hook_active"):
         return ""
 
-    if strict:
-        return kept_findings.strict_report(strict)
+    strict_keys = [entry_key for entry_key, entry in present.items() if entry["strict"]]
+    new_strict_keys = ReportedOnce("verify-changes", session + "-strict").keep_new(strict_keys, len(strict_keys))
+
+    if new_strict_keys:
+        return kept_findings.strict_report([present[entry_key] for entry_key in new_strict_keys])
 
     return kept_findings.handoff_report(unlisted) if is_handoff and unlisted else ""
 
@@ -744,7 +743,7 @@ def run_turn(settings: Settings, hook_event: dict[str, Any]) -> None:
     background_report = background_tasks.report(hook_event, current)
     found_reports = [
         turn_style_report(settings.config, hook_event, current),
-        kept_findings_report(settings.config, hook_event),
+        kept_findings_report(settings.config, hook_event, bool(changes)),
         *completion_reports(settings, hook_event, bool(changes)),
         background_report,
     ]
