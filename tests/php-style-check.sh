@@ -43,7 +43,7 @@ run_check() {
   mkdir -p "$(dirname -- "$file")"
   printf '%b' "$content" >"$file"
   awk -v path="$file" '{ print path ":" NR }' "$file" >"$temporary_root/added"
-  ADDED_LINES="$temporary_root/added" python3 -I "$check" "$file" || true
+  ADDED_LINES="$temporary_root/added" python3 -I -B "$check" "$file" || true
 }
 
 run_check_lines() {
@@ -57,7 +57,7 @@ run_check_lines() {
     printf '%s:%s\n' "$file" "$number" >>"$temporary_root/added"
   done
 
-  ADDED_LINES="$temporary_root/added" python3 -I "$check" "$file" || true
+  ADDED_LINES="$temporary_root/added" python3 -I -B "$check" "$file" || true
 }
 
 output="$(run_check Chain.php '<?php\n$this->app->bind(fn () => 1);\nactingAs(User::factory()->admin()->create());\n$this->app\n    ->bind(fn () => 1);\n')"
@@ -147,7 +147,7 @@ expect_absent 'a framework reporting hook is silent' 'Handler.php:9 ' "$output"
 expect_absent 'a value object named Error is not a throwable' 'Handler.php:13 ' "$output"
 expect 'a union with an exception is flagged' 'Handler.php:17 throwable parameter' "$output"
 
-output="$(ADDED_LINES=/dev/null python3 -I "$check" "$temporary_root/Gone.php" 2>&1 || true)"
+output="$(ADDED_LINES=/dev/null python3 -I -B "$check" "$temporary_root/Gone.php" 2>&1 || true)"
 expect_absent 'a deleted file does not crash' 'Traceback' "$output"
 
 output="$(run_check tests/Feature/HomeTest.php '<?php\n\ndeclare(strict_types=1);\n\nit("loads", function () {\n    $this->get("/")\n        ->assertOk();\n});\n')"
