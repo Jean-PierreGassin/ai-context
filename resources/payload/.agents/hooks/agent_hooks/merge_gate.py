@@ -8,7 +8,6 @@ from collections.abc import Iterator
 from agent_hooks import event, locations, repository, shell
 
 REASON = "Merging is the user's call. Ask them first."
-HEADLESS_ENTRYPOINTS = ("sdk-", "mcp")
 GH_TIMEOUT_SECONDS = 3
 UNKNOWN_REPOSITORY = ""
 GH_RESOLVED_TO_REMOTE = "base"
@@ -32,13 +31,8 @@ PLACEHOLDERS = {"{owner}", ":owner", "{repo}", ":repo"}
 BRANCH_REF_PREFIX = "refs/heads/"
 
 
-def is_headless() -> bool:
-    return os.environ.get("CLAUDE_CODE_ENTRYPOINT", "").startswith(HEADLESS_ENTRYPOINTS)
-
-
 def allowed_repositories() -> set[str]:
-    config = locations.config_file("merge-allowed")
-    lines = config.read_text().splitlines() if config.is_file() else []
+    lines = locations.config_lines("merge-allowed")
 
     return {line.strip().lower() for line in lines if line.strip()}
 
@@ -198,12 +192,12 @@ def merges(command: shell.SimpleCommand, allowed: set[str]) -> Iterator[str]:
 
 
 def main(arguments: list[str]) -> int:
-    if not is_headless():
+    if not event.is_headless():
         return 0
 
     hook_event = event.read_event()
     allowed = allowed_repositories()
-    commands = shell.nested_commands(hook_event.get("tool_input", {}).get("command", ""), hook_event.get("cwd") or None)
+    commands = shell.nested_commands(event.command(hook_event), hook_event.get("cwd") or None)
 
     if any(target not in allowed for command in commands for target in merges(command, allowed)):
         event.deny(REASON)

@@ -39,6 +39,9 @@ class JsonStore:
 
         return result
 
+    def merge(self, fields: dict[str, Any]) -> None:
+        self.update(lambda stored: stored.update(fields))
+
     def save(self, stored: dict[str, Any]) -> None:
         is_new = not self.path.exists()
         handle, temporary_path = tempfile.mkstemp(dir=self.directory)

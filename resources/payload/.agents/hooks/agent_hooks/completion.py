@@ -20,8 +20,7 @@ class ResponseRule:
 
 
 def load_response_rules() -> list[ResponseRule]:
-    config = locations.config_file("response-rules")
-    lines = config.read_text().splitlines() if config.is_file() else []
+    lines = locations.config_lines("response-rules")
     rules = []
 
     for line in lines:

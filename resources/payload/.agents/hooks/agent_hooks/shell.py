@@ -9,7 +9,6 @@ HEREDOC = re.compile(r"<<(-)?[ \t]*\\?(['\"]?)(\w+)\2([^\n]*)\n.*?\n(?(1)\t*)\3[
 HEREDOC_WORD = "__heredoc__"
 VARIABLE = re.compile(r"\$\{?(\w+)\}?")
 ASSIGNMENT = re.compile(r"\w+=")
-COMMAND_SEPARATORS = {";", "&", "&&", "||", "|", "\n"}
 SUBSHELL_OPENERS = {"(", "$("}
 REDIRECTS = {"<", ">", ">>", "<<<", ">&", "<&", ">|"}
 RECURSIVE_FLAGS = {"-r", "-R", "--recursive"}
@@ -50,17 +49,10 @@ class SimpleCommand:
     quoted: list[bool]
     assignments: list[str]
     variables: dict[str, str]
-    follows_pipe: bool
 
     @property
     def name(self) -> str:
         return self.words[0]
-
-    def line(self) -> str:
-        program = expand(self.program, self.variables) or self.program
-        arguments = ['""' if is_quoted else word for word, is_quoted in zip(self.words[1:], self.quoted[1:])]
-
-        return " ".join([*self.assignments, program, *arguments])
 
 
 @dataclass(frozen=True)
@@ -234,7 +226,6 @@ def commands(command: str, directory: str | None = None) -> Iterator[SimpleComma
     location = Location(directory, None)
     saved_locations: list[tuple[str | None, str | None]] = []
     words: list[Word] = []
-    follows_pipe = False
 
     def finish() -> Iterator[SimpleCommand]:
         assignments = without_prefixes(words, variables)
@@ -250,7 +241,6 @@ def commands(command: str, directory: str | None = None) -> Iterator[SimpleComma
                 [word.quoted for word in words],
                 assignments,
                 dict(variables),
-                follows_pipe,
             )
 
         words.clear()
@@ -261,7 +251,6 @@ def commands(command: str, directory: str | None = None) -> Iterator[SimpleComma
             continue
 
         yield from finish()
-        follows_pipe = token == "|"
 
         if token in SUBSHELL_OPENERS:
             saved_locations.append((location.directory, location.previous))
@@ -326,7 +315,6 @@ def parse_arguments(
     arguments: list[str],
     options_with_values: frozenset[str] = frozenset(),
     attached_options: frozenset[str] = frozenset(),
-    digit_options: frozenset[str] = frozenset(),
     first_operand_ends_options: bool = False,
 ) -> Arguments:
     flags: set[str] = set()
@@ -350,7 +338,7 @@ def parse_arguments(
             if separator or (name in options_with_values and remaining):
                 values.setdefault(name, []).append(value if separator else remaining.pop(0))
         else:
-            short_options(argument[1:], remaining, flags, values, options_with_values, attached_options, digit_options)
+            short_options(argument[1:], remaining, flags, values, options_with_values, attached_options)
 
     return Arguments(flags, values, operands)
 
@@ -362,19 +350,11 @@ def short_options(
     values: dict[str, list[str]],
     options_with_values: frozenset[str],
     attached_options: frozenset[str],
-    digit_options: frozenset[str],
 ) -> None:
-    position = 0
-
-    while position < len(letters):
-        option = "-" + letters[position]
+    for position, letter in enumerate(letters):
+        option = "-" + letter
         rest = letters[position + 1 :]
         flags.add(option)
-
-        if option in digit_options:
-            digits = len(rest) - len(rest.lstrip("0123456789"))
-            position += 1 + digits
-            continue
 
         if option in attached_options or (option in options_with_values and rest):
             values.setdefault(option, []).append(rest)
@@ -383,8 +363,6 @@ def short_options(
         if option in options_with_values and remaining:
             values.setdefault(option, []).append(remaining.pop(0))
             return
-
-        position += 1
 
 
 def git_invocation(words: list[str]) -> tuple[Arguments, str, list[str]]:

@@ -10,6 +10,12 @@ def config_file(hook_name: str) -> pathlib.Path:
     return pathlib.Path(config_home) / "agents" / hook_name
 
 
+def config_lines(hook_name: str) -> list[str]:
+    config = config_file(hook_name)
+
+    return config.read_text(encoding="utf-8").splitlines() if config.is_file() else []
+
+
 def state_directory(hook_name: str) -> pathlib.Path:
     state_home = os.environ.get("XDG_STATE_HOME", pathlib.Path.home() / ".local" / "state")
 

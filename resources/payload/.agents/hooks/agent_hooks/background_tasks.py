@@ -300,14 +300,12 @@ def report(hook_event: dict[str, Any], current: Snapshot) -> str:
     if finished_tasks:
         forget(hook_event, finished_tasks)
 
-    reported = ReportedOnce("verify-changes", event.session_name(hook_event))
-    unreported = set(reported.unreported(["background " + item.task for item in current.running]))
-    found = [item for item in current.running if not current.is_paused(item) and "background " + item.task in unreported]
+    active = [item for item in current.running if not current.is_paused(item)]
+    new_keys = set(ReportedOnce("verify-changes", event.session_name(hook_event)).keep_new(["background " + item.task for item in active]))
+    found = [item for item in active if "background " + item.task in new_keys]
 
     if not found:
         return ""
-
-    reported.keep_new(["background " + item.task for item in found], len(found))
 
     return (
         "These background commands you started are still running:\n"

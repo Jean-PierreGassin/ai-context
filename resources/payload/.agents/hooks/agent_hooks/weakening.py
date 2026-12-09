@@ -39,9 +39,6 @@ class Rules:
     changed_files: list[ChangedFileRule]
     removed_lines: list[LineRule]
 
-    def has_rules(self) -> bool:
-        return bool(self.added_lines or self.changed_files or self.removed_lines)
-
     def covers(self, name: str) -> bool:
         path_rules = [rule.path for rule in self.added_lines + self.removed_lines + self.changed_files]
         repositories = [rule.repository for rule in path_rules]
@@ -50,10 +47,9 @@ class Rules:
 
 
 def load_rules() -> Rules:
-    config = locations.config_file("weakening")
     line_rules: dict[str, list[LineRule]] = {"added": [], "removed": []}
     changed_files = []
-    lines = config.read_text().splitlines() if config.is_file() else []
+    lines = locations.config_lines("weakening")
 
     for match in (RULE_LINE.match(line.strip()) for line in lines):
         if not match:
