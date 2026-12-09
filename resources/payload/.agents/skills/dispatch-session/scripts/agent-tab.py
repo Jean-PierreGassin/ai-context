@@ -44,16 +44,9 @@ def rex(*arguments: str) -> dict[str, Any]:
     return result if isinstance(result, dict) else {}
 
 
-def area_session(area: str) -> str:
-    sessions = rex("session", "list", "--json").get("sessions") or []
-    matching = [str(session.get("session_id")) for session in sessions if isinstance(session, dict) and session.get("label") == area]
-
-    return max(matching, default="")
-
-
 def open_tab(folder: str, label: str, command: list[str]) -> tuple[str, str]:
     area = session_name.area_for(folder)
-    session = area_session(area) if area else ""
+    session = session_name.area_session(area) if area else ""
 
     if session:
         window = rex("window", "new", "-s", session, "--focus=false", "--cwd", folder, "--json", label, "--", *command)

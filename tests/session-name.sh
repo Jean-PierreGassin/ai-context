@@ -52,8 +52,21 @@ if [ "$1" = whoami ]; then
   fi
   exit 0
 fi
+if [ "$1 $2" = "session list" ]; then
+  printf '%s\n' "${REX_STUB_SESSIONS:-{\"sessions\":[]\}}"
+  exit 0
+fi
 if [ "$1 $2" = "session inspect" ]; then
-  printf '{"label":"%s","windows":[' "$REX_STUB_LABEL"
+  inspected="$3"
+  while read -r call; do
+    case "$call" in
+      "window move"*)
+        [ "$REX_STUB_AFTER_MOVE" = fail ] && exit 1
+        [ "$REX_STUB_AFTER_MOVE" = other ] && inspected=session:other
+        ;;
+    esac
+  done <"$REX_STUB_CALLS"
+  printf '{"session_id":"%s","label":"%s","windows":[' "$inspected" "$REX_STUB_LABEL"
   index=1
   while [ "$index" -le "$REX_STUB_WINDOWS" ]; do
     [ "$index" -gt 1 ] && printf ','
@@ -145,7 +158,7 @@ for invalid in \
   expect "rejects '$invalid'" $'^1\n' "$(name "invalid-$RANDOM" "$invalid")"
 done
 
-expect 'a kind outside the list is refused with the list' $'^1\n.*kind must be one of Bug fix, Feature, Refactor, Docs or Spike' \
+expect 'a kind outside the list is refused with the list' $'^1\n.*kind must be one of Bug fix, Feature, Refactor, Chore, Docs, Review, Investigation or Spike' \
   "$(name kind-check 'Billing - Bugfix - fixing rounding')"
 expect 'an empty session id is refused' $'^2\n.*session id' "$(name '' 'Tooling - Refactor - hardening foundations')"
 
@@ -289,7 +302,8 @@ expect 'an agent in a session with the label Rex created names its tab and label
   "$(REX_STUB_SESSION=session:fresh rex_name block:fresh fresh 'Tooling - Refactor - hardening foundations')"
 expect 'the tab gets the kind and description, the session the area of the main checkout' \
   $'^window rename window:w1 Refactor - hardening foundations\nsession rename session:fresh Order-Book$' "$(cat "$rex_calls")"
-expect 'the ask says the kind is the type of change' 'Kind is the type of change, one of Bug fix, Feature, Refactor, Docs or Spike, written exactly so' "$(prompt kind-ask)"
+expect 'the ask lists every kind' 'Kind is the type of work, one of Bug fix, Feature, Refactor, Chore, Docs, Review, Investigation or Spike, written exactly so' "$(prompt kind-ask)"
+expect 'the ask tells a chore from a feature and an investigation from a spike' 'Chore changes settings, limits, data or tooling without new behaviour.*Investigation finds out what happened' "$(prompt kind-ask)"
 expect 'the ask names the area of the repository' '"additionalContext".*area for this repository is .Order-Book.[.]' "$(prompt area-ask)"
 
 event_cwd="$repositories/order-book"
@@ -308,6 +322,40 @@ REX_STUB_SESSION=session:many REX_STUB_WINDOWS=3 rex_start block:many many
 : >"$rex_calls"
 REX_STUB_SESSION=session:many REX_STUB_WINDOWS=3 rex_name block:many many 'Order book - Bug fix - fixing totals' >/dev/null
 expect 'a session with several tabs and the label Rex created still gets the area' $'\nsession rename session:many Order-Book$' "$(cat "$rex_calls")"
+
+saved_label session:spare calm-reef 1
+area_sessions='{"sessions":[{"session_id":"session:spare","label":"calm-reef"},{"session_id":"session:home","label":"Order-Book"}]}'
+REX_STUB_SESSION=session:spare rex_start block:spare spare
+: >"$rex_calls"
+expect 'a new session whose area already has a session moves its tab there and closes the empty one' \
+  $'^0\n.*moved it into the "Order-Book" session and closed the empty one' \
+  "$(REX_STUB_SESSION=session:spare REX_STUB_WINDOWS=0 REX_STUB_SESSIONS="$area_sessions" rex_name block:spare spare 'Order book - Review - checking the totals change')"
+expect 'the tab moves to the area session and the emptied session ends' \
+  $'^window rename window:w1 Review - checking the totals change\nwindow move -s session:spare window:w1 --to session:home --focus\nsession kill session:spare$' "$(cat "$rex_calls")"
+
+for after_move in fail other; do
+  saved_label "session:unsure-$after_move" calm-reef 1
+  REX_STUB_SESSION="session:unsure-$after_move" REX_STUB_WINDOWS=0 rex_start block:unsure "unsure-$after_move"
+  : >"$rex_calls"
+  unsure_output="$(REX_STUB_SESSION="session:unsure-$after_move" REX_STUB_WINDOWS=0 REX_STUB_AFTER_MOVE="$after_move" REX_STUB_SESSIONS="$area_sessions" \
+    rex_name block:unsure "unsure-$after_move" 'Order book - Chore - raising the limit')"
+  expect "a session whose inspect after the move gives '$after_move' is moved from" '^window move ' "$(grep '^window move' "$rex_calls")"
+  expect "a session whose inspect after the move gives '$after_move' is never ended" '^0$' "$(grep -c 'session kill' "$rex_calls" || true)"
+  expect "a session whose inspect after the move gives '$after_move' is reported as left open" 'left the old session open' "$unsure_output"
+done
+
+saved_label session:busy calm-reef 1
+REX_STUB_SESSION=session:busy rex_start block:busy busy
+: >"$rex_calls"
+busy_output="$(REX_STUB_SESSION=session:busy REX_STUB_WINDOWS=1 REX_STUB_SESSIONS="$area_sessions" rex_name block:busy busy 'Order book - Investigation - checking the export')"
+expect 'a session that still has tabs after the move is left running' $'^window rename window:w1 Investigation - checking the export\nwindow move -s session:busy window:w1 --to session:home --focus$' "$(cat "$rex_calls")"
+expect 'a session left running is reported as left open' 'left the old session open' "$busy_output"
+
+saved_label session:refused calm-reef 1
+REX_STUB_SESSION=session:refused rex_start block:refused refused
+: >"$rex_calls"
+REX_STUB_SESSION=session:refused REX_STUB_SESSIONS="$area_sessions" REX_STUB_FAIL=window rex_name block:refused refused 'Order book - Chore - raising the limit' >/dev/null
+expect 'when Rex refuses the move the session is labelled with the area' $'\nsession rename session:refused Order-Book$' "$(cat "$rex_calls")"
 
 for kept in 'Website' 'Demo · Website' 'website work' 'rex-orchestra-design' 'launch-test' 'calm-reef'; do
   saved_label "session:kept-$kept" "$kept" 0
