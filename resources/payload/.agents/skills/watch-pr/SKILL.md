@@ -6,7 +6,7 @@ description: Watch an open pull request for CI failures, conflicts and review fe
 Keep the PR green, current and answered until it merges or closes, without waiting on the user.
 
 - Watch every open PR of the session at once with `python3 scripts/watch-prs.py <owner/repo#N | URL | N -R owner/repo>...` from this skill's directory, run in the background (`run_in_background`). It polls with backoff and exits at the first event, one line each: a failed check, new feedback from others or bots, a conflict, a merge or close, and with `--until-green` checks passing with reviews settled. Exit 3 is its timeout (`--timeout`, 2h by default), 2 a bad argument or `gh` failure.
-- Act on each event, then start it again. Never use `gh pr checks --watch`, which hangs on an approval job, and never hand-roll sleep, poll or trigger loops.
+- Act on each event, then start it again, also after a timeout. Never use `gh pr checks --watch`, which hangs on an approval job, and never hand-roll sleep, poll or trigger loops.
 - Approval holds never block. Add other checks to skip with `--ignore-check <glob>` or one glob per line in `${XDG_CONFIG_HOME:-$HOME/.config}/agents/watch-pr`.
 - Reproduce CI failures locally and fix them. Resolve conflicts by merging the target in; never rebase or force-push published commits.
 - Check each review comment against the code and prove whether it holds before changing anything.

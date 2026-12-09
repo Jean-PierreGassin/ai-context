@@ -62,6 +62,9 @@ if arguments[:2] == ["api", "graphql"]:
     snapshot = phases[phase][min(count, len(phases[phase]) - 1)]
     print(json.dumps({"data": {"viewer": {"login": scenario.get("viewer", "me")}, "repository": {"pullRequest": snapshot}}}))
 elif arguments[:2] == ["pr", "comment"]:
+    if scenario.get("stall_comment"):
+        import time
+        time.sleep(5)
     if scenario.get("refuse_comment"):
         sys.stderr.write("HTTP 403: Resource not accessible\n")
         sys.exit(1)
@@ -208,9 +211,10 @@ class WatchPrsTests(unittest.TestCase):
     def tearDown(self) -> None:
         shutil.rmtree(self.tmp, ignore_errors=True)
 
-    def given(self, prs: dict[str, list], viewer: str = "me", fail: str = "", refuse_comment: bool = False) -> None:
+    def given(self, prs: dict[str, list], viewer: str = "me", fail: str = "", refuse_comment: bool = False, stall_comment: bool = False) -> None:
         phases = {key: value if isinstance(value[0], list) else [value] for key, value in prs.items()}
-        self.scenario.write_text(json.dumps({"prs": phases, "viewer": viewer, "fail": fail, "refuse_comment": refuse_comment}))
+        scenario = {"prs": phases, "viewer": viewer, "fail": fail, "refuse_comment": refuse_comment, "stall_comment": stall_comment}
+        self.scenario.write_text(json.dumps(scenario))
         for counter in self.counters.iterdir():
             counter.unlink()
 
@@ -382,6 +386,16 @@ class WatchPrsTests(unittest.TestCase):
         self.given({"example/app#12": [pull()]})
         self.watch("example/app#12", "--request-review", "--timeout", "5m")
         self.assertEqual(len(self.posts()), 2)
+
+    def test_a_stalled_trigger_exits_2_and_is_never_posted_again_for_that_head(self) -> None:
+        self.given({"example/app#12": [pull()]}, stall_comment=True)
+        with mock.patch.object(self.module, "GH_TIMEOUT_SECONDS", 0.3):
+            status, _, err = self.watch("example/app#12", "--request-review", "--timeout", "5m")
+        self.assertEqual(status, 2)
+        self.assertIn("watch-prs: gh pr comment did not answer within 0.3s", err)
+        self.given({"example/app#12": [pull()]})
+        self.watch("example/app#12", "--request-review", "--timeout", "5m")
+        self.assertEqual(len(self.posts()), 1)
 
     def test_request_review_skips_a_head_the_reviewer_already_reviewed(self) -> None:
         self.given({"example/app#12": [pull(reviews=[review("R0", "coderabbitai", "COMMENTED", -60, bot=True)])]})
