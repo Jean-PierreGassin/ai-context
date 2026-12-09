@@ -11,6 +11,7 @@ description: Verify finished work end to end before reporting it done, combining
    - Changed tests: `python3 scripts/prove-tests.py -- <test command>` proves they fail on trunk.
    - HTTP or API: `python3 scripts/verify-http.py --url <url> --expect-status <code>`, with `--log-file <path>` when there are logs.
    - CLI or scripts: `python3 scripts/verify-cli.py -- <command>` on realistic input.
+   - Agent hooks: `python3 scripts/verify-hook.py --settings <file> --expect-output <text> -- <prompt>` runs one headless session with your PATH and a throwaway folder and state, so the other hooks still find their tools.
    - UI: walk the real flow in a headless browser with no console or HTTP errors, and look at the screenshots.
 4. Fix and rerun until everything passes, without weakening assertions.
 5. Report an Evidence section that opens with the goal and the problem before and after, then commands, observed output, and anything you couldn't verify.

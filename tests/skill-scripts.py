@@ -189,6 +189,61 @@ class SkillScriptsTests(unittest.TestCase):
         )
         self.assertEqual(bad.returncode, 1)
 
+    def write_claude_stub(self, stub_bin: pathlib.Path, record: pathlib.Path) -> None:
+        stub_bin.mkdir()
+        claude = stub_bin / "claude"
+        claude.write_text(
+            "#!/usr/bin/env python3\n"
+            "import json, os, sys\n"
+            "state = os.environ['XDG_STATE_HOME']\n"
+            f"json.dump({{'path': os.environ['PATH'], 'state': state, 'state_exists': os.path.isdir(state), 'cwd': os.getcwd(), 'arguments': sys.argv[1:]}}, open({str(record)!r}, 'w'))\n"
+            "print(json.dumps({'type': 'assistant', 'message': {'content': [{'type': 'tool_use', 'name': 'Bash', 'input': {'command': 'sleep 30'}}]}}))\n"
+            "print(json.dumps({'type': 'user', 'message': {'content': [{'type': 'tool_result', 'content': 'Run the wait with run_in_background'}]}}))\n"
+            "print(json.dumps({'type': 'system', 'subtype': 'hook_response', 'hook_name': 'SessionStart:startup', 'outcome': 'error', 'stderr': 'node missing'}))\n"
+            "print(json.dumps({'type': 'system', 'subtype': 'hook_response', 'hook_name': 'Stop', 'outcome': 'success', 'stderr': 'quiet hook'}))\n"
+            "print(json.dumps({'type': 'system', 'subtype': 'thinking_tokens', 'estimated_tokens': 50}))\n"
+        )
+        claude.chmod(0o755)
+
+    def test_verify_hook_keeps_the_caller_path_and_isolates_state(self) -> None:
+        script = SKILLS_ROOT / "verify" / "scripts" / "verify-hook.py"
+        stub_bin = self.tmp / "bin"
+        tools_bin = self.tmp / "tools"
+        record = self.tmp / "record.json"
+        settings = self.tmp / "settings.json"
+        self.write_claude_stub(stub_bin, record)
+        tools_bin.mkdir()
+        settings.write_text("{}\n")
+        caller_path = os.pathsep.join([str(stub_bin), str(tools_bin), os.environ["PATH"]])
+        caller_state = self.tmp / "caller-state"
+
+        passed = run(
+            ["python3", str(script), "--settings", str(settings), "--expect-output", "run_in_background", "--", "Run sleep 30"],
+            cwd=self.tmp,
+            env={"PATH": caller_path, "XDG_STATE_HOME": str(caller_state)},
+        )
+        self.assertEqual(passed.returncode, 0, passed.stdout + passed.stderr)
+        self.assertIn("sleep 30", passed.stdout)
+        self.assertIn("SessionStart:startup error: node missing", passed.stdout)
+        self.assertNotIn("quiet hook", passed.stdout)
+        self.assertNotIn("thinking_tokens", passed.stdout)
+        received = json.loads(record.read_text())
+        self.assertEqual(received["path"], caller_path)
+        self.assertTrue(received["state_exists"])
+        self.assertNotEqual(received["state"], str(caller_state))
+        self.assertFalse(os.path.exists(received["state"]))
+        self.assertFalse(os.path.exists(received["cwd"]))
+        self.assertEqual(received["arguments"][-1], "Run sleep 30")
+        self.assertIn(str(settings), received["arguments"])
+        self.assertFalse(caller_state.exists())
+
+        missing = run(
+            ["python3", str(script), "--settings", str(settings), "--expect-output", "permissionDecision", "--", "Run sleep 30"],
+            cwd=self.tmp,
+            env={"PATH": caller_path},
+        )
+        self.assertEqual(missing.returncode, 1)
+
     def test_diff_and_pr_context(self) -> None:
         repo = self.tmp / "repo-pr"
         repo.mkdir()
