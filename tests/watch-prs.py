@@ -52,14 +52,27 @@ def posts(owner, name, number):
     return sum(1 for call in calls if call[:3] == ["pr", "comment", number] and owner + "/" + name in call)
 
 
+def page(connection, offset):
+    items = (connection or {}).get("nodes") or []
+    end = offset + scenario.get("page_size", 100)
+    return {"nodes": items[offset:end], "pageInfo": {"hasNextPage": end < len(items), "endCursor": str(end)}}
+
+
 if arguments[:2] == ["api", "graphql"]:
-    owner, name, number = field("owner"), field("name"), field("number")
+    owner, name, number, query, after = field("owner"), field("name"), field("number"), field("query"), field("after")
     phases = scenario["prs"][owner + "/" + name + "#" + number]
     phase = min(posts(owner, name, number), len(phases) - 1)
     counter = pathlib.Path(os.environ["GH_STUB_COUNTERS"]) / (owner + "-" + name + "-" + number + "-" + str(phase))
     count = int(counter.read_text()) if counter.exists() else 0
-    counter.write_text(str(count + 1))
-    snapshot = phases[phase][min(count, len(phases[phase]) - 1)]
+    if after:
+        count = max(count - 1, 0)
+    else:
+        counter.write_text(str(count + 1))
+    snapshot = json.loads(json.dumps(phases[phase][min(count, len(phases[phase]) - 1)]))
+    commit = snapshot["commits"]["nodes"][0]["commit"]
+    if commit.get("statusCheckRollup"):
+        commit["statusCheckRollup"]["contexts"] = page(commit["statusCheckRollup"]["contexts"], int(after or 0) if "contexts(" in query else 0)
+    snapshot["reviewThreads"] = page(snapshot["reviewThreads"], int(after or 0) if "reviewThreads(" in query else 0)
     print(json.dumps({"data": {"viewer": {"login": scenario.get("viewer", "me")}, "repository": {"pullRequest": snapshot}}}))
 elif arguments[:2] == ["pr", "comment"]:
     comment_calls = sum(1 for line in log.read_text().splitlines() if json.loads(line)[:2] == ["pr", "comment"])
@@ -83,12 +96,28 @@ def person(login: str, bot: bool = False) -> dict:
     return {"__typename": "Bot" if bot else "User", "login": login}
 
 
-def check_run(name: str, status: str = "COMPLETED", conclusion: str | None = "SUCCESS", required: bool = False) -> dict:
-    return {"__typename": "CheckRun", "name": name, "status": status, "conclusion": conclusion, "isRequired": required, "detailsUrl": "https://ci.example/" + name}
+def check_run(name: str, status: str = "COMPLETED", conclusion: str | None = "SUCCESS", required: bool = False, run_id: int | None = None, url: str = "") -> dict:
+    return {
+        "__typename": "CheckRun",
+        "databaseId": run_id,
+        "name": name,
+        "status": status,
+        "conclusion": conclusion,
+        "isRequired": required,
+        "detailsUrl": url or "https://ci.example/" + name,
+    }
 
 
 def status_context(context: str, state: str, description: str = "", required: bool = False) -> dict:
-    return {"__typename": "StatusContext", "context": context, "state": state, "description": description, "isRequired": required, "targetUrl": "https://ci.example/" + context}
+    return {
+        "__typename": "StatusContext",
+        "context": context,
+        "state": state,
+        "description": description,
+        "isRequired": required,
+        "targetUrl": "https://ci.example/" + context,
+        "createdAt": stamp(0),
+    }
 
 
 def comment(identifier: str, login: str, offset: float, body: str = "Looks fine", bot: bool = False, updated: float | None = None) -> dict:
@@ -188,6 +217,19 @@ PRE_MERGE_REVIEW = (
     "<!-- coderabbit-ai-generated:v1 -->\n\n\n\n---\n\n**Failed pre-merge checks (1)**\n\n- `Linked Issues check`\n\n"
     "<details>\n<summary>Prompt to fix all issues</summary>\n</details>"
 )
+PRE_MERGE_PROMPT_REVIEW = (
+    "<!-- coderabbit-ai-generated:v1 -->\n\n\n\n---\n\n<details>\n<summary>Prompt to fix all issues</summary>\n<dl>\n<dd>\n\n```\n"
+    "Verify each finding against current code.\n\nFailed pre-merge checks:\n- Description check:\n"
+    "Rewrite the description to match the final diff.\n```\n</dd>\n</dl>\n</details>"
+)
+CODEX_LIMIT = (
+    "You have reached your Codex usage limits for code reviews. You can see your limits in the [Codex usage dashboard](https://example.com/usage).\n"
+    "To continue using code reviews, you can upgrade your account or add credits to your account."
+)
+COPILOT_UNABLE = "Copilot was unable to review this pull request because the user who requested the review has insufficient remaining quota."
+SOURCERY_LIMIT = "Sorry @someone, you've used your 10,000 reviewed lines for this month.\n\nReviews resume on 4 January 2027."
+VERCEL_PREVIEW = "[vc]: #c29tZS1kYXRh:eyJwcm9qZWN0cyI6W119\nThe latest updates on your projects. Learn more about [Vercel for GitHub](https://example.com/vercel)."
+CODECOV_REPORT = "## [Codecov](https://example.com/codecov) Report\n:x: Patch coverage is 42.00% with 7 lines in your changes missing coverage."
 
 
 class FakeClock:
@@ -224,6 +266,7 @@ class WatchPrsTests(unittest.TestCase):
             "GH_STUB_LOG": str(self.log),
             "GH_STUB_SCENARIO": str(self.scenario),
             "GH_STUB_COUNTERS": str(self.counters),
+            "CLAUDE_CODE_SESSION_ID": "session-a",
         }
         patcher = mock.patch.dict(os.environ, self.environment)
         patcher.start()
@@ -239,9 +282,9 @@ class WatchPrsTests(unittest.TestCase):
     def tearDown(self) -> None:
         shutil.rmtree(self.tmp, ignore_errors=True)
 
-    def given(self, prs: dict[str, list], viewer: str = "me", fail: str = "", refuse_comment: bool = False, stall_comments: int = 0) -> None:
+    def given(self, prs: dict[str, list], viewer: str = "me", fail: str = "", refuse_comment: bool = False, stall_comments: int = 0, page_size: int = 100) -> None:
         phases = {key: value if isinstance(value[0], list) else [value] for key, value in prs.items()}
-        scenario = {"prs": phases, "viewer": viewer, "fail": fail, "refuse_comment": refuse_comment, "stall_comments": stall_comments}
+        scenario = {"prs": phases, "viewer": viewer, "fail": fail, "refuse_comment": refuse_comment, "stall_comments": stall_comments, "page_size": page_size}
         self.scenario.write_text(json.dumps(scenario))
         for counter in self.counters.iterdir():
             counter.unlink()
@@ -370,12 +413,28 @@ class WatchPrsTests(unittest.TestCase):
                 comment("C3", "coderabbitai", 50, REPLY_RATE_LIMIT, bot=True),
                 comment("C4", "coderabbitai", 55, CURRENT_RATE_LIMIT, bot=True),
                 comment("C5", "coderabbitai", 58, OLD_RATE_LIMIT, bot=True),
+                comment("C6", "chatgpt-codex-connector", 58, CODEX_LIMIT, bot=True),
+                comment("C7", "sourcery-ai", 58, SOURCERY_LIMIT, bot=True),
+                comment("C8", "vercel", 58, VERCEL_PREVIEW, bot=True),
             ],
-            reviews=[review("R1", "coderabbitai", "COMMENTED", 60, bot=True, body=PRE_MERGE_REVIEW), review("R2", "coderabbitai", "APPROVED", 70, bot=True)],
+            reviews=[
+                review("R2", "coderabbitai", "APPROVED", 70, bot=True),
+                review("R3", "copilot-pull-request-reviewer", "COMMENTED", 70, bot=True, body=COPILOT_UNABLE),
+            ],
         )
         self.given({"example/app#12": [start, later]})
         status, lines, _ = self.watch("example/app#12", "--timeout", "10m")
         self.assertEqual((status, lines), (3, []))
+
+    def test_other_bot_comments_are_events_unless_configured_as_noise(self) -> None:
+        later = pull(comments=[comment("C1", "codecov", 60, CODECOV_REPORT, bot=True), comment("C2", "deploy-bot", 60, "Deploy preview ready at https://example.com", bot=True)])
+        self.given({"example/app#12": [pull(), later]})
+        status, lines, _ = self.watch("example/app#12")
+        self.assertEqual((status, len(lines)), (0, 2))
+        (self.config / "agents" / "watch-pr").write_text("noise ^Deploy preview ready\n")
+        self.given({"example/app#12": [pull(), later]})
+        status, lines, _ = self.watch("example/app#12", "--reset")
+        self.assertEqual((status, lines), (0, ["example/app#12: comment by codecov https://github.com/example/app/pull/12#C1"]))
 
     def test_reviewer_findings_and_inline_comments_are_events(self) -> None:
         later = pull(
@@ -383,6 +442,8 @@ class WatchPrsTests(unittest.TestCase):
                 review("R1", "coderabbitai", "COMMENTED", 60, bot=True, body=ACTIONABLE_REVIEW, inline=1),
                 review("R2", "coderabbitai", "COMMENTED", 70, bot=True, body=OLD_ACTIONABLE_REVIEW),
                 review("R3", "coderabbitai", "COMMENTED", 80, bot=True, inline=1),
+                review("R4", "coderabbitai", "COMMENTED", 80, bot=True, body=PRE_MERGE_REVIEW),
+                review("R5", "coderabbitai", "COMMENTED", 80, bot=True, body=PRE_MERGE_PROMPT_REVIEW),
             ],
             threads=[thread("T1", [comment("RC1", "coderabbitai", 60, "Keep rows with a null date.", bot=True)])],
         )
@@ -396,6 +457,8 @@ class WatchPrsTests(unittest.TestCase):
                     "example/app#12: review (commented) by coderabbitai https://github.com/example/app/pull/12#R1",
                     "example/app#12: review (commented) by coderabbitai https://github.com/example/app/pull/12#R2",
                     "example/app#12: review (commented) by coderabbitai https://github.com/example/app/pull/12#R3",
+                    "example/app#12: review (commented) by coderabbitai https://github.com/example/app/pull/12#R4",
+                    "example/app#12: review (commented) by coderabbitai https://github.com/example/app/pull/12#R5",
                     "example/app#12: unresolved thread by coderabbitai on src/app.py https://github.com/example/app/pull/12#RC1",
                 ]
             ),
@@ -406,12 +469,95 @@ class WatchPrsTests(unittest.TestCase):
         status, lines, _ = self.watch("example/app#12")
         self.assertEqual((status, lines), (0, ["example/app#12: merge conflict with the base branch"]))
         self.assertEqual(self.watch("example/app#12", "--timeout", "5m")[0], 3)
+        self.given({"example/app#12": [pull(mergeable="UNKNOWN"), pull(mergeable="CONFLICTING")]})
+        self.assertEqual(self.watch("example/app#12", "--timeout", "5m")[0], 3)
+        self.given({"example/app#12": [pull(mergeable="MERGEABLE"), pull(mergeable="CONFLICTING")]})
+        self.assertEqual(self.watch("example/app#12")[0], 0)
+        self.given({"example/app#12": [pull(head="bbb", mergeable="CONFLICTING")]})
+        self.assertEqual(self.watch("example/app#12")[0], 0)
 
     def test_merged_and_closed_are_events(self) -> None:
         self.given({"example/app#12": [pull(), pull(state="MERGED", mergeable="CONFLICTING")], "example/app#13": [pull(number=13), pull(number=13, state="CLOSED")]})
         status, lines, _ = self.watch("example/app#12", "example/app#13")
         self.assertEqual(status, 0)
         self.assertEqual(lines, ["example/app#12: merged", "example/app#13: closed"])
+
+    def test_a_merged_pr_is_reported_once_and_then_skipped(self) -> None:
+        self.given({"example/app#12": [pull(state="MERGED")], "example/app#13": [pull(number=13)]})
+        self.assertEqual(self.watch("example/app#12", "example/app#13", "--timeout", "5m")[:2], (0, ["example/app#12: merged"]))
+        graphql_before = len(self.calls)
+        status, lines, _ = self.watch("example/app#12", "example/app#13", "--timeout", "5m")
+        self.assertEqual((status, lines), (3, []))
+        self.assertTrue(all("number=12" not in command for _, command in self.calls[graphql_before:]))
+        self.assertEqual(self.watch("example/app#12")[:2], (0, ["nothing left to watch: every pull request is merged or closed"]))
+
+    def test_checks_and_threads_past_the_first_page_are_read(self) -> None:
+        checks = [check_run("a"), check_run("b"), check_run("c", required=True, conclusion="FAILURE")]
+        self.given({"example/app#12": [pull(checks=checks)]}, page_size=2)
+        self.assertEqual(self.watch("example/app#12")[:2], (0, ["example/app#12: check failed: c (failure) https://ci.example/c"]))
+        old = [thread(f"T{index}", [comment(f"RC{index}", "alice", -600)], resolved=True) for index in range(3)]
+        replied = [*old[:2], thread("T2", [comment("RC2", "alice", -600), comment("RC9", "bob", 60)], resolved=True)]
+        self.given({"example/app#12": [pull(threads=old), pull(threads=replied)]}, page_size=2)
+        status, lines, _ = self.watch("example/app#12", "--reset")
+        self.assertEqual((status, lines), (0, ["example/app#12: review comment by bob on src/app.py https://github.com/example/app/pull/12#RC9"]))
+
+    def test_duplicate_check_names_and_reruns_are_kept_apart(self) -> None:
+        self.given({"example/app#12": [pull(checks=[check_run("build", conclusion="FAILURE", run_id=1), check_run("build", run_id=2)])]})
+        self.assertEqual(self.watch("example/app#12")[0], 0)
+        self.assertEqual(self.watch("example/app#12", "--timeout", "5m")[0], 3)
+        rerun = check_run("build", conclusion="FAILURE", run_id=3, url="https://ci.example/build-rerun")
+        self.given({"example/app#12": [pull(checks=[rerun, check_run("build", run_id=2)])]})
+        self.assertEqual(self.watch("example/app#12")[:2], (0, ["example/app#12: check failed: build (failure) https://ci.example/build-rerun"]))
+        self.given({"example/app#13": [pull(number=13, checks=[check_run("test", conclusion="FAILURE"), check_run("test")])]})
+        self.assertEqual(self.watch("example/app#13")[0], 0)
+        self.assertEqual(self.watch("example/app#13", "--timeout", "5m")[0], 3)
+
+    def test_the_baseline_survives_a_gh_failure_and_a_refused_post(self) -> None:
+        self.given({"example/app#12": [pull(), pull(comments=[comment("C1", "alice", 60)])]})
+        real_fetch = self.module.fetch
+        fetches = []
+
+        def failing_after_one(pull_request, clock):
+            fetches.append(pull_request)
+            if len(fetches) > 1:
+                raise self.module.WatchError("gh api graphql failed")
+            return real_fetch(pull_request, clock)
+
+        with mock.patch.object(self.module, "fetch", failing_after_one):
+            self.assertEqual(self.watch("example/app#12")[0], 2)
+        self.assertEqual(self.watch("example/app#12")[:2], (0, ["example/app#12: comment by alice https://github.com/example/app/pull/12#C1"]))
+        self.given({"example/app#13": [[pull(number=13)], [pull(number=13), pull(number=13, comments=[comment("C2", "alice", 600)])]]}, refuse_comment=True)
+        self.assertEqual(self.watch("example/app#13", "--request-review")[0], 2)
+        self.given({"example/app#13": [pull(number=13, comments=[comment("C2", "alice", 600)])]})
+        self.assertEqual(self.watch("example/app#13")[:2], (0, ["example/app#13: comment by alice https://github.com/example/app/pull/12#C2"]))
+
+    def test_events_print_before_saving_and_a_failed_save_is_a_warning(self) -> None:
+        self.given({"example/app#12": [pull(), pull(comments=[comment("C1", "alice", 60)])]})
+
+        def denied(path, data):
+            raise PermissionError("denied")
+
+        with mock.patch.object(self.module, "write_state", denied):
+            status, lines, err = self.watch("example/app#12")
+        self.assertEqual((status, lines), (0, ["example/app#12: comment by alice https://github.com/example/app/pull/12#C1"]))
+        self.assertIn("watch-prs: warning: could not save", err)
+        self.assertNotIn("Traceback", err)
+
+    def test_each_watcher_keeps_its_own_baseline(self) -> None:
+        self.given({"example/app#12": [pull()]})
+        self.assertEqual(self.watch("example/app#12", "--timeout", "5m")[0], 3)
+        self.assertEqual(self.watch("example/app#12", "--state-key", "other", "--timeout", "5m")[0], 3)
+        self.given({"example/app#12": [pull(comments=[comment("C1", "alice", 900)])]})
+        self.assertEqual(self.watch("example/app#12")[0], 0)
+        self.assertEqual(self.watch("example/app#12", "--state-key", "other")[0], 0)
+        with mock.patch.dict(os.environ, {"CLAUDE_CODE_SESSION_ID": "other"}):
+            self.assertEqual(self.watch("example/app#12", "--timeout", "5m")[0], 3)
+
+    def test_an_old_item_sliding_into_the_window_is_not_new(self) -> None:
+        recent = [comment(f"C{index}", "alice", -60 + index) for index in range(1, 4)]
+        self.given({"example/app#12": [pull(comments=recent), pull(comments=[comment("C0", "alice", -7200), *recent[1:]])]})
+        status, lines, _ = self.watch("example/app#12", "--timeout", "5m")
+        self.assertEqual((status, lines), (3, []))
 
     def test_until_green_waits_for_checks_and_settled_reviews(self) -> None:
         open_thread = [thread("T0", [comment("RC0", "alice", -60)])]
@@ -569,8 +715,30 @@ class WatchPrsTests(unittest.TestCase):
         self.assertIsNone(wait(SUMMARY))
         self.assertEqual(wait("Rate limited. Please wait **1 hour, 2 minutes and 3 seconds** before requesting another review."), 3723)
         self.assertEqual(wait("Review limit reached. **Next included review available in 45 seconds.**"), 45)
+        self.assertEqual(wait("Review limit reached. Next included review available in 1.5 hours."), 5400)
+        self.assertEqual(wait("Review limit reached. Next included review available in about 8 minutes."), 480)
+        self.assertEqual(wait("Review limit reached. Next review available in about 8 minutes."), 480)
         self.assertIsNone(wait("The export will be available in 8 minutes."))
+        self.assertIsNone(wait(SUMMARY.replace("keeps rows with a null date", "adds a login rate limit: after five failures the page says try again in 15 minutes")))
         self.assertIsNone(wait("Looks good to me"))
+
+    def test_a_summary_about_rate_limits_is_not_a_rate_limit_notice(self) -> None:
+        about = SUMMARY.replace("keeps rows with a null date", "adds a login rate limit: after five failures the page says please wait 15 minutes")
+        before = comment("C0", "coderabbitai", -3600, SUMMARY, bot=True)
+        edited = comment("C0", "coderabbitai", -3600, about, bot=True, updated=30)
+        self.given({"example/app#12": [[pull(comments=[before])], [pull(comments=[edited])]]})
+        status, _, _ = self.watch("example/app#12", "--request-review", "--timeout", "1h")
+        self.assertEqual((status, len(self.posts())), (3, 1))
+
+    def test_a_failed_landing_check_releases_the_claim_with_a_warning(self) -> None:
+        self.given({"example/app#12": [pull()]}, stall_comments=1)
+        with mock.patch.object(self.module, "GH_TIMEOUT_SECONDS", 0.3), mock.patch.object(self.module.Reviewer, "landed", side_effect=self.module.WatchError("gh api graphql failed")):
+            status, _, err = self.watch("example/app#12", "--request-review", "--timeout", "5m")
+        self.assertEqual(status, 2)
+        self.assertEqual(err.count("warning"), 1, err)
+        self.given({"example/app#12": [pull()]})
+        self.watch("example/app#12", "--request-review", "--timeout", "5m")
+        self.assertEqual(len(self.posts()), 2)
 
     def test_a_rate_limit_edited_into_an_old_comment_reposts_once_after_the_wait(self) -> None:
         summary = comment("C0", "coderabbitai", -3600, SUMMARY, bot=True)
@@ -652,13 +820,14 @@ class WatchPrsTests(unittest.TestCase):
 
     def test_the_command_line_rejects_bad_arguments_and_times_out(self) -> None:
         environment = {**os.environ, **self.environment}
-        cases = [[], ["12"], ["example/app"], ["--timeout", "soon", "example/app#12"]]
+        self.given({"example/app#12": [pull()]})
+        cases = [[], ["12"], ["example/app"], ["--timeout", "soon", "example/app#12"], ["--interval", "5s", "--timeout", "1s", "example/app#12"]]
         for arguments in cases:
             completed = subprocess.run([sys.executable, "-B", str(SCRIPT), *arguments], env=environment, capture_output=True, text=True)
             self.assertEqual(completed.returncode, 2, arguments)
             self.assertIn("watch-prs", completed.stderr, arguments)
         self.given({"example/app#12": [pull()]})
-        completed = subprocess.run([sys.executable, "-B", str(SCRIPT), "--timeout", "0.2", "--interval", "0.05", "example/app#12"], env=environment, capture_output=True, text=True)
+        completed = subprocess.run([sys.executable, "-B", str(SCRIPT), "--timeout", "0.2", "--interval", "10s", "example/app#12"], env=environment, capture_output=True, text=True)
         self.assertEqual(completed.returncode, 3, completed.stderr)
 
 
