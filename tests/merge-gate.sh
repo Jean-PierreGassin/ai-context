@@ -128,6 +128,7 @@ expect 'a dry run is left alone' none "$(decision 'git push --dry-run origin HEA
 expect 'deleting the default branch with --delete is denied' deny "$(decision 'git push --delete origin trunk')"
 expect 'a push hidden after another command is denied' deny "$(decision 'gh pr merge 12 --auto || git push --force origin HEAD:trunk')"
 expect 'the default branch comes from the pushed repository' deny "$(decision "git -C $other push origin HEAD:develop")"
+expect 'repeated git -C options resolve in turn' deny "$(decision "git -C $other -C . push origin HEAD:develop")"
 expect 'a branch named like another default branch is left alone' none "$(decision 'git push origin HEAD:develop')"
 git -C "$shop" switch -q -c release --track origin/trunk
 expect 'a bare push that push.default sends to the default branch is denied' deny "$(decision 'git -c push.default=upstream push')"

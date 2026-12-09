@@ -31,8 +31,7 @@ def removed_operands(command: shell.SimpleCommand) -> tuple[str | None, list[str
     if subcommand != "worktree" or subcommand_arguments[:1] != ["remove"]:
         return command.directory, []
 
-    git_directory = global_options.value("-C")
-    directory = shell.resolve(command.directory, git_directory, command.variables) if git_directory else command.directory
+    directory = shell.git_directory(command.directory, global_options, command.variables)
 
     return directory, shell.parse_arguments(subcommand_arguments[1:]).operands
 
