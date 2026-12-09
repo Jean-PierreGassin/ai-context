@@ -72,6 +72,11 @@ expect 'a guarded variable naming home is denied' "$denied" "$(check 'rm -rf "${
 expect 'a variable other than the mktemp one is denied' "$denied" "$(check 'work=$(mktemp -d); rm -rf "$other"')"
 expect 'a mktemp variable with a glob is denied' "$denied" "$(check 'work=$(mktemp -d); rm -rf "$work"/*')"
 expect 'rm inside sh -c is checked' "$denied" "$(check "sh -c 'rm -rf build/*'")"
+expect 'a mktemp variable used before its assignment is denied' "$denied" "$(check 'rm -rf "$tmp"; tmp=$(mktemp -d)')"
+expect 'a mktemp variable reassigned to home is denied' "$denied" "$(check 'tmp=$(mktemp -d); tmp=$HOME; rm -rf "$tmp"')"
+expect 'a mktemp variable reassigned to a command is denied' "$denied" "$(check 'tmp=$(mktemp -d); tmp=$(pwd); rm -rf "$tmp"')"
+expect 'the parent of a mktemp folder is denied' "$denied" "$(check 'tmp=$(mktemp -d); rm -rf "$tmp/.."')"
+expect 'the parent of a guarded variable is denied' "$denied" "$(check 'rm -rf "${dir:?}/.."')"
 
 expect 'an explicit temporary path is allowed' '^$' "$(check 'rm -rf /tmp/x/build')"
 expect 'an explicit project path is allowed' '^$' "$(check 'rm -rf build/output')"
