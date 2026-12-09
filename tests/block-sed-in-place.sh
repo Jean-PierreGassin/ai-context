@@ -76,6 +76,9 @@ denied "$(printf "sed \\\\\n  -i 's/a/b/' f.txt")"
 denied "$(printf "sed\t-i 's/a/b/' f.txt")"
 denied "sed -i 's/a/b/' f.txt" codex
 denied "sh -c \"sed -i '' 's/a/b/' f.txt\""
+denied "bash --norc -c \"sed -i 's/a/b/' f.txt\""
+denied "bash -o pipefail -c \"sed -i 's/a/b/' f.txt\""
+denied "bash -euo pipefail -c \"sed -i 's/a/b/' f.txt\""
 denied "bash -lc 'grep -c a f.txt && sed -i s/a/b/ f.txt'"
 
 allowed "sed -n '1,5p' f.txt"

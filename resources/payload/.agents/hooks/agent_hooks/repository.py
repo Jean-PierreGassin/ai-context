@@ -22,6 +22,14 @@ def git_fields(directory: str, *arguments: str) -> list[str]:
     return [field for field in git_output(directory, *arguments).split("\0") if field]
 
 
+def push_destination(directory: str, *config: str) -> tuple[str, str]:
+    settings = [part for setting in config for part in ("-c", setting)]
+    target = git(directory, *settings, "rev-parse", "--symbolic-full-name", "@{push}")
+    remote, _, branch = target.removeprefix("refs/remotes/").partition("/")
+
+    return (remote, branch) if remote and branch else ("", "")
+
+
 @functools.cache
 def toplevel(directory: str) -> str:
     return git(directory, "rev-parse", "--show-toplevel")

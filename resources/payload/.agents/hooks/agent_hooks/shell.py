@@ -22,6 +22,9 @@ WRAPPER_OPTIONS_WITH_VALUES = {
 }
 WRAPPER_OPERANDS = {"timeout": 1}
 SHELLS = {"sh", "bash", "zsh", "dash"}
+SHELL_OPTIONS_WITH_VALUES = {"-o", "+o", "-O", "+O", "--rcfile", "--init-file"}
+SHELL_LETTERS_WITH_VALUES = {"o", "O"}
+PUSH_OPTIONS_WITH_VALUES = frozenset({"--repo", "--receive-pack", "--exec", "-o", "--push-option"})
 COMMAND_PREFIXES = {"then", "do", "else", "elif", "if", "while", "until", "{", "!", *WRAPPERS}
 DECLARATIONS = {"export", "local", "declare"}
 GIT_OPTIONS_WITH_VALUES = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env"}
@@ -266,14 +269,21 @@ def inline_script(command: SimpleCommand) -> str:
     if command.name not in SHELLS:
         return ""
 
-    for index, word in enumerate(command.words[1:-1], 1):
-        if not word.startswith("-"):
-            return ""
+    remaining = command.words[1:]
+    runs_script = False
 
-        if "c" in word[1:]:
-            return command.words[index + 1]
+    while remaining and remaining[0][:1] in ("-", "+") and remaining[0] not in ("-", "--"):
+        option = remaining.pop(0)
+        letters = "" if option.startswith("--") else option[1:]
+        runs_script = runs_script or (option.startswith("-") and "c" in letters)
 
-    return ""
+        if option in SHELL_OPTIONS_WITH_VALUES or SHELL_LETTERS_WITH_VALUES & set(letters):
+            del remaining[:1]
+
+    if remaining[:1] == ["--"]:
+        del remaining[:1]
+
+    return remaining[0] if runs_script and remaining else ""
 
 
 def nested_commands(command: str, directory: str | None = None) -> Iterator[SimpleCommand]:
@@ -284,6 +294,19 @@ def nested_commands(command: str, directory: str | None = None) -> Iterator[Simp
 
         if script:
             yield from nested_commands(script, simple_command.directory)
+
+
+def without_redirects(words: list[str]) -> list[str]:
+    kept: list[str] = []
+    skips_next = False
+
+    for word in words:
+        if not skips_next and word not in REDIRECTS:
+            kept.append(word)
+
+        skips_next = word in REDIRECTS and not skips_next
+
+    return kept
 
 
 def parse_arguments(
