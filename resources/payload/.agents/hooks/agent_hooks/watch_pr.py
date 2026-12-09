@@ -127,12 +127,11 @@ def pull_request_context(command: shell.SimpleCommand, output: str) -> str:
 
 
 def context(hook_event: dict[str, Any]) -> str:
-    command = str(hook_event.get("tool_input", {}).get("command", ""))
     response = hook_event.get("tool_response")
     output = str(response.get("stdout", "")) + str(response.get("stderr", "")) if isinstance(response, dict) else str(response or "")
-    working_directory = str(hook_event.get("cwd") or os.getcwd())
+    working_directory = event.working_directory(hook_event)
 
-    for simple_command in shell.commands(command, working_directory):
+    for simple_command in shell.commands(event.command(hook_event), working_directory):
         if simple_command.name == "git":
             found = push_context(simple_command, working_directory)
         elif simple_command.name == "gh":

@@ -8,7 +8,7 @@ def passes() -> JsonStore:
 
 
 def record(root: str, started_at: float) -> None:
-    passes().update(lambda stored: stored.update({root: started_at}))
+    passes().merge({root: started_at})
 
 
 def last_pass(root: str) -> float:

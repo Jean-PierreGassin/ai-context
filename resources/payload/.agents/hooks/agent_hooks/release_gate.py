@@ -140,8 +140,7 @@ def canonical(command_line: str, directory: str | None) -> tuple[str, str]:
 
 
 def release_line(repository: str) -> str:
-    path = locations.config_file("release")
-    lines = path.read_text().splitlines() if path.is_file() else []
+    lines = locations.config_lines("release")
 
     for line in lines:
         fields = line.partition("#")[0].split()
@@ -228,8 +227,6 @@ def decide(command_line: str, directory: str | None, transcript: str, current_ca
 
 def main(arguments: list[str]) -> int:
     hook_event = event.read_event()
-    command_line = str(hook_event.get("tool_input", {}).get("command", ""))
-
-    decide(command_line, hook_event.get("cwd") or None, str(hook_event.get("transcript_path") or ""), str(hook_event.get("tool_use_id") or ""))
+    decide(event.command(hook_event), hook_event.get("cwd") or None, str(hook_event.get("transcript_path") or ""), str(hook_event.get("tool_use_id") or ""))
 
     return 0

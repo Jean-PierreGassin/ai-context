@@ -110,11 +110,10 @@ def is_broad(command: shell.SimpleCommand, protected: set[str], session: str) ->
 
 def main(arguments: list[str]) -> int:
     hook_event = event.read_event()
-    command = str(hook_event.get("tool_input", {}).get("command", ""))
-    working_directory = str(hook_event.get("cwd") or os.getcwd())
+    working_directory = event.working_directory(hook_event)
     protected = protected_directories(working_directory)
     session = str(hook_event.get("session_id") or "")
-    simple_commands = shell.nested_commands(command, working_directory)
+    simple_commands = shell.nested_commands(event.command(hook_event), working_directory)
 
     if any(is_broad(simple_command, protected, session) for simple_command in simple_commands):
         event.deny(REASON)

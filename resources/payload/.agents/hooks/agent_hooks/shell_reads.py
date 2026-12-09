@@ -85,11 +85,9 @@ def is_tracked(path: str) -> bool:
 
 
 def record_shell_reads(hook_event: dict[str, Any]) -> None:
-    command = str(hook_event.get("tool_input", {}).get("command", ""))
-    working_directory = str(hook_event.get("cwd") or os.getcwd())
     record = Record(event.agent_name(hook_event), "read")
     known = record.paths()
-    read = sorted({os.path.realpath(path) for path in read_files(command, working_directory)} - known)
+    read = sorted({os.path.realpath(path) for path in read_files(event.command(hook_event), event.working_directory(hook_event))} - known)
     tracked = [path for path in read if is_tracked(path)]
 
     if tracked:
