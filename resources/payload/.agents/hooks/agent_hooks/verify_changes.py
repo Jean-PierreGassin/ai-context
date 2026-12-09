@@ -513,11 +513,11 @@ def content_fingerprint(root: str) -> str:
 
     for path in changed_since(root, base or "HEAD"):
         try:
-            file_status = os.stat(os.path.join(root, path))
+            content = pathlib.Path(root, path).read_bytes()
         except OSError:
             continue
 
-        stamps.append(path + " " + str(file_status.st_mtime_ns) + " " + str(file_status.st_size))
+        stamps.append(path + " " + hashlib.sha256(content).hexdigest())
 
     return hashlib.sha256("\0".join(stamps).encode()).hexdigest()
 

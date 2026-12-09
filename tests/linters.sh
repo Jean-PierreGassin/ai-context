@@ -734,6 +734,17 @@ after_empty_commit="$(turn_knot)"
 expect 'a commit alone does not re-run the linter on content it already checked' "^$((runs_before_commit + 1))$" "$(check_runs)"
 expect_absent 'a commit alone reports nothing new' 'rope.knot' "$after_empty_commit"
 expect 'the check never rewrites a file' '^start$' "$(sed -n 1p "$knot_project/rope.knot")"
+cp -p "$knot_project/rope.knot" "$temporary_root/rope-reference"
+touch "$knot_project/rope.knot"
+turn_knot >/dev/null
+expect 'a new modification time alone does not re-run the linter' "^$((runs_before_commit + 1))$" "$(check_runs)"
+{
+  printf 'begin\n'
+  tail -n +2 "$temporary_root/rope-reference"
+} >"$knot_project/rope.knot"
+touch -r "$temporary_root/rope-reference" "$knot_project/rope.knot"
+turn_knot >/dev/null
+expect 'a same-size change under the old modification time is checked' "^$((runs_before_commit + 2))$" "$(check_runs)"
 
 : >"$KNOT_RECORD"
 nested="$(cd "$knot_project" && printf '{"session_id":"knots-nested","cwd":"%s"}' "$knot_project" | AGENTS_LINTERS_ACTIVE=1 XDG_STATE_HOME="$temporary_root/state" sh "$hook" turn)"

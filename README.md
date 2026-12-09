@@ -121,7 +121,7 @@ When a review catches a repeat mistake, `review-code` proposes a deterministic r
 
 - Lines come from the branch's diff against trunk (untracked files count fully, a moved file only its changed lines), limited to files changed since the session's first turn check, so a commit made during the session counts and lines merged in from trunk do not
 - Without a trunk to compare against, the session's first turn check is the baseline
-- The check is skipped when no tool ran since the last one, or when the working tree's status, `HEAD` and changed files' sizes and modification times are unchanged
+- The check is skipped when no tool ran since the last one, or when the branch's merge base and the content of its changed files are unchanged; a new modification time alone does not re-run it
 - It blocks once per stop: a retried stop skips it, and findings past the first 15 come at the next stop
 
 A line whose finding was already reported at a turn or a handoff is not checked again until it changes, and a turn does not repeat a finding an edit reported, so a finding kept on purpose blocks once. A moved file counts only its changed lines at handoff too. It judges only `$ADDED_LINES` and picks the rules for each file itself:
