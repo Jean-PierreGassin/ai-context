@@ -107,6 +107,7 @@ tasks:
       - bash ./tests/keep-cwd.sh
       - bash ./tests/broad-delete.sh
       - bash ./tests/missing-module.sh
+      - bash ./tests/session-name.sh
       - bash ./tests/hook-health.sh
       - bash ./tests/state-isolation.sh
       - bash ./tests/background-tasks.sh

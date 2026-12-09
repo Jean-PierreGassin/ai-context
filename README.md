@@ -45,7 +45,7 @@ ai-context install --dry-run --verbose  # preview every affected path
 
 The installer merges Claude and Codex configuration. Settings it manages take its values; other settings and hooks are kept unless you pass `--replace-config`.
 
-Claude may push and open pull requests without a prompt, but `gh pr merge` always asks (`permissions.ask`), so a merge waits for you. Permission lists are merged: entries you added stay, and an entry the installer added before is removed once it no longer ships one, so upgrading drops the earlier `gh pr merge` allow entry. The install state records which entries the installer added; a first install owns none, so it removes nothing. Python bytecode (`__pycache__`, `*.pyc`) is never installed, the installed hooks and checks keep theirs under `${XDG_CACHE_HOME:-$HOME/.cache}/agent-hooks`, and an install quietly removes any `__pycache__` folder left in the folders it manages.
+Claude may push and open pull requests without a prompt. In an interactive session `gh pr merge` goes through the normal permission flow, where auto mode judges whether you asked for the merge; the `merge-gate` hook covers runs with no one present. Permission lists are merged: entries you added stay, and an entry the installer added before is removed once it no longer ships one, so upgrading drops the earlier `gh pr merge` allow and ask entries. The install state records which entries the installer added; a first install owns none, so it removes nothing. Python bytecode (`__pycache__`, `*.pyc`) is never installed, the installed hooks and checks keep theirs under `${XDG_CACHE_HOME:-$HOME/.cache}/agent-hooks`, and an install quietly removes any `__pycache__` folder left in the folders it manages.
 
 Later installs update packaged skill files and remove only stale files it previously installed. Unmanaged files are kept. Every install and rollback saves the previous state.
 
@@ -56,13 +56,31 @@ Rules a machine can check run as hooks. Rules that need judgement are plain-Engl
 - `migration-generator` refuses a hand-written Laravel migration and points to `php artisan make:migration`.
 - `block-sed-in-place` refuses `sed -i` in any form (`-i ''`, `-i.bak`, `-I`, `--in-place`, combined flags, through `xargs`, `find -exec` or `sh -c`) and points to Edit or Write. In-place `sed` differs between GNU and BSD, and the edit tools keep every change visible. It only reads the command and never runs anything; read-only `sed` is allowed.
 - `broad-delete` refuses a recursive delete (`rm -r`, `rm` fed by `xargs`, `find -delete` or `find -exec rm`) whose target holds a glob, a variable or a command substitution, or resolves to a directory a session shares: home, the temporary root, the root of the repository it works in, a `worktrees` folder or a `scratchpad`. Explicit paths inside them stay allowed.
+- `merge-gate` denies merges in headless runs (`claude -p`, the SDK or MCP), where no one is present to approve them: `gh pr merge` (also as `gh pr -R owner/repo merge`), a `PUT` to `gh api .../pulls/N/merge` or a full `https://` API URL, a `POST` to `repos/owner/repo/merges`, a GraphQL `mergePullRequest` or `enablePullRequestAutoMerge`, and a `git push` that moves the repository's default branch (a refspec, `--delete`, `--all`, or a bare push that `@{push}` and `push.default` send there; `--tags` alone and `--dry-run` pass), also behind wrappers such as `env`, `timeout` or `sh -c`. The default branch comes from the remote's `HEAD`, or from `gh repo view` when that is not set; a push is denied when neither resolves it. A repository listed in `${XDG_CONFIG_HOME:-$HOME/.config}/agents/merge-allowed`, one `owner/repo` per line, is exempt; the repository comes from `-R`, `GH_REPO`, a pull request URL, the API path or gh's default repository for the folder (`gh repo set-default`, including a fork's parent). Interactive sessions are left to the permission flow.
 - `explain-tool-errors` adds one line after a failed shell command whose output shows a BSD flag given to a GNU tool: `stat -f` formats and `cp -c`. Each hint comes once per session and agent.
 - `keep-cwd` refuses `git worktree remove`, `rm -r` or the `use-worktrees` skill's `safe-remove.sh` when the directory removed holds the session's working directory, since every later command in the session would then fail. Paths are resolved, symlinks included, and Claude is told to `cd` out in a separate command first.
 - `missing-module` answers a Python command that fails with `ModuleNotFoundError` with a one-off run that leaves the shared interpreter alone: `uv run --with <package> python ...` when `uv` is installed, a throwaway virtual environment otherwise. It knows the package for common modules whose import name differs, such as `PIL` (`pillow`) and `yaml` (`pyyaml`), and stays silent when the Python ran in a container or under a test runner.
 - `shell-reads` tells Claude to open a file with Read before editing it, after Claude reads it with `cat`, `head`, `tail`, `nl` or `sed` without `-i`, because Claude Code refuses an edit to a file only a shell command read. It notes each file once a session (once per subagent), and only a file Git tracks that Claude has not opened with Read or written with Write; logs, temporary files and untracked files say nothing. A shell prefilter keeps Python off most commands, and recording Read and Write runs in the background.
 - `watch-pr` tells Claude to keep watching a pull request with the `watch-pr` skill after it opens one with `gh pr create`, marks one ready with `gh pr ready`, or pushes a branch whose pull request is open. A push counts only once the remote-tracking branch matches the pushed commit, so a rejected push, a tag push or a deletion says nothing. It asks `gh pr view` only after a push, gives it 3 seconds, and stays silent when `gh` is missing or signed out.
+- `session-name` names each interactive Claude session once, as `<TICKET-KEY> - <Area> - <what it does>`, or `<Area> - <Kind> - <what it does>` without a ticket. Headless and SDK runs (`claude -p`, `CLAUDE_CODE_ENTRYPOINT` `sdk-*` or `mcp`) are skipped.
+  - Until the session is named it asks Claude at each prompt, at most three times, and again after compaction, to name it when a request identifies the work. Claude runs the `session-name.sh set` command the ask gives it, with the path, session id and name quoted for the shell.
+  - A name has exactly three parts separated by ` - `, on one line, none empty or with extra spaces. The area (the second part after a ticket key such as `ABC-140`, otherwise the first) starts with a capital letter and contains no `/` and is not a lowercase-hyphen slug. The kind is exactly `Bug fix`, `Feature`, `Refactor`, `Docs` or `Spike`; a name with a ticket key has no kind. A refused name is asked for once more; a second refusal leaves the session unnamed.
+  - A session is named once: a stored name, a title the user set (a `custom-title` record in the transcript) or a background job the user named is never renamed.
+  - The Claude Code title is set at the next prompt, the only point a hook can set it. The next prompt checks the transcript for it and retries once. If it still does not show, the next prompt says so once, with the `/rename` command to set it by hand. The hook never writes Claude Code's own job state files.
+  - Inside the Rex terminal multiplexer the tab carries the task and the session the area. It always names its own tab `<Kind> - <what it does>` (`<TICKET-KEY> - <what it does>` with a ticket). It labels the Rex session with the repository's area only while the session still has the label Rex generated for it, such as `calm-reef`: Rex's saved session snapshot marks that label as its default (`label_is_default`), and the hook reads it read-only. A label someone chose, at `rex new` or by renaming, is never replaced, even one that looks generated. When the snapshot cannot be read, or has not caught up with a rename, the label stays as well. Several agent tabs in one repository share one area session. Only the session that started interactively in that terminal, while no other live session owns it, touches Rex, so a `claude -p` or background job that inherits `REX_BLOCK` leaves the labels alone. Rex keeps these labels: terminal titles Claude Code sets do not change them.
+  - The area is the first match in `${XDG_CONFIG_HOME:-$HOME/.config}/agents/session-name`, one area per line, optionally followed by `:` and path globs matched against the repository's main checkout, so its worktrees share its area. With no matching glob it is the main checkout's folder name with each word capitalised (`order-book` becomes `Order-Book`). Outside a repository only the tab is named. The ask tells Claude the area.
+
+```text
+Website: ~/code/website ~/code/website-*
+Storefront: */storefront
+Tooling
+```
+
+The installer turns off Rex's own session naming, which asks for lowercase-hyphen labels, by adding `--feature-session-naming=false` to Rex's Claude and Codex `SessionStart` hooks and its skill stubs in `.claude/skills/rex` and `.agents/skills/rex`, as `rex skill setup --session-naming=false` would. Rollback undoes each of these only while it still holds what the install wrote, and names any it leaves. A project install leaves out the `session-name` hook, and says so, while Rex in your home directory still asks for its own names; `ai-context install --global` turns that off.
 
 Long Claude sessions compact automatically: the installer turns auto-compact on with a 400k-token window. A per-model `autoCompactWindow` in `modelSettings` still overrides it for that model.
+
+Posting for you always asks first, in every permission mode: PR and issue comments, PR reviews, reviewer requests (`gh pr edit --add-reviewer` and `gh api` writes to `comments`, `reviews` or `requested_reviewers`) and Slack send, draft and schedule tools. `gh api` reads of those paths do not ask, and GraphQL mutations are not covered.
 
 Claude's agent view and background sessions are off (`disableAgentView`). Subagents are unaffected. Code Mode is off: an install removes the `CLAUDE_CODE_EXPERIMENTAL_CODE_MODE` setting earlier releases added, unless you changed its value.
 
@@ -85,6 +103,7 @@ The `verify-changes` hook runs checks on files an agent changes. The bundled [st
 ```text
 env . "$HOME/.config/my-env.sh"
 edit * *.py ruff check $FILES
+format my-app src/*.ts npx prettier --write $FILES
 turn my-app src/*.ts npx eslint $FILES
 handoff my-app * npx tsc --noEmit
 ```
@@ -92,6 +111,7 @@ handoff my-app * npx tsc --noEmit
 Each check line is `<phase> <repository> <path glob> <command>`:
 
 - `edit` runs after every edit or write, on that file. Keep it to about a second
+- `format` runs a formatter when the agent finishes a turn, before the `turn` checks and on the same files. It fixes instead of blocking: the files it changed are named in one line. Only a formatter that exits non-zero blocks, as a `turn` check would. Keep linters out of it
 - `turn` runs once when the agent finishes a turn, on every file changed since the last clean run. Each check gets 150 seconds
 - `handoff` runs when the agent calls `verify-changes.sh handoff`, on every file changed since the branch left trunk. Put slow checks here: each gets 10 minutes
 - `<repository>` is the origin repository's name, or `*` for any; `<path glob>` matches from the repository root
@@ -99,7 +119,7 @@ Each check line is `<phase> <repository> <path glob> <command>`:
 - `$ADDED_LINES` names a file of `path:line` entries for each line the edit added (in `edit` checks) or the branch added since it left trunk, untracked files included (in `handoff` checks)
 - `env` is an optional command run before each check, for example to load a toolchain
 
-Commands run from the repository root. `edit` checks run side by side; `turn` and `handoff` checks run one at a time per repository. A missing command is skipped.
+Commands run from the repository root. `edit` checks run side by side; `format`, `turn` and `handoff` checks run one at a time per repository. A missing command is skipped.
 
 A failed check is reported to the agent once. A finding that names a `path:line` is remembered by its file, rule and line text, so moving the line does not report it again. A failed `turn` check blocks once; after one fix attempt it is shown to you instead. State is per session, and a subagent's edits are its own: they never fail its parent's configured `turn` checks. The bundled style check at the end of a turn covers repositories a subagent edited once that subagent has finished and has no background command still running, naming the repository when it is not the working directory's.
 
@@ -146,7 +166,14 @@ Each script also runs on its own with the same arguments. To check constant casi
 
 ```text
 camel-case-constants my-frontend
+strict new file without declare(strict_types=1)
 ```
+
+A `strict` line names a rule by the start of its finding text. Its findings cannot be kept: each blocks one turn end (not a retried stop), and every handoff, until fixed. A recorded finding whose line is gone from the file is dropped without rerunning the style check, and a turn without edits checks the recorded findings without a rerun.
+
+### Kept findings
+
+The agent keeps any other finding by listing it under a `Kept findings` heading in its reply, one line per finding as `` `path:line`: why the rule does not apply ``. The hook records each reported finding with its rule, location and that reason in the session's state. When a reply hands off the work ("Done", "ready for review") while a reported finding is still in the code, that reply must list it, with the reasons given earlier shown in the request, or the turn is sent back once. A fixed finding drops out. `write-pr` carries the list into the PR body.
 
 ### PHPStan rules
 
@@ -159,11 +186,14 @@ The same hook flags changes that make work easier to pass rather than more corre
 ```text
 added my-app *.ts @ts-(ignore|expect-error)
 added my-app tests/*.ts \b(it|describe)\.skip\(
+removed my-app tests/*.ts \bexpect\(
 changed my-app tsconfig.json
+changed * *AGENTS.md agent instructions change outside the task
 ```
 
 - `added <repository> <path glob> <pattern>` matches lines the edit adds
-- `changed <repository> <path glob>` matches files the edit writes
+- `removed <repository> <path glob> <pattern>` matches lines the edit deletes without adding as many matching lines back, so a deleted assertion is flagged and a reworded one is not
+- `changed <repository> <path glob> [<reason>]` matches files the edit writes, and shows the reason when there is one
 
 Each finding is reported once per session. The agent undoes it or says why it is needed. Nothing is refused.
 
@@ -179,10 +209,11 @@ When a turn ends while a background command Claude started, or one of its subage
 
 ### Response rules
 
-`${XDG_CONFIG_HOME:-$HOME/.config}/agents/response-rules` lists patterns a reply must not contain, one `<name> <pattern>` per line. A reply that breaks one is sent back once to be rewritten.
+`${XDG_CONFIG_HOME:-$HOME/.config}/agents/response-rules` lists patterns a reply must not contain, one `<name> <pattern>` per line. A reply that breaks one is sent back once to be rewritten. A line starting with `after-edits` applies only to a reply ending a turn that edited files. Patterns are Python regular expressions searched in the reply's prose, outside code and quotes.
 
 ```text
 em-dash —
+after-edits permission-question (?i)\bwant me to\b[^?\n]*\?\W*\Z
 ```
 
 ## Check and restore

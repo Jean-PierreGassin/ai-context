@@ -9,7 +9,6 @@ from typing import Any
 from agent_hooks import event, repository, shell
 
 GH_TIMEOUT_SECONDS = 3
-PUSH_OPTIONS_WITH_VALUES = frozenset({"--repo", "--receive-pack", "--exec", "-o", "--push-option"})
 NO_BRANCH_PUSH_FLAGS = {"--tags", "--delete", "-d", "--dry-run", "-n", "--mirror", "--all", "--branches", "--prune"}
 WATCH = "Keep watching it for CI, conflicts and review feedback with the watch-pr skill until it is merged or closed."
 
@@ -44,18 +43,17 @@ def refspec_branch(directory: str, remote: str, refspec: str) -> str:
 
 
 def upstream_branch(directory: str) -> str:
-    push_target = repository.git(directory, "rev-parse", "--symbolic-full-name", "@{push}")
-    remote_prefix, _, branch = push_target.removeprefix("refs/remotes/").partition("/")
+    _, branch = repository.push_destination(directory)
     head = repository.git(directory, "rev-parse", "--verify", "--quiet", "HEAD")
 
-    if not remote_prefix or not branch or not head:
+    if not branch or not head:
         return ""
 
     return branch if head == repository.git(directory, "rev-parse", "--verify", "--quiet", "@{push}") else ""
 
 
 def pushed_branches(directory: str, push_arguments: list[str]) -> list[str]:
-    arguments = shell.parse_arguments(push_arguments, PUSH_OPTIONS_WITH_VALUES)
+    arguments = shell.parse_arguments(push_arguments, shell.PUSH_OPTIONS_WITH_VALUES)
 
     if arguments.flags & NO_BRANCH_PUSH_FLAGS:
         return []
@@ -92,21 +90,8 @@ def open_pull_request(directory: str, branch: str) -> str:
     return str(pull_request.get("url") or branch) if is_open else ""
 
 
-def without_redirects(words: list[str]) -> list[str]:
-    kept: list[str] = []
-    skips_next = False
-
-    for word in words:
-        if not skips_next and word not in shell.REDIRECTS:
-            kept.append(word)
-
-        skips_next = word in shell.REDIRECTS and not skips_next
-
-    return kept
-
-
 def push_context(command: shell.SimpleCommand, working_directory: str) -> str:
-    global_options, subcommand, push_arguments = shell.git_invocation(without_redirects(command.words))
+    global_options, subcommand, push_arguments = shell.git_invocation(shell.without_redirects(command.words))
 
     if subcommand != "push":
         return ""

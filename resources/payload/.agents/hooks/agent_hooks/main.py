@@ -12,7 +12,9 @@ HOOK_MODULES = {
     "broad-delete": "agent_hooks.broad_delete",
     "explain-tool-errors": "agent_hooks.explain_tool_errors",
     "keep-cwd": "agent_hooks.keep_cwd",
+    "merge-gate": "agent_hooks.merge_gate",
     "missing-module": "agent_hooks.missing_module",
+    "session-name": "agent_hooks.session_name",
     "shell-reads": "agent_hooks.shell_reads",
     "verify-changes": "agent_hooks.verify_changes",
     "watch-pr": "agent_hooks.watch_pr",
@@ -21,15 +23,18 @@ HOOK_EVENTS = {
     "block-no-verify": "PreToolUse",
     "broad-delete": "PreToolUse",
     "keep-cwd": "PreToolUse",
+    "merge-gate": "PreToolUse",
     "missing-module": "PostToolUseFailure",
+    "session-name prompt": "UserPromptSubmit",
+    "session-name start": "SessionStart",
     "shell-reads": "PostToolUse",
     "verify-changes before-tool": "PreToolUse",
     "verify-changes edit": "PostToolUse",
     "verify-changes turn": "Stop",
     "watch-pr": "PostToolUse",
 }
-FAIL_CLOSED_HOOKS = {"block-no-verify"}
-UNLOGGED_COMMANDS = {"verify-changes handoff"}
+FAIL_CLOSED_HOOKS = {"block-no-verify", "merge-gate"}
+UNLOGGED_COMMANDS = {"session-name set", "verify-changes handoff"}
 
 
 def label(hook_name: str, arguments: list[str]) -> str:

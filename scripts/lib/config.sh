@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# shellcheck disable=SC2154 # set by the sourcing script: is_dry_run, repository_root
+# shellcheck disable=SC2154 # set by the sourcing script: is_dry_run, repository_root, dropped_hook_scripts
 
 replace_config_file() {
   local source_path="$1" target_path="$2" display_path="$3"
@@ -13,7 +13,8 @@ replace_config_file() {
 # Names of hook scripts removed from the payload. Merged settings drop the entries that still run them.
 retired_hook_scripts() {
   awk -F '\t' '$2 ~ /^[.](agents|claude|codex)\/hooks\/[A-Za-z0-9_.-]+[.]sh$/ { sub(/.*\//, "", $2); print $2 }' \
-    "$repository_root/resources/retired-managed-files.txt" | jq -Rsc 'split("\n") | map(select(length > 0))'
+    "$repository_root/resources/retired-managed-files.txt" \
+    | jq -Rsc --argjson dropped "${dropped_hook_scripts:-[]}" 'split("\n") | map(select(length > 0)) + $dropped'
 }
 
 retired_settings_env() {

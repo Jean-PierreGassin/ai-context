@@ -20,6 +20,8 @@ planned_targets=
 is_dry_run="$requested_dry_run"
 is_planning=false
 temporary_root=
+reported_skipped_ask=false
+dropped_hook_scripts='[]'
 
 readonly payload_root="$repository_root/resources/payload"
 readonly legacy_ownership="$repository_root/resources/previous-owned-skill-paths.txt"
@@ -143,7 +145,17 @@ install_project() {
   install_claude_skills ''
 
   ensure_import "$target_root/CLAUDE.md" '@AGENTS.md' 'CLAUDE.md'
-  install_structured_configuration "$payload_root/.claude/settings.json" ''
+  if user_rex_names_sessions; then
+    local claude_settings="$temporary_root/project-claude-settings"
+    jq '.hooks |= with_entries(.value |= (map(.hooks |= map(select((.command // "") | test("session-name[.]sh") | not)))
+      | map(select(.hooks | length > 0))))' "$payload_root/.claude/settings.json" >"$claude_settings"
+    dropped_hook_scripts='["session-name.sh"]'
+    install_structured_configuration "$claude_settings" ''
+    dropped_hook_scripts='[]'
+    rm -f "$claude_settings"
+  else
+    install_structured_configuration "$payload_root/.claude/settings.json" ''
+  fi
 
   local skill_directory skill_ignore skill_root
   skill_ignore="$temporary_root/ignore"
@@ -234,6 +246,29 @@ install_structured_configuration() {
       "$temporary_root/owned-permissions"
     merge_toml_file "$payload_root/.codex/config.toml" "$target_root/.codex/config.toml" "${display_prefix}.codex/config.toml"
     merge_json_file "$codex_hooks_source" "$target_root/.codex/hooks.json" "${display_prefix}.codex/hooks.json"
+  fi
+  disable_rex_naming "$display_prefix"
+}
+
+disable_rex_naming() {
+  local display_prefix="$1" changed_paths changed_path
+  local arguments=(apply --scope "$scope" --target "$target_root" --state-root "$(resolve_state_root)")
+  if [[ "$is_dry_run" == true ]]; then arguments+=(--dry-run); fi
+  if ! changed_paths="$(python3 "$repository_root/scripts/rex_naming.py" "${arguments[@]}")"; then
+    record_failure "could not turn off Rex session naming in ${display_prefix:-the project}"
+    return 0
+  fi
+  while IFS= read -r changed_path; do
+    if [[ -n "$changed_path" ]]; then record_change "turned off Rex session naming in ${display_prefix}${changed_path}"; fi
+  done <<<"$changed_paths"
+}
+
+user_rex_names_sessions() {
+  [[ "$target_root" != "$HOME" ]] || return 1
+  python3 "$repository_root/scripts/rex_naming.py" naming-on --target "$HOME" >/dev/null || return 1
+  if [[ "$reported_skipped_ask" == false ]]; then
+    warn 'Left out the session-name hook: Rex in ~ still asks for its own session names; run ai-context install --global first.'
+    reported_skipped_ask=true
   fi
 }
 
