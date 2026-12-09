@@ -25,6 +25,9 @@ REGISTRY_DIRECTORY = LINTERS_DIRECTORY / "registry"
 RULES_PATH = LINTERS_DIRECTORY / "rules.toml"
 LANGUAGES_PATH = LINTERS_DIRECTORY / "languages.toml"
 HOOKS_PATH = LINTERS_DIRECTORY / "hooks.toml"
+FOREIGN_PATH = LINTERS_DIRECTORY / "foreign.toml"
+SET_ATTRIBUTE_VALUES = {"set", "true"}
+ATTRIBUTE_FIELDS = 3
 SWITCH_VARIABLE = "AGENTS_LINTERS"
 PHASE_VARIABLE = "VERIFY_CHANGES_PHASE"
 NOTICES_VARIABLE = "VERIFY_CHANGES_NOTICES"
@@ -300,6 +303,62 @@ def nearest(path: Path, marker: str) -> Path | None:
 
 def project_root(path: Path) -> Path:
     return nearest(path, ".git") or path.parent
+
+
+@functools.cache
+def load_foreign() -> dict[str, Any]:
+    return tomllib.loads(FOREIGN_PATH.read_text())
+
+
+def has_marker(path: Path) -> bool:
+    settings = load_foreign()
+
+    try:
+        with path.open(errors="replace") as source:
+            head = [source.readline() for _ in range(settings["marker_lines"])]
+    except OSError:
+        return False
+
+    return any(marker in line for line in head for marker in settings["markers"])
+
+
+def is_foreign_path(path: Path, root: Path) -> bool:
+    settings = load_foreign()
+    relative = path.relative_to(root) if path.is_relative_to(root) else Path(path.name)
+    in_folder = any(part in settings["folders"] for part in relative.parts[:-1])
+    is_lockfile = any(path.match(pattern) for pattern in settings["files"])
+
+    return in_folder or is_lockfile or has_marker(path)
+
+
+def attributed_paths(root: Path, paths: list[Path]) -> set[Path]:
+    relative = [str(path.relative_to(root)) for path in paths if path.is_relative_to(root)]
+
+    if not relative or not (root / ".git").exists():
+        return set()
+
+    try:
+        completed = subprocess.run(["git", "-C", str(root), "check-attr", "-z", *load_foreign()["attributes"], "--", *relative], capture_output=True, text=True, check=False)
+    except OSError:
+        return set()
+
+    fields = completed.stdout.split("\0")
+    records = zip(*(fields[offset::ATTRIBUTE_FIELDS] for offset in range(ATTRIBUTE_FIELDS)), strict=False)
+
+    return {root / name for name, _, value in records if value in SET_ATTRIBUTE_VALUES}
+
+
+def owned_paths(paths: list[str]) -> list[str]:
+    real = {path: Path(os.path.realpath(path)) for path in paths}
+    by_root: dict[Path, list[Path]] = defaultdict(list)
+
+    for path in real.values():
+        by_root[project_root(path)].append(path)
+
+    foreign = {path for root, members in by_root.items() for path in members if is_foreign_path(path, root)}
+    foreign |= {path for root, members in by_root.items() for path in attributed_paths(root, members)}
+
+    return [path for path in paths if real[path] not in foreign]
 
 
 def added_line_numbers() -> dict[str, set[int]]:
@@ -1239,6 +1298,7 @@ def hooks(directory: str) -> int:
 
 
 def check(paths: list[str]) -> int:
+    paths = owned_paths(paths)
     report = lint(paths, added_line_numbers(), current_phase())
     findings = [finding for path in paths for finding in report.findings.get(path, [])]
 

@@ -54,6 +54,7 @@ def findings_for(paths: list[str]) -> list[str]:
     checks = {"php": load_check("php-style-check"), "script": load_check("script-style-check"), "structure": load_check("structure-style-check")}
     numbers = checks["php"].added_line_numbers()
     linters = load_module("linters", LINTERS_PATH)
+    paths = linters.owned_paths(paths)
     report = linters.lint(paths, numbers, linters.current_phase())
     linters.write_notices(report.notices)
     findings = []
