@@ -25,7 +25,7 @@ def skips_hooks(command: shell.SimpleCommand) -> bool:
 
 
 def main(arguments: list[str]) -> int:
-    command = event.read_event().get("tool_input", {}).get("command", "")
+    command = event.command(event.read_event())
 
     if any(skips_hooks(simple_command) for simple_command in shell.commands(command)):
         event.deny(REASON)

@@ -51,11 +51,10 @@ def removed_directories(command_line: str, working_directory: str) -> Iterator[s
 
 def main(arguments: list[str]) -> int:
     hook_event = event.read_event()
-    command = str(hook_event.get("tool_input", {}).get("command", ""))
-    working_directory = str(hook_event.get("cwd") or os.getcwd())
+    working_directory = event.working_directory(hook_event)
     current = os.path.realpath(working_directory)
 
-    for removed in removed_directories(command, working_directory):
+    for removed in removed_directories(event.command(hook_event), working_directory):
         if current == removed or current.startswith(removed.rstrip(os.sep) + os.sep):
             event.deny(
                 removed + " contains this session's working directory (" + working_directory + "), so removing it breaks every later command here. "

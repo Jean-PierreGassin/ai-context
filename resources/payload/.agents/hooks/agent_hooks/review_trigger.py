@@ -100,8 +100,7 @@ def posts_comment(script: str) -> bool:
 
 
 def main(arguments: list[str]) -> int:
-    hook_event = event.read_event()
-    command = str(hook_event.get("tool_input", {}).get("command", ""))
+    command = event.command(event.read_event())
     body = comment_body(command)
 
     if body is not None and body in triggers():

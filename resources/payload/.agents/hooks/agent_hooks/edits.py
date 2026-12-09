@@ -34,12 +34,8 @@ def session_edits(session: str) -> JsonStore:
 
 
 def record(session: str, root: str) -> None:
-    session_edits(session).update(lambda stored: stored.update({root: time.time()}))
+    session_edits(session).merge({root: time.time()})
 
 
 def last_edits(session: str) -> dict[str, float]:
     return session_edits(session).load()
-
-
-def last_edit(session: str, root: str) -> float:
-    return last_edits(session).get(root, 0.0)

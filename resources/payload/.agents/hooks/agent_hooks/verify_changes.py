@@ -99,9 +99,6 @@ class Settings:
     weakening_rules: weakening.Rules
     response_rules: list[completion.ResponseRule]
 
-    def is_empty(self) -> bool:
-        return not (self.config.checks or self.weakening_rules.has_rules() or self.response_rules)
-
 
 def load_config() -> Config:
     config_path = locations.config_file("verify-changes")
@@ -352,7 +349,7 @@ def style_failures(
 
     for failure in new_failures:
         keys = reported_line_keys(failure, unreported)
-        reported.keep_new(keys, len(keys))
+        reported.keep_new(keys)
 
     return new_failures, skipped_count
 
@@ -534,7 +531,7 @@ def response_rules_reports(settings: Settings, hook_event: dict[str, Any], messa
     if not report:
         return []
 
-    retry.update(lambda stored: stored.update({"pending": True}))
+    retry.merge({"pending": True})
 
     return [report]
 
@@ -687,7 +684,7 @@ def turn_style_report(config: Config, hook_event: dict[str, Any], current: backg
         found += [located(hook_event, root, failure) for failure in root_failures]
 
     is_complete = all(checked_root.get("fingerprint") for checked_root in checked_roots.values())
-    store.update(lambda stored: stored.update({"roots": checked_roots, "transcripts": sizes, "complete": is_complete, "finished": finished}))
+    store.merge({"roots": checked_roots, "transcripts": sizes, "complete": is_complete, "finished": finished})
 
     if not found:
         return ""
@@ -737,14 +734,14 @@ def kept_findings_report(config: Config, hook_event: dict[str, Any], has_edits: 
     current = kept_findings.still_present(recorded)
     is_rechecked = has_edits and (is_handoff or any(entry["strict"] for entry in current.values()))
     present = kept_findings.with_reasons(present_findings(config, current) if is_rechecked else current, reasons)
-    store.update(lambda stored: stored.update({"findings": present}))
+    store.merge({"findings": present})
     unlisted = [entry for entry in present.values() if not entry["strict"] and not kept_findings.listed_reason(reasons, entry["location"])]
 
     if hook_event.get("stop_hook_active"):
         return ""
 
     strict_keys = [entry_key for entry_key, entry in present.items() if entry["strict"]]
-    new_strict_keys = ReportedOnce("verify-changes", session + "-strict").keep_new(strict_keys, len(strict_keys))
+    new_strict_keys = ReportedOnce("verify-changes", session + "-strict").keep_new(strict_keys)
 
     if new_strict_keys:
         return kept_findings.strict_report([present[entry_key] for entry_key in new_strict_keys])
@@ -835,7 +832,7 @@ def new_notices(reported: ReportedOnce) -> list[str]:
     except OSError:
         return []
 
-    return reported.keep_new(notices, len(notices)) if notices else []
+    return reported.keep_new(notices) if notices else []
 
 
 def warm_linters(hook_event: dict[str, Any]) -> int:
@@ -876,9 +873,7 @@ def main(arguments: list[str]) -> int:
 
         hook_event = event.read_event()
         settings = Settings(load_config(), weakening.load_rules(), completion.load_response_rules())
-
-        if not settings.is_empty():
-            HOOK_PHASES[phase](settings, hook_event)
+        HOOK_PHASES[phase](settings, hook_event)
 
         notices = new_notices(ReportedOnce("verify-changes", event.session_name(hook_event) + "-notices"))
 
