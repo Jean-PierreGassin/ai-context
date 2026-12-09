@@ -26,6 +26,8 @@ export REX_STUB_FAIL=
 export REX_STUB_WHOAMI=live
 export REX_STUB_LABEL=calm-reef
 export REX_STUB_SESSION=session:s1
+readonly rex_data="$temporary_root/rex data"
+export REX_SERVER="unix://${rex_data// /%20}/server.sock"
 export REX_STUB_WINDOWS=1
 unset REX_BLOCK CLAUDE_CODE_SESSION_ID
 readonly repositories="$temporary_root/repositories"
@@ -250,6 +252,26 @@ new_repository "$repositories/storefront-app"
 new_repository "$repositories/ShopKit"
 readonly areas_file="$XDG_CONFIG_HOME/agents/session-name"
 
+mkdir -p "$rex_data/servers/this/snapshot" "$rex_data/servers/other/snapshot"
+jq -n --arg endpoint "$REX_SERVER" '{endpoint: $endpoint}' >"$rex_data/servers/this/runtime.json"
+jq -n '{endpoint: "unix:///elsewhere/server.sock"}' >"$rex_data/servers/other/runtime.json"
+cat >"$temporary_root/save-label.py" <<'EOF'
+import sqlite3, sys
+
+database, session, label, is_default = sys.argv[1:]
+connection = sqlite3.connect(database)
+connection.execute(
+    "create table if not exists sessions (id text primary key, position integer not null default 0, label text,"
+    " label_is_default integer, revision integer, active_window_id text, layout text not null default '{}')"
+)
+connection.execute("insert or replace into sessions (id, label, label_is_default) values (?, ?, ?)", (session, label, int(is_default)))
+connection.commit()
+EOF
+
+saved_label() {
+  python3 "$temporary_root/save-label.py" "$rex_data/servers/${4:-this}/snapshot/snapshot.db" "$1" "$2" "$3"
+}
+
 : >"$rex_calls"
 expect 'without REX_BLOCK, rex is never called' '^$' "$(
   hook_path="$stub_bin:$bare_bin" name no-block 'Billing - Bug fix - fixing rounding' >/dev/null
@@ -259,6 +281,7 @@ expect 'with REX_BLOCK but no rex on PATH, naming sets only the title' $'^0\n[^\
   "$(REX_BLOCK=block:test name no-rex 'Billing - Bug fix - fixing rounding')"
 
 event_cwd="$repositories/worktrees/fix-rounding"
+saved_label session:fresh calm-reef 1
 REX_STUB_SESSION=session:fresh rex_start block:fresh fresh
 : >"$rex_calls"
 expect 'an agent in a session with the label Rex created names its tab and labels the session with its area' \
@@ -272,32 +295,59 @@ expect 'the ask names the area of the repository' '"additionalContext".*area for
 event_cwd="$repositories/seat-map"
 REX_STUB_SESSION=session:two REX_STUB_WINDOWS=2 rex_start block:first-tab first-tab
 REX_STUB_SESSION=session:two REX_STUB_WINDOWS=2 rex_start block:second-tab second-tab
+saved_label session:two calm-reef 1
 REX_STUB_SESSION=session:two REX_STUB_WINDOWS=2 rex_name block:first-tab first-tab 'Seat map - Bug fix - fixing the seat map' >/dev/null
+saved_label session:two Seat-Map 0
 : >"$rex_calls"
 expect 'a second agent tab in a session already labelled with the area names only its tab' $'^0\n.*Renamed the Rex tab; the session label stays' \
   "$(REX_STUB_SESSION=session:two REX_STUB_WINDOWS=2 REX_STUB_LABEL=Seat-Map rex_name block:second-tab second-tab 'Seat map - Feature - adding row labels')"
 expect 'the second tab carries its own task' $'^window rename window:w1 Feature - adding row labels$' "$(cat "$rex_calls")"
 
+saved_label session:many calm-reef 1
 REX_STUB_SESSION=session:many REX_STUB_WINDOWS=3 rex_start block:many many
 : >"$rex_calls"
 REX_STUB_SESSION=session:many REX_STUB_WINDOWS=3 rex_name block:many many 'Seat map - Bug fix - fixing totals' >/dev/null
 expect 'a session with several tabs and the label Rex created still gets the area' $'\nsession rename session:many Seat-Map$' "$(cat "$rex_calls")"
 
-for kept in 'Website' 'Demo · Website' 'website work'; do
+for kept in 'Website' 'Demo · Website' 'website work' 'rex-orchestra-design' 'launch-test' 'calm-reef'; do
+  saved_label "session:kept-$kept" "$kept" 0
   REX_STUB_SESSION="session:kept-$kept" REX_STUB_LABEL="$kept" rex_start block:kept "kept-$kept"
   : >"$rex_calls"
   REX_STUB_SESSION="session:kept-$kept" REX_STUB_LABEL="$kept" rex_name block:kept "kept-$kept" 'Seat map - Bug fix - fixing checkout' >/dev/null
-  expect "a session labelled '$kept' keeps its label" $'^window rename window:w1 Bug fix - fixing checkout$' "$(cat "$rex_calls")"
+  expect "a session the user labelled '$kept' keeps its label" $'^window rename window:w1 Bug fix - fixing checkout$' "$(cat "$rex_calls")"
 done
 
-REX_STUB_SESSION=session:renamed rex_start block:renamed renamed-first
-REX_STUB_SESSION=session:renamed REX_STUB_LABEL=my-work rex_start block:renamed-later renamed-later
-: >"$rex_calls"
-expect 'a session the user relabelled after an agent first saw it keeps its label' $'^0\n.*Renamed the Rex tab; the session label stays' \
-  "$(REX_STUB_SESSION=session:renamed REX_STUB_LABEL=my-work rex_name block:renamed-later renamed-later 'Seat map - Bug fix - fixing checkout')"
+saved_label session:renamed calm-reef 1
+REX_STUB_SESSION=session:renamed REX_STUB_LABEL=my-work rex_start block:renamed renamed
+expect 'a session relabelled since Rex last saved it keeps its label' $'^0\n.*Renamed the Rex tab; the session label stays' \
+  "$(REX_STUB_SESSION=session:renamed REX_STUB_LABEL=my-work rex_name block:renamed renamed 'Seat map - Bug fix - fixing checkout')"
 
-printf 'Storefront: %s/storefront-*\nWebsite\n# notes: %s/*\nshop-front\n' "$repositories" "$repositories" >"$areas_file"
+REX_STUB_SESSION=session:unsaved rex_start block:unsaved unsaved
+expect 'a session Rex has not saved yet keeps its label' $'^0\n.*the session label stays' \
+  "$(REX_STUB_SESSION=session:unsaved rex_name block:unsaved unsaved 'Seat map - Bug fix - fixing checkout')"
+
+saved_label session:elsewhere calm-reef 1 other
+REX_STUB_SESSION=session:elsewhere rex_start block:elsewhere elsewhere
+expect "another server's saved label is not read" $'^0\n.*the session label stays' \
+  "$(REX_STUB_SESSION=session:elsewhere rex_name block:elsewhere elsewhere 'Seat map - Bug fix - fixing checkout')"
+
+mkdir -p "$rex_data/servers/stale/snapshot"
+cp "$rex_data/servers/this/runtime.json" "$rex_data/servers/stale/runtime.json"
+saved_label session:ambiguous calm-reef 1
+saved_label session:ambiguous calm-reef 1 stale
+REX_STUB_SESSION=session:ambiguous rex_start block:ambiguous ambiguous
+expect 'two saved servers with the same address keep the label' $'^0\n.*the session label stays' \
+  "$(REX_STUB_SESSION=session:ambiguous rex_name block:ambiguous ambiguous 'Seat map - Bug fix - fixing checkout')"
+rm -r "$rex_data/servers/stale"
+
+saved_label session:remote calm-reef 1
+REX_STUB_SESSION=session:remote rex_start block:remote remote
+expect 'a server that is not a local socket keeps its label' $'^0\n.*the session label stays' \
+  "$(REX_SERVER=tcp://example.com:7000 REX_STUB_SESSION=session:remote rex_name block:remote remote 'Seat map - Bug fix - fixing checkout')"
+
+printf 'Storefront: %s/storefront-*\nWebsite\n# notes: %s/*\n' "$repositories" "$repositories" >"$areas_file"
 event_cwd="$repositories/storefront-app"
+saved_label session:listed calm-reef 1
 REX_STUB_SESSION=session:listed rex_start block:listed listed
 : >"$rex_calls"
 REX_STUB_SESSION=session:listed rex_name block:listed listed 'Storefront - Bug fix - fixing the basket' >/dev/null
@@ -305,17 +355,13 @@ expect 'a repository matching a glob in the area list gets that area' $'\nsessio
 expect 'the ask names the listed area' 'area for this repository is .Storefront.[.]' "$(prompt listed-ask)"
 
 event_cwd="$repositories/ShopKit"
+saved_label session:unlisted calm-reef 1
 REX_STUB_SESSION=session:unlisted rex_start block:unlisted unlisted
 : >"$rex_calls"
 REX_STUB_SESSION=session:unlisted rex_name block:unlisted unlisted 'Shop - Bug fix - fixing the basket' >/dev/null
 expect 'a repository no glob matches falls back to its folder name, keeping its capitals' $'\nsession rename session:unlisted ShopKit$' \
   "$(cat "$rex_calls")"
 
-REX_STUB_SESSION=session:listed-slug REX_STUB_LABEL=shop-front rex_start block:listed-slug listed-slug
-: >"$rex_calls"
-REX_STUB_SESSION=session:listed-slug REX_STUB_LABEL=shop-front rex_name block:listed-slug listed-slug 'Shop - Bug fix - fixing the basket' >/dev/null
-expect 'a session labelled with a listed area keeps it, even when it looks like a slug' $'^window rename window:w1 Bug fix - fixing the basket$' \
-  "$(cat "$rex_calls")"
 rm "$areas_file"
 
 event_cwd="$outside"
@@ -347,6 +393,7 @@ dead_pid=$!
 wait "$dead_pid"
 CLAUDE_PID="$dead_pid" REX_STUB_SESSION=session:reused rex_start block:reused first-owner
 REX_STUB_SESSION=session:reused rex_start block:reused second-owner
+saved_label session:reused calm-reef 1
 : >"$rex_calls"
 REX_STUB_SESSION=session:reused rex_name block:reused second-owner 'ABC-140 - Event resolution - adjusting the gate' >/dev/null
 expect 'a later session takes over a terminal whose owner exited, and a ticket key replaces the kind in the tab' \
@@ -356,9 +403,11 @@ rex_start block:gone stale
 expect 'a block Rex no longer knows is left alone' $'^0\n.*Rex could not find' \
   "$(REX_STUB_WHOAMI=stale rex_name block:gone stale 'Billing - Bug fix - fixing rounding')"
 
+saved_label session:partial calm-reef 1
 REX_STUB_SESSION=session:partial rex_start block:partial partial
 expect 'a refused tab label is reported on its own' $'^0\n.*Labelled the Rex session "Seat-Map", but Rex refused the tab label' \
   "$(REX_STUB_SESSION=session:partial REX_STUB_FAIL=window rex_name block:partial partial 'Billing - Bug fix - fixing rounding')"
+saved_label session:partial-session calm-reef 1
 REX_STUB_SESSION=session:partial-session rex_start block:partial-session partial-session
 expect 'a refused session label is reported on its own' $'^0\n.*Renamed the Rex tab, but Rex refused the session label' \
   "$(REX_STUB_SESSION=session:partial-session REX_STUB_FAIL=session rex_name block:partial-session partial-session 'Billing - Bug fix - fixing rounding')"

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import fnmatch
 import json
 import os
@@ -7,14 +8,17 @@ import pathlib
 import re
 import shlex
 import shutil
+import sqlite3
 import subprocess
 import sys
+import urllib.parse
 from typing import Any
 
 from agent_hooks import event, locations, repository, state
 
 HOOK_NAME = "session-name"
 REX_TIMEOUT_SECONDS = 3
+UNIX_SERVER = "unix://"
 PART_COUNT = 3
 ASK_LIMIT = 3
 TITLE_ATTEMPTS = 2
@@ -173,7 +177,7 @@ def ask(session_id: str, area: str) -> str:
         "Name this session once a request identifies the work (a greeting is not enough), before anything else that turn. "
         "It is named once and keeps that name. Format: " + FORMAT + ", such as " + EXAMPLES + ". " + RULES + area_hint + " "
         "It sets the session title and, inside a terminal multiplexer it knows, the tab label `<Kind> - <what it does>` "
-        "and, for a session that still has the label it was created with, the session label to the area. "
+        "and, for a session that still has the label Rex generated, the session label to the area. "
         "Do not rename the session or tab any other way. Run, with your name in place of the example, quoted for the shell: `" + command + "`"
     )
 
@@ -209,19 +213,6 @@ def claim_terminal(session_id: str) -> None:
             claims[block] = {"session": session_id, "pid": pid}
 
     state.JsonStore(HOOK_NAME, "terminals").update(claim)
-
-    if shutil.which("rex"):
-        location = rex_location()
-        first_label(location, rex_session_view(location).get("label"))
-
-
-def first_label(location: dict[str, Any], label: Any) -> str:
-    rex_session = str(location.get("session_id") or "")
-
-    if not rex_session or not isinstance(label, str):
-        return ""
-
-    return str(state.JsonStore(HOOK_NAME, "rex-sessions").update(lambda labels: labels.setdefault(rex_session, label)))
 
 
 def terminal_owner(session_id: str) -> dict[str, Any]:
@@ -380,10 +371,44 @@ def rename_rex(session_id: str, name: str) -> str:
 
 def may_label_session(location: dict[str, Any], area: str) -> bool:
     label = rex_session_view(location).get("label")
-    created_label = first_label(location, label)
-    areas = [listed for listed, _ in listed_areas()]
 
-    return bool(area) and label == created_label and bool(SLUG.fullmatch(created_label)) and label not in areas
+    return bool(area) and isinstance(label, str) and saved_label(str(location.get("session_id") or "")) == (label, 1)
+
+
+def server_snapshot() -> pathlib.Path | None:
+    server = os.environ.get("REX_SERVER", "")
+
+    if not server.startswith(UNIX_SERVER):
+        return None
+
+    servers = pathlib.Path(urllib.parse.unquote(server.removeprefix(UNIX_SERVER))).parent / "servers"
+    matches = [runtime.parent for runtime in servers.glob("*/runtime.json") if runtime_endpoint(runtime) == server]
+
+    return matches[0] / "snapshot" / "snapshot.db" if len(matches) == 1 else None
+
+
+def runtime_endpoint(runtime: pathlib.Path) -> str:
+    try:
+        recorded = json.loads(runtime.read_text())
+    except (OSError, ValueError):
+        return ""
+
+    return str(recorded.get("endpoint") or "") if isinstance(recorded, dict) else ""
+
+
+def saved_label(rex_session: str) -> tuple[Any, ...]:
+    snapshot = server_snapshot()
+
+    if not rex_session or not snapshot or not snapshot.is_file():
+        return ()
+
+    try:
+        with contextlib.closing(sqlite3.connect(snapshot.as_uri() + "?mode=ro", uri=True, timeout=REX_TIMEOUT_SECONDS)) as connection:
+            row = connection.execute("select label, label_is_default from sessions where id = ?", (rex_session,)).fetchone()
+    except sqlite3.Error:
+        return ()
+
+    return tuple(row) if row else ()
 
 
 def count_rejection(stored: dict[str, Any]) -> int:
