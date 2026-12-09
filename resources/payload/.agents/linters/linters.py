@@ -17,6 +17,7 @@ import tomllib
 import urllib.request
 from collections import defaultdict
 from collections.abc import Callable, Iterator
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -137,6 +138,9 @@ class Outcome:
     def has_checked(self, path: str) -> bool:
         return path not in self.unchecked and (self.checked is None or path in self.checked)
 
+    def add(self, *found: Finding | None) -> None:
+        self.findings += [finding for finding in found if finding]
+
 
 @dataclass(frozen=True)
 class Invocation:
@@ -149,6 +153,9 @@ class Invocation:
     @property
     def key(self) -> str:
         return f"{self.linter} {self.source} {self.root}"
+
+
+GroupKey = tuple[Entry, Invocation]
 
 
 @dataclass
@@ -875,18 +882,27 @@ def resolved(invocation: Invocation, reported_path: str) -> str:
     return os.path.realpath(invocation.root / reported_path)
 
 
-def collected(findings: list[Finding | None]) -> list[Finding]:
-    return [finding for finding in findings if finding]
+def reported_json(entry: Entry, completed: subprocess.CompletedProcess[str], opening: str, kind: type) -> Any:
+    if completed.returncode not in entry.exit_codes:
+        return None
+
+    try:
+        report = parsed_json(completed.stdout, opening)
+    except ValueError:
+        return None
+
+    return report if isinstance(report, kind) else None
+
+
+def not_reported(entry: Entry, completed: subprocess.CompletedProcess[str]) -> Outcome:
+    return Outcome(failure=f"{entry.name} did not report: {output_tail(completed)}")
 
 
 def eslint_json(entry: Entry, completed: subprocess.CompletedProcess[str], invocation: Invocation, files: set[str]) -> Outcome:
-    try:
-        results = parsed_json(completed.stdout, "[") if completed.returncode in entry.exit_codes else None
-    except ValueError:
-        results = None
+    results = reported_json(entry, completed, "[", list)
 
-    if not isinstance(results, list):
-        return Outcome(failure=f"{entry.name} did not report: {output_tail(completed)}")
+    if results is None:
+        return not_reported(entry, completed)
 
     outcome = Outcome(checked={resolved(invocation, result.get("filePath", "")) for result in results})
 
@@ -894,8 +910,7 @@ def eslint_json(entry: Entry, completed: subprocess.CompletedProcess[str], invoc
         path = resolved(invocation, result.get("filePath", ""))
         messages = result.get("messages", [])
         outcome.unchecked |= {path} if any(message.get("fatal") for message in messages) else set()
-        found = [finding_from(entry, path, int(message.get("line") or 0), message.get("ruleId") or "", str(message.get("message", ""))) for message in messages]
-        outcome.findings += collected(found)
+        outcome.add(*(finding_from(entry, path, int(message.get("line") or 0), message.get("ruleId") or "", str(message.get("message", ""))) for message in messages))
 
     return outcome
 
@@ -904,13 +919,10 @@ RUFF_SYNTAX_ERRORS = {None, "invalid-syntax", "E999"}
 
 
 def ruff_json(entry: Entry, completed: subprocess.CompletedProcess[str], invocation: Invocation, files: set[str]) -> Outcome:
-    try:
-        results = parsed_json(completed.stdout, "[") if completed.returncode in entry.exit_codes else None
-    except ValueError:
-        results = None
+    results = reported_json(entry, completed, "[", list)
 
-    if not isinstance(results, list):
-        return Outcome(failure=f"{entry.name} did not report: {output_tail(completed)}")
+    if results is None:
+        return not_reported(entry, completed)
 
     outcome = Outcome()
 
@@ -919,7 +931,7 @@ def ruff_json(entry: Entry, completed: subprocess.CompletedProcess[str], invocat
         code = result.get("code")
         outcome.unchecked |= {path} if code in RUFF_SYNTAX_ERRORS else set()
         row = int(result.get("location", {}).get("row") or 0)
-        outcome.findings += collected([finding_from(entry, path, row, code or "", str(result.get("message", "")))])
+        outcome.add(finding_from(entry, path, row, code or "", str(result.get("message", ""))))
 
     return outcome
 
@@ -932,7 +944,7 @@ def phpstan_json(entry: Entry, completed: subprocess.CompletedProcess[str], invo
     try:
         report = parsed_json(completed.stdout, '{"totals"')
     except ValueError:
-        return Outcome(failure=f"{entry.name} did not report: {output_tail(completed)}")
+        return not_reported(entry, completed)
 
     outcome = Outcome(checked=set())
 
@@ -942,8 +954,7 @@ def phpstan_json(entry: Entry, completed: subprocess.CompletedProcess[str], invo
         identifiers = {str(message.get("identifier", "")) for message in result.get("messages", [])}
         outcome.unchecked |= {path} if PHPSTAN_PARSE_ERROR in identifiers else set()
         outcome.checked |= {path} if PHPSTAN_ANALYSED in identifiers else set()
-        found = [finding_from(entry, path, int(str(message.get("line") or 0)), str(message.get("identifier", "")), str(message.get("message", ""))) for message in messages]
-        outcome.findings += collected(found)
+        outcome.add(*(finding_from(entry, path, int(str(message.get("line") or 0)), str(message.get("identifier", "")), str(message.get("message", ""))) for message in messages))
 
     for error in report.get("errors", []):
         named = {path for path in files if path in str(error) or os.path.relpath(path, invocation.root) in str(error)}
@@ -995,8 +1006,7 @@ def cargo_json(entry: Entry, completed: subprocess.CompletedProcess[str], invoca
             continue
 
         is_built = is_built or (event.get("reason") == "build-finished" and event.get("success") is True)
-        finding = cargo_finding(entry, invocation.root, event["message"]) if event.get("reason") == "compiler-message" else None
-        outcome.findings += collected([finding])
+        outcome.add(cargo_finding(entry, invocation.root, event["message"]) if event.get("reason") == "compiler-message" else None)
 
     return outcome if is_built else Outcome(failure=f"{entry.name} did not build: {output_tail(completed)}")
 
@@ -1013,7 +1023,7 @@ def pattern_lines(entry: Entry, completed: subprocess.CompletedProcess[str], inv
 
         if match:
             path = resolved(invocation, match.group("path"))
-            outcome.findings += collected([finding_from(entry, path, int(match.group("line")), match.group("rule"), match.group("message"))])
+            outcome.add(finding_from(entry, path, int(match.group("line")), match.group("rule"), match.group("message")))
 
     return outcome
 
@@ -1026,20 +1036,17 @@ def sarif_location(result: dict[str, Any]) -> tuple[str, int]:
 
 
 def sarif(entry: Entry, completed: subprocess.CompletedProcess[str], invocation: Invocation, files: set[str]) -> Outcome:
-    try:
-        report = parsed_json(completed.stdout, "{") if completed.returncode in entry.exit_codes else None
-    except ValueError:
-        report = None
+    report = reported_json(entry, completed, "{", dict)
 
-    if not isinstance(report, dict):
-        return Outcome(failure=f"{entry.name} did not report: {output_tail(completed)}")
+    if report is None:
+        return not_reported(entry, completed)
 
     outcome = Outcome()
 
     for result in (result for run in report.get("runs", []) for result in run.get("results", [])):
         uri, line = sarif_location(result)
         text = str(result.get("message", {}).get("text", ""))
-        outcome.findings += collected([finding_from(entry, resolved(invocation, uri), line, str(result.get("ruleId", "")), text)])
+        outcome.add(finding_from(entry, resolved(invocation, uri), line, str(result.get("ruleId", "")), text))
 
     return outcome
 
@@ -1161,29 +1168,23 @@ def executed(entry: Entry, invocation: Invocation, arguments: list[str], timeout
     return run_grouped([*invocation.executable, *arguments], timeout, cwd=invocation.root, env=environment)
 
 
-def in_parallel(run: Callable[[int], Outcome], count: int) -> list[Outcome]:
-    outcomes = [Outcome() for _index in range(count)]
-
-    def run_into(index: int) -> None:
+def in_parallel(run: Callable[[GroupKey], Outcome], keys: list[GroupKey]) -> list[Outcome]:
+    def guarded(key: GroupKey) -> Outcome:
         try:
-            outcomes[index] = run(index)
+            return run(key)
         except Exception as error:
-            outcomes[index] = Outcome(failure=f"linter crashed: {error!r}")
+            return Outcome(failure=f"linter crashed: {error!r}")
 
-    threads = [threading.Thread(target=run_into, args=(index,)) for index in range(count)]
+    if not keys:
+        return []
 
-    for thread in threads:
-        thread.start()
-
-    for thread in threads:
-        thread.join()
-
-    return outcomes
+    with ThreadPoolExecutor(max_workers=len(keys)) as pool:
+        return list(pool.map(guarded, keys))
 
 
-def grouped(paths: list[str], report: Report) -> dict[tuple[Entry, Invocation], dict[str, str]]:
+def grouped(paths: list[str], report: Report) -> dict[GroupKey, dict[str, str]]:
     entries = load_registry()
-    groups: dict[tuple[Entry, Invocation], dict[str, str]] = defaultdict(dict)
+    groups: dict[GroupKey, dict[str, str]] = defaultdict(dict)
 
     for path in paths:
         real_path = os.path.realpath(path)
@@ -1364,7 +1365,7 @@ def lint(paths: list[str], numbers: dict[str, set[int]], phase: str = DEFAULT_PH
     groups = grouped(paths, report)
     keys = list(groups)
     timings = load_timings()
-    outcomes = in_parallel(lambda index: run_invocation(*keys[index], list(groups[keys[index]]), phase, timings), len(keys))
+    outcomes = in_parallel(lambda key: run_invocation(*key, list(groups[key]), phase, timings), keys)
 
     for key, outcome in zip(keys, outcomes, strict=True):
         collect(report, key[0], outcome, groups[key], numbers)

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-import importlib.util
+import importlib
 import os
 import re
 import sys
@@ -8,9 +8,12 @@ from pathlib import Path
 from types import ModuleType
 
 CHECKS_DIRECTORY = Path(__file__).resolve().parent
-LINTERS_PATH = CHECKS_DIRECTORY.parent / "linters" / "linters.py"
 sys.dont_write_bytecode = sys.dont_write_bytecode or not sys.pycache_prefix
-MAXIMUM_REPORTED_FINDINGS = 15
+sys.path.insert(0, str(CHECKS_DIRECTORY))
+
+check_support = importlib.import_module("check_support")
+
+LINTERS_PATH = CHECKS_DIRECTORY.parent / "linters" / "linters.py"
 CATCH_ALL_FOLDERS = {"utils", "services", "common", "helpers"}
 FINDING_RULE = re.compile(r"^.*?:\d+ (.*)$")
 KEEP_HEADER = "Fix each, or keep it and list it under a Kept findings heading in your reply, with why the rule does not apply:"
@@ -20,20 +23,7 @@ OLD_PYTHON_NOTICE = "The personal linters need Python 3.11 or newer and none was
 NOTICES_VARIABLE = "VERIFY_CHANGES_NOTICES"
 
 
-def load_module(name: str, path: Path) -> ModuleType:
-    specification = importlib.util.spec_from_file_location(name, path)
-    module = importlib.util.module_from_spec(specification)
-    sys.modules[name] = module
-    specification.loader.exec_module(module)
-
-    return module
-
-
-def load_check(name: str) -> ModuleType:
-    return load_module(name.replace("-", "_"), CHECKS_DIRECTORY / f"{name}.py")
-
-
-def catch_all_folder_findings(path: str, numbers: set[int], script_check: ModuleType) -> list[str]:
+def catch_all_folder_findings(path: str, numbers: set[int]) -> list[str]:
     if Path(path).parent.name.lower() not in CATCH_ALL_FOLDERS:
         return []
 
@@ -42,13 +32,13 @@ def catch_all_folder_findings(path: str, numbers: set[int], script_check: Module
     except OSError:
         return []
 
-    is_new_file = script_check.is_new_file(path, lines, numbers)
+    is_new_file = check_support.is_new_file(path, lines, numbers)
 
     return [f"{path}:1 new file in a utils/services/common/helpers folder (put it with the feature that owns it)"] if is_new_file else []
 
 
 def regex_findings(path: str, numbers: set[int], checks: dict[str, ModuleType]) -> list[str]:
-    findings = catch_all_folder_findings(path, numbers, checks["script"])
+    findings = catch_all_folder_findings(path, numbers)
 
     if path.endswith(".php"):
         findings += checks["php"].file_findings(path, numbers)
@@ -70,15 +60,15 @@ def write_notice(notice: str) -> None:
 
 
 def findings_for(paths: list[str]) -> list[str]:
-    checks = {"php": load_check("php-style-check"), "script": load_check("script-style-check"), "structure": load_check("structure-style-check")}
-    numbers = checks["php"].added_line_numbers()
+    checks = {name: check_support.load_check(name + "-style-check") for name in ("php", "script", "structure")}
+    numbers = check_support.added_line_numbers()
 
     if sys.version_info < LINTERS_MINIMUM_PYTHON:
         write_notice(OLD_PYTHON_NOTICE)
 
         return [finding for path in paths for finding in regex_findings(path, numbers.get(path, set()), checks)]
 
-    linters = load_module("linters", LINTERS_PATH)
+    linters = check_support.load_module("linters", LINTERS_PATH)
     paths = linters.owned_paths(paths)
     report = linters.lint(paths, numbers, linters.current_phase())
     linters.write_notices(report.notices)
@@ -113,7 +103,7 @@ def section(header: str, findings: list[str]) -> list[str]:
 
 
 def main() -> int:
-    findings = findings_for(sys.argv[1:])[:MAXIMUM_REPORTED_FINDINGS]
+    findings = findings_for(sys.argv[1:])[: check_support.MAXIMUM_REPORTED_FINDINGS]
     rules = strict_rules()
     strict = [finding for finding in findings if is_strict(finding, rules)]
     keepable = [finding for finding in findings if finding not in strict]
