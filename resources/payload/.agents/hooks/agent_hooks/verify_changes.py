@@ -7,6 +7,7 @@ import os
 import pathlib
 import re
 import shlex
+import shutil
 import signal
 import subprocess
 import sys
@@ -60,7 +61,23 @@ class Check:
     command: str
 
 
-PYTHON_COMMAND = "python3 -I" + (" -X pycache_prefix=" + shlex.quote(sys.pycache_prefix) if sys.pycache_prefix else " -B")
+LINTERS_MINIMUM_PYTHON = (3, 11)
+NEWEST_PYTHON_MINOR = 30
+FALLBACK_PYTHON = "python3"
+
+
+def linters_python() -> str:
+    if sys.version_info >= LINTERS_MINIMUM_PYTHON and sys.executable:
+        return sys.executable
+
+    candidates = (shutil.which(f"python3.{minor}") for minor in range(NEWEST_PYTHON_MINOR, LINTERS_MINIMUM_PYTHON[1] - 1, -1))
+
+    return next((candidate for candidate in candidates if candidate), FALLBACK_PYTHON)
+
+
+PYTHON_INTERPRETER = linters_python()
+PYTHON_FLAGS = ["-I", *(["-X", "pycache_prefix=" + sys.pycache_prefix] if sys.pycache_prefix else ["-B"])]
+PYTHON_COMMAND = shlex.join([PYTHON_INTERPRETER, *PYTHON_FLAGS])
 STYLE_CHECK_COMMAND = PYTHON_COMMAND + " " + shlex.quote(str(CHECKS_DIRECTORY / "style-check.py")) + " $FILES"
 BUNDLED_CHECKS = [Check("edit", "*", "*", STYLE_CHECK_COMMAND)]
 HANDOFF_STYLE_CHECK = Check("handoff", "*", "*", STYLE_CHECK_COMMAND)
@@ -203,7 +220,7 @@ def run_check(config: Config, root: str, check: Check, files: list[str], environ
 
     output = completed.stdout + completed.stderr
     output_lines = output.strip().splitlines()
-    tool_name = check.command.split()[0]
+    tool_name = os.path.basename(check.command.split()[0])
 
     return tool_name + " on " + ", ".join(files) + ":\n" + "\n".join(output_lines[-REPORTED_OUTPUT_LINES:])
 
@@ -823,11 +840,13 @@ def new_notices(reported: ReportedOnce) -> list[str]:
 
 def warm_linters(hook_event: dict[str, Any]) -> int:
     directory = os.environ.get("CLAUDE_PROJECT_DIR") or str(hook_event.get("cwd") or os.getcwd())
-    interpreter = ["-X", "pycache_prefix=" + sys.pycache_prefix] if sys.pycache_prefix else ["-B"]
+
+    if PYTHON_INTERPRETER == FALLBACK_PYTHON:
+        return 0
 
     with contextlib.suppress(OSError):
         subprocess.Popen(
-            ["python3", "-I", *interpreter, str(LINTERS_PATH), "warm", directory],
+            [PYTHON_INTERPRETER, *PYTHON_FLAGS, str(LINTERS_PATH), "warm", directory],
             cwd=directory,
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,

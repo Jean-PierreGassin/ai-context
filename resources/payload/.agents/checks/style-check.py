@@ -15,6 +15,9 @@ CATCH_ALL_FOLDERS = {"utils", "services", "common", "helpers"}
 FINDING_RULE = re.compile(r"^.*?:\d+ (.*)$")
 KEEP_HEADER = "Fix each, or keep it and list it under a Kept findings heading in your reply, with why the rule does not apply:"
 STRICT_HEADER = "Fix each, these rules cannot be kept:"
+LINTERS_MINIMUM_PYTHON = (3, 11)
+OLD_PYTHON_NOTICE = "The personal linters need Python 3.11 or newer and none was found on PATH, so only the regex style rules ran."
+NOTICES_VARIABLE = "VERIFY_CHANGES_NOTICES"
 
 
 def load_module(name: str, path: Path) -> ModuleType:
@@ -55,9 +58,26 @@ def regex_findings(path: str, numbers: set[int], checks: dict[str, ModuleType]) 
     return findings + checks["structure"].file_findings(path, numbers)
 
 
+def write_notice(notice: str) -> None:
+    notices_path = os.environ.get(NOTICES_VARIABLE, "")
+
+    if not notices_path:
+        print(notice, file=sys.stderr)
+        return
+
+    with open(notices_path, "a") as notices_file:
+        notices_file.write(notice + "\n")
+
+
 def findings_for(paths: list[str]) -> list[str]:
     checks = {"php": load_check("php-style-check"), "script": load_check("script-style-check"), "structure": load_check("structure-style-check")}
     numbers = checks["php"].added_line_numbers()
+
+    if sys.version_info < LINTERS_MINIMUM_PYTHON:
+        write_notice(OLD_PYTHON_NOTICE)
+
+        return [finding for path in paths for finding in regex_findings(path, numbers.get(path, set()), checks)]
+
     linters = load_module("linters", LINTERS_PATH)
     paths = linters.owned_paths(paths)
     report = linters.lint(paths, numbers, linters.current_phase())

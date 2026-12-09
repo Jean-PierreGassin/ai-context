@@ -153,6 +153,14 @@ awk -v path="$temporary_root/code/pick.go" '{ print path ":" NR }' "$temporary_r
 output="$(ADDED_LINES="$temporary_root/added" python3 -I "$check" "$temporary_root/code/pick.go" || true)"
 expect 'the structure rules run on every code file' 'pick.go:6 else after an early exit' "$output"
 
+printf 'if (ready) return;\n' >"$temporary_root/guard.ts"
+printf '%s:1\n' "$temporary_root/guard.ts" >"$temporary_root/added"
+older_python='import runpy, sys; sys.version_info = (3, 9, 6); sys.argv = sys.argv[1:]; runpy.run_path(sys.argv[0], run_name="__main__")'
+output="$(ADDED_LINES="$temporary_root/added" python3 -I -c "$older_python" "$check" "$temporary_root/guard.ts" 2>&1 || true)"
+expect 'a Python older than 3.11 still runs the regex rules' 'guard.ts:1 if without braces' "$output"
+expect 'a Python older than 3.11 says the linters were skipped' 'linters need Python 3.11 or newer' "$output"
+expect_absent 'a Python older than 3.11 does not crash' 'Traceback' "$output"
+
 if ((failures > 0)); then
   exit 1
 fi
