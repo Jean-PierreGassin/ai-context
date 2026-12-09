@@ -103,6 +103,7 @@ tasks:
       - bash ./tests/block-sed-in-place.sh
       - bash ./tests/explain-tool-errors.sh
       - bash ./tests/watch-pr.sh
+      - bash ./tests/session-name.sh
       - bash ./tests/hook-health.sh
       - bash ./tests/background-tasks.sh
       - bash ./tests/weakening.sh

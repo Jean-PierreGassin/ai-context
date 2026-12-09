@@ -24,6 +24,7 @@ readonly ownership_root="$fixture_root/ownership-target"
 readonly release_root="$fixture_root/release"
 readonly upgrade_root="$fixture_root/upgrade"
 readonly upgrade_home="$fixture_root/upgrade-home"
+readonly rex_root="$fixture_root/rex-home"
 readonly bytecode_home="$fixture_root/bytecode-home"
 
 scope=project
@@ -88,13 +89,17 @@ snapshot_history() {
 install_stub_tools() {
   mkdir -p "$fixture_root/bin"
   # shellcheck disable=SC2016 # writing a script literal; $1 belongs to the generated stub
-  printf '#!/usr/bin/env bash\ncase "$1" in table|choose) cat >/dev/null ;; esac\n' >"$fixture_root/bin/gum"
+  printf '#!/usr/bin/env bash\ncase "$1" in table|choose) cat >/dev/null ;; log) printf "%%s\\n" "${!#}" ;; esac\n' >"$fixture_root/bin/gum"
   # shellcheck disable=SC2016 # writing a script literal; the expansions belong to the generated script
   printf '#!/usr/bin/env bash\nif [[ -n "${TASK_CAPTURE_PATH:-}" ]]; then printf "%%s\\n" "$*" >"$TASK_CAPTURE_PATH"; fi\n' >"$fixture_root/bin/task"
   chmod +x "$fixture_root/bin/gum"
   chmod +x "$fixture_root/bin/task"
   export PATH="$fixture_root/bin:$PATH"
   export XDG_STATE_HOME="$state_home"
+  mkdir -p "$fixture_root/user-home"
+  HOME="$fixture_root/user-home"
+  export HOME
+  previous_home="$HOME"
 }
 
 assert_posting_gates() {
@@ -501,6 +506,172 @@ test_global_install() {
     "$global_root/.codex/hooks.json" >/dev/null
 }
 
+rex_hook_command() {
+  printf "/bin/sh -c 'rex __internal session-start --agent %s%s 2>/dev/null || true'" "$1" "$2"
+}
+
+write_rex_fixture() {
+  local naming_flag="$1"
+  rm -rf "$rex_root"
+  mkdir -p "$rex_root/.claude/skills/rex" "$rex_root/.agents/skills/rex" "$rex_root/.codex"
+  jq -n --arg command "$(rex_hook_command claude "$naming_flag")" \
+    '{hooks: {SessionStart: [{matcher: "", hooks: [{type: "command", command: "mine/start.sh"}]}, {hooks: [{type: "command", command: $command, timeout: 5}]}]}}' \
+    >"$rex_root/.claude/settings.json"
+  jq -n --arg command "$(rex_hook_command codex "$naming_flag")" \
+    '{hooks: {SessionStart: [{hooks: [{type: "command", command: $command, timeout: 5, statusMessage: "Loading Rex terminal context"}]}]}}' \
+    >"$rex_root/.codex/hooks.json"
+  local stub
+  for stub in "$rex_root/.claude/skills/rex/SKILL.md" "$rex_root/.agents/skills/rex/SKILL.md"; do
+    # shellcheck disable=SC2016 # the backticks are Markdown in the stub, not command substitution
+    printf -- '---\nname: rex\nmetadata:\n  rex-stub: "2"\n---\n\nRun `rex __internal skill%s` and follow the guide it prints.\n' "$naming_flag" >"$stub"
+  done
+}
+
+rex_files() {
+  printf '%s\n' "$rex_root/.claude/settings.json" "$rex_root/.codex/hooks.json" \
+    "$rex_root/.claude/skills/rex/SKILL.md" "$rex_root/.agents/skills/rex/SKILL.md"
+}
+
+rex_hashes() {
+  local path
+  while IFS= read -r path; do file_hash "$path"; done < <(rex_files)
+}
+
+hook_commands() {
+  jq -r '[.hooks.SessionStart[].hooks[].command] | join("\n")' "$1"
+}
+
+assert_rex_naming_off() {
+  grep -Fxq "$(rex_hook_command claude ' --feature-session-naming=false')" <(hook_commands "$rex_root/.claude/settings.json") \
+    || fail "$1: Claude's Rex hook: $(hook_commands "$rex_root/.claude/settings.json")"
+  grep -Fxq "$(rex_hook_command codex ' --feature-session-naming=false')" <(hook_commands "$rex_root/.codex/hooks.json") \
+    || fail "$1: Codex's Rex hook: $(hook_commands "$rex_root/.codex/hooks.json")"
+  local stub
+  for stub in "$rex_root/.claude/skills/rex/SKILL.md" "$rex_root/.agents/skills/rex/SKILL.md"; do
+    # shellcheck disable=SC2016 # the backticks are Markdown in the stub, not command substitution
+    grep -Fq 'Run `rex __internal skill --feature-session-naming=false` and follow' "$stub" || fail "$1: $stub"
+  done
+}
+
+oldest_snapshot() {
+  python3 "$repository_root/scripts/state.py" history \
+    --scope "$scope" --target "$1" --payload "$payload_root" --state-root "$state_root" | tail -n 1 | cut -f 1
+}
+
+rex_install_turns_naming_off_and_rollback_restores_it() {
+  local original_hashes
+  write_rex_fixture ''
+  original_hashes="$(rex_hashes)"
+  run_install >/dev/null
+  assert_rex_naming_off 'a global install left Rex naming on'
+  grep -Fxq 'mine/start.sh' <(hook_commands "$rex_root/.claude/settings.json") || fail 'turning off Rex naming changed another hook'
+  assert_jq '[.hooks.UserPromptSubmit[].hooks[].command | select(test("session-name[.]sh"))] | length == 1' "$rex_root/.claude/settings.json"
+  assert_jq '[.hooks.SessionStart[].hooks[].command | select(test("session-name[.]sh"))] | length == 1' "$rex_root/.claude/settings.json"
+
+  run_install >/dev/null
+  [[ "$(cat "$(rex_files | head -n 1)" | grep -o -- '--feature-session-naming' | wc -l | tr -d ' ')" == 1 ]] \
+    || fail "a second install repeated Rex's naming flag"
+
+  printf '\nlocal edit\n' >>"$rex_root/.agents/hooks/session-name.sh"
+  force_install=true
+  run_install >/dev/null
+  force_install=false
+  run_rollback >/dev/null
+  grep -Fq 'local edit' "$rex_root/.agents/hooks/session-name.sh" || fail 'rolling back the newest install did not restore its snapshot'
+  assert_rex_naming_off 'rolling back the newest of two installs turned Rex naming back on'
+  assert_jq '[.hooks.UserPromptSubmit[].hooks[].command | select(test("session-name[.]sh"))] | length == 1' "$rex_root/.claude/settings.json"
+
+  run_rollback "$(oldest_snapshot "$rex_root")" >/dev/null
+  [[ "$(rex_hashes)" == "$original_hashes" ]] || fail "rollback left Rex's hooks or stubs changed"
+}
+
+rex_rollback_keeps_what_rex_changed_after_the_install() {
+  local original_hashes rollback_output
+  write_rex_fixture ''
+  original_hashes="$(rex_hashes)"
+  rm -rf "$state_root/global"
+  run_install >/dev/null
+  printf 'A newer Rex rewrote this stub.\n' >>"$rex_root/.claude/skills/rex/SKILL.md"
+  jq '.hooks.SessionStart[1].hooks[0].command = "/bin/sh -c '"'"'rex __internal session-start --agent claude --newer 2>/dev/null || true'"'"'"' \
+    "$rex_root/.claude/settings.json" >"$fixture_root/rewritten" && mv "$fixture_root/rewritten" "$rex_root/.claude/settings.json"
+  rollback_output="$(run_rollback "$(oldest_snapshot "$rex_root")" 2>&1)"
+  grep -Fq 'A newer Rex rewrote this stub.' "$rex_root/.claude/skills/rex/SKILL.md" \
+    || fail 'rollback replaced a Rex stub that changed after the install'
+  grep -Fq -- '--agent claude --newer' <(hook_commands "$rex_root/.claude/settings.json") \
+    || fail "rollback replaced Claude's Rex hook that changed after the install: $(hook_commands "$rex_root/.claude/settings.json")"
+  [[ "$(rex_hashes | sed -n 2p)" == "$(sed -n 2p <<<"$original_hashes")" ]] || fail "rollback left the unchanged Codex hook flagged"
+  [[ "$(rex_hashes | sed -n 4p)" == "$(sed -n 4p <<<"$original_hashes")" ]] || fail 'rollback left the unchanged shared stub flagged'
+  grep -Fq '.claude/skills/rex/SKILL.md' <<<"$rollback_output" || fail "rollback did not say it left the changed stub: $rollback_output"
+  grep -Fq '.claude/settings.json' <<<"$rollback_output" || fail "rollback did not say it left the changed hook: $rollback_output"
+}
+
+rex_naming_values_end_up_false() {
+  local original_hashes
+  write_rex_fixture ' --feature-session-naming=true'
+  run_install >/dev/null
+  assert_rex_naming_off 'naming set to true was kept'
+
+  write_rex_fixture ' --feature-session-naming=false'
+  original_hashes="$(rex_hashes)"
+  run_install >/dev/null
+  assert_rex_naming_off 'naming already off was changed'
+  [[ "$(rex_hashes | sed -n 3,4p)" == "$(sed -n 3,4p <<<"$original_hashes")" ]] || fail 'stubs with naming already off were rewritten'
+}
+
+rex_absent_adds_nothing() {
+  rm -rf "$rex_root"
+  mkdir -p "$rex_root/.claude"
+  printf '{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"mine/start.sh"}]}]}}\n' >"$rex_root/.claude/settings.json"
+  run_install >/dev/null
+  ! grep -Fq 'feature-session-naming' "$rex_root/.claude/settings.json" || fail 'the naming flag was added without a Rex hook'
+  [[ ! -e "$rex_root/.claude/skills/rex" && ! -e "$rex_root/.agents/skills/rex" ]] || fail 'a Rex skill stub was created without Rex'
+}
+
+test_rex_session_naming_is_turned_off() {
+  scope=global
+  HOME="$rex_root"
+  export HOME
+
+  rex_install_turns_naming_off_and_rollback_restores_it
+  rex_rollback_keeps_what_rex_changed_after_the_install
+  rex_naming_values_end_up_false
+  rex_absent_adds_nothing
+
+  HOME="$previous_home"
+  export HOME
+  scope=project
+}
+
+test_project_install_skips_the_ask_while_rex_names_sessions() {
+  local rex_project="$fixture_root/rex-project" install_output user_hashes
+
+  write_rex_fixture ''
+  user_hashes="$(rex_hashes)"
+  mkdir -p "$rex_project/.claude"
+  # shellcheck disable=SC2016 # a literal hook command, expanded by Claude Code, not this shell
+  printf '{"hooks":{"UserPromptSubmit":[{"hooks":[{"type":"command","command":"sh \\"$CLAUDE_PROJECT_DIR/.agents/hooks/session-name.sh\\" prompt"}]}]}}\n' \
+    >"$rex_project/.claude/settings.json"
+  HOME="$rex_root"
+  export HOME
+  scope=project
+  caller_dir="$rex_project"
+  install_output="$(run_install 2>&1)"
+  ! grep -Fq 'session-name.sh' "$rex_project/.claude/settings.json" \
+    || fail 'a project install asked for names while user-scope Rex still asks for slugs'
+  [[ "$(grep -c 'session-name' <<<"$install_output")" == 1 ]] || fail "the skipped ask was not reported in one line: $install_output"
+  [[ "$(rex_hashes)" == "$user_hashes" ]] || fail 'a project install changed user-scope Rex files'
+
+  scope=global
+  run_install >/dev/null
+  scope=project
+  run_install >/dev/null
+  assert_jq '[.hooks.UserPromptSubmit[].hooks[].command | select(test("session-name[.]sh"))] | length == 1' "$rex_project/.claude/settings.json"
+
+  HOME="$previous_home"
+  export HOME
+  caller_dir="$project_root"
+}
+
 test_doctor_passes_on_the_installed_project() {
   scope=project
   caller_dir="$project_root"
@@ -586,6 +757,8 @@ main() {
   test_fresh_install_rolls_back_to_nothing
   test_upgrade_updates_unmodified_managed_files
   test_global_install
+  test_rex_session_naming_is_turned_off
+  test_project_install_skips_the_ask_while_rex_names_sessions
   test_installed_entry_points_write_no_bytecode
   test_install_removes_bytecode_caches
   test_doctor_passes_on_the_installed_project

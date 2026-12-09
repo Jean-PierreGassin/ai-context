@@ -1,0 +1,481 @@
+from __future__ import annotations
+
+import contextlib
+import fnmatch
+import json
+import os
+import pathlib
+import re
+import shlex
+import shutil
+import sqlite3
+import subprocess
+import sys
+import urllib.parse
+from typing import Any
+
+from agent_hooks import event, locations, repository, state
+
+HOOK_NAME = "session-name"
+REX_TIMEOUT_SECONDS = 3
+UNIX_SERVER = "unix://"
+PART_COUNT = 3
+ASK_LIMIT = 3
+TITLE_ATTEMPTS = 2
+REJECTION_LIMIT = 2
+JOB_ID_LENGTH = 8
+SET_ARGUMENT_COUNT = 3
+USAGE_STATUS = 2
+SEPARATOR = " - "
+TICKET_KEY = re.compile(r"[A-Z][A-Z0-9]+-[0-9]+")
+CAPITAL = re.compile(r"[A-Z]")
+SLUG = re.compile(r"[a-z0-9]+(-[a-z0-9]+)+")
+WORD_START = re.compile(r"(^|[-_ ])([a-z])")
+KINDS = ("Bug fix", "Feature", "Refactor", "Docs", "Spike")
+KIND_LIST = ", ".join(KINDS[:-1]) + " or " + KINDS[-1]
+EXAMPLE = "ABC-140 - Report export - adjusting the gate"
+FORMAT = "`<TICKET-KEY> - <Area> - <what it does>`, or `<Area> - <Kind> - <what it does>` without a ticket"
+EXAMPLES = "`" + EXAMPLE + "` or `Billing - Bug fix - invoice rounding`"
+RULES = (
+    "Area starts with a capital letter and is the app or topic. Kind is the type of change, one of " + KIND_LIST + ", written exactly so. "
+    "Neither is a path or a lowercase-hyphen slug."
+)
+
+
+def problem(name: str) -> str:
+    parts = name.split(SEPARATOR)
+
+    if not name.isprintable():
+        return "it must be one line of plain text"
+
+    if len(parts) != PART_COUNT:
+        return "it needs three parts separated by ` - `"
+
+    if any(not part or part != part.strip() for part in parts):
+        return "a part is empty or has extra spaces"
+
+    if any("/" in part or SLUG.fullmatch(part) for part in parts[:-1]):
+        return "the area or kind is a path or a lowercase-hyphen slug"
+
+    has_ticket = bool(TICKET_KEY.fullmatch(parts[0]))
+    area = parts[1] if has_ticket else parts[0]
+
+    if not CAPITAL.match(area):
+        return "the area must start with a capital letter"
+
+    return "" if has_ticket or parts[1] in KINDS else "the kind must be one of " + KIND_LIST
+
+
+def tab_label(name: str) -> str:
+    parts = name.split(SEPARATOR)
+    kind = parts[0] if TICKET_KEY.fullmatch(parts[0]) else parts[1]
+
+    return kind + SEPARATOR + parts[-1]
+
+
+def main_checkout(directory: str) -> str:
+    common = repository.git(directory, "rev-parse", "--path-format=absolute", "--git-common-dir") if os.path.isdir(directory) else ""
+
+    if not common:
+        return ""
+
+    path = pathlib.Path(common)
+
+    return str(path.parent) if path.name == ".git" else repository.toplevel(directory)
+
+
+def listed_areas() -> list[tuple[str, list[str]]]:
+    config = locations.config_file(HOOK_NAME)
+    lines = config.read_text().splitlines() if config.is_file() else []
+    areas = []
+
+    for line in lines:
+        area, _, globs = line.partition(":")
+
+        if area.strip() and not area.lstrip().startswith("#"):
+            areas.append((area.strip(), [os.path.expanduser(glob) for glob in globs.split()]))
+
+    return areas
+
+
+def area_for(directory: str) -> str:
+    checkout = main_checkout(directory)
+
+    if not checkout:
+        return ""
+
+    for area, globs in listed_areas():
+        if any(fnmatch.fnmatch(checkout, glob) or fnmatch.fnmatch(checkout, os.path.realpath(glob)) for glob in globs):
+            return area
+
+    return WORD_START.sub(lambda match: match.group(1) + match.group(2).upper(), os.path.basename(checkout))
+
+
+def stored_area(stored: dict[str, Any], directory: str) -> str:
+    if "area" not in stored:
+        stored["area"] = area_for(directory)
+
+    return str(stored["area"])
+
+
+def is_headless() -> bool:
+    entrypoint = os.environ.get("CLAUDE_CODE_ENTRYPOINT", "cli")
+
+    return entrypoint.startswith("sdk-") or entrypoint == "mcp"
+
+
+def store(session_id: str) -> state.JsonStore:
+    return state.JsonStore(HOOK_NAME, event.file_safe(session_id))
+
+
+def custom_titles(transcript_path: str) -> list[str]:
+    titles: list[str] = []
+
+    try:
+        with open(transcript_path, encoding="utf-8") as transcript:
+            lines = [line for line in transcript if '"custom-title"' in line]
+    except OSError:
+        return titles
+
+    for line in lines:
+        try:
+            record = json.loads(line)
+        except ValueError:
+            continue
+
+        if isinstance(record, dict) and record.get("type") == "custom-title":
+            titles.append(str(record.get("customTitle") or ""))
+
+    return titles
+
+
+def job_state_path(session_id: str) -> pathlib.Path:
+    config = pathlib.Path(os.environ.get("CLAUDE_CONFIG_DIR") or pathlib.Path.home() / ".claude")
+
+    return config / "jobs" / event.file_safe(session_id)[:JOB_ID_LENGTH] / "state.json"
+
+
+def load_job(session_id: str) -> dict[str, Any]:
+    try:
+        job = json.loads(job_state_path(session_id).read_text())
+    except (OSError, ValueError):
+        return {}
+
+    return job if isinstance(job, dict) and job.get("sessionId") == session_id else {}
+
+
+def named_by_user(session_id: str, transcript_path: str) -> bool:
+    return load_job(session_id).get("nameSource") == "user" or bool(custom_titles(transcript_path))
+
+
+def ask(session_id: str, area: str) -> str:
+    script = str(pathlib.Path(__file__).resolve().parents[1] / "session-name.sh")
+    command = " ".join(shlex.quote(word) for word in ("sh", script, "set", session_id, EXAMPLE))
+    area_hint = " The area for this repository is `" + area + "`." if area else ""
+
+    return (
+        "Name this session once a request identifies the work (a greeting is not enough), before anything else that turn. "
+        "It is named once and keeps that name. Format: " + FORMAT + ", such as " + EXAMPLES + ". " + RULES + area_hint + " "
+        "It sets the session title and, inside a terminal multiplexer it knows, the tab label `<Kind> - <what it does>` "
+        "and, for a session that still has the label Rex generated, the session label to the area. "
+        "Do not rename the session or tab any other way. Run, with your name in place of the example, quoted for the shell: `" + command + "`"
+    )
+
+
+def is_alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+
+    return True
+
+
+def owner_pid() -> int:
+    return int(os.environ.get("CLAUDE_PID") or os.getppid())
+
+
+def claim_terminal(session_id: str) -> None:
+    block = os.environ.get("REX_BLOCK", "")
+
+    if not block or os.environ.get("CLAUDE_CODE_ENTRYPOINT", "cli") != "cli":
+        return
+
+    pid = owner_pid()
+
+    def claim(claims: dict[str, Any]) -> None:
+        owner = claims.get(block) or {}
+        is_other_live_owner = owner.get("session") != session_id and owner.get("pid") != pid and is_alive(int(owner.get("pid") or 0))
+
+        if not owner or not is_other_live_owner:
+            claims[block] = {"session": session_id, "pid": pid}
+
+    state.JsonStore(HOOK_NAME, "terminals").update(claim)
+
+
+def terminal_owner(session_id: str) -> dict[str, Any]:
+    owner = state.JsonStore(HOOK_NAME, "terminals").load().get(os.environ.get("REX_BLOCK", "")) or {}
+
+    return owner if owner.get("session") == session_id else {}
+
+
+def rex_session_view(location: dict[str, Any]) -> dict[str, Any]:
+    rex_session = str(location.get("session_id") or "")
+    completed = run_rex("session", "inspect", rex_session, "--json") if rex_session else None
+
+    try:
+        view = json.loads(completed.stdout) if completed and completed.returncode == 0 else {}
+    except ValueError:
+        return {}
+
+    return view if isinstance(view, dict) else {}
+
+
+def is_unnamed(stored: dict[str, Any], session_id: str, transcript_path: str) -> bool:
+    if stored.get("name") or stored.get("rejections", 0) >= REJECTION_LIMIT:
+        return False
+
+    return not named_by_user(session_id, transcript_path)
+
+
+def on_start(hook_event: dict[str, Any]) -> None:
+    session_id = str(hook_event.get("session_id") or "")
+
+    if is_headless() or not session_id:
+        return
+
+    claim_terminal(session_id)
+    transcript_path = str(hook_event.get("transcript_path") or "")
+    directory = str(hook_event.get("cwd") or os.getcwd())
+
+    def remember(stored: dict[str, Any]) -> dict[str, Any]:
+        stored.update(transcript=transcript_path, area=area_for(directory))
+        return dict(stored)
+
+    stored = store(session_id).update(remember)
+
+    if hook_event.get("source") == "compact" and is_unnamed(stored, session_id, transcript_path):
+        print(json.dumps({"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": ask(session_id, stored["area"])}}))
+
+
+def title_output(stored: dict[str, Any]) -> dict[str, Any]:
+    name = stored["name"]
+
+    if stored.get("title_settled"):
+        return {}
+
+    if stored.get("title_attempts", 0) and name in custom_titles(stored.get("transcript", "")):
+        stored["title_settled"] = "confirmed"
+        return {}
+
+    if stored.get("title_attempts", 0) < TITLE_ATTEMPTS:
+        stored["title_attempts"] = stored.get("title_attempts", 0) + 1
+        return {"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "sessionTitle": name}}
+
+    stored["title_settled"] = "unconfirmed"
+
+    return {"systemMessage": "The session title did not change to " + json.dumps(name) + "; set it with /rename " + name}
+
+
+def on_prompt(hook_event: dict[str, Any]) -> None:
+    session_id = str(hook_event.get("session_id") or "")
+
+    if is_headless() or not session_id:
+        return
+
+    def decide(stored: dict[str, Any]) -> dict[str, Any]:
+        stored["transcript"] = str(hook_event.get("transcript_path") or stored.get("transcript") or "")
+
+        if stored.get("name"):
+            return title_output(stored)
+
+        if stored.get("asks", 0) >= ASK_LIMIT or not is_unnamed(stored, session_id, stored["transcript"]):
+            return {}
+
+        stored["asks"] = stored.get("asks", 0) + 1
+        area = stored_area(stored, str(hook_event.get("cwd") or os.getcwd()))
+
+        return {"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": ask(session_id, area)}}
+
+    output = store(session_id).update(decide)
+
+    if output:
+        print(json.dumps(output))
+
+
+def run_rex(*arguments: str) -> subprocess.CompletedProcess[str] | None:
+    try:
+        return subprocess.run(
+            ["rex", *arguments],
+            capture_output=True,
+            text=True,
+            timeout=REX_TIMEOUT_SECONDS,
+            stdin=subprocess.DEVNULL,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+
+
+def rex_location() -> dict[str, Any]:
+    completed = run_rex("whoami", "--json")
+
+    try:
+        location = json.loads(completed.stdout) if completed and completed.returncode == 0 else {}
+    except ValueError:
+        return {}
+
+    return location if isinstance(location, dict) else {}
+
+
+def renamed(*arguments: str) -> bool:
+    completed = run_rex(*arguments)
+
+    return bool(completed) and completed.returncode == 0
+
+
+def rename_rex(session_id: str, name: str) -> str:
+    if not os.environ.get("REX_BLOCK") or not shutil.which("rex"):
+        return ""
+
+    owner = terminal_owner(session_id)
+
+    if not owner:
+        return " Rex labels are unchanged: this terminal belongs to another session."
+
+    location = rex_location()
+    rex_session = str(location.get("session_id") or "")
+    rex_window = str(location.get("window_id") or "")
+
+    if not rex_session or not rex_window:
+        return " Rex could not find this terminal, so its labels are unchanged."
+
+    renamed_tab = renamed("window", "rename", rex_window, tab_label(name))
+    area = store(session_id).update(lambda stored: stored_area(stored, os.getcwd()))
+
+    if not may_label_session(location, area):
+        return " Renamed the Rex tab; the session label stays as it is." if renamed_tab else " Rex refused the tab label; carry on with the task."
+
+    renamed_session = renamed("session", "rename", rex_session, area)
+    outcomes = {
+        (True, True): " Renamed the Rex tab and labelled the session " + json.dumps(area) + ".",
+        (True, False): " Labelled the Rex session " + json.dumps(area) + ", but Rex refused the tab label.",
+        (False, True): " Renamed the Rex tab, but Rex refused the session label.",
+        (False, False): " Rex refused both labels; carry on with the task.",
+    }
+
+    return outcomes[(renamed_session, renamed_tab)]
+
+
+def may_label_session(location: dict[str, Any], area: str) -> bool:
+    label = rex_session_view(location).get("label")
+
+    return bool(area) and isinstance(label, str) and saved_label(str(location.get("session_id") or "")) == (label, 1)
+
+
+def server_snapshot() -> pathlib.Path | None:
+    server = os.environ.get("REX_SERVER", "")
+
+    if not server.startswith(UNIX_SERVER):
+        return None
+
+    servers = pathlib.Path(urllib.parse.unquote(server.removeprefix(UNIX_SERVER))).parent / "servers"
+    matches = [runtime.parent for runtime in servers.glob("*/runtime.json") if runtime_endpoint(runtime) == server]
+
+    return matches[0] / "snapshot" / "snapshot.db" if len(matches) == 1 else None
+
+
+def runtime_endpoint(runtime: pathlib.Path) -> str:
+    try:
+        recorded = json.loads(runtime.read_text())
+    except (OSError, ValueError):
+        return ""
+
+    return str(recorded.get("endpoint") or "") if isinstance(recorded, dict) else ""
+
+
+def saved_label(rex_session: str) -> tuple[Any, ...]:
+    snapshot = server_snapshot()
+
+    if not rex_session or not snapshot or not snapshot.is_file():
+        return ()
+
+    try:
+        with contextlib.closing(sqlite3.connect(snapshot.as_uri() + "?mode=ro", uri=True, timeout=REX_TIMEOUT_SECONDS)) as connection:
+            row = connection.execute("select label, label_is_default from sessions where id = ?", (rex_session,)).fetchone()
+    except sqlite3.Error:
+        return ()
+
+    return tuple(row) if row else ()
+
+
+def count_rejection(stored: dict[str, Any]) -> int:
+    stored["rejections"] = stored.get("rejections", 0) + 1
+
+    return stored["rejections"]
+
+
+def refusal(session_id: str, name: str) -> str:
+    stored = store(session_id).load()
+
+    if is_headless():
+        return "Headless and SDK sessions are not named."
+
+    caller = os.environ.get("CLAUDE_CODE_SESSION_ID", "")
+
+    if caller and caller != session_id:
+        return json.dumps(session_id) + " is not this session's id; run the command again with " + json.dumps(caller) + "."
+
+    if stored.get("name"):
+        return "This session is already named " + json.dumps(stored["name"]) + "; only the user renames it."
+
+    if named_by_user(session_id, str(stored.get("transcript") or "")):
+        return "The user already named this session; leave the name as it is."
+
+    found = problem(name)
+
+    if not found:
+        return ""
+
+    message = "Rejected " + json.dumps(name) + ": " + found + "."
+
+    if store(session_id).update(count_rejection) >= REJECTION_LIMIT:
+        return message + " The session stays unnamed; carry on with the task."
+
+    return message + " Try once more in the format " + FORMAT + ", such as " + EXAMPLES + ". " + RULES
+
+
+def set_name(session_id: str, name: str) -> int:
+    if not session_id.strip():
+        print("A session id is required.", file=sys.stderr)
+        return USAGE_STATUS
+
+    refused = refusal(session_id, name)
+
+    if refused:
+        print(refused, file=sys.stderr)
+        return 1
+
+    store(session_id).update(lambda stored: stored.update(name=name))
+    print("Named the session " + json.dumps(name) + ". The session title changes at the next prompt." + rename_rex(session_id, name))
+
+    return 0
+
+
+def main(arguments: list[str]) -> int:
+    if arguments[:1] == ["set"] and len(arguments) == SET_ARGUMENT_COUNT:
+        return set_name(arguments[1], arguments[2])
+
+    if arguments[:1] == ["prompt"]:
+        on_prompt(event.read_event())
+        return 0
+
+    if arguments[:1] == ["start"]:
+        on_start(event.read_event())
+        return 0
+
+    print("usage: session-name.sh start|prompt < event | session-name.sh set <session-id> '<name>'", file=sys.stderr)
+
+    return USAGE_STATUS
