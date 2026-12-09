@@ -11,21 +11,23 @@ REASON = "Merging is the user's call. Ask them first."
 HEADLESS_ENTRYPOINTS = ("sdk-", "mcp")
 GH_TIMEOUT_SECONDS = 3
 UNKNOWN_REPOSITORY = ""
-PULL_REQUEST_MERGE = ["pr", "merge"]
-MERGE_ARGUMENTS_START = 1 + len(PULL_REQUEST_MERGE)
-API_SUBCOMMAND = ["api"]
-API_ARGUMENTS_START = 1 + len(API_SUBCOMMAND)
+GH_RESOLVED_TO_REMOTE = "base"
 MERGE_OPTIONS_WITH_VALUES = frozenset(
     {"-R", "--repo", "-b", "--body", "-F", "--body-file", "-t", "--subject", "-A", "--author-email", "--match-head-commit"}
 )
 API_OPTIONS_WITH_VALUES = frozenset(
     {"-X", "--method", "-H", "--header", "-f", "--raw-field", "-F", "--field", "--input", "-q", "--jq", "-t", "--template", "--hostname", "--cache", "-p", "--preview"}
 )
-PUSH_OPTIONS_WITH_VALUES = frozenset({"--repo", "--receive-pack", "--exec", "-o", "--push-option"})
+API_FIELD_OPTIONS = ("-f", "--raw-field", "-F", "--field")
+API_MERGE_METHODS = {"pulls": "PUT", "merges": "POST"}
+GRAPHQL_ENDPOINT = "graphql"
+GRAPHQL_MERGE_MUTATION = re.compile(r"\b(?:mergePullRequest|enablePullRequestAutoMerge)\b")
 PUSH_EVERY_BRANCH = {"--all", "--mirror", "--branches"}
+PUSH_DRY_RUN = {"--dry-run", "-n"}
+PUSH_TAGS = "--tags"
 REPOSITORY_URL = re.compile(r"(?:^|[/:])(?P<owner>[\w.-]+)/(?P<name>[\w.-]+?)(?:\.git)?/?$")
 PULL_REQUEST_URL = re.compile(r"/(?P<owner>[\w.-]+)/(?P<name>[\w.-]+)/pull/\d+")
-API_MERGE_PATH = re.compile(r"^/?repos/(?P<owner>[^/]+)/(?P<name>[^/]+)/pulls/\d+/merge/?$")
+API_MERGE_PATH = re.compile(r"^(?:https?://[^/]+/(?:api/v3/)?)?/?repos/(?P<owner>[^/]+)/(?P<name>[^/]+)/(?P<resource>pulls/\d+/merge|merges)/?$")
 PLACEHOLDERS = {"{owner}", ":owner", "{repo}", ":repo"}
 BRANCH_REF_PREFIX = "refs/heads/"
 
@@ -61,36 +63,67 @@ def gh_default_repository(command: shell.SimpleCommand) -> str:
     if command.directory is None:
         return UNKNOWN_REPOSITORY
 
-    resolved = repository.git(command.directory, "config", "--get-regexp", r"^remote\..*\.gh-resolved$").splitlines()
-    remotes = [key.removeprefix("remote.").removesuffix(".gh-resolved") for key, _, value in (line.partition(" ") for line in resolved) if value == "base"]
+    for line in repository.git(command.directory, "config", "--get-regexp", r"^remote\..*\.gh-resolved$").splitlines():
+        key, _, resolved = line.partition(" ")
+        remote = key.removeprefix("remote.").removesuffix(".gh-resolved")
 
-    return remote_repository(command.directory, remotes[0] if remotes else "origin")
+        if resolved:
+            return remote_repository(command.directory, remote) if resolved == GH_RESOLVED_TO_REMOTE else repository_from_url(resolved)
+
+    return remote_repository(command.directory, "origin")
 
 
-def pull_request_merge(command: shell.SimpleCommand) -> str:
-    arguments = shell.parse_arguments(command.words[MERGE_ARGUMENTS_START:], MERGE_OPTIONS_WITH_VALUES)
+def pull_request_merge(command: shell.SimpleCommand) -> Iterator[str]:
+    if command.words[1:2] != ["pr"]:
+        return
+
+    arguments = shell.parse_arguments(command.words[2:], MERGE_OPTIONS_WITH_VALUES)
+
+    if arguments.operands[:1] != ["merge"]:
+        return
+
     named = arguments.value("-R", "--repo")
-    urls = [match for match in map(PULL_REQUEST_URL.search, arguments.operands) if match]
+    urls = [match for match in map(PULL_REQUEST_URL.search, arguments.operands[1:]) if match]
 
     if named:
-        return repository_from_url(named)
+        yield repository_from_url(named)
+    elif urls:
+        yield (urls[0]["owner"] + "/" + urls[0]["name"]).lower()
+    else:
+        yield gh_default_repository(command)
 
-    if urls:
-        return (urls[0]["owner"] + "/" + urls[0]["name"]).lower()
 
-    return gh_default_repository(command)
+def file_text(directory: str | None, path: str) -> str:
+    try:
+        with open(os.path.join(directory or "", path), errors="replace") as source:
+            return source.read()
+    except OSError:
+        return ""
+
+
+def request_bodies(command: shell.SimpleCommand, arguments: shell.Arguments) -> list[str]:
+    fields = [value.partition("=")[2] for option in API_FIELD_OPTIONS for value in arguments.values.get(option, [])]
+    files = [field.removeprefix("@") for field in fields if field.startswith("@")] + arguments.values.get("--input", [])
+
+    return fields + [file_text(command.directory, path) for path in files]
 
 
 def api_merge(command: shell.SimpleCommand) -> Iterator[str]:
-    arguments = shell.parse_arguments(command.words[API_ARGUMENTS_START:], API_OPTIONS_WITH_VALUES)
-    paths = [match for match in map(API_MERGE_PATH.match, arguments.operands) if match]
-
-    if not paths or arguments.value("-X", "--method").upper() != "PUT":
+    if command.words[1:2] != ["api"]:
         return
 
-    owner, name = paths[0]["owner"], paths[0]["name"]
+    arguments = shell.parse_arguments(command.words[2:], API_OPTIONS_WITH_VALUES)
+    bodies = request_bodies(command, arguments)
+    method = arguments.value("-X", "--method").upper() or ("POST" if bodies else "GET")
 
-    yield gh_default_repository(command) if {owner, name} & PLACEHOLDERS else (owner + "/" + name).lower()
+    for endpoint in arguments.operands:
+        match = API_MERGE_PATH.match(endpoint)
+
+        if endpoint == GRAPHQL_ENDPOINT and any(GRAPHQL_MERGE_MUTATION.search(body) for body in bodies):
+            yield UNKNOWN_REPOSITORY
+        elif match and method == API_MERGE_METHODS[match["resource"].partition("/")[0]]:
+            owner, name = match["owner"], match["name"]
+            yield gh_default_repository(command) if {owner, name} & PLACEHOLDERS else (owner + "/" + name).lower()
 
 
 def default_branch(directory: str, remote: str, target: str) -> str:
@@ -121,7 +154,7 @@ def destination(refspec: str, current_branch: str) -> str:
 
 
 def push_to_default_branch(command: shell.SimpleCommand, allowed: set[str]) -> Iterator[str]:
-    global_options, subcommand, push_words = shell.git_invocation(command.words)
+    global_options, subcommand, push_words = shell.git_invocation(shell.without_redirects(command.words))
 
     if subcommand != "push":
         return
@@ -133,26 +166,32 @@ def push_to_default_branch(command: shell.SimpleCommand, allowed: set[str]) -> I
         yield UNKNOWN_REPOSITORY
         return
 
-    arguments = shell.parse_arguments(push_words, PUSH_OPTIONS_WITH_VALUES)
-    current_branch = repository.git(directory, "branch", "--show-current")
-    upstream_remote = repository.git(directory, "config", "branch." + current_branch + ".remote") if current_branch else ""
-    remote = arguments.operands[0] if arguments.operands else upstream_remote or "origin"
+    arguments = shell.parse_arguments(push_words, shell.PUSH_OPTIONS_WITH_VALUES)
+    remote_operand, *refspecs = arguments.operands or [""]
+    push_remote, push_branch = repository.push_destination(directory, *global_options.values.get("-c", []))
+    pushes_every_branch = bool(arguments.flags & PUSH_EVERY_BRANCH)
+    moves_no_branch = not refspecs and not pushes_every_branch and (PUSH_TAGS in arguments.flags or not push_branch)
+
+    if arguments.flags & PUSH_DRY_RUN or moves_no_branch:
+        return
+
+    remote = remote_operand or push_remote or "origin"
     target = remote_repository(directory, remote)
 
     if target in allowed:
         return
 
     branch = default_branch(directory, remote, target)
-    refspecs = arguments.operands[1:] or [current_branch]
+    current_branch = repository.git(directory, "branch", "--show-current")
+    destinations = [destination(refspec, current_branch) for refspec in refspecs] or [push_branch]
 
-    if not branch or arguments.flags & PUSH_EVERY_BRANCH or any(destination(refspec, current_branch) == branch for refspec in refspecs):
+    if not branch or pushes_every_branch or branch in destinations:
         yield target
 
 
 def merges(command: shell.SimpleCommand, allowed: set[str]) -> Iterator[str]:
-    if command.name == "gh" and command.words[1:MERGE_ARGUMENTS_START] == PULL_REQUEST_MERGE:
-        yield pull_request_merge(command)
-    elif command.name == "gh" and command.words[1:API_ARGUMENTS_START] == API_SUBCOMMAND:
+    if command.name == "gh":
+        yield from pull_request_merge(command)
         yield from api_merge(command)
     elif command.name == "git":
         yield from push_to_default_branch(command, allowed)

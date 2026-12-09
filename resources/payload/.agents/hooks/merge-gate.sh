@@ -9,7 +9,7 @@ esac
 command="$(printf '%s' "$input" | grep -oE '"command"[[:space:]]*:[[:space:]]*"([^"\\]|\\.)*"')"
 
 case "$command" in
-  *merge* | *push*) ;;
+  *merge* | *Merge* | *push*) ;;
   *) exit 0 ;;
 esac
 

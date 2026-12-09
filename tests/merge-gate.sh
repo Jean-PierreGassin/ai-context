@@ -32,6 +32,7 @@ repository() {
   git -C "$path" remote add origin "$url"
   git -C "$path" update-ref "refs/remotes/origin/$default_branch" HEAD
   git -C "$path" symbolic-ref "refs/remotes/origin/HEAD" "refs/remotes/origin/$default_branch"
+  git -C "$path" branch -q -u "origin/$default_branch"
 }
 
 repository "$shop" git@github.com:acme/shop.git trunk
@@ -74,13 +75,25 @@ expect 'a merge behind timeout is denied' deny "$(decision 'timeout -k 5 60 gh p
 expect 'a merge behind nice is denied' deny "$(decision 'nice -n 5 gh pr merge 12')"
 expect 'a merge inside sh -c is denied' deny "$(decision "sh -c 'gh pr merge 12'")"
 expect 'a merge inside bash -lc is denied' deny "$(decision "bash -lc \"cd $other && gh pr merge 3\"")"
+expect 'a merge inside bash with long options is denied' deny "$(decision "bash --norc --rcfile /dev/null -c 'gh pr merge 12'")"
+expect 'a merge inside bash with -o is denied' deny "$(decision "bash -o pipefail -c 'gh pr merge 12'")"
+expect 'a merge inside bash with combined flags is denied' deny "$(decision "bash -euo pipefail -c 'gh pr merge 12'")"
+expect 'a merge inside sh -ec is denied' deny "$(decision "sh -ec 'gh pr merge 12'")"
+expect 'a merge with repository flags before merge is denied' deny "$(decision 'gh pr -R acme/other merge 3')"
 expect 'a merge after another command is denied' deny "$(decision 'gh pr view 12 && gh pr merge 12')"
 expect 'merging through the API is denied' deny "$(decision 'gh api -X PUT repos/acme/shop/pulls/12/merge')"
 expect 'merging through the API with placeholders is denied' deny "$(decision 'gh api --method=PUT repos/{owner}/{repo}/pulls/12/merge -f merge_method=squash')"
+expect 'merging through the full API URL is denied' deny "$(decision 'gh api -X PUT https://api.github.com/repos/acme/shop/pulls/12/merge')"
+expect 'merging through GraphQL is denied' deny "$(decision "gh api graphql -f query='mutation { mergePullRequest(input: {pullRequestId: \"x\"}) { clientMutationId } }'")"
+expect 'enabling auto-merge through GraphQL is denied' deny "$(decision "gh api graphql -F query='mutation { enablePullRequestAutoMerge(input: {pullRequestId: \"x\"}) { clientMutationId } }'")"
+expect 'a GraphQL query is left alone' none "$(decision "gh api graphql -f query='query { viewer { login } }'")"
+expect 'merging branches through the API is denied' deny "$(decision 'gh api repos/acme/shop/merges -f base=trunk -f head=feature')"
+expect 'merging branches through the API with POST is denied' deny "$(decision 'gh api -X POST repos/acme/shop/merges --input body.json')"
 expect 'reading the merge status through the API is left alone' none "$(decision 'gh api repos/acme/shop/pulls/12/merge')"
 
 printf 'acme/shop\n' >"$allowed"
 expect 'an allowed repository merges headless' none "$(decision 'gh pr merge 12')"
+expect 'a repository flag before merge decides' none "$(decision 'gh pr --repo acme/shop merge 3')"
 expect 'an allowed repository merges through the API' none "$(decision 'gh api -X PUT repos/{owner}/{repo}/pulls/12/merge')"
 expect 'the -R repository decides' deny "$(decision 'gh pr merge 12 -R acme/other')"
 expect 'GH_REPO decides' deny "$(decision 'GH_REPO=acme/other gh pr merge 12')"
@@ -93,6 +106,11 @@ git -C "$shop" config remote.upstream.gh-resolved base
 expect 'the gh default repository decides' deny "$(decision 'gh pr merge 12')"
 printf 'acme/base\n' >"$allowed"
 expect 'an allowed gh default repository merges headless' none "$(decision 'gh pr merge 12')"
+git -C "$shop" config remote.upstream.gh-resolved acme/fork-base
+expect 'a gh default repository named in full decides' deny "$(decision 'gh pr merge 12')"
+printf 'acme/fork-base\n' >"$allowed"
+expect 'an allowed gh default repository named in full merges headless' none "$(decision 'gh pr merge 12')"
+expect 'API placeholders use the gh default repository named in full' none "$(decision 'gh api -X PUT repos/{owner}/{repo}/pulls/12/merge')"
 git -C "$shop" remote remove upstream
 rm "$allowed"
 
@@ -102,11 +120,26 @@ expect 'deleting the default branch is denied' deny "$(decision 'git push origin
 expect 'pushing the default branch by name is denied' deny "$(decision 'git push origin +trunk')"
 expect 'pushing every branch is denied' deny "$(decision 'git push --all origin')"
 expect 'a bare push from the default branch is denied' deny "$(decision 'git push')"
+expect 'a push with redirects is denied' deny "$(decision 'git push origin HEAD:trunk >/dev/null 2>&1')"
+expect 'redirects are not read as refspecs' none "$(decision 'git push origin HEAD:develop 2>&1')"
+expect 'pushing tags alone is left alone' none "$(decision 'git push --tags')"
+expect 'pushing tags to a remote is left alone' none "$(decision 'git push origin --tags')"
+expect 'a dry run is left alone' none "$(decision 'git push --dry-run origin HEAD:trunk')"
+expect 'deleting the default branch with --delete is denied' deny "$(decision 'git push --delete origin trunk')"
 expect 'a push hidden after another command is denied' deny "$(decision 'gh pr merge 12 --auto || git push --force origin HEAD:trunk')"
 expect 'the default branch comes from the pushed repository' deny "$(decision "git -C $other push origin HEAD:develop")"
 expect 'a branch named like another default branch is left alone' none "$(decision 'git push origin HEAD:develop')"
+git -C "$shop" switch -q -c release --track origin/trunk
+expect 'a bare push that push.default sends to the default branch is denied' deny "$(decision 'git -c push.default=upstream push')"
+git -C "$shop" config push.default upstream
+expect 'push.default from the repository decides' deny "$(decision 'git push')"
+git -C "$shop" config push.default current
+expect 'a bare push that push.default sends to another branch is left alone' none "$(decision 'git push')"
+git -C "$shop" config --unset push.default
 git -C "$shop" switch -q -c feature
 expect 'a bare push from a feature branch is left alone' none "$(decision 'git push')"
+expect 'a redirect target is not read as a refspec' none "$(decision 'git push origin HEAD:feature > trunk')"
+expect 'a redirect is not read as the remote' none "$(decision 'git push >/dev/null 2>&1')"
 expect 'a feature branch push is left alone' none "$(decision 'git push -u origin feature')"
 expect 'an interactive push is left to the permission flow' none "$(CLAUDE_CODE_ENTRYPOINT=cli decision 'git push origin HEAD:trunk')"
 printf 'acme/shop\n' >"$allowed"
