@@ -7,6 +7,7 @@ import os
 import pathlib
 import re
 import shlex
+import signal
 import subprocess
 import sys
 import tempfile
@@ -45,6 +46,10 @@ LINTERS_PATH = CHECKS_DIRECTORY.parent / "linters" / "linters.py"
 NOTICES_VARIABLE = "VERIFY_CHANGES_NOTICES"
 REENTRY_VARIABLE = "AGENTS_LINTERS_ACTIVE"
 ROOT_KEY_LENGTH = 16
+SIGNAL_EXIT_BASE = 128
+STOP_GRACE_SECONDS = 1
+LIVE_CHECKS: set[int] = set()
+LIVE_CHECKS_LOCK = threading.RLock()
 
 
 @dataclass(frozen=True)
@@ -128,6 +133,52 @@ def matching_checks(config: Config, phase: str, root: str, files: list[str]) -> 
             yield check, matching_files
 
 
+def stop_group(group: int) -> None:
+    with contextlib.suppress(ProcessLookupError, PermissionError):
+        os.killpg(group, signal.SIGTERM)
+
+
+def stopped(signal_number: int, _frame: object) -> None:
+    with LIVE_CHECKS_LOCK:
+        for group in list(LIVE_CHECKS):
+            stop_group(group)
+
+    os._exit(SIGNAL_EXIT_BASE + signal_number)
+
+
+def stop_checks_on_signal() -> None:
+    if threading.current_thread() is threading.main_thread():
+        for signal_number in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+            signal.signal(signal_number, stopped)
+
+
+def run_grouped(command: list[str], timeout: float, **options: Any) -> subprocess.CompletedProcess[str]:
+    with LIVE_CHECKS_LOCK:
+        process = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True, **options)
+        LIVE_CHECKS.add(process.pid)
+
+    try:
+        with process:
+            try:
+                stdout, stderr = process.communicate(timeout=timeout)
+            except subprocess.TimeoutExpired:
+                stop_group(process.pid)
+
+                try:
+                    process.communicate(timeout=STOP_GRACE_SECONDS)
+                except subprocess.TimeoutExpired:
+                    with contextlib.suppress(ProcessLookupError, PermissionError):
+                        os.killpg(process.pid, signal.SIGKILL)
+                    process.communicate()
+
+                raise
+    finally:
+        with LIVE_CHECKS_LOCK:
+            LIVE_CHECKS.discard(process.pid)
+
+    return subprocess.CompletedProcess(command, process.returncode, stdout, stderr)
+
+
 def run_check(config: Config, root: str, check: Check, files: list[str], environment: dict[str, str]) -> str:
     quoted_files = " ".join(shlex.quote(file) for file in files)
     script = check.command.replace("$FILES", quoted_files)
@@ -136,15 +187,11 @@ def run_check(config: Config, root: str, check: Check, files: list[str], environ
     timeout_seconds = CHECK_TIMEOUT_SECONDS[check.phase]
 
     try:
-        completed = subprocess.run(
+        completed = run_grouped(
             ["nice", "-n", "10", "bash", "-c", prefix + script],
+            timeout_seconds,
             cwd=root,
             env={**os.environ, **environment, "VERIFY_CHANGES_PHASE": check.phase},
-            capture_output=True,
-            text=True,
-            timeout=timeout_seconds,
-            stdin=subprocess.DEVNULL,
-            check=False,
         )
     except subprocess.TimeoutExpired:
         return check.command + ": timed out after " + str(timeout_seconds) + "s"
@@ -801,6 +848,8 @@ def main(arguments: list[str]) -> int:
 
     if phase == "session-start":
         return warm_linters(event.read_event())
+
+    stop_checks_on_signal()
 
     with collecting_notices():
         if phase == "handoff":

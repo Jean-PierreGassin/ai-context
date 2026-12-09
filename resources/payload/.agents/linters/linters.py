@@ -14,6 +14,7 @@ import sys
 import threading
 import time
 import tomllib
+import urllib.request
 from collections import defaultdict
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager, suppress
@@ -31,7 +32,9 @@ FORMATS_PATH = LINTERS_DIRECTORY / "formats.toml"
 SAMPLE_FILES = 20
 SET_ATTRIBUTE_VALUES = {"set", "true"}
 ATTRIBUTE_FIELDS = 3
-STRING_OR_COMMENT = re.compile(r'"(?:\\.|[^"\\])*"|//.*$')
+NON_CODE = re.compile(r"""//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\])*"|'(?:\\[^'\n]*|[^'\\\n])'""", re.DOTALL)
+DOWNLOAD_CHUNK_BYTES = 1 << 20
+SIGNAL_EXIT_BASE = 128
 SWITCH_VARIABLE = "AGENTS_LINTERS"
 PHASE_VARIABLE = "VERIFY_CHANGES_PHASE"
 NOTICES_VARIABLE = "VERIFY_CHANGES_NOTICES"
@@ -41,7 +44,7 @@ EDIT_BUDGET_SECONDS = 2.0
 TURN_BUDGET_SECONDS = 5.0
 PHASE_TIMEOUT_SECONDS = {"edit": EDIT_BUDGET_SECONDS, "turn": TURN_BUDGET_SECONDS, "handoff": 400.0}
 BUDGETED_PHASES = {"edit", "turn"}
-PROVISION_TIMEOUT_SECONDS = 30.0
+PROVISION_TIMEOUT_SECONDS = 120.0
 PROVISION_RETRY_SECONDS = 3600
 LINTER_FAILED = 2
 MAXIMUM_REPORTED_FINDINGS = 15
@@ -130,7 +133,6 @@ class Outcome:
     checked: set[str] | None = None
     failure: str = ""
     notice: str = ""
-    is_deferred: bool = False
 
     def has_checked(self, path: str) -> bool:
         return path not in self.unchecked and (self.checked is None or path in self.checked)
@@ -519,13 +521,44 @@ def pinned_files(entry: Entry) -> list[Path]:
 
 
 def pinned_stamp(entry: Entry) -> str:
-    return "\0".join(path.read_text() for path in pinned_files(entry) if path.is_file())
+    sources = [path.read_text() for path in pinned_files(entry) if path.is_file()]
+
+    return "\0".join([*sources, entry.provision.get("url", ""), entry.provision.get("sha256", "")])
 
 
 def is_provisioned(entry: Entry) -> bool:
     stamp = pinned_directory(entry) / ".pinned"
 
     return pinned_executable(entry).is_file() and stamp.is_file() and stamp.read_text() == pinned_stamp(entry)
+
+
+def downloaded(entry: Entry, directory: Path) -> bool:
+    url = entry.provision.get("url", "")
+    digest = hashlib.sha256()
+    deadline = time.monotonic() + PROVISION_TIMEOUT_SECONDS
+    target = directory / entry.provision.get("executable", "")
+    partial = target.with_name(target.name + ".part")
+
+    if not url.startswith(("https://", "file://")) or not re.fullmatch(r"[0-9a-f]{64}", entry.provision.get("sha256", "")):
+        return False
+
+    target.parent.mkdir(parents=True, exist_ok=True)
+
+    with urllib.request.urlopen(url, timeout=PROVISION_TIMEOUT_SECONDS) as response, partial.open("wb") as written:
+        while chunk := response.read(DOWNLOAD_CHUNK_BYTES):
+            if time.monotonic() > deadline:
+                return False
+
+            digest.update(chunk)
+            written.write(chunk)
+
+    if digest.hexdigest() != entry.provision["sha256"]:
+        partial.unlink()
+        return False
+
+    partial.replace(target)
+
+    return True
 
 
 def npm_command(_entry: Entry, _directory: Path) -> list[str] | None:
@@ -548,24 +581,33 @@ def pip_command(entry: Entry, directory: Path) -> list[str] | None:
     return pip if python else None
 
 
-def composer_command(_entry: Entry, directory: Path) -> list[str] | None:
-    composer = shutil.which("composer")
-    command = [composer, "install", "--no-dev", "--no-interaction", "--no-plugins", "--no-scripts", "--no-progress", "--quiet", "--working-dir", str(directory)]
+def commanded(entry: Entry, directory: Path, installer: Installer) -> bool:
+    files = pinned_files(entry)
+    command = installer.command(entry, directory) if installer.command else None
+    environment = {name: value.format(cache=cache_home()) for name, value in installer.environment.items()}
 
-    return command if composer else None
+    if not command or not files or not all(path.is_file() for path in files):
+        return False
+
+    for path in files:
+        shutil.copyfile(path, directory / path.name)
+
+    completed = run_grouped(command, PROVISION_TIMEOUT_SECONDS, cwd=directory, env={**os.environ, **environment})
+
+    return completed.returncode == 0
 
 
 @dataclass(frozen=True)
 class Installer:
     programs: tuple[str, ...]
-    command: Callable[[Entry, Path], list[str] | None]
+    command: Callable[[Entry, Path], list[str] | None] | None
     environment: dict[str, str]
 
 
 INSTALLERS = {
     "npm": Installer(("npm",), npm_command, {"npm_config_cache": "{cache}/npm", "npm_config_update_notifier": "false"}),
     "pip": Installer(("uv", "python3"), pip_command, {"UV_CACHE_DIR": "{cache}/uv", "UV_PYTHON_DOWNLOADS": "never"}),
-    "composer": Installer(("composer",), composer_command, {"COMPOSER_HOME": "{cache}/composer", "COMPOSER_CACHE_DIR": "{cache}/composer/cache"}),
+    "download": Installer((), None, {}),
 }
 
 
@@ -576,30 +618,35 @@ def installer_for(entry: Entry) -> Installer | None:
     if not installer or not all(shutil.which(program) for program in needs):
         return None
 
-    return installer if any(shutil.which(program) for program in installer.programs) else None
+    return installer if not installer.programs or any(shutil.which(program) for program in installer.programs) else None
 
 
 def install(entry: Entry, installer: Installer) -> bool:
     directory = pinned_directory(entry)
-    files = pinned_files(entry)
-    command = installer.command(entry, directory)
-    environment = {name: value.format(cache=cache_home()) for name, value in installer.environment.items()}
+    fresh = directory.with_name(f".{entry.name}.new")
+    retired = directory.with_name(f".{entry.name}.old")
 
-    if not command or not files or not all(path.is_file() for path in files):
-        return False
+    for leftover in (fresh, retired):
+        shutil.rmtree(leftover, ignore_errors=True)
 
-    for path in files:
-        shutil.copyfile(path, directory / path.name)
+    fresh.mkdir(parents=True)
 
     try:
-        completed = run_grouped(command, PROVISION_TIMEOUT_SECONDS, cwd=directory, env={**os.environ, **environment})
-    except (OSError, subprocess.TimeoutExpired):
+        is_installed = commanded(entry, fresh, installer) if installer.command else downloaded(entry, fresh)
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        is_installed = False
+
+    if not is_installed or not (fresh / entry.provision.get("executable", "")).is_file():
+        shutil.rmtree(fresh, ignore_errors=True)
         return False
 
-    if completed.returncode != 0 or not pinned_executable(entry).is_file():
-        return False
+    (fresh / ".pinned").write_text(pinned_stamp(entry))
 
-    (directory / ".pinned").write_text(pinned_stamp(entry))
+    if directory.exists():
+        directory.replace(retired)
+
+    fresh.replace(directory)
+    shutil.rmtree(retired, ignore_errors=True)
 
     return True
 
@@ -607,9 +654,9 @@ def install(entry: Entry, installer: Installer) -> bool:
 def provision(entry: Entry) -> bool:
     installer = installer_for(entry)
     directory = pinned_directory(entry)
-    failed_marker = directory / ".install-failed"
+    failed_marker = directory.with_name(f".{entry.name}.failed")
 
-    with locked(directory / ".install.lock"):
+    with locked(directory.with_name(f".{entry.name}.lock")):
         if is_provisioned(entry):
             return True
 
@@ -1015,16 +1062,16 @@ def planned_timeout(entry: Entry, invocation: Invocation, phase: str, timings: d
         return budget
 
     recorded = timings.get(invocation.key)
-    is_kept_off = phase == "edit" and (entry.is_slow or (invocation.source == "pinned" and (recorded is None or not is_provisioned(entry))))
+    is_kept_off = phase == "edit" and (entry.is_slow or (invocation.source == "pinned" and recorded is None))
     is_over_budget = recorded is not None and recorded.is_over(budget)
 
     return None if is_kept_off or is_over_budget else budget
 
 
-def deferred(entry: Entry, phase: str) -> Outcome:
-    notice = f"{entry.name} is over the {PHASE_TIMEOUT_SECONDS[phase]:.0f} s turn budget; its rules wait for the handoff check." if phase == "turn" else ""
+def deferred(entry: Entry, phase: str, notice: str = "") -> Outcome:
+    budget_notice = f"{entry.name} is over the {PHASE_TIMEOUT_SECONDS[phase]:.0f} s turn budget; its rules wait for the handoff check." if phase == "turn" else ""
 
-    return Outcome(is_deferred=True, notice=notice)
+    return Outcome(notice=notice or budget_notice)
 
 
 def run_invocation(entry: Entry, invocation: Invocation, files: list[str], phase: str, timings: dict[str, Timing]) -> Outcome:
@@ -1032,6 +1079,9 @@ def run_invocation(entry: Entry, invocation: Invocation, files: list[str], phase
 
     if budget is None:
         return deferred(entry, phase)
+
+    if invocation.source == "pinned" and phase in BUDGETED_PHASES and not is_provisioned(entry):
+        return deferred(entry, phase, f"{entry.name} is not installed yet; it installs at the handoff check, and its rules wait for it." if phase == "turn" else "")
 
     if invocation.source == "pinned" and not provision(entry):
         return Outcome(failure=f"{entry.name} could not be installed", notice=f"{entry.name} could not be installed for {entry.language}; regex rules only.")
@@ -1059,18 +1109,48 @@ def run_invocation(entry: Entry, invocation: Invocation, files: list[str], phase
     return outcome
 
 
+LIVE_GROUPS: set[int] = set()
+LIVE_GROUPS_LOCK = threading.RLock()
+
+
+def kill_group(group: int) -> None:
+    with suppress(ProcessLookupError, PermissionError):
+        os.killpg(group, signal.SIGKILL)
+
+
+def stopped(signal_number: int, _frame: object) -> None:
+    with LIVE_GROUPS_LOCK:
+        for group in list(LIVE_GROUPS):
+            kill_group(group)
+
+    os._exit(SIGNAL_EXIT_BASE + signal_number)
+
+
+def stop_groups_on_signal() -> None:
+    if threading.current_thread() is threading.main_thread():
+        for signal_number in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+            signal.signal(signal_number, stopped)
+
+
 def run_grouped(command: list[str], timeout: float, **options: Any) -> subprocess.CompletedProcess[str]:
     if timeout <= 0:
         raise subprocess.TimeoutExpired(command, timeout)
 
-    with subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True, **options) as process:
-        try:
-            stdout, stderr = process.communicate(timeout=timeout)
-        except subprocess.TimeoutExpired:
-            with suppress(ProcessLookupError):
-                os.killpg(process.pid, signal.SIGKILL)
-            process.communicate()
-            raise
+    with LIVE_GROUPS_LOCK:
+        process = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True, **options)
+        LIVE_GROUPS.add(process.pid)
+
+    try:
+        with process:
+            try:
+                stdout, stderr = process.communicate(timeout=timeout)
+            except subprocess.TimeoutExpired:
+                kill_group(process.pid)
+                process.communicate()
+                raise
+    finally:
+        with LIVE_GROUPS_LOCK:
+            LIVE_GROUPS.discard(process.pid)
 
     return subprocess.CompletedProcess(command, process.returncode, stdout, stderr)
 
@@ -1143,8 +1223,8 @@ def nesting_kept(stack: list[tuple[int, bool]], finding: Finding, added: set[int
     return is_flagged
 
 
-def span_kept(finding: Finding, rule: Rule, added: set[int]) -> bool:
-    added_inside = sum(finding.line <= number <= finding.end for number in added)
+def span_kept(finding: Finding, rule: Rule, counted: set[int]) -> bool:
+    added_inside = sum(finding.line <= number <= finding.end for number in counted)
 
     if rule.select == "touched":
         return added_inside > 0
@@ -1152,7 +1232,7 @@ def span_kept(finding: Finding, rule: Rule, added: set[int]) -> bool:
     return added_inside > 0 and int(finding.value("length")) - added_inside <= rule.limit
 
 
-def selected(findings: list[Finding], added: set[int]) -> list[Finding]:
+def selected(findings: list[Finding], added: set[int], counted: set[int]) -> list[Finding]:
     rules = load_rules()
     nesting: list[tuple[int, bool]] = []
     kept: dict[tuple[int, str], Finding] = {}
@@ -1163,7 +1243,7 @@ def selected(findings: list[Finding], added: set[int]) -> list[Finding]:
         if rule.select == "outermost":
             is_kept = nesting_kept(nesting, finding, added)
         elif rule.select in ("grown", "touched"):
-            is_kept = span_kept(finding, rule, added)
+            is_kept = span_kept(finding, rule, counted)
         else:
             is_kept = finding.line in added
 
@@ -1215,8 +1295,26 @@ def collect(report: Report, entry: Entry, outcome: Outcome, given: dict[str, str
     for real_path, findings in by_path.items():
         path = given[real_path]
         lines = source_lines(real_path)
-        spanned = [replace(finding, end=source_end(lines, finding.line)) if entry.span == "source" and finding.end > finding.line else finding for finding in findings]
-        report.findings[path] += [formatted(finding, path, lines) for finding in selected(spanned, numbers.get(path, set()))]
+        added = numbers.get(path, set())
+
+        if entry.span != "source":
+            report.findings[path] += [formatted(finding, path, lines) for finding in selected(findings, added, added)]
+            continue
+
+        code = code_lines(lines)
+        spanned = [replace(finding, end=source_end(code, finding.line)) if finding.end > finding.line else finding for finding in findings]
+        added_code = {number for number in added if 0 < number <= len(code) and code[number - 1].strip()}
+        report.findings[path] += [formatted(finding, path, lines) for finding in selected(spanned, added, added_code)]
+
+
+def code_lines(lines: list[str]) -> list[str]:
+    def blanked(match: re.Match[str]) -> str:
+        text = match.group()
+        kept = '""' if text.startswith('"') else "''" if text.startswith("'") else ""
+
+        return kept + "\n" * text.count("\n")
+
+    return NON_CODE.sub(blanked, "\n".join(lines)).split("\n")
 
 
 def brace_end(lines: list[str], start: int) -> int | None:
@@ -1224,7 +1322,7 @@ def brace_end(lines: list[str], start: int) -> int | None:
     is_open = False
 
     for number in range(start, len(lines) + 1):
-        for character in STRING_OR_COMMENT.sub("", lines[number - 1]):
+        for character in lines[number - 1]:
             depth += (character == "{") - (character == "}")
             is_open = is_open or character == "{"
 
@@ -1262,6 +1360,7 @@ def lint(paths: list[str], numbers: dict[str, set[int]], phase: str = DEFAULT_PH
     if os.environ.get(SWITCH_VARIABLE) == "off":
         return report
 
+    stop_groups_on_signal()
     groups = grouped(paths, report)
     keys = list(groups)
     timings = load_timings()
@@ -1496,6 +1595,8 @@ def warm(directory: str) -> int:
 
     if os.environ.get(SWITCH_VARIABLE) == "off" or not root_name or not entries:
         return 0
+
+    stop_groups_on_signal()
 
     lock_path = state_home() / f"warm-{root_hash(Path(root_name))}.lock"
     lock_path.parent.mkdir(parents=True, exist_ok=True)

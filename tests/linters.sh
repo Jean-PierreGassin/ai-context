@@ -450,15 +450,8 @@ exit 1
 STUB
 chmod +x "$2/bin/ruff"
 EOF
-cat >"$stub_bin/composer" <<'EOF'
-#!/usr/bin/env bash
-printf '%s home=%s cache=%s\n' "$*" "$HOME" "${COMPOSER_CACHE_DIR:-}" >>"$STUB_RECORD/composer-calls"
-ls >>"$STUB_RECORD/composer-files"
-[[ -z "${STUB_OFFLINE:-}" ]] || exit 1
-while [[ "$1" != --working-dir ]]; do shift; done
-mkdir -p "$2/vendor/bin"
-cat >"$2/vendor/bin/phpstan" <<'STUB'
-#!/usr/bin/env bash
+readonly phpstan_phar="$temporary_root/phpstan.phar"
+cat >"$phpstan_phar" <<'EOF'
 printf '%s\n' "$*" >"$STUB_RECORD/pinned-phpstan-arguments"
 while [[ "$1" != -c ]]; do shift; done
 cp "$2" "$STUB_RECORD/pinned.neon"
@@ -468,11 +461,14 @@ printf '{"message":"File analysed by the personal rules.","line":1,"identifier":
 printf '{"message":"Ternary operator.","line":3,"identifier":"personal.ternary"}'
 printf ']}},"errors":[]}\n'
 exit 1
-STUB
-chmod +x "$2/vendor/bin/phpstan"
 EOF
-printf '#!/usr/bin/env bash\nexit 0\n' >"$stub_bin/php"
-chmod +x "$stub_bin/npm" "$stub_bin/uv" "$stub_bin/composer" "$stub_bin/php"
+readonly bundled_php="$repository_root/resources/payload/.agents/linters/registry/php.toml"
+phar_entry() {
+  sed -e "s|^url = .*|url = \"file://$phpstan_phar\"|" -e "s|^sha256 = .*|sha256 = \"$1\"|" "$bundled_php" >"$user_registry/php.toml"
+}
+phar_entry "$(shasum -a 256 "$phpstan_phar" | cut -d ' ' -f 1)"
+printf '#!/usr/bin/env bash\nexec bash "$@"\n' >"$stub_bin/php"
+chmod +x "$stub_bin/npm" "$stub_bin/uv" "$stub_bin/php"
 
 readonly provision_project="$temporary_root/provision"
 new_project "$provision_project"
@@ -494,24 +490,34 @@ provision_run() {
 }
 
 installer_calls() {
-  cat "$STUB_RECORD/npm-calls" "$STUB_RECORD/uv-calls" "$STUB_RECORD/composer-calls" 2>/dev/null | wc -l | tr -d ' '
+  cat "$STUB_RECORD/npm-calls" "$STUB_RECORD/uv-calls" 2>/dev/null | wc -l | tr -d ' '
 }
 
+readonly pinned_tools="$temporary_root/provision-cache/agents/linters/tools"
 rm -f "$STUB_RECORD"/*-calls "$temporary_root/notices"
 added_all "${provision_files[@]}"
 output="$(provision_run edit)"
 expect 'nothing is installed during an edit' '^0$' "$(installer_calls)"
-expect_absent 'the rules a pinned linter covers wait for the turn' 'pick.(ts|py):4 else after' "$output"
+expect_absent 'the rules a pinned linter covers wait for the handoff' 'pick.(ts|py):4 else after' "$output"
 
+started_at="$(date +%s)"
 output="$(provision_run turn)"
-expect 'npm installs the pinned ESLint from its lockfile at the end of the turn' '^ci .*--ignore-scripts' "$(cat "$STUB_RECORD/npm-calls" 2>/dev/null)"
+expect 'nothing is installed at a turn' '^0$' "$(installer_calls)"
+expect 'a turn does not wait on an install' '^[0-2]$' "$(($(date +%s) - started_at))"
+expect 'nothing is downloaded at a turn' '^$' "$(ls "$pinned_tools/phpstan" 2>/dev/null || true)"
+expect_absent 'the rules a pinned linter covers wait for the handoff at a turn' 'pick.(ts|py):4 else after' "$output"
+expect 'a pinned linter not installed yet is noted at a turn' 'eslint is not installed yet; it installs at the handoff check, and its rules wait for it' "$(cat "$temporary_root/notices" 2>/dev/null)"
+
+output="$(provision_run handoff)"
+expect 'npm installs the pinned ESLint from its lockfile at the handoff' '^ci .*--ignore-scripts' "$(cat "$STUB_RECORD/npm-calls" 2>/dev/null)"
 expect 'npm installs next to the shipped lockfile' 'package-lock.json' "$(cat "$STUB_RECORD/npm-files" 2>/dev/null)"
-expect 'uv installs the pinned Ruff from hashed requirements at the end of the turn' 'pip install .*--target .*/provision-cache/agents/linters/tools/ruff .*--require-hashes --only-binary :all: -r ruff.txt' "$(cat "$STUB_RECORD/uv-calls" 2>/dev/null)"
+expect 'uv installs the pinned Ruff from hashed requirements at the handoff' 'pip install .*--target .*/provision-cache/agents/linters/tools/.* --require-hashes --only-binary :all: -r ruff.txt' "$(cat "$STUB_RECORD/uv-calls" 2>/dev/null)"
 expect 'the shipped Ruff requirements carry hashes' '^ruff==.*--hash=sha256:' "$(tr -d '\n' <"$repository_root/resources/payload/.agents/linters/provision/ruff.txt" 2>/dev/null)"
 expect 'the shipped ShellCheck requirements carry hashes' '^shellcheck-py==.*--hash=sha256:' "$(tr -d '\n' <"$repository_root/resources/payload/.agents/linters/provision/shellcheck.txt" 2>/dev/null)"
-expect 'composer installs the pinned PHPStan from its lockfile at the end of the turn' '^install .*--no-dev' "$(cat "$STUB_RECORD/composer-calls" 2>/dev/null)"
-expect 'composer installs next to the shipped lockfile' 'composer.lock' "$(cat "$STUB_RECORD/composer-files" 2>/dev/null)"
-expect 'installers keep their caches under the cache home' '^3$' "$(grep -c 'cache=.*/provision-cache/agents/linters/' <(cat "$STUB_RECORD"/*-calls))"
+expect 'the bundled PHPStan is the released phar' '^url = "https://github.com/phpstan/phpstan/releases/download/[0-9.]+/phpstan.phar"$' "$(grep '^url = ' "$bundled_php")"
+expect 'the bundled PHPStan phar has a SHA-256' '^sha256 = "[0-9a-f]{64}"$' "$(grep '^sha256 = ' "$bundled_php")"
+expect 'the PHPStan phar is downloaded at the handoff' 'phpstan.phar' "$(ls "$pinned_tools/phpstan" 2>/dev/null || true)"
+expect 'installers keep their caches under the cache home' '^2$' "$(grep -c 'cache=.*/provision-cache/agents/linters/' <(cat "$STUB_RECORD"/*-calls))"
 expect 'the pinned ESLint is used' 'pick.ts:2 if without braces' "$output"
 expect 'the pinned Ruff is used' 'pick.py:2 else after an early exit' "$output"
 expect 'the pinned PHPStan is used' 'pick.php:3 ternary' "$output"
@@ -520,23 +526,39 @@ expect_absent 'the pinned PHPStan includes no project configuration' 'includes:'
 expect 'the pinned PHPStan checks only the changed file' 'src/pick.php$' "$(cat "$STUB_RECORD/pinned-phpstan-arguments")"
 
 output="$(provision_run turn)"
-expect 'a pinned linter is installed once' '^3$' "$(installer_calls)"
+expect 'a pinned linter is installed once' '^2$' "$(installer_calls)"
+expect 'an installed pinned linter runs at a turn' 'pick.ts:2 if without braces' "$output"
 expect 'nothing is written to the home directory' '^$' "$(ls -A "$empty_home")"
 expect 'nothing is written into the project' '^$' "$(git -C "$provision_project" status --porcelain --untracked-files=all)"
 
+mkdir -p "$pinned_tools/ruff/stale-package"
+printf 'older\n' >"$pinned_tools/ruff/.pinned"
+provision_run handoff >/dev/null
+expect 'a bumped pin installs into a fresh folder' '^$' "$(ls -d "$pinned_tools/ruff/stale-package" 2>/dev/null || true)"
+expect 'the fresh install is swapped in' 'ruff' "$(ls "$pinned_tools/ruff/bin" 2>/dev/null || true)"
+
+phar_entry 0000000000000000000000000000000000000000000000000000000000000000
+: >"$temporary_root/notices"
+output="$(provision_run handoff env XDG_CACHE_HOME="$temporary_root/tampered-cache")"
+expect 'a phar that does not match its SHA-256 is not installed' '^$' "$(ls "$temporary_root/tampered-cache/agents/linters/tools/phpstan" 2>/dev/null || true)"
+expect 'a phar that does not match its SHA-256 is noted' 'phpstan could not be installed for PHP; regex rules only' "$(cat "$temporary_root/notices")"
+expect_absent 'a phar that does not match its SHA-256 is never run' 'pick.php:3 ternary' "$output"
+phar_entry "$(shasum -a 256 "$phpstan_phar" | cut -d ' ' -f 1)"
+
 rm -f "$STUB_RECORD"/*-calls "$temporary_root/notices"
-output="$(provision_run turn env XDG_CACHE_HOME="$temporary_root/offline-cache" STUB_OFFLINE=1)"
+output="$(provision_run handoff env XDG_CACHE_HOME="$temporary_root/offline-cache" STUB_OFFLINE=1)"
 expect 'offline, the regex rules run instead' 'pick.ts:4 else after an early exit' "$output"
 expect 'offline, the failed install is noted' 'eslint could not be installed for JavaScript; regex rules only' "$(cat "$temporary_root/notices" 2>/dev/null)"
-output="$(provision_run turn env XDG_CACHE_HOME="$temporary_root/offline-cache" STUB_OFFLINE=1)"
+output="$(provision_run handoff env XDG_CACHE_HOME="$temporary_root/offline-cache" STUB_OFFLINE=1)"
 expect 'a failed install is not retried at once' '^1$' "$(wc -l <"$STUB_RECORD/npm-calls" | tr -d ' ')"
 
 mkdir -p "$temporary_root/path-bin"
-cp "$temporary_root/provision-cache/agents/linters/tools/ruff/bin/ruff" "$temporary_root/path-bin/ruff"
+cp "$pinned_tools/ruff/bin/ruff" "$temporary_root/path-bin/ruff"
 rm -f "$STUB_RECORD"/*-calls
 output="$(provision_run turn env XDG_CACHE_HOME="$temporary_root/path-cache" PATH="$temporary_root/path-bin:$stub_bin:$bare_bin:/usr/bin:/bin")"
 expect 'a linter on PATH is used without installing' 'pick.py:2 else after an early exit' "$output"
 expect_absent 'a linter on PATH needs no install' 'ruff' "$(cat "$STUB_RECORD/uv-calls" 2>/dev/null || true)"
+rm "$user_registry/php.toml"
 
 readonly other_project="$temporary_root/other"
 new_project "$other_project"
@@ -832,7 +854,7 @@ def clean(value):
     return value
 EOF
   added_all "$python_project/report.py"
-  output="$(lint_in "$python_project" turn "$python_project/report.py")"
+  output="$(lint_in "$python_project" handoff "$python_project/report.py")"
 
   if lint_failed "$output"; then
     skip 'Ruff could not be installed'
@@ -992,7 +1014,7 @@ EOF
   cd "$script_project"
   added_all src/price.ts src/guard.ts src/build.ts tests/wait.test.ts src/Panel.vue src/literals.ts
   cd "$repository_root"
-  output="$(lint_in "$script_project" turn src/price.ts src/guard.ts src/build.ts tests/wait.test.ts src/Panel.vue src/literals.ts)"
+  output="$(lint_in "$script_project" handoff src/price.ts src/guard.ts src/build.ts tests/wait.test.ts src/Panel.vue src/literals.ts)"
 
   if lint_failed "$output"; then
     skip 'ESLint could not be installed with npm'
@@ -1533,7 +1555,7 @@ esac
 printf 'ran\n' >>"$STUB_RECORD/sleepy-runs"
 if [[ -n "${SLEEPY_CHILD:-}" ]]; then
   sleep 30 &
-  printf '%s\n' "$!" >"$SLEEPY_CHILD"
+  printf '%s %s\n' "$$" "$!" >"$SLEEPY_CHILD"
 fi
 sleep "${SLEEPY_SECONDS:-0}"
 printf '%s:1:1: loud thing [sleepy/loud]\n' "$1"
@@ -1574,7 +1596,7 @@ sleepy_project sleepy-edit
 rm -f "$STUB_RECORD/sleepy-runs"
 output="$(SLEEPY_SECONDS=4 SLEEPY_CHILD="$temporary_root/sleepy-child" sleepy_lint sleepy-edit edit)"
 expect 'a linter over the edit budget waits for the turn' '^$' "$output"
-child_pid="$(cat "$temporary_root/sleepy-child" 2>/dev/null || true)"
+child_pid="$(cut -d ' ' -f 2 "$temporary_root/sleepy-child" 2>/dev/null || true)"
 child_state="$(kill -0 "$child_pid" 2>/dev/null && printf 'alive' || printf 'gone')"
 expect 'a timed-out linter takes its child processes with it' '^gone$' "$child_state"
 [[ "$child_state" == gone ]] || kill "$child_pid"
@@ -1607,7 +1629,126 @@ sleepy_entry 'version = { arguments = ["--version"], minimum = 1 }'
 sleepy_project sleepy-version
 output="$(SLEEPY_SECONDS=1.3 SLEEPY_VERSION=1.3 sleepy_lint sleepy-version edit)"
 expect 'the version probe shares the run'"'"'s edit budget' '^$' "$output"
+
+sleepy_entry ''
+sleepy_survivors() {
+  local pid pids=() survivors=""
+
+  read -r -a pids <"$temporary_root/sleepy-signal-pids" || true
+
+  for pid in "${pids[@]}"; do
+    if kill -0 "$pid" 2>/dev/null; then
+      survivors+="$pid "
+      kill -KILL "$pid" 2>/dev/null || true
+    fi
+  done
+
+  printf '%s' "$survivors"
+}
+
+wait_for_sleepy() {
+  for _ in $(seq 1 50); do
+    [[ -s "$temporary_root/sleepy-signal-pids" ]] && return
+    sleep 0.1
+  done
+}
+
+readonly signal_project="$temporary_root/sleepy-signal"
+new_project "$signal_project"
+printf 'quiet\n' >"$signal_project/notes.txt"
+commit_fixtures "$signal_project"
+printf '{"session_id":"signal","tool_name":"Write","tool_use_id":"a","cwd":"%s","tool_input":{"file_path":"%s/a.zz"}}' "$signal_project" "$signal_project" >"$temporary_root/signal-write.json"
+(cd "$signal_project" && PATH="$slow_bin:$PATH" XDG_STATE_HOME="$temporary_root/state" sh "$hook" before-tool <"$temporary_root/signal-write.json") >/dev/null
+printf 'loud\n' >"$signal_project/a.zz"
+(cd "$signal_project" && PATH="$slow_bin:$PATH" XDG_STATE_HOME="$temporary_root/state" sh "$hook" edit <"$temporary_root/signal-write.json") >/dev/null
+printf '{"session_id":"signal","cwd":"%s"}' "$signal_project" >"$temporary_root/signal-turn.json"
+rm -f "$temporary_root/sleepy-signal-pids"
+(cd "$signal_project" && PATH="$slow_bin:$PATH" SLEEPY_SECONDS=30 SLEEPY_CHILD="$temporary_root/sleepy-signal-pids" XDG_STATE_HOME="$temporary_root/state" \
+  exec sh "$hook" turn <"$temporary_root/signal-turn.json" >/dev/null) &
+hook_pid=$!
+wait_for_sleepy
+expect 'the turn hook started the linter' '[0-9]' "$(cat "$temporary_root/sleepy-signal-pids" 2>/dev/null || true)"
+kill -TERM "$hook_pid"
+wait "$hook_pid" 2>/dev/null || true
+sleep 1
+expect 'a linter and its children stop when the hook is terminated' '^$' "$(sleepy_survivors)"
+
+rm -f "$temporary_root/sleepy-signal-pids"
+(cd "$signal_project" && PATH="$slow_bin:$PATH" SLEEPY_SECONDS=30 SLEEPY_CHILD="$temporary_root/sleepy-signal-pids" ADDED_LINES="$temporary_root/added" VERIFY_CHANGES_PHASE=handoff \
+  exec python3 -I "$style_check" a.zz >/dev/null) &
+check_pid=$!
+wait_for_sleepy
+expect 'the style check started the linter' '[0-9]' "$(cat "$temporary_root/sleepy-signal-pids" 2>/dev/null || true)"
+kill -TERM "$check_pid"
+wait "$check_pid" 2>/dev/null || true
+sleep 1
+expect 'a linter and its children stop when the style check is terminated' '^$' "$(sleepy_survivors)"
 rm "$user_registry/sleepy.toml"
+
+readonly span_bin="$temporary_root/span-bin"
+mkdir -p "$span_bin"
+printf '#!/usr/bin/env bash\nprintf "%%s:1:1: function has %%s lines [span/long]\\n" "$1" "$SPAN_LENGTH"\nexit 1\n' >"$span_bin/spanlint"
+chmod +x "$span_bin/spanlint"
+cat >"$user_registry/span.toml" <<'EOF'
+language = "Span"
+extensions = [".span"]
+
+[linter]
+name = "spanlint"
+span = "source"
+format = "pattern"
+pattern = '^(?P<path>[^:]+):(?P<line>\d+):\d+: (?P<message>.+) \[(?P<rule>[\w/]+)\]$'
+path = "spanlint"
+arguments = ["{files}"]
+
+[rules]
+"span/long" = "function-length"
+
+[patterns]
+length = 'has (\d+) lines'
+EOF
+readonly span_project="$temporary_root/span"
+new_project "$span_project"
+
+span_lint() {
+  (cd "$span_project" && PATH="$span_bin:$PATH" SPAN_LENGTH="$1" lint_in "$span_project" handoff "$2")
+}
+
+{
+  printf 'fn long() {\n    /* a stray } here,\n       and } here */\n'
+  for number in $(seq 1 49); do
+    printf '    step(%s);\n' "$number"
+  done
+  printf '    done();\n}\n'
+} >"$span_project/comment.span"
+added_lines comment.span 52
+expect 'braces in a block comment do not end the function' 'comment.span:1 function of 51 lines' "$(span_lint 51 comment.span)"
+
+{
+  printf 'fn long() {\n    let close = '"'"'}'"'"';\n'
+  for number in $(seq 1 49); do
+    printf '    step(%s);\n' "$number"
+  done
+  printf '    done();\n}\n'
+} >"$span_project/char.span"
+added_lines char.span 51
+expect 'a brace in a char literal does not end the function' 'char.span:1 function of 51 lines' "$(span_lint 51 char.span)"
+
+{
+  printf 'fn long() {\n'
+  for number in $(seq 1 60); do
+    printf '    step(%s);\n' "$number"
+  done
+  for number in $(seq 1 10); do
+    printf '    // note %s\n\n' "$number"
+  done
+  printf '    done();\n}\n'
+} >"$span_project/notes.span"
+added_lines notes.span {62..82}
+expect_absent 'added comments and blank lines do not count as growth of a code-only length' 'notes.span:1 function of' "$(span_lint 61 notes.span)"
+added_lines notes.span 50
+expect 'an added code line in a long-enough function still counts' 'notes.span:1 function of 51 lines' "$(span_lint 51 notes.span)"
+rm "$user_registry/span.toml"
 
 if ((failures > 0)); then
   exit 1

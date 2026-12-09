@@ -17,9 +17,11 @@ passthrough = ["personal.", "private."]
 environment = { AGENTS_LINTERS_PRIVATE = "{private}" }
 
 [provision]
-installer = "composer"
-files = ["provision/phpstan/composer.json", "provision/phpstan/composer.lock"]
-executable = "vendor/bin/phpstan"
+installer = "download"
+url = "https://github.com/phpstan/phpstan/releases/download/2.1.54/phpstan.phar"
+sha256 = "b03ce93d4e0224c543090f2dc5258caaae35b62958aa80616456b8a5ae1541d4"
+executable = "phpstan.phar"
+runner = "php"
 needs = ["php"]
 
 [rules]
