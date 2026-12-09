@@ -5,6 +5,7 @@ import pathlib
 import sys
 import tomllib
 
+sys.dont_write_bytecode = True
 repository_root = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(repository_root))
 

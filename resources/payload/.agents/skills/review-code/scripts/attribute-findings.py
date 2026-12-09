@@ -20,6 +20,7 @@ from types import ModuleType
 
 SCRIPTS_DIRECTORY = pathlib.Path(__file__).resolve().parent
 PROVE_TESTS = SCRIPTS_DIRECTORY.parent.parent / "verify" / "scripts" / "prove-tests.py"
+sys.dont_write_bytecode = sys.dont_write_bytecode or not sys.pycache_prefix
 DIFF_OPTIONS = ("-M", "--no-color", "--no-ext-diff", "--src-prefix=a/", "--dst-prefix=b/")
 HUNK = re.compile(r"^@@ -\S+ \+(\d+)(?:,(\d+))? @@")
 CONTEXT_LINES = 3

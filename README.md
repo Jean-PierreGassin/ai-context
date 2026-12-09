@@ -45,6 +45,8 @@ ai-context install --dry-run --verbose  # preview every affected path
 
 The installer merges Claude and Codex configuration. Settings it manages take its values; other settings and hooks are kept unless you pass `--replace-config`.
 
+Claude may push and open pull requests without a prompt, but `gh pr merge` always asks (`permissions.ask`), so a merge waits for you. Permission lists are merged: entries you added stay, and an entry the installer added before is removed once it no longer ships one, so upgrading drops the earlier `gh pr merge` allow entry. The install state records which entries the installer added; a first install owns none, so it removes nothing. Python bytecode (`__pycache__`, `*.pyc`) is never installed, the installed hooks and checks keep theirs under `${XDG_CACHE_HOME:-$HOME/.cache}/agent-hooks`, and an install quietly removes any `__pycache__` folder left in the folders it manages.
+
 Later installs update packaged skill files and remove only stale files it previously installed. Unmanaged files are kept. Every install and rollback saves the previous state.
 
 ## Hooks
@@ -61,6 +63,16 @@ Long Claude sessions compact automatically: the installer turns auto-compact on 
 Claude's agent view and background sessions are off (`disableAgentView`). Subagents are unaffected. Code Mode is off: an install removes the `CLAUDE_CODE_EXPERIMENTAL_CODE_MODE` setting earlier releases added, unless you changed its value.
 
 Installing over an earlier version removes the retired `ask-first`, `commit-gate`, `context-handoff` and `play-sound` hooks. A terminal that shows agent status, or a Claude notification channel, replaces `play-sound`. A retired file you changed is left in place.
+
+### Hook health
+
+A hook that fails does not stop the agent, so a check that crashed would otherwise just not run. Every hook logs each run as one JSON line in `${XDG_STATE_HOME:-$HOME/.local/state}/agents/hook-health/runs.jsonl`: time, hook, session, repository, duration and outcome (`pass`, `findings`, `blocked`, `skipped` when the command or file was not one it checks, `crashed` with the exception type or exit status, or `timed out`). The hooks that run checks rotate the log at 5 MB and keep one previous file. Nothing is written to the repository.
+
+- A crash in a Python hook is reported once per session per hook to you and, except at the end of a turn where it would start another, to the agent ("the watch-pr check crashed (KeyError); it did not run"), without blocking work. `migration-generator` is a short shell script: a crash is logged with its exit status, and the write goes ahead.
+- `block-no-verify` is a guard, so it fails closed: input it cannot read is denied with the reason, and `onFailure: block` denies the command when the hook cannot run or times out.
+- A Python hook run that was stopped before it finished, usually at its timeout, is reported once by the next hook run in the same session. A run left by another session is kept for that session, and logged as timed out without a report after a day.
+- Without `python3`, `verify-changes` and `watch-pr` say on each run that they did not run.
+- `ai-context hooks status` summarises the last day and week: runs, skips, crashes, timeouts, blocks, findings, median and 95th percentile duration, and any hook configured in the global or project Claude settings that has not run. A hook with an `if` condition, such as `migration-generator`, is listed separately, since no runs can be normal for it.
 
 ## Change checks
 
@@ -85,7 +97,7 @@ Each check line is `<phase> <repository> <path glob> <command>`:
 
 Commands run from the repository root. `edit` checks run side by side; `turn` and `handoff` checks run one at a time per repository. A missing command is skipped.
 
-A failed check is reported to the agent once. A finding that names a `path:line` is remembered by its file, rule and line text, so moving the line does not report it again. A failed `turn` check blocks once; after one fix attempt it is shown to you instead. State is per session, and a subagent's edits are its own: they never fail its parent's configured `turn` checks. The bundled style check at the end of a turn covers repositories a subagent edited once that subagent has finished, naming the repository when it is not the working directory's.
+A failed check is reported to the agent once. A finding that names a `path:line` is remembered by its file, rule and line text, so moving the line does not report it again. A failed `turn` check blocks once; after one fix attempt it is shown to you instead. State is per session, and a subagent's edits are its own: they never fail its parent's configured `turn` checks. The bundled style check at the end of a turn covers repositories a subagent edited once that subagent has finished and has no background command still running, naming the repository when it is not the working directory's.
 
 `edit` and `turn` checks you configure see only the agent's Edit and Write tool changes. `handoff` checks see every change on the branch, however it was made.
 
@@ -159,7 +171,7 @@ Claims are found by the detector from [Andon](https://github.com/PrimeFoldTools/
 
 ### Background commands
 
-When a turn ends while a background command Claude started, or one of its subagents started, is still running, Claude is told once per command to stop it or say why it keeps running. Commands come from the session transcript: a background Bash call that has no completion notice and was not stopped. Each one counts only while a process still holds its output file, and the report lists those processes and any ports they listen on. A command Claude is still waiting on counts too, so it is reported once. A subagent's commands count only once that subagent has finished (it returned, a completion notice for it arrived, or its transcript is marked finished); while it runs they are its own. Processes detached from the command's output (`nohup ... &`, terminal panes) are not tracked.
+When a turn ends while a background command Claude started, or one of its subagents started, is still running, Claude is told once per command to stop it or say why it keeps running. Commands come from the session transcript: a background Bash call that has no completion notice and was not stopped. Each one counts only while a process still holds its output file, and the report lists those processes and any ports they listen on. A command Claude is still waiting on counts too, so it is reported once. A subagent whose background commands still have a live process is treated as paused, since it resumes when they finish: its commands, and the repositories it edited, are left to it, whatever its transcript says. Once it is stopped, killed or fails, its live commands count for the parent. Processes detached from the command's output (`nohup ... &`, terminal panes) are not tracked.
 
 ### Response rules
 
@@ -175,6 +187,7 @@ em-dash —
 ai-context doctor [--global]               # check an installation
 ai-context history [--global]              # list saved versions
 ai-context rollback [SNAPSHOT_ID] [--global]  # restore a version
+ai-context hooks status                    # summarise hook runs
 ```
 
 ## Update

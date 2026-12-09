@@ -19,6 +19,7 @@ export GH_STUB_OPEN="$temporary_root/open-branches"
 export GH_STUB_MODE=normal
 export GH_STUB_CALLS="$gh_calls"
 export GIT_CONFIG_GLOBAL="$temporary_root/gitconfig"
+export XDG_STATE_HOME="$temporary_root/state"
 export GIT_AUTHOR_NAME=Test GIT_AUTHOR_EMAIL=test@example.com GIT_COMMITTER_NAME=Test GIT_COMMITTER_EMAIL=test@example.com
 
 mkdir -p "$stub_bin" "$bare_bin"
