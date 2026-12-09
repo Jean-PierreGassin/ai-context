@@ -11,6 +11,7 @@ trap 'rm -rf "$temporary_root"' EXIT
 readonly hook="$repository_root/resources/payload/.agents/hooks/missing-module.sh"
 readonly with_uv="$temporary_root/with-uv"
 readonly without_uv="$temporary_root/without-uv"
+export XDG_STATE_HOME="$temporary_root/state"
 
 mkdir -p "$with_uv" "$without_uv"
 printf '#!/bin/sh\nexit 0\n' >"$with_uv/uv"

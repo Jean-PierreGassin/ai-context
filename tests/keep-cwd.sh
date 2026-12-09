@@ -15,6 +15,7 @@ readonly hook="$repository_root/resources/payload/.agents/hooks/keep-cwd.sh"
 readonly safe_remove="$repository_root/resources/payload/.agents/skills/use-worktrees/scripts/safe-remove.sh"
 readonly project="$real_root/project"
 readonly worktree="$project/.worktrees/feature"
+export XDG_STATE_HOME="$temporary_root/state"
 export GIT_CONFIG_GLOBAL="$temporary_root/gitconfig"
 export GIT_AUTHOR_NAME=Test GIT_AUTHOR_EMAIL=test@example.com GIT_COMMITTER_NAME=Test GIT_COMMITTER_EMAIL=test@example.com
 
