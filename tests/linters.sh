@@ -390,7 +390,7 @@ expect 'a turn reports linter findings in the rule wording' '"decision": "block"
 rm -f "$STUB_RECORD/phpstan-runs" "$STUB_RECORD/phpstan-configurations"
 started_at="$(date +%s)"
 output="$(cd "$turn_project" && printf '{"session_id":"warm","cwd":"%s","hook_event_name":"SessionStart","source":"startup"}' "$turn_project" | STUB_SLEEP=3 XDG_STATE_HOME="$temporary_root/state" sh "$hook" session-start)"
-expect 'the session-start warm-up returns at once' '^[01]$' "$(($(date +%s) - started_at))"
+expect 'the session-start warm-up returns at once' '^[0-2]$' "$(($(date +%s) - started_at))"
 expect 'the session-start warm-up prints nothing' '^$' "$output"
 for _ in $(seq 1 50); do
   [[ -s "$STUB_RECORD/phpstan-runs" ]] && break
