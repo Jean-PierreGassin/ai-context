@@ -31,7 +31,7 @@ def capture_before_edit(hook_event: dict[str, Any], is_watched: Callable[[str], 
 
     before = added_lines.read_text(os.path.realpath(edits.edited_path(hook_event)))
     capture = {"before": before, "root": root, "repository": repository.repository_name(root)}
-    pending_capture(hook_event).update(lambda stored: stored.update(capture))
+    pending_capture(hook_event).merge(capture)
 
 
 def take_capture(hook_event: dict[str, Any]) -> dict[str, Any]:

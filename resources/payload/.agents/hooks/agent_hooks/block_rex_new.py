@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import os
 import pathlib
 import shlex
 from collections.abc import Iterator
@@ -76,9 +75,8 @@ def reason(area: str) -> str:
 
 def main(arguments: list[str]) -> int:
     hook_event = event.read_event()
-    command = str(hook_event.get("tool_input", {}).get("command", ""))
-    directory = str(hook_event.get("cwd") or os.getcwd())
-    area = next((found for found in map(session_name.area_for, agent_folders(command, directory)) if found), "")
+    folders = agent_folders(event.command(hook_event), event.working_directory(hook_event))
+    area = next((found for found in map(session_name.area_for, folders) if found), "")
 
     if area:
         event.deny(reason(area))

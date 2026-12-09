@@ -38,8 +38,8 @@ expect() {
 }
 
 bash_event() {
-  jq -nc --arg session "$1" --arg command "$2" --arg cwd "$project" \
-    '{session_id: $session, cwd: $cwd, tool_input: {command: $command}, tool_response: {stdout: "", stderr: ""}}'
+  jq -nc --arg session "$1" --arg command "$2" --arg cwd "$project" --arg event "${3:-PostToolUse}" \
+    '{session_id: $session, hook_event_name: $event, cwd: $cwd, tool_input: {command: $command}, tool_response: {stdout: "", stderr: ""}}'
 }
 
 last_run() {
@@ -84,7 +84,7 @@ wait_for_marker
 hanging_hook="$(ls "$running")"
 kill -KILL "${hanging_hook%.json}"
 wait 2>/dev/null || true
-timeout_output="$(bash_event three 'git status' | sh "$hooks/block-no-verify.sh")"
+timeout_output="$(bash_event three 'git status' PreToolUse | sh "$hooks/block-no-verify.sh")"
 expect 'a killed run is reported by the next run' '"systemMessage": "The watch-pr check that started at [0-9T:Z-]+ did not finish' "$timeout_output"
 expect 'a killed run is reported to the agent' '"hookEventName": "PreToolUse", "additionalContext": "The watch-pr check that started at [0-9T:Z-]+ did not finish' "$timeout_output"
 expect 'a killed run is logged as timed out' '^1$' "$(jq -c 'select(.outcome == "timed out" and .hook == "watch-pr" and .session == "three")' "$log" | wc -l | tr -d ' ')"
