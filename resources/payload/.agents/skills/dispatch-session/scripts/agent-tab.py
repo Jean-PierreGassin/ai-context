@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 from __future__ import annotations
 
+import fcntl
 import importlib
 import json
 import os
@@ -9,11 +10,11 @@ import subprocess
 import sys
 from typing import Any
 
-AGENTS_ROOT_DEPTH = 3
+INSTALL_ROOT_DEPTH = 4
 sys.dont_write_bytecode = sys.dont_write_bytecode or not sys.pycache_prefix
-sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[AGENTS_ROOT_DEPTH] / "hooks"))
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[INSTALL_ROOT_DEPTH] / ".agents" / "hooks"))
 
-state = importlib.import_module("agent_hooks.state")
+locations = importlib.import_module("agent_hooks.locations")
 session_name = importlib.import_module("agent_hooks.session_name")
 
 USAGE = "usage: agent-tab.py <folder> <label> -- <command> [<argument>...]"
@@ -85,8 +86,13 @@ def main(arguments: list[str]) -> int:
         print("not a folder: " + folder, file=sys.stderr)
         return USAGE_STATUS
 
+    lock_path = locations.state_directory(STATE_NAME) / "lock"
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+
     try:
-        session, window = state.JsonStore(STATE_NAME, "sessions").update(lambda _: open_tab(os.path.realpath(folder), label, command))
+        with open(lock_path, "w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            session, window = open_tab(os.path.realpath(folder), label, command)
     except RexError as error:
         print(error, file=sys.stderr)
         return 1
