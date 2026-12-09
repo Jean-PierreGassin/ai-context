@@ -9,5 +9,5 @@ Keep the PR green, current and answered until it merges or closes, without waiti
 - Reproduce CI failures locally and fix them. Resolve conflicts by merging the target in; never rebase or force-push published commits.
 - Check each review comment against the code and prove whether it holds before changing anything.
 - Commit fixes as follow-ups via `git-commit` and keep the body current via `write-pr`. Draft replies in the user's voice, without commit hashes, and post them only after the user approves the exact text.
-- Leave automated reviews off a Draft until the user has reviewed it.
+- Request automated reviews as soon as the PR opens, Draft or Ready, and work their findings.
 - When it merges or closes, report what changed and stop.

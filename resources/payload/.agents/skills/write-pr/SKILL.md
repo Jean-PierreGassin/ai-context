@@ -13,7 +13,7 @@ Check `${XDG_CONFIG_HOME:-$HOME/.config}/agents/write-pr` first: the user's PR r
 4. Forecast review gates.
 5. Fill the repo template or [body-template.md](assets/body-template.md), keeping given context unchanged.
 6. Once the push is approved (a request to open counts), open without asking again: Draft unless Ready was asked for, assigned to the author. Report title, target, state and link.
-7. Start `watch-pr`. Request automated reviews at once on a Ready PR; on a Draft only once the user has reviewed it and says to. Never mark a Draft Ready.
+7. Start `watch-pr`. Request automated reviews at once, Draft or Ready, unless the review-gates forecast says that would request people. Never mark a Draft Ready.
 
 ## Review gates
 

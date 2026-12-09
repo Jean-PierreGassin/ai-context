@@ -37,7 +37,7 @@
 
 - When the work has a ticket, assign it to me and move it to In Progress before writing code.
 - Once I approve the push, open the PR as Draft without asking again, unless I asked for Ready. Tell me the title, target branch, state, and link once it is open.
-- Leave automated reviews (such as CodeRabbit) off a Draft until I have reviewed it and say to request them. Marking a Draft Ready is my call.
+- Request automated reviews (such as CodeRabbit) as soon as a PR opens, Draft or Ready: I approved the push, so I've already checked the work. Marking a Draft Ready is my call.
 - When a ticket's PR goes Ready (I mark it Ready, or it opened Ready at my request), move the ticket to In Review and link the PR. A Draft leaves the ticket In Progress.
-- Never post a PR comment, ticket comment, review, or message without my explicit approval of that exact text.
+- Never post a PR comment, ticket comment, review, or message without my explicit approval of that exact text. A fixed bot command that only triggers a review, such as `@coderabbitai review`, is not a comment that needs it.
 - Ask before reading a secret, such as from a vault or password manager.
