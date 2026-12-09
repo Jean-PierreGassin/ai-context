@@ -62,7 +62,8 @@ if arguments[:2] == ["api", "graphql"]:
     snapshot = phases[phase][min(count, len(phases[phase]) - 1)]
     print(json.dumps({"data": {"viewer": {"login": scenario.get("viewer", "me")}, "repository": {"pullRequest": snapshot}}}))
 elif arguments[:2] == ["pr", "comment"]:
-    if scenario.get("stall_comment"):
+    comment_calls = sum(1 for line in log.read_text().splitlines() if json.loads(line)[:2] == ["pr", "comment"])
+    if comment_calls <= scenario.get("stall_comments", 0):
         import time
         time.sleep(5)
     if scenario.get("refuse_comment"):
@@ -101,14 +102,16 @@ def comment(identifier: str, login: str, offset: float, body: str = "Looks fine"
     }
 
 
-def review(identifier: str, login: str, state: str, offset: float, head: str = "aaa", bot: bool = False) -> dict:
+def review(identifier: str, login: str, state: str, offset: float, head: str = "aaa", bot: bool = False, body: str = "", inline: int = 0) -> dict:
     return {
         "id": identifier,
         "author": person(login, bot),
         "state": state,
+        "body": body,
         "submittedAt": stamp(offset),
         "url": "https://github.com/example/app/pull/12#" + identifier,
         "commit": {"oid": head},
+        "comments": {"totalCount": inline},
     }
 
 
@@ -126,10 +129,13 @@ def pull(
     reviews: list[dict] | None = None,
     threads: list[dict] | None = None,
     decision: str | None = None,
+    expected: list[str] | None = None,
 ) -> dict:
     rollup = None if checks is None else {"contexts": {"nodes": checks}}
+    protection = {"requiredStatusCheckContexts": expected} if expected else None
     return {
         "number": number,
+        "baseRef": {"branchProtectionRule": protection, "rules": {"nodes": [{"parameters": {}}]}},
         "url": "https://github.com/example/app/pull/" + str(number),
         "state": state,
         "mergeable": mergeable,
@@ -158,7 +164,29 @@ CURRENT_RATE_LIMIT = (
 )
 OLD_RATE_LIMIT = (
     "### Rate Limit Exceeded\n\nYou have exceeded the limit for the number of files or commits that can be reviewed per hour. "
-    "Please wait **9 minutes and 55 seconds** before requesting another review.\n"
+    "Please wait **9 minutes and 55 seconds** before requesting another review.\n\n\n"
+    "<!-- This is an auto-generated comment by CodeRabbit -->"
+)
+REPLY_HEADER = "<!-- coderabbit-ai-generated:v1 -->\n\n<!-- This is an auto-generated reply by CodeRabbit -->\n<details>\n"
+REPLY_FOOTER = "\n\n> Note: CodeRabbit is an incremental review system and does not re-review already reviewed commits.\n\n</dd>\n</dl>\n</details>"
+ACTION_PERFORMED = REPLY_HEADER + "<summary>Action performed</summary>\n<dl>\n<dd>\n<br>\n\nReview triggered." + REPLY_FOOTER
+ALREADY_REVIEWED = REPLY_HEADER + "<summary>Action not completed</summary>\n<dl>\n<dd>\n<br>\n\nAlready reviewed the last commit." + REPLY_FOOTER
+REPLY_RATE_LIMIT = (
+    REPLY_HEADER + "<summary>Action not completed</summary>\n<dl>\n<dd>\n<br>\n\n"
+    "Review rate limited. More included reviews will be available in 18 minutes." + REPLY_FOOTER
+)
+SUMMARY = (
+    "<!-- coderabbit-ai-generated:v1 -->\n\n<!-- This is an auto-generated comment: summarize by coderabbit.ai -->\n"
+    "<!-- walkthrough_start -->\n\n## Walkthrough\n\nThe export now keeps rows with a null date.\n\n<!-- walkthrough_end -->"
+)
+ACTIONABLE_REVIEW = (
+    "<!-- coderabbit-ai-generated:v1 -->\n\n<!-- actionable-findings-layout:v1 -->\n\n## Actionable comments\n\n"
+    "<details>\n<summary>1 Assert the boundary, not one ID. (tests/ExportTest.php:76-78)</summary>\n</details>"
+)
+OLD_ACTIONABLE_REVIEW = "**Actionable comments posted: 2**\n\n<details>\n<summary>Nitpick comments (1)</summary>\n</details>"
+PRE_MERGE_REVIEW = (
+    "<!-- coderabbit-ai-generated:v1 -->\n\n\n\n---\n\n**Failed pre-merge checks (1)**\n\n- `Linked Issues check`\n\n"
+    "<details>\n<summary>Prompt to fix all issues</summary>\n</details>"
 )
 
 
@@ -211,9 +239,9 @@ class WatchPrsTests(unittest.TestCase):
     def tearDown(self) -> None:
         shutil.rmtree(self.tmp, ignore_errors=True)
 
-    def given(self, prs: dict[str, list], viewer: str = "me", fail: str = "", refuse_comment: bool = False, stall_comment: bool = False) -> None:
+    def given(self, prs: dict[str, list], viewer: str = "me", fail: str = "", refuse_comment: bool = False, stall_comments: int = 0) -> None:
         phases = {key: value if isinstance(value[0], list) else [value] for key, value in prs.items()}
-        scenario = {"prs": phases, "viewer": viewer, "fail": fail, "refuse_comment": refuse_comment, "stall_comment": stall_comment}
+        scenario = {"prs": phases, "viewer": viewer, "fail": fail, "refuse_comment": refuse_comment, "stall_comments": stall_comments}
         self.scenario.write_text(json.dumps(scenario))
         for counter in self.counters.iterdir():
             counter.unlink()
@@ -302,10 +330,82 @@ class WatchPrsTests(unittest.TestCase):
         self.assertEqual(lines, [])
         self.assertIn("no event", err)
 
+    def test_feedback_between_runs_is_reported_after_a_restart(self) -> None:
+        first = comment("C1", "alice", 60)
+        between = comment("C2", "bob", 120)
+        self.given({"example/app#12": [pull(), pull(comments=[first]), pull(comments=[first, between])]})
+        status, lines, _ = self.watch("example/app#12")
+        self.assertEqual((status, lines), (0, ["example/app#12: comment by alice https://github.com/example/app/pull/12#C1"]))
+        status, lines, _ = self.watch("example/app#12")
+        self.assertEqual((status, lines), (0, ["example/app#12: comment by bob https://github.com/example/app/pull/12#C2"]))
+        status, lines, _ = self.watch("example/app#12", "--timeout", "5m")
+        self.assertEqual((status, lines), (3, []))
+
+    def test_reset_starts_from_a_fresh_baseline(self) -> None:
+        self.given({"example/app#12": [pull()]})
+        self.assertEqual(self.watch("example/app#12", "--timeout", "5m")[0], 3)
+        self.given({"example/app#12": [pull(comments=[comment("C1", "alice", 60)])]})
+        status, lines, _ = self.watch("example/app#12", "--reset", "--timeout", "5m")
+        self.assertEqual((status, lines), (3, []))
+
+    def test_a_failure_is_reported_once_until_it_fails_again(self) -> None:
+        failing = pull(checks=[check_run("lint", conclusion="FAILURE")])
+        running = pull(checks=[check_run("lint", status="IN_PROGRESS", conclusion=None)])
+        self.given({"example/app#12": [failing]})
+        self.assertEqual(self.watch("example/app#12")[0], 0)
+        self.assertEqual(self.watch("example/app#12", "--timeout", "5m")[0], 3)
+        self.given({"example/app#12": [running, failing]})
+        status, lines, _ = self.watch("example/app#12")
+        self.assertEqual((status, lines), (0, ["example/app#12: check failed: lint (failure) https://ci.example/lint"]))
+        self.assertEqual(self.watch("example/app#12", "--reset")[0], 0)
+
+    def test_reviewer_acknowledgements_and_summaries_are_not_events(self) -> None:
+        summary = comment("C0", "coderabbitai", -600, SUMMARY, bot=True)
+        start = pull(comments=[summary])
+        later = pull(
+            comments=[
+                comment("C0", "coderabbitai", -600, SUMMARY + "\n\nRefreshed.", bot=True, updated=60),
+                comment("C1", "coderabbitai", 30, ACTION_PERFORMED, bot=True),
+                comment("C2", "coderabbitai", 40, ALREADY_REVIEWED, bot=True),
+                comment("C3", "coderabbitai", 50, REPLY_RATE_LIMIT, bot=True),
+                comment("C4", "coderabbitai", 55, CURRENT_RATE_LIMIT, bot=True),
+                comment("C5", "coderabbitai", 58, OLD_RATE_LIMIT, bot=True),
+            ],
+            reviews=[review("R1", "coderabbitai", "COMMENTED", 60, bot=True, body=PRE_MERGE_REVIEW), review("R2", "coderabbitai", "APPROVED", 70, bot=True)],
+        )
+        self.given({"example/app#12": [start, later]})
+        status, lines, _ = self.watch("example/app#12", "--timeout", "10m")
+        self.assertEqual((status, lines), (3, []))
+
+    def test_reviewer_findings_and_inline_comments_are_events(self) -> None:
+        later = pull(
+            reviews=[
+                review("R1", "coderabbitai", "COMMENTED", 60, bot=True, body=ACTIONABLE_REVIEW, inline=1),
+                review("R2", "coderabbitai", "COMMENTED", 70, bot=True, body=OLD_ACTIONABLE_REVIEW),
+                review("R3", "coderabbitai", "COMMENTED", 80, bot=True, inline=1),
+            ],
+            threads=[thread("T1", [comment("RC1", "coderabbitai", 60, "Keep rows with a null date.", bot=True)])],
+        )
+        self.given({"example/app#12": [pull(), later]})
+        status, lines, _ = self.watch("example/app#12")
+        self.assertEqual(status, 0)
+        self.assertEqual(
+            sorted(lines),
+            sorted(
+                [
+                    "example/app#12: review (commented) by coderabbitai https://github.com/example/app/pull/12#R1",
+                    "example/app#12: review (commented) by coderabbitai https://github.com/example/app/pull/12#R2",
+                    "example/app#12: review (commented) by coderabbitai https://github.com/example/app/pull/12#R3",
+                    "example/app#12: unresolved thread by coderabbitai on src/app.py https://github.com/example/app/pull/12#RC1",
+                ]
+            ),
+        )
+
     def test_a_merge_conflict_is_an_event(self) -> None:
         self.given({"example/app#12": [pull(mergeable="UNKNOWN"), pull(mergeable="CONFLICTING")]})
         status, lines, _ = self.watch("example/app#12")
         self.assertEqual((status, lines), (0, ["example/app#12: merge conflict with the base branch"]))
+        self.assertEqual(self.watch("example/app#12", "--timeout", "5m")[0], 3)
 
     def test_merged_and_closed_are_events(self) -> None:
         self.given({"example/app#12": [pull(), pull(state="MERGED", mergeable="CONFLICTING")], "example/app#13": [pull(number=13), pull(number=13, state="CLOSED")]})
@@ -326,6 +426,7 @@ class WatchPrsTests(unittest.TestCase):
         self.given({"example/app#12": [pull(checks=hold_on_parent_workflow())]})
         status, lines, _ = self.watch("example/app#12", "--until-green")
         self.assertEqual((status, lines), (0, ["example/app#12: green: checks passed and reviews settled"]))
+        self.assertEqual(self.watch("example/app#12", "--until-green", "--timeout", "5m")[0], 3)
 
     def test_until_green_needs_required_checks_and_no_requested_changes(self) -> None:
         optional_running = check_run("docs", status="IN_PROGRESS", conclusion=None)
@@ -336,10 +437,30 @@ class WatchPrsTests(unittest.TestCase):
         status, lines, _ = self.watch("example/app#12", "--until-green")
         self.assertEqual((status, lines), (0, ["example/app#12: green: checks passed and reviews settled"]))
 
-    def test_until_green_is_not_reported_for_a_cancelled_check(self) -> None:
-        self.given({"example/app#12": [pull(checks=[check_run("lint", required=True, conclusion="CANCELLED"), check_run("tests", required=True)])]})
+    def test_a_cancelled_required_check_is_an_event(self) -> None:
+        checks = [check_run("lint", required=True, conclusion="CANCELLED"), check_run("tests", required=True), check_run("docs", conclusion="CANCELLED")]
+        self.given({"example/app#12": [pull(checks=checks)]})
+        status, lines, _ = self.watch("example/app#12", "--until-green")
+        self.assertEqual((status, lines), (0, ["example/app#12: check cancelled: lint (cancelled) https://ci.example/lint"]))
+
+    def test_until_green_waits_an_interval_after_checks_register_on_a_new_head(self) -> None:
+        self.given({"example/app#12": [pull(head="bbb", checks=[check_run("lint")])]})
+        status, _, _ = self.watch("example/app#12", "--until-green", "--timeout", "20s")
+        self.assertEqual(status, 3)
+        self.given({"example/app#12": [pull(head="ccc", checks=[check_run("lint")])]})
+        before = self.clock.now()
         status, lines, _ = self.watch("example/app#12", "--until-green", "--timeout", "5m")
-        self.assertEqual((status, lines), (3, []))
+        self.assertEqual((status, lines), (0, ["example/app#12: green: checks passed and reviews settled"]))
+        self.assertGreaterEqual(self.clock.now() - before, 30)
+
+    def test_until_green_waits_for_every_expected_required_check(self) -> None:
+        self.given({"example/app#12": [pull(checks=[check_run("lint", required=True)], expected=["lint"])]})
+        before = self.clock.now()
+        status, lines, _ = self.watch("example/app#12", "--until-green")
+        self.assertEqual((status, lines, self.clock.now()), (0, ["example/app#12: green: checks passed and reviews settled"], before))
+        self.given({"example/app#12": [pull(head="bbb", checks=[check_run("lint", required=True)], expected=["lint", "tests"])]})
+        status, _, _ = self.watch("example/app#12", "--until-green", "--timeout", "5m")
+        self.assertEqual(status, 3)
 
     def test_until_green_is_not_reported_without_checks_or_without_the_flag(self) -> None:
         self.given({"example/app#12": [pull()]})
@@ -387,15 +508,34 @@ class WatchPrsTests(unittest.TestCase):
         self.watch("example/app#12", "--request-review", "--timeout", "5m")
         self.assertEqual(len(self.posts()), 2)
 
-    def test_a_stalled_trigger_exits_2_and_is_never_posted_again_for_that_head(self) -> None:
-        self.given({"example/app#12": [pull()]}, stall_comment=True)
+    def test_a_stalled_trigger_that_landed_is_kept(self) -> None:
+        landed = comment("C9", "me", 1, TRIGGER)
+        self.given({"example/app#12": [[pull()], [pull(comments=[landed])]]}, stall_comments=1)
+        with mock.patch.object(self.module, "GH_TIMEOUT_SECONDS", 0.3):
+            status, lines, _ = self.watch("example/app#12", "--request-review", "--timeout", "5m")
+        self.assertEqual((status, lines), (3, ["example/app#12: requested a review with @coderabbitai review on aaa"]))
+        self.assertEqual(len(self.posts()), 1)
+
+    def test_a_stalled_trigger_that_did_not_land_is_retried_once(self) -> None:
+        self.given({"example/app#12": [pull()]}, stall_comments=1)
+        with mock.patch.object(self.module, "GH_TIMEOUT_SECONDS", 0.3):
+            status, lines, _ = self.watch("example/app#12", "--request-review", "--timeout", "5m")
+        self.assertEqual((status, lines), (3, ["example/app#12: requested a review with @coderabbitai review on aaa"]))
+        self.assertEqual(len(self.posts()), 2)
+        self.watch("example/app#12", "--request-review", "--timeout", "5m")
+        self.assertEqual(len(self.posts()), 2)
+        self.assert_only_triggers_posted()
+
+    def test_a_trigger_stalling_twice_exits_2_and_releases_its_claim(self) -> None:
+        self.given({"example/app#12": [pull()]}, stall_comments=2)
         with mock.patch.object(self.module, "GH_TIMEOUT_SECONDS", 0.3):
             status, _, err = self.watch("example/app#12", "--request-review", "--timeout", "5m")
         self.assertEqual(status, 2)
         self.assertIn("watch-prs: gh pr comment did not answer within 0.3s", err)
+        self.assertEqual(len(self.posts()), 2)
         self.given({"example/app#12": [pull()]})
         self.watch("example/app#12", "--request-review", "--timeout", "5m")
-        self.assertEqual(len(self.posts()), 1)
+        self.assertEqual(len(self.posts()), 3)
 
     def test_request_review_skips_a_head_the_reviewer_already_reviewed(self) -> None:
         self.given({"example/app#12": [pull(reviews=[review("R0", "coderabbitai", "COMMENTED", -60, bot=True)])]})
@@ -425,15 +565,17 @@ class WatchPrsTests(unittest.TestCase):
         wait = self.module.rate_limit_wait
         self.assertEqual(wait(CURRENT_RATE_LIMIT), 480)
         self.assertEqual(wait(OLD_RATE_LIMIT), 595)
+        self.assertEqual(wait(REPLY_RATE_LIMIT), 1080)
+        self.assertIsNone(wait(SUMMARY))
         self.assertEqual(wait("Rate limited. Please wait **1 hour, 2 minutes and 3 seconds** before requesting another review."), 3723)
         self.assertEqual(wait("Review limit reached. **Next included review available in 45 seconds.**"), 45)
         self.assertIsNone(wait("The export will be available in 8 minutes."))
         self.assertIsNone(wait("Looks good to me"))
 
     def test_a_rate_limit_edited_into_an_old_comment_reposts_once_after_the_wait(self) -> None:
-        summary = comment("C0", "coderabbitai", -3600, "Walkthrough", bot=True)
+        summary = comment("C0", "coderabbitai", -3600, SUMMARY, bot=True)
         limited = comment("C0", "coderabbitai", -3600, CURRENT_RATE_LIMIT, bot=True, updated=30)
-        reviewed = pull(comments=[limited], reviews=[review("R1", "coderabbitai", "COMMENTED", 700, bot=True)])
+        reviewed = pull(comments=[limited], reviews=[review("R1", "coderabbitai", "COMMENTED", 700, bot=True, body=ACTIONABLE_REVIEW, inline=1)])
         self.given({"example/app#12": [[pull(comments=[summary])], [pull(comments=[limited])], [reviewed]]})
         status, lines, _ = self.watch("example/app#12", "--request-review", "--timeout", "1h")
         self.assertEqual(status, 0)
