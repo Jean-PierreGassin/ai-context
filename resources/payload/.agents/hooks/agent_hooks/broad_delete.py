@@ -109,15 +109,18 @@ def is_mktemp_assignment(tokens: list[shell.Word | str], index: int) -> bool:
     if word.quoted:
         return QUOTED_MKTEMP.fullmatch(word.text) is not None
 
-    following = tokens[index + 1 : index + 3]
+    following = tokens[index + 1 :]
+    program = following[1:2]
 
-    if not ASSIGNMENT_ONLY.fullmatch(word.text) or following[:1] != [SUBSTITUTION_OPENER] or not isinstance(following[-1], shell.Word):
+    if not ASSIGNMENT_ONLY.fullmatch(word.text) or following[:1] != [SUBSTITUTION_OPENER]:
+        return False
+
+    if not (program and isinstance(program[0], shell.Word) and program[0].text == MKTEMP):
         return False
 
     end = substitution_end(tokens, index + 1)
-    after = tokens[end + 1 : end + 2]
 
-    return following[-1].text == MKTEMP and not any(isinstance(token, shell.Word) for token in after)
+    return not any(isinstance(token, shell.Word) for token in tokens[end + 1 : end + 2])
 
 
 def temporary_names(command: str) -> set[str]:
