@@ -7,22 +7,8 @@ from typing import Any
 
 AFFIRMATIVES = {"yes", "yep", "yeah", "go", "release", "deploy", "ship", "approve", "approved"}
 FILLERS = {"please", "ahead", "it", "now", "do", "ok", "okay", "sure", "to", "prod", "production", "thanks", "the", "and"}
-NOT_TYPED_PREFIXES = (
-    "[system notification",
-    "<task-notification",
-    "<system-reminder",
-    "<agent-message",
-    "<teammate-message",
-    "<local-command",
-    "<command-",
-    "<user-prompt-submit-hook",
-    "[request interrupted",
-    "stop hook feedback",
-    "this session is being continued",
-    "another claude session",
-)
-NOT_TYPED_MARKERS = ("hook blocking error", "hook feedback")
-AGENT_TURN_PREFIXES = ("base directory for this skill",)
+HUMAN = "human"
+QUEUED_COMMAND = "queued_command"
 WORD = re.compile(r"[a-z0-9']+")
 
 
@@ -54,50 +40,45 @@ def content_blocks(entry: dict[str, Any]) -> list[dict[str, Any]]:
     return [block for block in content if isinstance(block, dict)] if isinstance(content, list) else []
 
 
-def user_text(entry: dict[str, Any]) -> str | None:
+def is_from_human(origin: Any) -> bool:
+    return isinstance(origin, dict) and origin.get("kind") == HUMAN
+
+
+def human_text(entry: dict[str, Any]) -> str | None:
+    if entry.get("type") == "attachment":
+        attachment = entry.get("attachment") or {}
+        prompt = attachment.get("prompt")
+        is_typed = attachment.get("type") == QUEUED_COMMAND and is_from_human(attachment.get("origin"))
+
+        return prompt.strip() if is_typed and isinstance(prompt, str) else None
+
+    if entry.get("type") != "user" or entry.get("isMeta") or entry.get("isSidechain") or entry.get("isCompactSummary"):
+        return None
+
     blocks = content_blocks(entry)
 
-    if not blocks or any(block.get("type") != "text" for block in blocks):
+    if not is_from_human(entry.get("origin")) or not blocks or any(block.get("type") != "text" for block in blocks):
         return None
 
     return "\n".join(str(block.get("text", "")) for block in blocks).strip()
 
 
-def is_typed_by_user(entry: dict[str, Any]) -> bool:
-    origin = entry.get("origin")
+def assistant_text(entry: dict[str, Any]) -> str:
+    if entry.get("type") != "assistant":
+        return ""
 
-    if entry.get("type") != "user" or entry.get("isMeta") or entry.get("isSidechain"):
-        return False
+    texts = [str(block.get("text", "")) for block in content_blocks(entry) if block.get("type") == "text"]
 
-    if isinstance(origin, dict) and origin.get("kind") != "human":
-        return False
-
-    text = (user_text(entry) or "").lower()
-
-    return bool(text) and not text.startswith(NOT_TYPED_PREFIXES) and not any(marker in text for marker in NOT_TYPED_MARKERS)
+    return texts[-1] if texts else ""
 
 
-def is_agent_turn(entry: dict[str, Any]) -> bool:
-    if entry.get("type") != "user":
-        return True
+def commands_after(transcript_path: str, approval: str) -> list[str]:
+    entries = read_entries(transcript_path)
+    positions = [index for index, entry in enumerate(entries) if entry.get("uuid") == approval]
+    later = entries[positions[-1] + 1 :] if positions else []
+    calls = [block.get("input") or {} for entry in later if entry.get("type") == "assistant" for block in content_blocks(entry) if block.get("type") == "tool_use"]
 
-    if any(block.get("type") == "tool_result" for block in content_blocks(entry)):
-        return True
-
-    return bool(entry.get("isMeta")) and (user_text(entry) or "").lower().startswith(AGENT_TURN_PREFIXES)
-
-
-def last_reply(entries: list[dict[str, Any]]) -> str:
-    for entry in reversed(entries):
-        if is_typed_by_user(entry):
-            return ""
-
-        texts = [str(block.get("text", "")) for block in content_blocks(entry) if block.get("type") == "text"]
-
-        if entry.get("type") == "assistant" and texts:
-            return texts[-1]
-
-    return ""
+    return [str(call.get("command")) for call in calls if isinstance(call, dict) and "command" in call]
 
 
 def is_affirmative(text: str, named: frozenset[str] = frozenset()) -> bool:
@@ -107,16 +88,18 @@ def is_affirmative(text: str, named: frozenset[str] = frozenset()) -> bool:
     return "?" not in text and any(word in AFFIRMATIVES for word in words) and all(word in allowed for word in words)
 
 
-def approved(transcript_path: str, asks_about: Callable[[str], bool], named: frozenset[str] = frozenset()) -> bool:
+def approval(transcript_path: str, asks: Callable[[str], bool], named: frozenset[str] = frozenset()) -> str:
     entries = read_entries(transcript_path)
-    typed = [index for index, entry in enumerate(entries) if is_typed_by_user(entry)]
+    human = [index for index, entry in enumerate(entries) if human_text(entry) is not None]
 
-    if not typed:
-        return False
+    if not human:
+        return ""
 
-    answer_index = typed[-1]
+    answer = human[-1]
+    previous = human[-2] if len(human) > 1 else -1
+    replies = [text for text in map(assistant_text, entries[previous + 1 : answer]) if text]
 
-    if not all(is_agent_turn(entry) for entry in entries[answer_index + 1 :]):
-        return False
+    if not replies or not asks(replies[-1]) or not is_affirmative(human_text(entries[answer]) or "", named):
+        return ""
 
-    return asks_about(last_reply(entries[:answer_index])) and is_affirmative(user_text(entries[answer_index]) or "", named)
+    return str(entries[answer].get("uuid") or "")

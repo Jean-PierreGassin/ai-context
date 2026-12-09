@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import os
 import pathlib
@@ -8,11 +10,25 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import types
 import unittest
+from typing import NamedTuple
+from unittest import mock
 
 sys.dont_write_bytecode = True
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
 SCRIPT = REPO_ROOT / "resources" / "payload" / ".agents" / "skills" / "watch-pr" / "scripts" / "release.py"
+RELEASE = types.ModuleType("release_script")
+sys.modules[RELEASE.__name__] = RELEASE
+exec(compile(SCRIPT.read_text(), str(SCRIPT), "exec"), RELEASE.__dict__)
+
+
+class Result(NamedTuple):
+    returncode: int
+    stdout: str
+    stderr: str
+
+
 REPOSITORY = "example/app"
 SHA = "0123456789abcdef0123456789abcdef01234567"
 SHORT_SHA = SHA[:7]
@@ -24,8 +40,12 @@ BUILD_ID = "aaaaaaaa-0000-0000-0000-000000000003"
 WEB_ID = "aaaaaaaa-0000-0000-0000-000000000004"
 WORKER_ID = "aaaaaaaa-0000-0000-0000-000000000005"
 SETTINGS = "# release settings\nexample/other circleci approve=ship\nexample/app circleci approve=deploy never=deploy-staging  # production\n"
+PIPELINE = "bbbbbbbb-0000-0000-0000-000000000001"
+OTHER_PIPELINE = "bbbbbbbb-0000-0000-0000-000000000002"
 JOBS_PATH = "api/v2/workflow/" + WORKFLOW + "/job"
 APPROVE_PATH = "api/v2/workflow/" + WORKFLOW + "/approve/" + HOLD_ID
+OTHER_JOBS_PATH = "api/v2/workflow/" + OTHER_WORKFLOW + "/job"
+OTHER_APPROVE_PATH = "api/v2/workflow/" + OTHER_WORKFLOW + "/approve/" + HOLD_ID
 
 STUB = """#!/usr/bin/env python3
 import json
@@ -37,7 +57,7 @@ name = os.path.basename(sys.argv[0])
 directory = pathlib.Path(os.environ["RELEASE_STUB_DIRECTORY"])
 with open(directory / "calls.log", "a") as log:
     log.write(json.dumps([name, *sys.argv[1:]]) + "\\n")
-tokens = sorted(key for key in os.environ if "TOKEN" in key)
+tokens = sorted(key for key in os.environ if key.startswith("CIRCLE") and "TOKEN" in key)
 if tokens:
     (directory / (name + "-tokens.log")).write_text(" ".join(tokens))
 path = sys.argv[2] if len(sys.argv) > 2 else ""
@@ -75,6 +95,13 @@ def jobs(hold: str, web: str = "blocked", worker: str = "blocked", staging: str 
     }
 
 
+def workflow(workflow_id: str, pipeline_id: str, created_at: str, branch: str = "main", revision: str = SHA) -> dict[str, list[object]]:
+    return {
+        "api/v2/workflow/" + workflow_id: [{"id": workflow_id, "pipeline_id": pipeline_id, "created_at": created_at, "status": "on_hold"}],
+        "api/v2/pipeline/" + pipeline_id: [{"id": pipeline_id, "vcs": {"branch": branch, "revision": revision}}],
+    }
+
+
 def github(status: str = "behind") -> dict[str, list[str]]:
     return {
         "repos/" + REPOSITORY: ["main\n"],
@@ -107,9 +134,9 @@ class ReleaseTests(unittest.TestCase):
 
     def serve(self, gh_responses: dict[str, list[object]], circleci_responses: dict[str, list[object]]) -> None:
         (self.stubs / "gh.json").write_text(json.dumps(gh_responses))
-        (self.stubs / "circleci.json").write_text(json.dumps(circleci_responses))
+        (self.stubs / "circleci.json").write_text(json.dumps({**workflow(WORKFLOW, PIPELINE, "2026-01-01T10:00:00Z"), **circleci_responses}))
 
-    def release(self, *arguments: str, timeout: str = "30") -> subprocess.CompletedProcess[str]:
+    def release(self, *arguments: str, timeout: float = 30) -> Result:
         environment = {
             "PATH": str(self.bin) + os.pathsep + os.environ["PATH"],
             "HOME": str(self.root),
@@ -118,14 +145,30 @@ class ReleaseTests(unittest.TestCase):
             "CIRCLECI_CLI_TOKEN": "must-not-reach-the-cli",
             "CIRCLE_TOKEN": "must-not-reach-the-cli",
         }
+        stdout, stderr = io.StringIO(), io.StringIO()
 
-        return subprocess.run(
-            ["python3", "-I", "-B", str(SCRIPT), *(arguments or (REPOSITORY, SHORT_SHA)), "--interval", "0", "--timeout", timeout],
-            env=environment,
-            capture_output=True,
-            text=True,
-            timeout=60,
-        )
+        with contextlib.ExitStack() as stack:
+            stack.enter_context(mock.patch.dict(os.environ, environment))
+            stack.enter_context(mock.patch.object(RELEASE, "INTERVAL_SECONDS", 0))
+            stack.enter_context(mock.patch.object(RELEASE, "TIMEOUT_SECONDS", timeout))
+            stack.enter_context(contextlib.redirect_stdout(stdout))
+            stack.enter_context(contextlib.redirect_stderr(stderr))
+            returncode = RELEASE.main(list(arguments or (REPOSITORY, SHORT_SHA)))
+
+        return Result(returncode, stdout.getvalue(), stderr.getvalue())
+
+    def test_the_script_takes_only_a_repository_and_a_commit(self) -> None:
+        result = subprocess.run(["python3", "-I", "-B", str(SCRIPT), REPOSITORY, SHORT_SHA, "--timeout", "1"], capture_output=True, text=True, timeout=60)
+
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertIn("unrecognized arguments: --timeout 1", result.stderr)
+
+    def test_a_commit_that_is_not_hex_is_refused(self) -> None:
+        result = self.release(REPOSITORY, "release")
+
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("release is not a commit SHA of 7 to 40 hex characters", result.stderr)
+        self.assertEqual(self.calls("gh") + self.calls("circleci"), [])
 
     def calls(self, name: str) -> list[list[str]]:
         log = self.stubs / "calls.log"
@@ -288,20 +331,67 @@ class ReleaseTests(unittest.TestCase):
 
     def test_a_deploy_job_still_running_at_the_timeout_is_reported(self) -> None:
         self.serve(github(), {JOBS_PATH: [jobs("on_hold"), jobs("success", "running")], APPROVE_PATH: [{"message": "Accepted."}]})
-        result = self.release(REPOSITORY, SHORT_SHA, timeout="0")
+        result = self.release(REPOSITORY, SHORT_SHA, timeout=0)
 
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("still running: deploy-web running", result.stdout.splitlines()[-1])
 
-    def test_a_job_on_hold_in_two_workflows_is_refused(self) -> None:
+    def serve_two(self, first: dict[str, object], second: dict[str, object], second_created: str, second_branch: str = "main") -> None:
         responses = github()
         responses["repos/" + REPOSITORY + "/commits/" + SHA + "/check-runs"] = ["https://app.circleci.com/workflow/" + OTHER_WORKFLOW + "\n"]
-        self.serve(responses, {JOBS_PATH: [jobs("on_hold")], "api/v2/workflow/" + OTHER_WORKFLOW + "/job": [jobs("on_hold")]})
+        self.serve(
+            responses,
+            {
+                JOBS_PATH: [first, jobs("success", "success", "success")],
+                OTHER_JOBS_PATH: [second, jobs("success", "success", "success")],
+                APPROVE_PATH: [{"message": "Accepted."}],
+                OTHER_APPROVE_PATH: [{"message": "Accepted."}],
+                **workflow(OTHER_WORKFLOW, OTHER_PIPELINE, second_created, second_branch),
+            },
+        )
+
+    def test_an_approved_workflow_means_already_released(self) -> None:
+        self.serve_two(jobs("success", "success", "success"), jobs("on_hold"), "2026-01-02T10:00:00Z")
+
+        result = self.release()
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("deploy: already approved\n", result.stdout)
+        self.assertIn("CircleCI workflow " + WORKFLOW, result.stdout)
+        self.assertEqual(self.approvals(), [])
+
+    def test_a_branch_pipeline_at_the_same_sha_is_ignored(self) -> None:
+        self.serve_two(jobs("on_hold"), jobs("on_hold"), "2026-01-02T10:00:00Z", "feature")
+
+        result = self.release()
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.approvals(), [["api", APPROVE_PATH, "-X", "POST"]])
+
+    def test_a_rerun_approves_only_the_newest_hold(self) -> None:
+        self.serve_two(jobs("on_hold"), jobs("on_hold"), "2026-01-02T10:00:00Z")
+
+        result = self.release()
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.approvals(), [["api", OTHER_APPROVE_PATH, "-X", "POST"]])
+
+    def test_two_newest_holds_are_refused(self) -> None:
+        self.serve_two(jobs("on_hold"), jobs("on_hold"), "2026-01-01T10:00:00Z")
 
         result = self.release()
 
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-        self.assertIn("deploy is on hold in more than one workflow", result.stderr)
+        self.assertIn("deploy is in more than one newest workflow", result.stderr)
+        self.assertEqual(self.approvals(), [])
+
+    def test_a_newer_workflow_still_building_blocks_an_older_hold(self) -> None:
+        self.serve_two(jobs("on_hold"), jobs("blocked"), "2026-01-02T10:00:00Z")
+
+        result = self.release()
+
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("deploy is blocked, not on hold, in workflow " + OTHER_WORKFLOW, result.stderr)
         self.assertEqual(self.approvals(), [])
 
     def test_a_commit_without_a_workflow_is_refused(self) -> None:

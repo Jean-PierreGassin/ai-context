@@ -1,10 +1,10 @@
 #!/bin/sh
 input="$(cat)"
 
-command="$(printf '%s' "$input" | grep -oE '"command"[[:space:]]*:[[:space:]]*"([^"\\]|\\.)*"' | tr -d "\\\\\"'")"
+command="$(printf '%s' "$input" | grep -oE '"command"[[:space:]]*:[[:space:]]*"([^"\\]|\\.)*"' | sed 's/\\\\\\n//g' | tr -d "\\\\\"'")"
 
 case "$command" in
-  *release.py* | *[Aa][Pp][Pp][Rr][Oo][Vv][Ee]* | *[Cc][Ii][Rr][Cc][Ll][Ee][Cc][Ii]*) ;;
+  *[Rr][Ee][Ll][Ee][Aa][Ss]* |*[Aa][Pp][Pp][Rr][Oo][Vv][Ee]* | *[Cc][Ii][Rr][Cc][Ll][Ee][Cc][Ii]*) ;;
   *) exit 0 ;;
 esac
 

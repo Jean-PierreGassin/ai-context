@@ -16,8 +16,9 @@ from typing import Any, Protocol
 SETTINGS_FORMAT = "<owner/repo> <provider> approve=<job> [never=<job>...]"
 ON_DEFAULT_BRANCH = {"identical", "behind"}
 SHORT_SHA_LENGTH = 7
-DEFAULT_INTERVAL_SECONDS = 15
-DEFAULT_TIMEOUT_SECONDS = 3600
+COMMIT = re.compile(r"[0-9a-fA-F]{7,40}")
+INTERVAL_SECONDS = 15
+TIMEOUT_SECONDS = 3600
 REFUSED = 1
 
 
@@ -43,10 +44,20 @@ class Job:
     approval_id: str
 
 
+@dataclass(frozen=True)
+class Workflow:
+    id: str
+    created_at: str
+    branch: str
+    revision: str
+
+
 class Provider(Protocol):
     label: str
 
     def workflows(self, reports: Iterable[str]) -> list[str]: ...
+
+    def workflow(self, workflow_id: str) -> Workflow: ...
 
     def jobs(self, workflow: str) -> list[Job]: ...
 
@@ -135,6 +146,13 @@ class CircleCI:
 
         return list(dict.fromkeys(found))
 
+    def workflow(self, workflow_id: str) -> Workflow:
+        details = self.api("api/v2/workflow/" + workflow_id)
+        pipeline = self.api("api/v2/pipeline/" + str(details.get("pipeline_id", "")))
+        vcs = pipeline.get("vcs") or {}
+
+        return Workflow(workflow_id, str(details.get("created_at", "")), str(vcs.get("branch", "")), str(vcs.get("revision", "")))
+
     def jobs(self, workflow: str) -> list[Job]:
         items: list[dict[str, Any]] = []
         page_token = ""
@@ -169,23 +187,29 @@ def provider_for(settings: Settings) -> Provider:
     return PROVIDERS[settings.provider]()
 
 
-def approval_job(provider: Provider, workflows: list[str], settings: Settings) -> tuple[str, Job]:
-    named = [(workflow, job) for workflow in workflows for job in provider.jobs(workflow) if job.name == settings.approve and job.kind == "approval"]
-    on_hold = [(workflow, job) for workflow, job in named if job.status == "on_hold"]
+def approval_job(provider: Provider, workflows: list[Workflow], settings: Settings) -> tuple[str, Job]:
+    named = [(workflow, job) for workflow in workflows for job in provider.jobs(workflow.id) if job.name == settings.approve and job.kind == "approval"]
     approved = [(workflow, job) for workflow, job in named if job.status == "success"]
 
     if not named:
-        raise Refusal("No approval job named " + settings.approve + " in " + provider.label + " workflow " + ", ".join(workflows) + ".")
+        raise Refusal("No approval job named " + settings.approve + " in " + provider.label + " workflow " + ", ".join(workflow.id for workflow in workflows) + ".")
 
-    if len(on_hold) > 1:
-        raise Refusal(settings.approve + " is on hold in more than one workflow (" + ", ".join(workflow for workflow, _ in on_hold) + "); approve none of them.")
+    if approved:
+        workflow, job = max(approved, key=lambda pair: pair[0].created_at)
+        return workflow.id, job
 
-    if on_hold or approved:
-        return (on_hold or approved)[0]
+    newest = max(workflow.created_at for workflow, _ in named)
+    latest = [(workflow, job) for workflow, job in named if workflow.created_at == newest]
 
-    workflow, job = named[0]
+    if len(latest) > 1:
+        raise Refusal(settings.approve + " is in more than one newest workflow (" + ", ".join(workflow.id for workflow, _ in latest) + "); approve none of them.")
 
-    raise Refusal(settings.approve + " is " + job.status + ", not on hold, in workflow " + workflow + ". Run this again once it is on hold.")
+    workflow, job = latest[0]
+
+    if job.status != "on_hold":
+        raise Refusal(settings.approve + " is " + job.status + ", not on hold, in workflow " + workflow.id + ", the newest for this commit. Run this again once it is on hold.")
+
+    return workflow.id, job
 
 
 def downstream(jobs: list[Job], root: Job) -> list[Job]:
@@ -272,15 +296,19 @@ def result(deploys: list[Job], waiting: list[Job], title: str) -> int:
     return 0
 
 
-def release(repository: str, commit: str, interval: float, timeout: float) -> int:
+def release(repository: str, commit: str) -> int:
+    if not COMMIT.fullmatch(commit):
+        raise Refusal(commit + " is not a commit SHA of 7 to 40 hex characters.")
+
     settings = read_settings(repository)
     provider = provider_for(settings)
     sha, default_branch = merged_commit(repository, commit)
     short = sha[:SHORT_SHA_LENGTH]
-    workflows = provider.workflows(commit_reports(repository, sha))
+    reported = provider.workflows(commit_reports(repository, sha))
+    workflows = [workflow for workflow in map(provider.workflow, reported) if workflow.branch == default_branch and workflow.revision == sha]
 
     if not workflows:
-        raise Refusal("No " + provider.label + " workflow reported on " + short + " in its commit statuses or check runs.")
+        raise Refusal("No " + provider.label + " workflow reported on " + short + " in its commit statuses or check runs ran on " + default_branch + ".")
 
     workflow, job = approval_job(provider, workflows, settings)
     print(repository + " " + short + " is on " + default_branch + "; " + provider.label + " workflow " + workflow + ".", flush=True)
@@ -291,19 +319,17 @@ def release(repository: str, commit: str, interval: float, timeout: float) -> in
         provider.approve(workflow, job)
         print(job.name + ": approved", flush=True)
 
-    return follow(provider, workflow, job, interval, timeout, repository + " " + short)
+    return follow(provider, workflow, job, INTERVAL_SECONDS, TIMEOUT_SECONDS, repository + " " + short)
 
 
 def main(arguments: list[str]) -> int:
-    parser = argparse.ArgumentParser(prog="release.py", description="Approve the production release hold for a merged commit, then follow its deploy jobs.")
+    parser = argparse.ArgumentParser(prog="release.py", description="Approve the production release hold for a merged commit, then follow its deploy jobs.", allow_abbrev=False)
     parser.add_argument("repository", help="owner/repo")
-    parser.add_argument("commit", help="the merge commit on the default branch")
-    parser.add_argument("--interval", type=float, default=DEFAULT_INTERVAL_SECONDS, help="seconds between checks")
-    parser.add_argument("--timeout", type=float, default=DEFAULT_TIMEOUT_SECONDS, help="seconds to follow the deploy jobs")
+    parser.add_argument("commit", help="the merge commit on the default branch, 7 to 40 hex characters")
     options = parser.parse_args(arguments)
 
     try:
-        return release(options.repository, options.commit, options.interval, options.timeout)
+        return release(options.repository, options.commit)
     except Refusal as refusal:
         print("Refused: " + str(refusal), file=sys.stderr)
         return REFUSED
