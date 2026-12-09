@@ -26,7 +26,7 @@ from agent_hooks import (
     tool_changes,
     weakening,
 )
-from agent_hooks.branch_changes import added_on_branch, changed_since, content_fingerprint, file_digest, head, merge_base, session_files
+from agent_hooks.branch_changes import added_on_branch, changed_since, content_fingerprint, file_digest, file_stamps, head, merge_base, session_files
 from agent_hooks.check_runner import (
     FALLBACK_PYTHON,
     HANDOFF_STYLE_CHECK,
@@ -320,9 +320,25 @@ def shown_findings(failures_found: list[str]) -> int:
     return sum(line.startswith("- ") for failure in failures_found for line in failure.splitlines())
 
 
-def session_style_failures(config: Config, hook_event: dict[str, Any], root: str, baseline: str) -> tuple[list[str], bool]:
+def remember_starting_state(hook_event: dict[str, Any]) -> None:
+    cwd = str(hook_event.get("cwd") or "")
+    root = repository.toplevel(cwd) if cwd and os.path.isdir(cwd) else ""
+
+    def add_root(stored: dict[str, Any]) -> None:
+        roots = stored.setdefault("roots", {})
+
+        if root not in roots:
+            roots[root] = {"baseline": head(root), "fingerprint": content_fingerprint(root), "stamps": file_stamps(root, merge_base(root))}
+
+    if root:
+        turn_style_store(hook_event).update(add_root)
+
+
+def session_style_failures(config: Config, hook_event: dict[str, Any], root: str, previous: dict[str, Any]) -> tuple[list[str], bool]:
+    baseline = previous.get("baseline", "")
+    stamps = previous.get("stamps", {})
     base = merge_base(root) or baseline or head(root)
-    files = session_files(root, base, baseline)
+    files = [file for file in session_files(root, base, baseline) if stamps.get(file) != file_digest(os.path.join(root, file))]
     added = added_on_branch(root, base, files)
     found, _skipped_count = style_failures(config, root, files, added, TURN_STYLE_CHECK) if files else ([], 0)
     new_failures = ReportedOnce("verify-changes", event.session_name(hook_event)).keep_new_findings(found, [root])
@@ -390,10 +406,9 @@ def turn_style_report(config: Config, hook_event: dict[str, Any], current: backg
         if previous.get("fingerprint") == fingerprint:
             continue
 
-        baseline = previous.get("baseline", "")
-        root_failures, is_truncated = session_style_failures(config, hook_event, root, baseline)
+        root_failures, is_truncated = session_style_failures(config, hook_event, root, previous)
         kept_findings.remember(event.session_name(hook_event), root, root_failures)
-        checked_roots[root] = {"baseline": baseline or head(root), "fingerprint": "" if is_truncated else fingerprint}
+        checked_roots[root] = {**previous, "baseline": previous.get("baseline") or head(root), "fingerprint": "" if is_truncated else fingerprint}
         found += [located(hook_event, root, failure) for failure in root_failures]
 
     is_complete = all(checked_root.get("fingerprint") for checked_root in checked_roots.values())
@@ -566,7 +581,11 @@ def main(arguments: list[str]) -> int:
     os.environ[REENTRY_VARIABLE] = "1"
 
     if phase == "session-start":
-        return warm_linters(event.read_event())
+        hook_event = event.read_event()
+        warm_linters(hook_event)
+        remember_starting_state(hook_event)
+
+        return 0
 
     stop_checks_on_signal()
 

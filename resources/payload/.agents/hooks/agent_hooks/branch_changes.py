@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import hashlib
 import os
-import pathlib
 
 from agent_hooks import added_lines, repository
 
@@ -66,17 +65,15 @@ def session_files(root: str, base: str, baseline: str) -> list[str]:
     return [file for file in files if file in changed_this_session]
 
 
+def file_stamps(root: str, base: str) -> dict[str, str]:
+    digests = {path: file_digest(os.path.join(root, path)) for path in changed_since(root, base or "HEAD")}
+
+    return {path: digest for path, digest in digests.items() if digest}
+
+
 def content_fingerprint(root: str) -> str:
     base = merge_base(root)
-    stamps = [base]
-
-    for path in changed_since(root, base or "HEAD"):
-        try:
-            content = pathlib.Path(root, path).read_bytes()
-        except OSError:
-            continue
-
-        stamps.append(path + " " + hashlib.sha256(content).hexdigest())
+    stamps = [base, *(path + " " + digest for path, digest in file_stamps(root, base).items())]
 
     return hashlib.sha256("\0".join(stamps).encode()).hexdigest()
 
