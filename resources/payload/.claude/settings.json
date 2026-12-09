@@ -100,6 +100,11 @@
             "command": "sh \"$CLAUDE_PROJECT_DIR/.agents/hooks/merge-gate.sh\"",
             "timeout": 5,
             "onFailure": "block"
+          },
+          {
+            "type": "command",
+            "command": "sh \"$CLAUDE_PROJECT_DIR/.agents/hooks/review-trigger.sh\"",
+            "timeout": 5
           }
         ]
       },
