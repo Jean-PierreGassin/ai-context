@@ -15,6 +15,7 @@ HOOK_MODULES = {
     "keep-cwd": "agent_hooks.keep_cwd",
     "merge-gate": "agent_hooks.merge_gate",
     "missing-module": "agent_hooks.missing_module",
+    "release-gate": "agent_hooks.release_gate",
     "review-trigger": "agent_hooks.review_trigger",
     "session-name": "agent_hooks.session_name",
     "shell-reads": "agent_hooks.shell_reads",
@@ -28,6 +29,7 @@ HOOK_EVENTS = {
     "keep-cwd": "PreToolUse",
     "merge-gate": "PreToolUse",
     "missing-module": "PostToolUseFailure",
+    "release-gate": "PreToolUse",
     "review-trigger": "PreToolUse",
     "session-name prompt": "UserPromptSubmit",
     "session-name start": "SessionStart",
@@ -38,7 +40,7 @@ HOOK_EVENTS = {
     "verify-changes session-start": "SessionStart",
     "watch-pr": "PostToolUse",
 }
-CRASH_DECISIONS = {"block-no-verify": "deny", "merge-gate": "deny", "review-trigger": "ask"}
+CRASH_DECISIONS = {"block-no-verify": "deny", "merge-gate": "deny", "release-gate": "deny", "review-trigger": "ask"}
 UNLOGGED_COMMANDS = {"session-name set", "verify-changes handoff"}
 
 

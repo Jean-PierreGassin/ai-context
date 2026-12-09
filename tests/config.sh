@@ -90,6 +90,7 @@ jq -e '.permissions.allow == ["Bash(foo:*)","Bash(git push:*)","Bash(gh pr creat
 jq -e '.permissions.ask[0] == "Bash(mine:*)" and (.permissions.ask | index("Bash(gh pr merge:*)") == null)' "$target" >/dev/null
 jq -e '.permissions.ask | index("Bash(gh pr comment *)") == null' "$target" >/dev/null
 jq -e '[.hooks.PreToolUse[] | select(.matcher == "Bash") | .hooks[].command | select(test("merge-gate[.]sh"))] | length == 1' "$target" >/dev/null
+jq -e '[.hooks.PreToolUse[] | .matcher as $matcher | .hooks[] | select(.command | test("release-gate[.]sh")) | .matcher = $matcher] | length == 1 and all(.onFailure == "block" and .matcher == "Bash|Monitor|PowerShell")' "$target" >/dev/null
 jq -e '[.hooks.PreToolUse[] | select(.matcher == "Bash") | .hooks[] | select(.command | test("review-trigger[.]sh"))] | length == 1 and all(.onFailure == "block")' "$target" >/dev/null
 jq -e '.permissions.deny == ["Read(secrets/**)","Edit(.env)","Edit(**/.env)"]' "$target" >/dev/null
 jq -e '[.autoMode.allow[] | select(test("gh pr merge"))] | length > 0 and all(test("the user asked for"))' "$target" >/dev/null
