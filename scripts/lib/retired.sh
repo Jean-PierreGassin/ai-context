@@ -31,30 +31,6 @@ print(hashlib.sha1(prefix + content).hexdigest())
 PY
 }
 
-reject_symlinked_managed_parent() {
-  local target_path="$1" target_base="$2" display_path="$3" parent_path
-  parent_path="$(dirname "$target_path")"
-
-  while [[ "$parent_path" != "$target_base" ]]; do
-    if [[ -L "$parent_path" ]]; then
-      record_failure "refused symlinked parent for managed file $display_path"
-      return 0
-    fi
-    parent_path="$(dirname "$parent_path")"
-  done
-
-  return 1
-}
-
-remove_empty_managed_parents() {
-  local parent_path="$1" target_base="$2"
-
-  while [[ "$parent_path" != "$target_base" ]]; do
-    rmdir "$parent_path" 2>/dev/null || break
-    parent_path="$(dirname "$parent_path")"
-  done
-}
-
 remove_retired_managed_files() {
   local manifest_path="$1" target_base="$2" display_prefix="$3"
   local expected_sha relative_path target_path display_path actual_sha
@@ -69,7 +45,7 @@ remove_retired_managed_files() {
     target_path="$target_base/$relative_path"
     display_path="${display_prefix}${relative_path}"
 
-    if reject_symlinked_managed_parent "$target_path" "$target_base" "$display_path"; then continue; fi
+    if reject_symlinked_parent "$target_path" "$target_base" "managed file $display_path"; then continue; fi
     if [[ -L "$target_path" || -d "$target_path" ]]; then
       record_failure "refused non-file at retired managed path $display_path"
       continue
@@ -86,7 +62,7 @@ remove_retired_managed_files() {
     if [[ "$is_dry_run" == true ]]; then continue; fi
 
     rm -f -- "$target_path"
-    remove_empty_managed_parents "$(dirname "$target_path")" "$target_base"
+    remove_empty_parents "$(dirname "$target_path")" "$target_base"
   done <"$manifest_path"
 }
 
