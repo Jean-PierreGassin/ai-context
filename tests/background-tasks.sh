@@ -90,6 +90,20 @@ notify() {
     '{type: "user", message: {role: "user", content: ("<task-notification>\n<task-id>" + $task + "</task-id>\n<status>" + $status + "</status>\n</task-notification>")}}' >>"$transcript"
 }
 
+notify_waiting() {
+  local agent="$1"
+
+  jq -nc --arg agent "$agent" \
+    '{type: "queue-operation", operation: "enqueue", content: ("<task-notification>\n<task-id>" + $agent + "</task-id>\n<status>completed</status>\n<summary>Agent \"Review\" has paused until its commands finish</summary>\n</task-notification>")}' >>"$transcript"
+}
+
+returned() {
+  local agent="$1" status="$2" text="$3"
+
+  jq -nc --arg agent "$agent" --arg status "$status" --arg text "$text" \
+    '{type: "user", message: {role: "user", content: [{tool_use_id: ("toolu_agent_" + $agent), type: "tool_result", content: [{type: "text", text: $text}]}]}, toolUseResult: {agentId: $agent, status: $status}}' >>"$transcript"
+}
+
 stop_task() {
   local tool="$1" field="$2" task="$3"
 
@@ -135,22 +149,74 @@ expect 'a reported background command is let through' '^$' "$(stop)"
 launch "$subagent_transcript" bsubagent "Serve the preview"
 keep_running bsubagent
 expect 'a running subagent'"'"'s background command is left to it' '^$' "$(stop)"
+notify_waiting one
+expect 'a subagent waiting on its own background command is left to it' '^$' "$(stop)"
 notify one completed
-expect 'a background command a notified subagent left running blocks' '"decision": "block".*Serve the preview' "$(stop)"
+expect 'a notified subagent whose command still runs is left to it' '^$' "$(stop)"
+stop_task TaskStop task_id one
+expect 'a background command a stopped subagent left running blocks' '"decision": "block".*Serve the preview' "$(stop)"
+expect 'a subagent'"'"'s leftover command is reported once' '^$' "$(stop)"
 
 readonly finished_transcript="$temporary_root/projects/app/$session/subagents/agent-two.jsonl"
 launch "$finished_transcript" bmeta "Wait for the build"
 keep_running bmeta
 expect 'a background command of a subagent still working is left to it' '^$' "$(stop)"
 printf '{"agentType":"general-purpose","finished":true}' >"${finished_transcript%.jsonl}.meta.json"
-expect 'a background command a finished subagent left running blocks' '"decision": "block".*Wait for the build' "$(stop)"
+expect 'a finished subagent whose command still runs is left to it' '^$' "$(stop)"
+notify two failed
+expect 'a background command a failed subagent left running blocks' '"decision": "block".*Wait for the build' "$(stop)"
 
 readonly returned_transcript="$temporary_root/projects/app/$session/subagents/agent-three.jsonl"
 launch "$returned_transcript" breturned "Poll the queue"
 keep_running breturned
 expect 'a background command of a subagent that has not returned is left to it' '^$' "$(stop)"
-jq -nc '{type: "user", message: {role: "user", content: [{tool_use_id: "toolu_agent", type: "tool_result", content: "report"}]}, toolUseResult: {agentId: "three", status: "completed"}}' >>"$transcript"
-expect 'a background command a returned subagent left running blocks' '"decision": "block".*Poll the queue' "$(stop)"
+returned three completed 'This agent has not reported yet: it is waiting on its own background work.'
+expect 'a subagent that returned waiting on its own background command is left to it' '^$' "$(stop)"
+returned three completed 'report'
+expect 'a returned subagent whose command still runs is left to it' '^$' "$(stop)"
+
+readonly paused_transcript="$temporary_root/projects/app/$session/subagents/agent-four.jsonl"
+launch "$paused_transcript" bpaused "Index the docs"
+keep_running bpaused
+notify_waiting four
+printf '{"agentType":"general-purpose","finished":true}' >"${paused_transcript%.jsonl}.meta.json"
+expect 'a paused subagent whose turn has finished is left to it' '^$' "$(stop)"
+stop_task TaskStop task_id four
+expect 'a background command a subagent stopped while paused left running blocks' '"decision": "block".*Index the docs' "$(stop)"
+
+readonly killed_transcript="$temporary_root/projects/app/$session/subagents/agent-five.jsonl"
+launch "$killed_transcript" bkilledagent "Watch the queue"
+keep_running bkilledagent
+notify_waiting five
+notify five killed
+expect 'a background command a killed subagent left running blocks' '"decision": "block".*Watch the queue' "$(stop)"
+
+launch "$transcript" blate "Serve the docs"
+keep_running blate
+expect 'the parent'"'"'s own command still blocks' '"decision": "block".*Serve the docs' "$(stop)"
+
+: >"$lsof_calls"
+PATH="$lsof_stub:$PATH" stop >/dev/null
+expect 'a stop looks up the holders of the commands'"'"' output once' '^1$' "$(grep -c '^-F pcn' "$lsof_calls" || true)"
+
+readonly background_state="$XDG_STATE_HOME/agents/verify-changes/$session-background.json"
+
+pass_time() {
+  local minutes="$1" updated="$temporary_root/background-state"
+
+  jq --argjson seconds "$((minutes * 60))" 'walk(if type == "object" and (.since | type) == "number" then .since -= $seconds else . end)' "$background_state" >"$updated"
+  mv "$updated" "$background_state"
+}
+
+readonly lingering_transcript="$temporary_root/projects/app/$session/subagents/agent-six.jsonl"
+launch "$lingering_transcript" blinger "Run the preview server"
+keep_running blinger
+notify_waiting six
+expect 'a paused subagent'"'"'s command is left to it' '^$' "$(stop)"
+pass_time 31
+expect 'a paused subagent'"'"'s command running for over 30 minutes is left to it' '^$' "$(stop)"
+pass_time 600
+expect 'a paused subagent'"'"'s command running for hours is left to it' '^$' "$(stop)"
 
 if ((failures > 0)); then
   exit 1

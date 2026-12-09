@@ -7,12 +7,12 @@ from types import ModuleType
 
 CHECKS_DIRECTORY = Path(__file__).resolve().parent
 LINTERS_PATH = CHECKS_DIRECTORY.parent / "linters" / "linters.py"
+sys.dont_write_bytecode = sys.dont_write_bytecode or not sys.pycache_prefix
 MAXIMUM_REPORTED_FINDINGS = 15
 CATCH_ALL_FOLDERS = {"utils", "services", "common", "helpers"}
 
 
 def load_module(name: str, path: Path) -> ModuleType:
-    sys.dont_write_bytecode = True
     specification = importlib.util.spec_from_file_location(name, path)
     module = importlib.util.module_from_spec(specification)
     sys.modules[name] = module

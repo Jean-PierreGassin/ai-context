@@ -42,7 +42,7 @@ printf '{"outputStyle":"Concise","newSetting":true,"permissions":{"ask":[],"deny
 printf '{"outputStyle":"Learning","custom":"keep","permissions":{"ask":["Bash(git push:*)"],"deny":["Read(private.txt)"],"additionalDirectories":["~/notes"]}}\n' >"$target"
 merge_json_file "$desired" "$target" '.claude/settings.json'
 jq -e '.outputStyle == "Concise" and .custom == "keep" and .newSetting == true' "$target" >/dev/null
-jq -e '.permissions == {"ask":[],"deny":["Read(.env)"],"additionalDirectories":["~/notes"]}' "$target" >/dev/null
+jq -e '.permissions == {"ask":["Bash(git push:*)"],"deny":["Read(private.txt)","Read(.env)"],"additionalDirectories":["~/notes"]}' "$target" >/dev/null
 
 rm "$target"
 merge_json_file "$desired" "$target" '.claude/settings.json'
@@ -80,4 +80,42 @@ jq -e '[.hooks[][].hooks[].command | select(test("context-handoff"))] | length =
 jq -e '.permissions.allow | index("Bash(git push:*)") != null' "$target" >/dev/null
 jq -e '.model == "opus" and .effortLevel == "high"' "$target" >/dev/null
 jq -e '.disableAgentView == true' "$target" >/dev/null
-jq -e '.env.CLAUDE_CODE_EXPERIMENTAL_CODE_MODE == "1" and .env.MY_TOOL_HOME == "/opt/mine"' "$target" >/dev/null
+jq -e '.env.MY_TOOL_HOME == "/opt/mine"' "$target" >/dev/null
+
+owned="$temporary_root/owned-permissions.json"
+printf '%s\n' '{"allow":["Bash(git push:*)","Bash(gh pr merge:*)","Bash(dropped:*)"],"ask":["Bash(git push:*)"],"deny":[]}' >"$owned"
+printf '%s\n' '{"permissions":{"allow":["Bash(foo:*)","Bash(git push:*)","Bash(gh pr create:*)","Bash(gh pr merge:*)","Bash(dropped:*)"],"ask":["Bash(git push:*)","Bash(mine:*)"],"deny":["Read(secrets/**)"]}}' >"$target"
+merge_json_file "$repository_root/resources/payload/.claude/settings.json" "$target" '.claude/settings.json' "$owned"
+jq -e '.permissions.allow == ["Bash(foo:*)","Bash(git push:*)","Bash(gh pr create:*)","EnterWorktree"]' "$target" >/dev/null
+jq -e '.permissions.ask == ["Bash(mine:*)","Bash(gh pr merge:*)"]' "$target" >/dev/null
+jq -e '.permissions.deny == ["Read(secrets/**)","Edit(.env)","Edit(**/.env)"]' "$target" >/dev/null
+jq -e '[.autoMode.allow[] | select(test("gh pr merge"))] | all(test("permission prompt"))' "$target" >/dev/null
+
+printf '%s\n' '{"permissions":{"allow":["Bash(foo:*)","Bash(gh pr merge:*)"]}}' >"$target"
+merge_json_file "$repository_root/resources/payload/.claude/settings.json" "$target" '.claude/settings.json'
+jq -e '.permissions.allow | index("Bash(foo:*)") != null and index("Bash(gh pr merge:*)") != null' "$target" >/dev/null
+
+owned_permissions() {
+  python3 "$repository_root/scripts/state.py" owned-permissions --scope project --target "$temporary_root" \
+    --payload "$repository_root/resources/payload" --state-root "$temporary_root/state" \
+    --legacy-permissions "$repository_root/resources/previous-owned-permissions.txt"
+}
+
+jq -e '.allow == [] and .ask == [] and .deny == []' <<<"$(owned_permissions)" >/dev/null
+
+history_root="$temporary_root/state/project/$(printf '%s' "$(cd "$temporary_root" && pwd -P)" | shasum -a 256 | cut -c1-16)"
+mkdir -p "$history_root"
+jq -nc --arg target "$(cd "$temporary_root" && pwd -P)" '{schema_version: 1, scope: "project", target: $target, owned_skill_paths: []}' >"$history_root/ownership.json"
+legacy_owned="$(owned_permissions)"
+jq -e '.allow | index("Bash(gh pr merge:*)") != null' <<<"$legacy_owned" >/dev/null
+jq -e '.ask | index("Bash(git push:*)") != null' <<<"$legacy_owned" >/dev/null
+
+printf '{"env":{"CLAUDE_CODE_EXPERIMENTAL_CODE_MODE":"1","MY_TOOL_HOME":"/opt/mine"}}\n' >"$target"
+merge_json_file "$repository_root/resources/payload/.claude/settings.json" "$target" '.claude/settings.json'
+jq -e '(.env | has("CLAUDE_CODE_EXPERIMENTAL_CODE_MODE") | not) and .env.MY_TOOL_HOME == "/opt/mine"' "$target" >/dev/null
+printf '{"env":{"CLAUDE_CODE_EXPERIMENTAL_CODE_MODE":"0"}}\n' >"$target"
+merge_json_file "$repository_root/resources/payload/.claude/settings.json" "$target" '.claude/settings.json'
+jq -e '.env.CLAUDE_CODE_EXPERIMENTAL_CODE_MODE == "0"' "$target" >/dev/null
+printf '{"env":{"CLAUDE_CODE_EXPERIMENTAL_CODE_MODE":"1"}}\n' >"$target"
+merge_json_file "$desired" "$target" '.claude/settings.json'
+jq -e 'has("env") | not' "$target" >/dev/null
