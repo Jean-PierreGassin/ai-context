@@ -358,6 +358,21 @@ expect 'a turn names an edited repository outside the working directory' '"decis
 
 expect 'a turn outside any repository the session touched is silent' '^$' "$(run_hook turn '{"session_id":"elsewhere","cwd":"'"$temporary_root"'"}')"
 
+seeded_event='{"session_id":"seeded","cwd":"'"$shell_project"'"}'
+printf 'if (before) return;\n' >"$shell_project/before.ts"
+run_hook session-start "$seeded_event"
+expect 'a session leaves work already on the branch when it starts alone' '^$' "$(run_hook turn "$seeded_event")"
+printf 'if (seeded) return;\n' >"$shell_project/seeded.ts"
+seeded_output="$(run_hook turn "$seeded_event")"
+expect 'a session checks lines it wrote after it started' '"decision": "block".*seeded.ts:1 if without braces' "$seeded_output"
+expect 'a session leaves files changed before it started alone' '^0$' "$(printf '%s' "$seeded_output" | grep -c 'before.ts' || true)"
+
+resumed_event='{"session_id":"resumed","cwd":"'"$shell_project"'"}'
+run_hook session-start "$resumed_event"
+printf 'if (resumed) return;\n' >"$shell_project/resumed.ts"
+run_hook session-start "$resumed_event"
+expect 'a resumed session still checks lines it wrote before the resume' '"decision": "block".*resumed.ts:1 if without braces' "$(run_hook turn "$resumed_event")"
+
 readonly helper_project="$temporary_root/helper-project"
 readonly family_transcript="$temporary_root/family.jsonl"
 readonly helper_transcript="$temporary_root/family/subagents/agent-helper.jsonl"
