@@ -211,8 +211,12 @@ class AttributeFindingsTests(unittest.TestCase):
 
         return completed.stdout
 
+    def add_remote(self) -> None:
+        git(self.repo, "remote", "add", "origin", "https://github.com/example/shop.git")
+
     def commit_stacked_part(self) -> None:
         self.commit_base({"app.py": "VALUE = 1\n"})
+        self.add_remote()
         git(self.repo, "checkout", "-b", "part-2")
         self.commit_head({"app.py": "VALUE = 1\nSECRET = 1\n"})
         part_two = pull_request(12, "part-1", "part-2", self.head_sha())
@@ -640,9 +644,30 @@ class AttributeFindingsTests(unittest.TestCase):
 
         self.assertEqual([item["thread"] for item in report["unverified"]], ["THREAD_A", "THREAD_B"])
 
+    def test_pr_option_finds_threads_from_a_detached_checkout(self) -> None:
+        self.commit_stacked_part()
+        git(self.repo, "checkout", "--detach")
+
+        without_option = self.attribute([finding("app.py", 2, "SECRET = 1")])
+        with_option = self.attribute([finding("app.py", 2, "SECRET = 1")], "--pr", "12")
+
+        self.assertEqual(without_option["unverified"], [])
+        self.assertEqual([item["thread"] for item in with_option["unverified"]], ["THREAD_A", "THREAD_B"])
+
+    def test_a_repository_without_a_remote_has_no_pull_request_to_look_up(self) -> None:
+        self.commit_base({"app.py": "VALUE = 1\n"})
+        self.commit_head({"app.py": "VALUE = 1\nSECRET = 1\n"})
+        self.respond({"head feature": {"status": 1, "stderr": "no git remotes found"}})
+
+        report = self.attribute([finding("app.py", 2, "SECRET = 1")])
+
+        self.assertEqual(report["could_not_run"], [])
+        self.assertIn("Pull request: none for this branch", self.diff_context())
+
     def test_a_failed_pull_request_lookup_is_reported(self) -> None:
         self.commit_base({"app.py": "VALUE = 1\n"})
         self.commit_head({"app.py": "VALUE = 1\nSECRET = 1\n"})
+        self.add_remote()
         self.respond({"head feature": {"status": 1, "stderr": "HTTP 502"}})
 
         report = self.attribute([finding("app.py", 2, "SECRET = 1")])
@@ -653,6 +678,7 @@ class AttributeFindingsTests(unittest.TestCase):
     def test_a_missing_gh_is_reported(self) -> None:
         self.commit_base({"app.py": "VALUE = 1\n"})
         self.commit_head({"app.py": "VALUE = 1\nSECRET = 1\n"})
+        self.add_remote()
         bare_bin = self.tmp / "bare-bin"
         bare_bin.mkdir()
 

@@ -175,14 +175,21 @@ def unresolved_threads(host: str, owner: str, name: str, number: int) -> list[di
         cursor = page["pageInfo"]["endCursor"]
 
 
+def without_pull_request(branch: str, head_sha: str) -> dict[str, object]:
+    return {"head_sha": head_sha, "branch": branch, "pull_request": None, "stack": {"below": [], "above": []}, "threads": []}
+
+
 def fetch_pull_request_context(branch: str, head_sha: str, reference: str | None) -> dict[str, object]:
+    if reference is None and not git(pathlib.Path.cwd(), "remote").stdout.strip():
+        return without_pull_request(branch, head_sha)
+
     if not shutil.which("gh"):
         raise LookupFailed("gh is not installed")
 
     pull_request = find_pull_request(branch, head_sha, reference)
 
     if pull_request is None:
-        return {"head_sha": head_sha, "branch": branch, "pull_request": None, "stack": {"below": [], "above": []}, "threads": []}
+        return without_pull_request(branch, head_sha)
 
     host, owner, name = repository_of(pull_request)
     stack = stack_of(pull_request, f"{host}/{owner}/{name}")
