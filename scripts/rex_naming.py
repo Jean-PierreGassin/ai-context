@@ -19,6 +19,7 @@ FLAG_VALUE = re.compile(re.escape(FLAG) + r"(=[A-Za-z]+)?(?![A-Za-z0-9_-])")
 STUB_GUIDE = re.compile(r"`rex __internal skill(?: " + re.escape(FLAG) + r"(?:=[A-Za-z]+)?)?`")
 STUB_FLAGGED = "`rex __internal skill " + FLAG + "=false`"
 LEDGER_NAME = "rex-naming.json"
+SESSION_NAME_HOOK = "session-name.sh"
 
 
 def hook_pattern(agent: str) -> re.Pattern[str]:
@@ -180,10 +181,24 @@ def capture(arguments: argparse.Namespace) -> int:
     return 0
 
 
+def asks_for_names(target: pathlib.Path) -> bool:
+    text = read_text(target / ".claude" / "settings.json")
+
+    try:
+        settings = json.loads(text) if text is not None else None
+    except ValueError:
+        return False
+
+    return any(SESSION_NAME_HOOK in command for command in hook_commands(settings))
+
+
 def undo(arguments: argparse.Namespace) -> int:
     path = ledger_path(arguments)
     ledger = load_json(path)
     captured = load_json(arguments.captured)
+
+    if asks_for_names(arguments.target):
+        return 0
 
     for relative_path, entry in ledger.items():
         before_rollback = captured.get(relative_path)

@@ -548,6 +548,15 @@ rex_install_turns_naming_off_and_rollback_restores_it() {
   [[ "$(cat "$(rex_files | head -n 1)" | grep -o -- '--feature-session-naming' | wc -l | tr -d ' ')" == 1 ]] \
     || fail "a second install repeated Rex's naming flag"
 
+  printf '\nlocal edit\n' >>"$rex_root/.agents/hooks/session-name.sh"
+  force_install=true
+  run_install >/dev/null
+  force_install=false
+  run_rollback >/dev/null
+  grep -Fq 'local edit' "$rex_root/.agents/hooks/session-name.sh" || fail 'rolling back the newest install did not restore its snapshot'
+  assert_rex_naming_off 'rolling back the newest of two installs turned Rex naming back on'
+  assert_jq '[.hooks.UserPromptSubmit[].hooks[].command | select(test("session-name[.]sh"))] | length == 1' "$rex_root/.claude/settings.json"
+
   run_rollback "$(oldest_snapshot "$rex_root")" >/dev/null
   [[ "$(rex_hashes)" == "$original_hashes" ]] || fail "rollback left Rex's hooks or stubs changed"
 }
