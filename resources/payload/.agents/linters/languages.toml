@@ -4,8 +4,8 @@ extensions = [".go"]
 
 [shell]
 language = "Shell"
-extensions = [".sh", ".bash", ".zsh"]
-shebangs = ["sh", "bash", "zsh"]
+extensions = [".sh", ".bash"]
+shebangs = ["sh", "bash"]
 template = '''
 [linter]
 name = "shellcheck"
@@ -20,6 +20,11 @@ package = "shellcheck-py"
 version = "0.11.0.1"
 executable = "bin/shellcheck"
 '''
+
+[zsh]
+language = "Zsh"
+extensions = [".zsh"]
+shebangs = ["zsh"]
 
 [ruby]
 language = "Ruby"

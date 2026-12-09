@@ -545,7 +545,24 @@ expect_absent 'prose and data files are not noted' 'Markdown|JSON' "$(cat "$temp
 
 readonly cli="$repository_root/bin/ai-context"
 expect 'the CLI documents adding a linter' 'ai-context linters add <language>' "$("$cli" help)"
-add_output="$("$cli" linters add shell 2>&1 || true)"
+expect 'a bundled language is known to have an entry' 'PHP already has a registry entry' "$("$cli" linters add php 2>&1 || true)"
+expect 'zsh files are not given to ShellCheck' "\['.sh', '.bash'\] \['sh', 'bash'\]" "$(python3 -c 'import sys, tomllib; shell = tomllib.load(open(sys.argv[1], "rb"))["shell"]; print(shell["extensions"], shell["shebangs"])' "$repository_root/resources/payload/.agents/linters/languages.toml")"
+readonly quiet_bin="$temporary_root/quiet-bin"
+mkdir -p "$quiet_bin"
+printf '#!/usr/bin/env bash\nexit 0\n' >"$quiet_bin/shellcheck"
+cat >"$stub_bin/shellcheck" <<'EOF'
+#!/usr/bin/env bash
+printf 'ran\n' >>"$STUB_RECORD/shellcheck-runs"
+printf '%s:1:1: warning: Quote this to prevent word splitting. [SC2086]\n' "${!#}"
+exit 1
+EOF
+chmod +x "$quiet_bin/shellcheck" "$stub_bin/shellcheck"
+add_status=0
+add_output="$(cd "$other_project" && PATH="$quiet_bin:$PATH" "$cli" linters add shell 2>&1)" || add_status=$?
+expect 'a standard linter whose run reports nothing is not written' 'could not read' "$add_output"
+expect 'an unverified standard linter exits non-zero' '^1$' "$add_status"
+expect_absent 'an unverified standard linter writes no entry' 'shell\.toml' "$(ls "$user_registry" 2>/dev/null || true)"
+add_output="$(cd "$other_project" && PATH="$stub_bin:$PATH" "$cli" linters add shell 2>&1 || true)"
 expect 'adding a language writes a registry entry' 'agents/linters/shell.toml' "$add_output"
 expect 'the scaffold is a valid entry from the standard linter' 'shellcheck pattern' "$(python3 -c 'import sys, tomllib; entry = tomllib.load(open(sys.argv[1], "rb")); print(entry["linter"]["name"], entry["linter"]["format"])' "$user_registry/shell.toml")"
 expect 'adding a language twice keeps the first entry' 'already' "$("$cli" linters add shell 2>&1 || true)"
@@ -588,13 +605,7 @@ output="$(PATH="$stub_bin:$PATH" run_in "$add_project" turn "$style_check" "$add
 expect 'the written entry reports through the style check' 'src/main\.go:3 func unused is unused' "$output"
 rm "$user_registry/go.toml"
 
-cat >"$stub_bin/shellcheck" <<'EOF'
-#!/usr/bin/env bash
-printf 'ran\n' >>"$STUB_RECORD/shellcheck-runs"
-printf '%s:1:1: warning: Quote this to prevent word splitting. [SC2086]\n' "${!#}"
-exit 1
-EOF
-chmod +x "$stub_bin/shellcheck"
+rm -f "$STUB_RECORD/shellcheck-runs"
 : >"$temporary_root/notices"
 added_all "$other_project/src/run.sh"
 PATH="$stub_bin:$PATH" VERIFY_CHANGES_NOTICES="$temporary_root/notices" run_in "$other_project" turn "$style_check" "$other_project/src/run.sh" >/dev/null

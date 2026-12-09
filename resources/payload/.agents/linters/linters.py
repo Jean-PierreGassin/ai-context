@@ -1237,7 +1237,7 @@ def sample_paths(settings: dict[str, Any], samples: list[str]) -> list[Path]:
     if samples:
         return [Path(sample).resolve() for sample in samples]
 
-    listed = git_value(Path.cwd(), "ls-files", "-z").split("\0")
+    listed = git_value(Path.cwd(), "ls-files", "-z", "--cached", "--others", "--exclude-standard").split("\0")
     extensions = tuple(settings.get("extensions", ()))
 
     return [Path(name).resolve() for name in listed if extensions and name.endswith(extensions)][:SAMPLE_FILES]
@@ -1251,32 +1251,38 @@ def linter_settings(command: list[str], format_settings: dict[str, Any], exit_co
     return {"name": Path(program).name, **format_settings, **location, "arguments": arguments, "exit_codes": sorted({0, exit_code})}
 
 
-def verified_linter(key: str, settings: dict[str, Any], command: list[str], samples: list[Path]) -> dict[str, Any] | None:
-    program = Path(command[0]).name
+def command_candidates(command: list[str]) -> Callable[[int], list[dict[str, Any]]]:
+    return lambda exit_code: [{"linter": linter_settings(command, format_settings, exit_code)} for format_settings in load_formats().values()]
+
+
+def template_candidates(settings: dict[str, Any]) -> Callable[[int], list[dict[str, Any]]]:
+    return lambda _exit_code: [tomllib.loads(settings["template"])]
+
+
+def verified_entry(key: str, settings: dict[str, Any], candidates: Callable[[int], list[dict[str, Any]]], samples: list[Path]) -> dict[str, Any] | None:
+    header = {name: settings[name] for name in ("language", "extensions", "shebangs") if name in settings}
+    probe = entry_from(key, {**header, **candidates(0)[0]})
 
     if not samples:
-        print(f"No {settings['language']} files here to run {program} on; pass --sample with a file it reports on", file=sys.stderr)
+        print(f"No {settings['language']} files here to run {probe.name} on; pass --sample with a file it reports on", file=sys.stderr)
         return None
 
-    header = {name: settings[name] for name in ("language", "extensions", "shebangs") if name in settings}
-    probe = entry_from(key, {**header, "linter": linter_settings(command, {"format": "pattern"}, 0)})
     invocation = locate(probe, samples[0])
 
-    if not invocation:
-        print(f"{program} was not found", file=sys.stderr)
+    if not invocation or (invocation.source == "pinned" and not provision(probe)):
+        print(f"{probe.name} was not found and could not be installed", file=sys.stderr)
         return None
 
     files = {str(sample) for sample in samples}
     completed = executed(probe, invocation, arguments_for(probe, invocation, [os.path.relpath(sample, invocation.root) for sample in samples]), PHASE_TIMEOUT_SECONDS[DEFAULT_PHASE])
 
-    for format_settings in load_formats().values():
-        linter = linter_settings(command, format_settings, completed.returncode)
-        candidate = entry_from(key, {**header, "linter": {**linter, "passthrough": [""]}})
+    for candidate in candidates(completed.returncode):
+        entry = entry_from(key, {**header, **candidate, "linter": {**candidate["linter"], "passthrough": [""]}})
 
-        if any(finding.path in files for finding in FORMATS[candidate.format](candidate, completed, invocation, files).findings):
-            return linter
+        if any(finding.path in files for finding in FORMATS[entry.format](entry, completed, invocation, files).findings):
+            return candidate
 
-    print(f"Nothing was written: could not read {program}'s output on {len(samples)} files as SARIF or as path:line: message lines with a rule id. Pass --sample with a file it reports on, or a command that prints one of those.\n{output_tail(completed)}", file=sys.stderr)
+    print(f"Nothing was written: could not read {probe.name}'s output on {len(samples)} files as a finding. Pass --sample with a file it reports on, or a command that prints SARIF or path:line: message lines with a rule id.\n{output_tail(completed)}", file=sys.stderr)
 
     return None
 
@@ -1288,6 +1294,12 @@ def generated(settings: dict[str, Any], linter: dict[str, Any]) -> str:
 
 
 def add_language(name: str, command: list[str], samples: list[str]) -> int:
+    registered = next((entry for entry in load_registry() if name.lower() in (entry.key, entry.language.lower())), None)
+
+    if registered:
+        print(f"{registered.language} already has a registry entry", file=sys.stderr)
+        return 1
+
     languages = load_languages()
     key = next((key for key, settings in languages.items() if name.lower() in (key, settings["language"].lower())), "")
     settings = languages.get(key, {})
@@ -1296,22 +1308,18 @@ def add_language(name: str, command: list[str], samples: list[str]) -> int:
         print(f"No standard linter is known for {name}. Write its registry entry by hand.", file=sys.stderr)
         return 1
 
-    target = private_directory() / f"{key}.toml"
-
-    if target.exists() or (REGISTRY_DIRECTORY / f"{key}.toml").exists():
-        print(f"{settings['language']} already has a registry entry", file=sys.stderr)
-        return 1
-
     if not command and "template" not in settings:
         print(f"Give the command that lints {settings['language']} files, run on this project's files before anything is written: ai-context linters add {key} -- <linter> <arguments> [{{files}}]", file=sys.stderr)
         return 1
 
-    linter = verified_linter(key, settings, command, sample_paths(settings, samples)) if command else None
+    candidates = command_candidates(command) if command else template_candidates(settings)
+    verified = verified_entry(key, settings, candidates, sample_paths(settings, samples))
 
-    if command and not linter:
+    if not verified:
         return 1
 
-    content = generated(settings, linter) if linter else scaffold(settings)
+    target = private_directory() / f"{key}.toml"
+    content = generated(settings, verified["linter"]) if command else scaffold(settings)
     entry = entry_from(key, tomllib.loads(content))
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(content)
