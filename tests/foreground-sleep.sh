@@ -52,6 +52,10 @@ expect 'sleep as an argument is allowed' '^$' "$(check 'echo sleep 30')"
 expect 'a search for sleep is allowed' '^$' "$(check "git log --grep 'sleep 5'")"
 expect 'a loop without sleep is allowed' '^$' "$(check 'for f in a b; do echo "$f"; done')"
 expect 'a short sleep in a for loop is allowed' '^$' "$(check 'for f in a b; do echo "$f"; sleep 1; done')"
+expect 'a short sleep after a while loop is allowed' '^$' "$(check 'while read -r f; do echo "$f"; done < list; sleep 1')"
+expect 'a sleep in a backgrounded subshell is allowed' '^$' "$(check '( sleep 10; kill "$pid" ) & wait')"
+expect 'a backgrounded sleep is allowed' '^$' "$(check 'sleep 30 & echo started')"
+expect 'a short sleep with a redirect is allowed' '^$' "$(check 'sleep 1 2>/dev/null')"
 
 if ((failures > 0)); then
   exit 1
