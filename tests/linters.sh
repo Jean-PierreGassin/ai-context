@@ -1040,6 +1040,41 @@ EOF
     cd "$repository_root"
     output="$(lint_in "$layered_scripts" turn src/kept.ts)"
     expect_absent 'a private ESLint rule passes clean code' 'Quiet' "$output"
+
+    readonly outer_scripts="$temporary_root/outer-scripts"
+    readonly monorepo="$outer_scripts/monorepo"
+    mkdir -p "$outer_scripts"
+    printf 'throw new Error("a configuration above the repository was loaded")\n' >"$outer_scripts/eslint.config.mjs"
+    new_project "$monorepo"
+    mkdir -p "$monorepo/packages/a/src/legacy" "$monorepo/packages/b/src" "$monorepo/packages/b/generated"
+    printf '{"private":true}\n' | tee "$monorepo/package.json" "$monorepo/packages/a/package.json" >"$monorepo/packages/b/package.json"
+    printf 'export default [{ ignores: ["packages/b/generated/**"] }]\n' >"$monorepo/eslint.config.mjs"
+    printf 'export default [{ ignores: ["src/legacy/**"] }, { files: ["src/**"], rules: { semi: "error" } }]\n' >"$monorepo/packages/a/eslint.config.mjs"
+    monorepo_files=(packages/a/src/new.ts packages/a/src/legacy/old.ts packages/b/src/kept.ts packages/b/generated/made.ts)
+    for file in "${monorepo_files[@]}"; do
+      printf 'export const level = (): string => "QUIET"\n' >"$monorepo/$file"
+    done
+    commit_fixtures "$monorepo"
+    cd "$monorepo"
+    added_all "${monorepo_files[@]}"
+    cd "$repository_root"
+    output="$(lint_in "$monorepo" turn "${monorepo_files[@]}")"
+    expect 'a package configuration runs ESLint on its files' 'packages/a/src/new\.ts:1 Quiet literal\.' "$output"
+    expect_absent 'a package configuration applies its patterns from its own folder' 'legacy/old\.ts:1 Quiet' "$output"
+    expect 'a package without a configuration uses the nearest one above' 'packages/b/src/kept\.ts:1 Quiet literal\.' "$output"
+    expect_absent 'the nearest configuration above applies its patterns from its own folder' 'generated/made\.ts:1 Quiet' "$output"
+    expect 'two configurations get two layered configurations' '^2$' "$(find "$XDG_CACHE_HOME/agents/linters/eslint" -name 'eslint.config.*' -newer "$monorepo/eslint.config.mjs" | wc -l | tr -d ' ')"
+    readonly plain_scripts="$outer_scripts/plain"
+    new_project "$plain_scripts"
+    mkdir -p "$plain_scripts/src"
+    printf '{"private":true}\n' >"$plain_scripts/package.json"
+    printf 'export const level = (): string => "QUIET"\n' >"$plain_scripts/src/plain.ts"
+    commit_fixtures "$plain_scripts"
+    cd "$plain_scripts"
+    added_all src/plain.ts
+    cd "$repository_root"
+    output="$(lint_in "$plain_scripts" turn src/plain.ts)"
+    expect 'a configuration above the repository is not loaded' 'src/plain\.ts:1 Quiet literal\.' "$output"
     rm -r "$user_registry/eslint" "$script_project/src/quiet.ts" "$layered_scripts/src/quiet.ts"
   fi
 else

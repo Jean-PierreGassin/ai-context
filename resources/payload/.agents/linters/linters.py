@@ -16,7 +16,7 @@ import tomllib
 from collections import defaultdict
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -774,6 +774,14 @@ def clippy_toml(entry: Entry, invocation: Invocation) -> Path:
 
 
 LAYERS: dict[str, Callable[[Entry, Invocation], Path]] = {"phpstan-neon": phpstan_neon, "eslint-flat": eslint_flat, "clippy-toml": clippy_toml}
+LAYER_ANCHORS = {"eslint-flat": ESLINT_CONFIGURATIONS}
+
+
+def anchored(entry: Entry, invocation: Invocation, path: Path) -> Invocation:
+    names = LAYER_ANCHORS.get(entry.layer, ())
+    directory = next((directory for directory in ancestors(path) if any((directory / name).is_file() for name in names)), None)
+
+    return replace(invocation, root=directory) if directory else invocation
 
 
 @functools.cache
@@ -1075,7 +1083,7 @@ def grouped(paths: list[str], report: Report) -> dict[tuple[Entry, Invocation], 
         invocation = locate(entry, Path(real_path))
 
         if invocation:
-            groups[(entry, invocation)][real_path] = path
+            groups[(entry, anchored(entry, invocation, Path(real_path)))][real_path] = path
         else:
             report.failures.append(f"{entry.name} is not available for {path}")
             report.note(f"{entry.name} is not available for {entry.language}; regex rules only.")
