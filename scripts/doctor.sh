@@ -149,7 +149,7 @@ main() {
 
   history_count=0
   if command -v python3 >/dev/null 2>&1; then
-    history_count="$(python3 "$repository_root/scripts/state.py" history \
+    history_count="$(python3 -B "$repository_root/scripts/state.py" history \
       --scope "$scope" --target "$target_root" --payload "$payload_root" --state-root "$state_root" 2>/dev/null \
       | wc -l | tr -d ' ')"
   fi

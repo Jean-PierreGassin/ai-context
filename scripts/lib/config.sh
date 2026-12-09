@@ -105,7 +105,7 @@ merge_toml_file() {
     rm -f "$merged_path"
     return 0
   fi
-  if python3 "$repository_root/scripts/merge_toml.py" "$target_path" "$desired_path" "$merged_path"; then
+  if python3 -B "$repository_root/scripts/merge_toml.py" "$target_path" "$desired_path" "$merged_path"; then
     merge_status=0
   else
     merge_status=$?

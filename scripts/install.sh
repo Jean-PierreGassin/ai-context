@@ -72,7 +72,7 @@ remove_stale_owned_skills() {
   local previous_paths desired_paths
   previous_paths="$temporary_root/owned"
   desired_paths="$temporary_root/desired"
-  if ! python3 "$repository_root/scripts/state.py" ownership \
+  if ! python3 -B "$repository_root/scripts/state.py" ownership \
     --scope "$scope" --target "$target_root" --payload "$payload_root" \
     --state-root "$(resolve_state_root)" --legacy-ownership "$legacy_ownership" | LC_ALL=C sort >"$previous_paths"; then
     rm -f "$previous_paths" "$desired_paths"
@@ -254,7 +254,7 @@ disable_rex_naming() {
   local display_prefix="$1" changed_paths changed_path
   local arguments=(apply --scope "$scope" --target "$target_root" --state-root "$(resolve_state_root)")
   if [[ "$is_dry_run" == true ]]; then arguments+=(--dry-run); fi
-  if ! changed_paths="$(python3 "$repository_root/scripts/rex_naming.py" "${arguments[@]}")"; then
+  if ! changed_paths="$(python3 -B "$repository_root/scripts/rex_naming.py" "${arguments[@]}")"; then
     record_failure "could not turn off Rex session naming in ${display_prefix:-the project}"
     return 0
   fi
@@ -265,7 +265,7 @@ disable_rex_naming() {
 
 user_rex_names_sessions() {
   [[ "$target_root" != "$HOME" ]] || return 1
-  python3 "$repository_root/scripts/rex_naming.py" naming-on --target "$HOME" >/dev/null || return 1
+  python3 -B "$repository_root/scripts/rex_naming.py" naming-on --target "$HOME" >/dev/null || return 1
   if [[ "$reported_skipped_ask" == false ]]; then
     warn 'Left out the session-name hook: Rex in ~ still asks for its own session names; run ai-context install --global first.'
     reported_skipped_ask=true
@@ -310,14 +310,14 @@ save_pre_install_version() {
   build_snapshot_payload "$payload_root" "$retired_managed_files" "$snapshot_payload_root"
   if [[ "$failure_count" -gt 0 ]]; then return 1; fi
 
-  snapshot_id="$(python3 "$repository_root/scripts/state.py" snapshot \
+  snapshot_id="$(python3 -B "$repository_root/scripts/state.py" snapshot \
     --scope "$scope" \
     --target "$target_root" \
     --payload "$snapshot_payload_root" \
     --state-root "$state_root" \
     --legacy-ownership "$legacy_ownership" \
     --legacy-permissions "$legacy_permissions")"
-  snapshot_state="$(python3 "$repository_root/scripts/state.py" history \
+  snapshot_state="$(python3 -B "$repository_root/scripts/state.py" history \
     --scope "$scope" \
     --target "$target_root" \
     --payload "$payload_root" \
@@ -345,7 +345,7 @@ apply_installation() {
     error "installation failed: $failure_count failure(s), $changed_count change(s), $skipped_count skipped"
     return 1
   fi
-  python3 "$repository_root/scripts/state.py" set-ownership \
+  python3 -B "$repository_root/scripts/state.py" set-ownership \
     --scope "$scope" --target "$target_root" --payload "$payload_root" --state-root "$state_root" \
     --installed-paths "$temporary_root/installed-paths" --legacy-permissions "$legacy_permissions"
   printf '\n'
@@ -358,10 +358,10 @@ apply_installation() {
 main() {
   temporary_root="$(mktemp -d "${TMPDIR:-/tmp}/ai-context-install.XXXXXX")"
   trap 'rm -rf -- "$temporary_root"' EXIT
-  python3 "$repository_root/scripts/state.py" installed-hashes \
+  python3 -B "$repository_root/scripts/state.py" installed-hashes \
     --scope "$scope" --target "$target_root" --payload "$payload_root" \
     --state-root "$(resolve_state_root)" >"$temporary_root/installed-hashes"
-  python3 "$repository_root/scripts/state.py" owned-permissions \
+  python3 -B "$repository_root/scripts/state.py" owned-permissions \
     --scope "$scope" --target "$target_root" --payload "$payload_root" \
     --state-root "$(resolve_state_root)" --legacy-permissions "$legacy_permissions" >"$temporary_root/owned-permissions"
   : >"$temporary_root/installed-paths"
