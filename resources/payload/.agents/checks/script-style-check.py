@@ -2,12 +2,15 @@ from __future__ import annotations
 
 import fnmatch
 import functools
+import importlib
 import os
 import pathlib
 import re
 import subprocess
 import sys
-from collections import defaultdict
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+check_support = importlib.import_module("check_support")
 
 SLASH_COMMENT_FILES = (".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".vue")
 HASH_COMMENT_FILES = (".sh", ".bash", ".zsh", ".yml", ".yaml", ".py", ".toml")
@@ -106,31 +109,13 @@ def repository_settings(setting: str) -> tuple[str, ...]:
     return tuple(parts[1] for parts in (line.split() for line in settings_lines) if len(parts) == 2 and parts[0] == setting)
 
 
-def added_line_numbers() -> dict[str, set[int]]:
-    numbers: dict[str, set[int]] = defaultdict(set)
-    listing_path = os.environ.get("ADDED_LINES", "")
-
-    if not listing_path:
-        return numbers
-
-    with open(listing_path) as listing:
-        for entry in listing.read().splitlines():
-            path, _, number = entry.rpartition(":")
-
-            if path and number.isdigit():
-                numbers[path].add(int(number))
-
-    return numbers
-
-
-def blank(match: re.Match[str]) -> str:
-    return re.sub(r"[^\n]", " ", match.group(0))
+blank = check_support.blank
 
 
 def heredoc_body_only(match: re.Match[str]) -> str:
     opening_line, body = match.group(0).split("\n", 1)
 
-    return opening_line + "\n" + re.sub(r"[^\n]", " ", body)
+    return opening_line + "\n" + check_support.blanked(body)
 
 
 def code_view(path: str, source: str) -> str:
@@ -176,17 +161,14 @@ def braceless_if(code: str) -> bool:
     if not opening:
         return False
 
-    depth = 0
+    closing = check_support.matching_close(code, opening.end() - 1, "(", ")")
 
-    for position in range(opening.end() - 1, len(code)):
-        depth += (code[position] == "(") - (code[position] == ")")
+    if closing == -1:
+        return False
 
-        if depth == 0:
-            rest = SLASH_COMMENT.split(code[position + 1 :], maxsplit=1)[0].strip()
+    rest = SLASH_COMMENT.split(code[closing + 1 :], maxsplit=1)[0].strip()
 
-            return bool(rest) and not rest.startswith("{")
-
-    return False
+    return bool(rest) and not rest.startswith("{")
 
 
 def ternary_count(expression: str) -> int:
@@ -218,23 +200,6 @@ def line_findings(path: str, code: str, line: str, number: int, camel_case_const
     return [f"{path}:{number} {finding}: {line.strip()[:100]}" for finding in findings if finding]
 
 
-def is_tracked(path: str) -> bool:
-    directory, name = os.path.split(os.path.abspath(path))
-
-    try:
-        listing = subprocess.run(["git", "-C", directory, "ls-files", "--error-unmatch", "--", name], capture_output=True, check=False)
-    except OSError:
-        return True
-
-    return listing.returncode == 0
-
-
-def is_new_file(path: str, lines: list[str], numbers: set[int]) -> bool:
-    is_whole_file_added = bool(lines) and all(number in numbers for number, line in enumerate(lines, start=1) if line.strip())
-
-    return is_whole_file_added and not is_tracked(path)
-
-
 def template_order_findings(path: str, lines: list[str]) -> list[str]:
     template = next((number for number, line in enumerate(lines, start=1) if line.startswith("<template")), 0)
     script = next((number for number, line in enumerate(lines, start=1) if line.startswith("<script")), 0)
@@ -243,7 +208,7 @@ def template_order_findings(path: str, lines: list[str]) -> list[str]:
 
 
 def new_file_findings(path: str, source: str, lines: list[str], numbers: set[int]) -> list[str]:
-    if not path.endswith((".vue",) + STRICT_MODE_SHELL_FILES) or not is_new_file(path, lines, numbers):
+    if not path.endswith((".vue",) + STRICT_MODE_SHELL_FILES) or not check_support.is_new_file(path, lines, numbers):
         return []
 
     is_loose_shell = path.endswith(STRICT_MODE_SHELL_FILES) and not STRICT_MODE.search(source)
@@ -294,13 +259,9 @@ def file_findings(path: str, numbers: set[int]) -> list[str]:
 
 
 def main() -> int:
-    numbers = added_line_numbers()
-    findings = [finding for path in sys.argv[1:] for finding in file_findings(path, numbers.get(path, set()))]
+    numbers = check_support.added_line_numbers()
 
-    if findings:
-        print("Fix each, or keep it and say why the rule does not apply:\n- " + "\n- ".join(findings[:15]))
-
-    return 1 if findings else 0
+    return check_support.report([finding for path in sys.argv[1:] for finding in file_findings(path, numbers.get(path, set()))])
 
 
 if __name__ == "__main__":
