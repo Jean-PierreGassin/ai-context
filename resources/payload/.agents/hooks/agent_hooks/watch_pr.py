@@ -91,7 +91,7 @@ def open_pull_request(directory: str, branch: str) -> str:
 
 
 def push_context(command: shell.SimpleCommand, working_directory: str) -> str:
-    global_options, subcommand, push_arguments = shell.git_invocation(shell.without_redirects(command.words))
+    global_options, subcommand, push_arguments = shell.git_invocation(shell.without_redirects(command))
 
     if subcommand != "push":
         return ""

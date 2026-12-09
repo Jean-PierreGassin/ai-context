@@ -154,7 +154,7 @@ def destination(refspec: str, current_branch: str) -> str:
 
 
 def push_to_default_branch(command: shell.SimpleCommand, allowed: set[str]) -> Iterator[str]:
-    global_options, subcommand, push_words = shell.git_invocation(shell.without_redirects(command.words))
+    global_options, subcommand, push_words = shell.git_invocation(shell.without_redirects(command))
 
     if subcommand != "push":
         return
