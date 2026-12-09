@@ -66,6 +66,12 @@ expect 'a worktrees folder is denied' "$denied" "$(check 'rm -rf .claude/worktre
 expect 'the session scratch root is denied' "$denied" "$(check "rm -rf $scratch")"
 expect 'the home directory is denied' "$denied" "$(check 'rm -rf ~')"
 expect 'the temporary root is denied' "$denied" "$(check 'rm -rf /tmp')"
+expect 'a guarded variable with a glob is denied' "$denied" "$(check 'rm -rf "${dir:?}"/*')"
+expect 'a braced variable without a guard is denied' "$denied" "$(check 'rm -rf "${dir}"')"
+expect 'a guarded variable naming home is denied' "$denied" "$(check 'rm -rf "${HOME:?}"')"
+expect 'a variable other than the mktemp one is denied' "$denied" "$(check 'work=$(mktemp -d); rm -rf "$other"')"
+expect 'a mktemp variable with a glob is denied' "$denied" "$(check 'work=$(mktemp -d); rm -rf "$work"/*')"
+expect 'rm inside sh -c is checked' "$denied" "$(check "sh -c 'rm -rf build/*'")"
 
 expect 'an explicit temporary path is allowed' '^$' "$(check 'rm -rf /tmp/x/build')"
 expect 'an explicit project path is allowed' '^$' "$(check 'rm -rf build/output')"
@@ -76,6 +82,11 @@ expect 'a non-recursive glob is allowed' '^$' "$(check 'rm -f *.log')"
 expect 'find -delete on an explicit path is allowed' '^$' "$(check 'find /tmp/x/build -type f -delete')"
 expect 'find without -delete is allowed' '^$' "$(check "find . -name '*.pyc'")"
 expect 'a quoted mention is allowed' '^$' "$(check "echo 'rm -rf *'")"
+expect 'a quoted guarded variable is allowed' '^$' "$(check 'rm -rf "${dir:?}"')"
+expect 'a guarded variable with a path is allowed' '^$' "$(check 'rm -rf "${dir:?set dir first}"/build')"
+expect 'a variable set from mktemp in the same command is allowed' '^$' "$(check 'tmp=$(mktemp -d) && cd "$tmp" && rm -rf "$tmp"')"
+expect 'a path under a quoted mktemp variable is allowed' '^$' "$(check 'work="$(mktemp -d "${TMPDIR:-/tmp}/run.XXXXXX")"; rm -rf "$work/out"')"
+expect 'a backtick mktemp variable is allowed' '^$' "$(check 'scratch=`mktemp -d`; rm -r ${scratch}')"
 
 if ((failures > 0)); then
   exit 1

@@ -1,12 +1,19 @@
 from __future__ import annotations
 
 import os
+import re
 
 from agent_hooks import event, shell
 
-REASON = "List the exact paths you created and delete those; a recursive delete with a glob or variable can remove other sessions' files."
+REASON = (
+    "List the exact paths you created and delete those; a recursive delete with a glob or variable can remove other sessions' files. "
+    'A variable written "${name:?}", or one set from mktemp in the same command, is allowed.'
+)
 RECURSIVE_FLAGS = {"-r", "-R", "--recursive"}
 EXPANDING_CHARACTERS = set("*?[$`")
+VARIABLE_REFERENCE = re.compile(r"\$\{(?P<guarded>\w+):\?[^}]*\}|\$\{?(?P<plain>\w+)\}?")
+MKTEMP_ASSIGNMENT = re.compile(r"(\w+)=[\"']?(?:\$\(|`)\s*mktemp\b")
+UNKNOWN = "\0"
 FIND_DELETES = {"-delete"}
 FIND_EXPRESSION_START = ("-", "(", "!")
 SCRATCH_NAMES = {"scratchpad"}
@@ -75,22 +82,42 @@ def is_protected(path: str, protected: set[str], session: str) -> bool:
     return is_ancestor or name in SCRATCH_NAMES or name in COLLECTION_NAMES or name == session
 
 
-def is_broad(command: shell.SimpleCommand, protected: set[str], session: str) -> bool:
+def known_target(target: str, command: shell.SimpleCommand, temporary_variables: set[str]) -> str | None:
+    def substitute(reference: re.Match[str]) -> str:
+        name = reference.group("guarded") or reference.group("plain")
+
+        if name in temporary_variables:
+            return UNKNOWN
+
+        if reference.group("guarded") is None:
+            return "$"
+
+        return command.variables.get(name) or UNKNOWN
+
+    return VARIABLE_REFERENCE.sub(substitute, target)
+
+
+def is_broad_target(target: str, command: shell.SimpleCommand, protected: set[str], session: str, temporary_variables: set[str]) -> bool:
+    known = known_target(target, command, temporary_variables)
+
+    if expands(known.replace(UNKNOWN, "")):
+        return True
+
+    if UNKNOWN in known:
+        return False
+
+    path = shell.resolve(command.directory, known, {})
+
+    return path is None or is_protected(os.path.realpath(path), protected, session)
+
+
+def is_broad(command: shell.SimpleCommand, protected: set[str], session: str, temporary_variables: set[str]) -> bool:
     targets = deleted_targets(command)
 
     if targets is None:
         return False
 
-    if not targets or any(expands(target) for target in targets):
-        return True
-
-    for target in targets:
-        path = shell.resolve(command.directory, target, command.variables)
-
-        if path is None or is_protected(os.path.realpath(path), protected, session):
-            return True
-
-    return False
+    return not targets or any(is_broad_target(target, command, protected, session, temporary_variables) for target in targets)
 
 
 def main(arguments: list[str]) -> int:
@@ -99,8 +126,10 @@ def main(arguments: list[str]) -> int:
     working_directory = str(hook_event.get("cwd") or os.getcwd())
     protected = protected_directories(working_directory)
     session = str(hook_event.get("session_id") or "")
+    temporary_variables = set(MKTEMP_ASSIGNMENT.findall(command))
+    simple_commands = shell.nested_commands(command, working_directory)
 
-    if any(is_broad(simple_command, protected, session) for simple_command in shell.commands(command, working_directory)):
+    if any(is_broad(simple_command, protected, session, temporary_variables) for simple_command in simple_commands):
         event.deny(REASON)
 
     return 0
