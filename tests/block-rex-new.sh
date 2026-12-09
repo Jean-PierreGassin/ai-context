@@ -8,7 +8,7 @@ temporary_root="$(mktemp -d "${TMPDIR:-/tmp}/ai-context-block-rex-new-test.XXXXX
 readonly temporary_root
 trap 'rm -rf "$temporary_root"' EXIT
 
-readonly payload_copy="$temporary_root/agents with space"
+readonly payload_copy="$temporary_root/install root/.agents"
 readonly hook="$payload_copy/hooks/block-rex-new.sh"
 readonly helper="$payload_copy/skills/dispatch-session/scripts/agent-tab.py"
 readonly python_stub="$temporary_root/python-stub"
@@ -53,7 +53,7 @@ decision() {
 }
 
 helper_physical="$(cd "$(dirname "$helper")" && pwd -P)/agent-tab.py"
-reason="Open agents with \`python3 '$helper_physical' <dir> <label> -- <command>\` so they share the Seat-Map session."
+reason="An agent started with \`rex new\` gets a session of its own. Open it with \`python3 '$helper_physical' <dir> <label> -- <agent command>\` so agents share the Seat-Map session."
 
 denied() {
   expect "$1 is denied" "deny: $reason" "$(decision "$@")"
@@ -67,37 +67,56 @@ skipped() {
   expect "$1 never starts Python" '' "$(PATH="$python_stub:$PATH" run "$1")"
 }
 
-denied 'rex new "ABC-211 - Search - tuning"'
-denied 'rex new'
-denied 'rex new --json -- claude'
-denied "rex new -c '$seat_map' review" "$outside"
-denied "rex new --cwd '$seat_map' review" "$outside"
-denied "rex new --cwd='$seat_map' review" "$outside"
-denied "rex new -c seat-map review" "$temporary_root/repositories"
-denied "cd '$seat_map' && rex new review" "$outside"
-denied 'rex session new review'
-denied '/opt/rex/bin/rex new review'
-denied 'env TERM=xterm rex new review'
-denied 'command rex new review'
-denied 'sh -c "rex new review"'
-denied 'bash -lc "git status && rex new review"'
-denied 'git status; rex new review'
-denied "rex -C main-client new review"
-denied "$(printf 'rex new \\\n  review')"
+denied 'rex new "ABC-211 - Search - tuning" -- claude'
+denied 'rex new --json -- claude --model sonnet'
+denied 'rex new review -- codex'
+denied 'rex new review -- /usr/local/bin/claude'
+denied "rex new review -- zsh -i -c 'claude --model opus'"
+denied 'rex new review -- env TERM=xterm codex'
+denied 'rex new review -- claude -S not-a-server'
+denied "rex new -c '$seat_map' review -- claude" "$outside"
+denied "rex new --cwd '$seat_map' review -- claude" "$outside"
+denied "rex new --cwd='$seat_map' review -- claude" "$outside"
+denied "rex new -c seat-map review -- claude" "$temporary_root/repositories"
+# shellcheck disable=SC2016 # the hook must see the unexpanded text an agent sends
+denied 'rex new -c "$(pwd)/elsewhere" review -- claude'
+# shellcheck disable=SC2016 # the hook must see the unexpanded text an agent sends
+denied 'rex new -c "$UNSET_FOLDER" review -- claude'
+denied "cd '$seat_map' && rex new review -- claude" "$outside"
+denied 'rex session new review -- claude'
+denied '/opt/rex/bin/rex new review -- claude'
+denied 'env TERM=xterm rex new review -- claude'
+denied 'command rex new review -- claude'
+denied 'timeout 5 rex new review -- claude'
+denied 'nice rex new review -- claude'
+denied 'sh -c "rex new review -- claude"'
+denied 'bash -o pipefail -c "rex new review -- claude"'
+denied 'bash -lc "git status && rex new review -- claude"'
+denied 'git status; rex new review -- claude'
+denied 'rex -C main-client new review -- claude'
+denied "$(printf 'rex new \\\n  review -- claude')"
 
-allowed 'rex new review' "$outside"
-allowed "rex new -c '$outside' review"
-allowed 'rex -S build-host new review'
-allowed 'rex --server=build-host new review'
-allowed 'rex window new -s session:01a review'
+allowed 'rex new review -- claude' "$outside"
+allowed "rex new -c '$outside' review -- claude"
+allowed 'rex new review'
+allowed 'rex new dev -- npm run dev'
+allowed 'rex new logs -- tail -f storage/logs/app.log'
+allowed 'rex new search -- grep -rn "claude" docs'
+allowed 'rex new dev -- npm run dev && claude --version'
+allowed 'rex -S build-host new review -- claude'
+allowed 'rex --server=build-host new review -- claude'
+allowed 'rex new review -S build-host -- claude'
+allowed 'rex new review --server build-host -- claude'
+allowed 'rex window new -s session:01a review -- claude'
 allowed 'rex ls'
 allowed 'rex session list --json'
-allowed 'echo "rex new review"'
-allowed "git commit -m 'never rex new'"
+allowed 'echo "rex new review -- claude"'
+allowed "git commit -m 'never rex new -- claude'"
 allowed "python3 '$helper' . 'Bug fix - x' -- claude"
 
 skipped 'git status'
 skipped 'rex ls'
+skipped 'rex new dev -- npm run dev'
 skipped 'grep -rn renew .'
 
 expect 'the guard writes nothing to the home folder' '' "$(find "$HOME" -mindepth 1)"
