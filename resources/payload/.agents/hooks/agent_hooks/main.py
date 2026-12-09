@@ -22,24 +22,6 @@ HOOK_MODULES = {
     "verify-changes": "agent_hooks.verify_changes",
     "watch-pr": "agent_hooks.watch_pr",
 }
-HOOK_EVENTS = {
-    "block-no-verify": "PreToolUse",
-    "block-rex-new": "PreToolUse",
-    "broad-delete": "PreToolUse",
-    "keep-cwd": "PreToolUse",
-    "merge-gate": "PreToolUse",
-    "missing-module": "PostToolUseFailure",
-    "release-gate": "PreToolUse",
-    "review-trigger": "PreToolUse",
-    "session-name prompt": "UserPromptSubmit",
-    "session-name start": "SessionStart",
-    "shell-reads": "PostToolUse",
-    "verify-changes before-tool": "PreToolUse",
-    "verify-changes edit": "PostToolUse",
-    "verify-changes turn": "Stop",
-    "verify-changes session-start": "SessionStart",
-    "watch-pr": "PostToolUse",
-}
 CRASH_DECISIONS = {"block-no-verify": "deny", "merge-gate": "deny", "release-gate": "deny", "review-trigger": "ask"}
 UNLOGGED_COMMANDS = {"session-name set", "verify-changes handoff"}
 
@@ -63,7 +45,7 @@ def main() -> int:
     if hook_label in UNLOGGED_COMMANDS:
         return run_hook()
 
-    return health.run(health.Hook(hook_label, HOOK_EVENTS.get(hook_label, ""), CRASH_DECISIONS.get(hook_name, "")), run_hook)
+    return health.run(health.Hook(hook_label, CRASH_DECISIONS.get(hook_name, "")), run_hook)
 
 
 if __name__ == "__main__":

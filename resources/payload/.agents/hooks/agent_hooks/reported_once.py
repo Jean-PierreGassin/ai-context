@@ -15,7 +15,7 @@ class ReportedOnce:
     def __init__(self, hook_name: str, session: str) -> None:
         self.store = JsonStore(hook_name, session + "-reported")
 
-    def keep_new(self, reports: list[str], limit: int) -> list[str]:
+    def keep_new(self, reports: list[str], limit: int | None = None) -> list[str]:
         def take_new(stored: dict[str, Any]) -> list[str]:
             new_reports = [report for report in dict.fromkeys(reports) if fingerprint(report) not in stored]
             kept = new_reports[:limit]

@@ -23,7 +23,6 @@ CONTEXT_EVENTS = {"PreToolUse", "PostToolUse"}
 @dataclass(frozen=True)
 class Hook:
     label: str
-    event_name: str
     crash_decision: str
 
 
@@ -209,9 +208,9 @@ CRASH_REASONS = {
 }
 
 
-def crash_decision(hook: Hook, error: str) -> str:
+def crash_decision(hook: Hook, event_name: str, error: str) -> str:
     reason = "The " + hook.label + " guard could not check this command (" + error + "), " + CRASH_REASONS[hook.crash_decision]
-    decision = {"hookEventName": hook.event_name, "permissionDecision": hook.crash_decision, "permissionDecisionReason": reason}
+    decision = {"hookEventName": event_name, "permissionDecision": hook.crash_decision, "permissionDecisionReason": reason}
 
     return json.dumps({"hookSpecificOutput": decision})
 
@@ -229,14 +228,16 @@ def call(run_hook: Callable[[], int]) -> tuple[int, str, str]:
         sys.stdout = real_stdout
 
 
-def finished_output(hook: Hook, current: Run, report_session: str, output: str, error: str) -> str:
+def finished_output(hook: Hook, hook_event: dict[str, Any], current: Run, output: str, error: str) -> str:
+    event_name = str(hook_event.get("hook_event_name") or "")
+    report_session = event.session_name(hook_event)
     notices = []
 
     if not error:
         record(current, outcome(output))
     elif hook.crash_decision:
         record(current, "crashed", error)
-        output = crash_decision(hook, error)
+        output = crash_decision(hook, event_name, error)
     else:
         record(current, "crashed", error)
 
@@ -245,7 +246,7 @@ def finished_output(hook: Hook, current: Run, report_session: str, output: str, 
 
     notices += [timeout_notice(reaped) for reaped in reap_unfinished(current.session) if first_in_session(report_session, reaped.hook + " timed out")]
 
-    return with_notice(output, hook.event_name, "\n\n".join(notices))
+    return with_notice(output, event_name, "\n\n".join(notices))
 
 
 def run(hook: Hook, run_hook: Callable[[], int]) -> int:
@@ -262,6 +263,6 @@ def run(hook: Hook, run_hook: Callable[[], int]) -> int:
         return status
 
     clear_running(current)
-    sys.stdout.write(finished_output(hook, current, event.session_name(hook_event), output, error))
+    sys.stdout.write(finished_output(hook, hook_event, current, output, error))
 
     return status
