@@ -7,7 +7,7 @@ from agent_hooks import event, locations, shell
 
 REASON = "The comment is a configured review trigger."
 ASK_REASON = "Posting a comment as the user needs their approval."
-DEFAULT_TRIGGERS = frozenset({"@coderabbitai review", "@coderabbitai full review"})
+DEFAULT_TRIGGERS = ("@coderabbitai review", "@coderabbitai full review")
 COMMAND = ["gh", "pr", "comment"]
 PR_OPTIONS_WITH_VALUES = frozenset({"-R", "--repo"})
 HERE_STRING = "<<<"
@@ -23,15 +23,19 @@ PULL_REQUEST = re.compile(r"\d+|https://[\w.-]+/[\w.-]+/[\w.-]+/pull/\d+")
 REPOSITORY = re.compile(r"[\w.-]+/[\w.-]+")
 
 
-def triggers() -> frozenset[str]:
+def ordered_triggers() -> list[str]:
     config = locations.config_file("review-triggers")
 
     if not config.is_file():
-        return DEFAULT_TRIGGERS
+        return list(DEFAULT_TRIGGERS)
 
     lines = (line.strip() for line in config.read_text(encoding="utf-8").splitlines())
 
-    return frozenset(line for line in lines if line and not line.startswith("#"))
+    return [line for line in lines if line and not line.startswith("#")]
+
+
+def triggers() -> frozenset[str]:
+    return frozenset(ordered_triggers())
 
 
 def words(command: str) -> list[str] | None:

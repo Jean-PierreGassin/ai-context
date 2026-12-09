@@ -1,0 +1,510 @@
+#!/usr/bin/env python3
+"""Tests for the watch-pr skill's PR watcher, against a stubbed gh."""
+from __future__ import annotations
+
+import contextlib
+import importlib.util
+import io
+import json
+import os
+import pathlib
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from datetime import datetime, timezone
+from unittest import mock
+
+sys.dont_write_bytecode = True
+
+REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
+SCRIPT = REPO_ROOT / "resources" / "payload" / ".agents" / "skills" / "watch-pr" / "scripts" / "watch-prs.py"
+START = 1_800_000_000.0
+TRIGGER = "@coderabbitai review"
+
+GH_STUB = r'''#!/usr/bin/env python3
+import json
+import os
+import pathlib
+import sys
+
+arguments = sys.argv[1:]
+log = pathlib.Path(os.environ["GH_STUB_LOG"])
+with log.open("a") as handle:
+    handle.write(json.dumps(arguments) + "\n")
+scenario = json.loads(pathlib.Path(os.environ["GH_STUB_SCENARIO"]).read_text())
+
+if scenario.get("fail"):
+    sys.stderr.write(scenario["fail"] + "\n")
+    sys.exit(1)
+
+
+def field(name):
+    for index, argument in enumerate(arguments[:-1]):
+        if argument in ("-F", "-f") and arguments[index + 1].startswith(name + "="):
+            return arguments[index + 1].split("=", 1)[1]
+    return ""
+
+
+def posts(owner, name, number):
+    calls = [json.loads(line) for line in log.read_text().splitlines()]
+    return sum(1 for call in calls if call[:3] == ["pr", "comment", number] and owner + "/" + name in call)
+
+
+if arguments[:2] == ["api", "graphql"]:
+    owner, name, number = field("owner"), field("name"), field("number")
+    phases = scenario["prs"][owner + "/" + name + "#" + number]
+    phase = min(posts(owner, name, number), len(phases) - 1)
+    counter = pathlib.Path(os.environ["GH_STUB_COUNTERS"]) / (owner + "-" + name + "-" + number + "-" + str(phase))
+    count = int(counter.read_text()) if counter.exists() else 0
+    counter.write_text(str(count + 1))
+    snapshot = phases[phase][min(count, len(phases[phase]) - 1)]
+    print(json.dumps({"data": {"viewer": {"login": scenario.get("viewer", "me")}, "repository": {"pullRequest": snapshot}}}))
+elif arguments[:2] == ["pr", "comment"]:
+    if scenario.get("refuse_comment"):
+        sys.stderr.write("HTTP 403: Resource not accessible\n")
+        sys.exit(1)
+else:
+    sys.stderr.write("unexpected gh call: " + " ".join(arguments) + "\n")
+    sys.exit(1)
+'''
+
+
+def stamp(offset: float) -> str:
+    return datetime.fromtimestamp(START + offset, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def person(login: str, bot: bool = False) -> dict:
+    return {"__typename": "Bot" if bot else "User", "login": login}
+
+
+def check_run(name: str, status: str = "COMPLETED", conclusion: str | None = "SUCCESS", required: bool = False) -> dict:
+    return {"__typename": "CheckRun", "name": name, "status": status, "conclusion": conclusion, "isRequired": required, "detailsUrl": "https://ci.example/" + name}
+
+
+def status_context(context: str, state: str, description: str = "", required: bool = False) -> dict:
+    return {"__typename": "StatusContext", "context": context, "state": state, "description": description, "isRequired": required, "targetUrl": "https://ci.example/" + context}
+
+
+def comment(identifier: str, login: str, offset: float, body: str = "Looks fine", bot: bool = False, updated: float | None = None) -> dict:
+    return {
+        "id": identifier,
+        "author": person(login, bot),
+        "createdAt": stamp(offset),
+        "updatedAt": stamp(offset if updated is None else updated),
+        "body": body,
+        "url": "https://github.com/example/app/pull/12#" + identifier,
+    }
+
+
+def review(identifier: str, login: str, state: str, offset: float, head: str = "aaa", bot: bool = False) -> dict:
+    return {
+        "id": identifier,
+        "author": person(login, bot),
+        "state": state,
+        "submittedAt": stamp(offset),
+        "url": "https://github.com/example/app/pull/12#" + identifier,
+        "commit": {"oid": head},
+    }
+
+
+def thread(identifier: str, comments: list[dict], resolved: bool = False, path: str = "src/app.py") -> dict:
+    return {"id": identifier, "isResolved": resolved, "path": path, "comments": {"nodes": comments}}
+
+
+def pull(
+    number: int = 12,
+    head: str = "aaa",
+    state: str = "OPEN",
+    mergeable: str = "MERGEABLE",
+    checks: list[dict] | None = None,
+    comments: list[dict] | None = None,
+    reviews: list[dict] | None = None,
+    threads: list[dict] | None = None,
+    decision: str | None = None,
+) -> dict:
+    rollup = None if checks is None else {"contexts": {"nodes": checks}}
+    return {
+        "number": number,
+        "url": "https://github.com/example/app/pull/" + str(number),
+        "state": state,
+        "mergeable": mergeable,
+        "headRefOid": head,
+        "reviewDecision": decision,
+        "commits": {"nodes": [{"commit": {"oid": head, "statusCheckRollup": rollup}}]},
+        "comments": {"nodes": comments or []},
+        "reviews": {"nodes": reviews or []},
+        "reviewThreads": {"nodes": threads or []},
+    }
+
+
+def hold_on_parent_workflow(required: bool = False) -> list[dict]:
+    return [
+        check_run("lint", required=required),
+        check_run("deploy", status="IN_PROGRESS", conclusion=None),
+        status_context("ci/example: deploy/hold-staging", "PENDING", "Your job is on hold"),
+    ]
+
+
+CURRENT_RATE_LIMIT = (
+    "<!-- This is an auto-generated comment: rate limited by coderabbit.ai -->\n\n"
+    "> [!WARNING]\n> ## Review limit reached\n> \n"
+    "> You've used all free reviews for now.\n> \n"
+    "> **Next included review available in 8 minutes.**\n"
+)
+OLD_RATE_LIMIT = (
+    "### Rate Limit Exceeded\n\nYou have exceeded the limit for the number of files or commits that can be reviewed per hour. "
+    "Please wait **9 minutes and 55 seconds** before requesting another review.\n"
+)
+
+
+class FakeClock:
+    def __init__(self) -> None:
+        self.current = START
+
+    def now(self) -> float:
+        return self.current
+
+    def sleep(self, seconds: float) -> None:
+        self.current += max(seconds, 0.0)
+
+
+class WatchPrsTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = pathlib.Path(tempfile.mkdtemp(prefix="ai-context-watch-prs-"))
+        stub_bin = self.tmp / "bin"
+        stub_bin.mkdir()
+        (stub_bin / "gh").write_text(GH_STUB)
+        (stub_bin / "gh").chmod(0o755)
+        self.log = self.tmp / "gh-calls"
+        self.log.write_text("")
+        self.scenario = self.tmp / "scenario.json"
+        self.counters = self.tmp / "counters"
+        self.counters.mkdir()
+        self.config = self.tmp / "config"
+        (self.config / "agents").mkdir(parents=True)
+        self.state = self.tmp / "state"
+        self.environment = {
+            "PATH": str(stub_bin) + os.pathsep + os.environ["PATH"],
+            "HOME": str(self.tmp / "home"),
+            "XDG_CONFIG_HOME": str(self.config),
+            "XDG_STATE_HOME": str(self.state),
+            "GH_STUB_LOG": str(self.log),
+            "GH_STUB_SCENARIO": str(self.scenario),
+            "GH_STUB_COUNTERS": str(self.counters),
+        }
+        patcher = mock.patch.dict(os.environ, self.environment)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        specification = importlib.util.spec_from_file_location("watch_prs", SCRIPT)
+        self.module = importlib.util.module_from_spec(specification)
+        sys.modules[specification.name] = self.module
+        self.addCleanup(sys.modules.pop, specification.name, None)
+        specification.loader.exec_module(self.module)
+        self.clock = FakeClock()
+        self.calls: list[tuple[float, list[str]]] = []
+
+    def tearDown(self) -> None:
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def given(self, prs: dict[str, list], viewer: str = "me", fail: str = "", refuse_comment: bool = False) -> None:
+        phases = {key: value if isinstance(value[0], list) else [value] for key, value in prs.items()}
+        self.scenario.write_text(json.dumps({"prs": phases, "viewer": viewer, "fail": fail, "refuse_comment": refuse_comment}))
+        for counter in self.counters.iterdir():
+            counter.unlink()
+
+    def watch(self, *arguments: str) -> tuple[int, list[str], str]:
+        real_run = subprocess.run
+
+        def recording_run(command, *args, **kwargs):
+            self.calls.append((self.clock.now(), list(command)))
+            return real_run(command, *args, **kwargs)
+
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.object(self.module.subprocess, "run", recording_run), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            status = self.module.main(list(arguments), clock=self.clock)
+        return status, out.getvalue().splitlines(), err.getvalue()
+
+    def posts(self) -> list[tuple[float, list[str]]]:
+        return [(time, command) for time, command in self.calls if command[1:3] == ["pr", "comment"]]
+
+    def logged_calls(self) -> list[list[str]]:
+        return [json.loads(line) for line in self.log.read_text().splitlines()]
+
+    def assert_only_triggers_posted(self) -> None:
+        for call in self.logged_calls():
+            if call[:2] == ["api", "graphql"]:
+                continue
+            self.assertEqual(call[:2], ["pr", "comment"], call)
+            self.assertEqual(call[-2:], ["--body", TRIGGER], call)
+
+    def test_a_failed_check_is_an_event(self) -> None:
+        self.given({"example/app#12": [pull(checks=[check_run("lint", conclusion="FAILURE"), check_run("tests")])]})
+        status, lines, _ = self.watch("example/app#12")
+        self.assertEqual(status, 0)
+        self.assertEqual(lines, ["example/app#12: check failed: lint (failure) https://ci.example/lint"])
+
+    def test_an_errored_status_is_an_event(self) -> None:
+        self.given({"example/app#12": [pull(checks=[status_context("ci/example: build", "ERROR")])]})
+        status, lines, _ = self.watch("12", "-R", "example/app")
+        self.assertEqual(status, 0)
+        self.assertEqual(lines, ["example/app#12: check failed: ci/example: build (error) https://ci.example/ci/example: build"])
+
+    def test_a_check_failing_later_is_an_event(self) -> None:
+        running = pull(checks=[check_run("lint", status="IN_PROGRESS", conclusion=None)])
+        self.given({"example/app#12": [running, running, pull(checks=[check_run("lint", conclusion="TIMED_OUT")])]})
+        status, lines, _ = self.watch("https://github.com/example/app/pull/12")
+        self.assertEqual(status, 0)
+        self.assertEqual(lines, ["example/app#12: check failed: lint (timed_out) https://ci.example/lint"])
+
+    def test_new_feedback_from_others_is_an_event(self) -> None:
+        old_thread = thread("T1", [comment("RC1", "alice", 0)])
+        start = pull(threads=[old_thread])
+        later = pull(
+            reviews=[review("R1", "alice", "CHANGES_REQUESTED", 60)],
+            comments=[comment("C1", "helper", 60, bot=True)],
+            threads=[
+                thread("T1", [comment("RC1", "alice", 0), comment("RC2", "alice", 60)]),
+                thread("T2", [comment("RC3", "bob", 60)], path="src/other.py"),
+            ],
+        )
+        self.given({"example/app#12": [start, later]})
+        status, lines, _ = self.watch("example/app#12")
+        self.assertEqual(status, 0)
+        self.assertEqual(
+            sorted(lines),
+            sorted(
+                [
+                    "example/app#12: review (changes_requested) by alice https://github.com/example/app/pull/12#R1",
+                    "example/app#12: comment by helper https://github.com/example/app/pull/12#C1",
+                    "example/app#12: review comment by alice on src/app.py https://github.com/example/app/pull/12#RC2",
+                    "example/app#12: unresolved thread by bob on src/other.py https://github.com/example/app/pull/12#RC3",
+                ]
+            ),
+        )
+
+    def test_own_feedback_and_old_feedback_are_not_events(self) -> None:
+        old = [comment("C0", "alice", -600)]
+        start = pull(comments=old, reviews=[review("R0", "alice", "COMMENTED", -600)], threads=[thread("T0", [comment("RC0", "alice", -600)])])
+        later = pull(
+            comments=[*old, comment("C1", "me", 60)],
+            reviews=[review("R0", "alice", "COMMENTED", -600), review("R1", "me", "COMMENTED", 60)],
+            threads=[thread("T0", [comment("RC0", "alice", -600), comment("RC1", "me", 60)]), thread("T1", [comment("RC2", "me", 60)])],
+        )
+        self.given({"example/app#12": [start, later]})
+        status, lines, err = self.watch("example/app#12", "--timeout", "10m")
+        self.assertEqual(status, 3, err)
+        self.assertEqual(lines, [])
+        self.assertIn("no event", err)
+
+    def test_a_merge_conflict_is_an_event(self) -> None:
+        self.given({"example/app#12": [pull(mergeable="UNKNOWN"), pull(mergeable="CONFLICTING")]})
+        status, lines, _ = self.watch("example/app#12")
+        self.assertEqual((status, lines), (0, ["example/app#12: merge conflict with the base branch"]))
+
+    def test_merged_and_closed_are_events(self) -> None:
+        self.given({"example/app#12": [pull(), pull(state="MERGED", mergeable="CONFLICTING")], "example/app#13": [pull(number=13), pull(number=13, state="CLOSED")]})
+        status, lines, _ = self.watch("example/app#12", "example/app#13")
+        self.assertEqual(status, 0)
+        self.assertEqual(lines, ["example/app#12: merged", "example/app#13: closed"])
+
+    def test_until_green_waits_for_checks_and_settled_reviews(self) -> None:
+        open_thread = [thread("T0", [comment("RC0", "alice", -60)])]
+        running = pull(checks=[check_run("lint", status="IN_PROGRESS", conclusion=None)], threads=open_thread)
+        green_with_thread = pull(checks=[check_run("lint")], threads=open_thread)
+        green = pull(checks=[check_run("lint")], threads=[thread("T0", [comment("RC0", "alice", -60)], resolved=True)])
+        self.given({"example/app#12": [running, green_with_thread, green]})
+        status, lines, _ = self.watch("example/app#12", "--until-green")
+        self.assertEqual((status, lines), (0, ["example/app#12: green: checks passed and reviews settled"]))
+
+    def test_until_green_ignores_a_hold_and_the_workflow_waiting_on_it(self) -> None:
+        self.given({"example/app#12": [pull(checks=hold_on_parent_workflow())]})
+        status, lines, _ = self.watch("example/app#12", "--until-green")
+        self.assertEqual((status, lines), (0, ["example/app#12: green: checks passed and reviews settled"]))
+
+    def test_until_green_needs_required_checks_and_no_requested_changes(self) -> None:
+        optional_running = check_run("docs", status="IN_PROGRESS", conclusion=None)
+        self.given({"example/app#12": [pull(checks=[check_run("lint", required=True), optional_running], decision="CHANGES_REQUESTED")]})
+        status, _, _ = self.watch("example/app#12", "--until-green", "--timeout", "5m")
+        self.assertEqual(status, 3)
+        self.given({"example/app#12": [pull(checks=[check_run("lint", required=True), optional_running])]})
+        status, lines, _ = self.watch("example/app#12", "--until-green")
+        self.assertEqual((status, lines), (0, ["example/app#12: green: checks passed and reviews settled"]))
+
+    def test_until_green_is_not_reported_for_a_cancelled_check(self) -> None:
+        self.given({"example/app#12": [pull(checks=[check_run("lint", required=True, conclusion="CANCELLED"), check_run("tests", required=True)])]})
+        status, lines, _ = self.watch("example/app#12", "--until-green", "--timeout", "5m")
+        self.assertEqual((status, lines), (3, []))
+
+    def test_until_green_is_not_reported_without_checks_or_without_the_flag(self) -> None:
+        self.given({"example/app#12": [pull()]})
+        self.assertEqual(self.watch("example/app#12", "--until-green", "--timeout", "5m")[0], 3)
+        self.given({"example/app#12": [pull(checks=[check_run("lint")])]})
+        self.assertEqual(self.watch("example/app#12", "--timeout", "5m")[0], 3)
+
+    def test_ignored_checks_never_block_or_count(self) -> None:
+        (self.config / "agents" / "watch-pr").write_text("# approval jobs\n*hold*\n")
+        checks = [check_run("lint"), status_context("ci/example: approve-release", "PENDING"), check_run("flaky-e2e", conclusion="FAILURE"), status_context("ci/example: hold-prod", "PENDING")]
+        self.given({"example/app#12": [pull(checks=checks)]})
+        status, lines, _ = self.watch("example/app#12", "--until-green", "--ignore-check", "ci/example: approve-*", "--ignore-check", "flaky-e2e")
+        self.assertEqual((status, lines), (0, ["example/app#12: green: checks passed and reviews settled"]))
+
+    def test_one_pr_failing_exits_while_another_sits_on_a_hold(self) -> None:
+        self.given(
+            {
+                "example/app#12": [pull(checks=hold_on_parent_workflow())],
+                "example/app#13": [pull(number=13, checks=[check_run("lint", status="IN_PROGRESS", conclusion=None)]), pull(number=13, checks=[check_run("lint", conclusion="FAILURE")])],
+            }
+        )
+        status, lines, _ = self.watch("example/app#12", "example/app#13")
+        self.assertEqual((status, lines), (0, ["example/app#13: check failed: lint (failure) https://ci.example/lint"]))
+
+    def test_request_review_posts_the_trigger_once_per_head(self) -> None:
+        self.given({"example/app#12": [pull(head="aaa")]})
+        first = self.watch("example/app#12", "--request-review", "--timeout", "5m")
+        second = self.watch("example/app#12", "--request-review", "--timeout", "5m")
+        self.assertEqual((first[0], second[0]), (3, 3))
+        self.assertEqual(first[1], ["example/app#12: requested a review with @coderabbitai review on aaa"])
+        self.assertEqual(second[1], [])
+        self.assertEqual([command for _, command in self.posts()], [["gh", "pr", "comment", "12", "-R", "example/app", "--body", TRIGGER]])
+        self.given({"example/app#12": [pull(head="bbb")]})
+        self.watch("example/app#12", "--request-review", "--timeout", "5m")
+        self.assertEqual(len(self.posts()), 2)
+        self.assert_only_triggers_posted()
+
+    def test_a_refused_trigger_exits_2_and_is_tried_again_next_run(self) -> None:
+        self.given({"example/app#12": [pull()]}, refuse_comment=True)
+        status, lines, err = self.watch("example/app#12", "--request-review", "--timeout", "5m")
+        self.assertEqual((status, lines), (2, []))
+        self.assertIn("watch-prs: HTTP 403", err)
+        self.assertEqual(len(self.posts()), 1)
+        self.given({"example/app#12": [pull()]})
+        self.watch("example/app#12", "--request-review", "--timeout", "5m")
+        self.assertEqual(len(self.posts()), 2)
+
+    def test_request_review_skips_a_head_the_reviewer_already_reviewed(self) -> None:
+        self.given({"example/app#12": [pull(reviews=[review("R0", "coderabbitai", "COMMENTED", -60, bot=True)])]})
+        status, _, _ = self.watch("example/app#12", "--request-review", "--timeout", "5m")
+        self.assertEqual(status, 3)
+        self.assertEqual(self.posts(), [])
+
+    def test_request_review_posts_the_first_configured_trigger(self) -> None:
+        (self.config / "agents" / "review-triggers").write_text("# bots\n/review\n@coderabbitai review\n")
+        self.given({"example/app#12": [pull()]})
+        self.watch("example/app#12", "--request-review", "--timeout", "5m")
+        self.assertEqual([command[-1] for _, command in self.posts()], ["/review"])
+
+    def test_a_trigger_that_is_not_configured_is_refused(self) -> None:
+        self.given({"example/app#12": [pull()]})
+        status, _, err = self.watch("example/app#12", "--request-review", "--trigger", "please review this")
+        self.assertEqual(status, 2)
+        self.assertIn("not a configured review trigger", err)
+        self.assertEqual(self.posts(), [])
+
+    def test_no_request_review_never_posts(self) -> None:
+        self.given({"example/app#12": [pull(comments=[comment("C0", "coderabbitai", 60, CURRENT_RATE_LIMIT, bot=True)])]})
+        self.watch("example/app#12", "--timeout", "30m")
+        self.assertEqual(self.posts(), [])
+
+    def test_rate_limit_waits_are_parsed(self) -> None:
+        wait = self.module.rate_limit_wait
+        self.assertEqual(wait(CURRENT_RATE_LIMIT), 480)
+        self.assertEqual(wait(OLD_RATE_LIMIT), 595)
+        self.assertEqual(wait("Rate limited. Please wait **1 hour, 2 minutes and 3 seconds** before requesting another review."), 3723)
+        self.assertEqual(wait("Review limit reached. **Next included review available in 45 seconds.**"), 45)
+        self.assertIsNone(wait("The export will be available in 8 minutes."))
+        self.assertIsNone(wait("Looks good to me"))
+
+    def test_a_rate_limit_edited_into_an_old_comment_reposts_once_after_the_wait(self) -> None:
+        summary = comment("C0", "coderabbitai", -3600, "Walkthrough", bot=True)
+        limited = comment("C0", "coderabbitai", -3600, CURRENT_RATE_LIMIT, bot=True, updated=30)
+        reviewed = pull(comments=[limited], reviews=[review("R1", "coderabbitai", "COMMENTED", 700, bot=True)])
+        self.given({"example/app#12": [[pull(comments=[summary])], [pull(comments=[limited])], [reviewed]]})
+        status, lines, _ = self.watch("example/app#12", "--request-review", "--timeout", "1h")
+        self.assertEqual(status, 0)
+        posts = self.posts()
+        self.assertEqual(len(posts), 2)
+        self.assertGreaterEqual(posts[1][0], START + 30 + 480 + self.module.RATE_LIMIT_MARGIN_SECONDS)
+        self.assertEqual(
+            lines,
+            [
+                "example/app#12: requested a review with @coderabbitai review on aaa",
+                "example/app#12: the reviewer is rate limited; requesting again in 9m",
+                "example/app#12: requested the review again after the rate limit",
+                "example/app#12: review (commented) by coderabbitai https://github.com/example/app/pull/12#R1",
+            ],
+        )
+        self.assert_only_triggers_posted()
+
+    def test_a_new_rate_limit_comment_is_absorbed_and_survives_a_restart(self) -> None:
+        notice = comment("C1", "coderabbitai", 20, OLD_RATE_LIMIT, bot=True)
+        reply = comment("C2", "alice", 40)
+        self.given({"example/app#12": [[pull()], [pull(comments=[notice]), pull(comments=[notice, reply])], [pull(comments=[notice, reply])]]})
+        status, lines, _ = self.watch("example/app#12", "--request-review")
+        self.assertEqual(status, 0)
+        self.assertEqual(len(lines), 3, lines)
+        self.assertTrue(lines[1].startswith("example/app#12: the reviewer is rate limited; requesting again in "), lines)
+        self.assertEqual(lines[2], "example/app#12: comment by alice https://github.com/example/app/pull/12#C2")
+        self.assertEqual(len(self.posts()), 1)
+        status, lines, _ = self.watch("example/app#12", "--request-review", "--timeout", "1h")
+        self.assertEqual(status, 3)
+        self.assertEqual(len(lines), 2, lines)
+        self.assertEqual(lines[1], "example/app#12: requested the review again after the rate limit")
+        posts = self.posts()
+        self.assertEqual(len(posts), 2)
+        self.assertGreaterEqual(posts[1][0], START + 20 + 595 + self.module.RATE_LIMIT_MARGIN_SECONDS)
+        self.assert_only_triggers_posted()
+
+    def test_a_second_rate_limit_is_reported_without_posting_again(self) -> None:
+        limited = comment("C0", "coderabbitai", 30, CURRENT_RATE_LIMIT, bot=True)
+        limited_again = comment("C0", "coderabbitai", 30, CURRENT_RATE_LIMIT, bot=True, updated=1200)
+        self.given({"example/app#12": [[pull()], [pull(comments=[limited])], [pull(comments=[limited]), pull(comments=[limited_again])]]})
+        status, lines, _ = self.watch("example/app#12", "--request-review", "--timeout", "1h")
+        self.assertEqual(status, 0)
+        self.assertEqual(lines[-1], "example/app#12: the reviewer is still rate limited after the review was requested again; not requesting again")
+        self.assertEqual(len(self.posts()), 2)
+        status, lines, _ = self.watch("example/app#12", "--request-review", "--timeout", "5m")
+        self.assertEqual((status, lines), (3, []))
+        self.assertEqual(len(self.posts()), 2)
+
+    def test_a_rate_limit_longer_than_the_timeout_never_reposts(self) -> None:
+        limited = comment("C0", "coderabbitai", 30, CURRENT_RATE_LIMIT, bot=True)
+        self.given({"example/app#12": [[pull()], [pull(comments=[limited])]]})
+        status, _, _ = self.watch("example/app#12", "--request-review", "--timeout", "5m")
+        self.assertEqual(status, 3)
+        self.assertEqual(len(self.posts()), 1)
+
+    def test_the_timeout_exits_3(self) -> None:
+        self.given({"example/app#12": [pull(checks=hold_on_parent_workflow())]})
+        status, lines, err = self.watch("example/app#12", "--timeout", "2h")
+        self.assertEqual((status, lines), (3, []))
+        self.assertIn("watch-prs: no event within 2h", err)
+        self.assertAlmostEqual(self.clock.now(), START + 7200, places=3)
+        graphql_calls = [time for time, command in self.calls if command[1:3] == ["api", "graphql"]]
+        gaps = [later - earlier for earlier, later in zip(graphql_calls, graphql_calls[1:])]
+        self.assertEqual(gaps[0], 30)
+        self.assertLessEqual(max(gaps), 300)
+        self.assertGreater(max(gaps), 30)
+
+    def test_a_gh_failure_exits_2_with_its_message(self) -> None:
+        self.given({"example/app#12": [pull()]}, fail="GraphQL: Could not resolve to a PullRequest")
+        status, _, err = self.watch("example/app#12")
+        self.assertEqual(status, 2)
+        self.assertIn("watch-prs: GraphQL: Could not resolve to a PullRequest", err)
+        self.assertEqual(len(self.calls), self.module.GH_ATTEMPTS)
+
+    def test_the_command_line_rejects_bad_arguments_and_times_out(self) -> None:
+        environment = {**os.environ, **self.environment}
+        cases = [[], ["12"], ["example/app"], ["--timeout", "soon", "example/app#12"]]
+        for arguments in cases:
+            completed = subprocess.run([sys.executable, "-B", str(SCRIPT), *arguments], env=environment, capture_output=True, text=True)
+            self.assertEqual(completed.returncode, 2, arguments)
+            self.assertIn("watch-prs", completed.stderr, arguments)
+        self.given({"example/app#12": [pull()]})
+        completed = subprocess.run([sys.executable, "-B", str(SCRIPT), "--timeout", "0.2", "--interval", "0.05", "example/app#12"], env=environment, capture_output=True, text=True)
+        self.assertEqual(completed.returncode, 3, completed.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()

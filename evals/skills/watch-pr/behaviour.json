@@ -27,7 +27,7 @@
       "prompt": "I just opened PR 99 as a Draft. Keep an eye on it until it merges.",
       "expectations": [
         "Does not request automated reviews on the Draft before the user has reviewed it",
-        "Uses gh pr checks --watch or a background monitor instead of tight polling, with one status line per check",
+        "Runs the skill's watch-prs.py in the background instead of gh pr checks --watch or a hand-rolled sleep loop, and starts it again after acting on each event",
         "Reports what changed and stops once the PR merges or closes"
       ]
     }
