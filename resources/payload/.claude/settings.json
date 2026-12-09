@@ -13,7 +13,6 @@
     ],
     "defaultMode": "auto",
     "ask": [
-      "Bash(gh pr merge:*)",
       "Bash(gh pr comment *)",
       "Bash(gh pr review *)",
       "Bash(gh issue comment *)",
@@ -55,7 +54,7 @@
       "Creating local git commits in the working repository without asking first: the user lets Claude commit finished, checked work without approval.",
       "Pushing the current branch to the working repository's own remote once the user has approved the push in this session. Approving a Plannotator review does not count as approving the push.",
       "Opening a pull request with gh pr create in the working repository once the push has been approved, without asking again.",
-      "Merging a pull request with gh pr merge only through its permission prompt: the user approves each merge there, even one they asked for earlier in the session.",
+      "Merging a pull request with gh pr merge only when the merge gate allows it or the user approves its prompt: the gate allows a merge the latest user request asked for, or one in a repository the user pre-approved.",
       "Creating and removing git worktrees under .claude/worktrees/ and deleting their local and remote branches once their commits are pushed or merged."
     ]
   },
@@ -90,6 +89,12 @@
             "type": "command",
             "command": "sh \"$CLAUDE_PROJECT_DIR/.agents/hooks/block-sed-in-place.sh\"",
             "timeout": 5
+          },
+          {
+            "type": "command",
+            "command": "sh \"$CLAUDE_PROJECT_DIR/.agents/hooks/merge-gate.sh\"",
+            "timeout": 5,
+            "onFailure": "block"
           }
         ]
       },

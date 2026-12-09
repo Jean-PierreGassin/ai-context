@@ -5,6 +5,7 @@ allow	Bash(gh pr merge:*)
 allow	Bash(git push:*)
 allow	EnterWorktree
 ask	Bash(aws:*)
+ask	Bash(gh pr merge:*)
 ask	Bash(git push:*)
 deny	Edit(**/*credential*)
 deny	Edit(**/*secret*)

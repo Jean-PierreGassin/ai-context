@@ -45,16 +45,17 @@ ai-context install --dry-run --verbose  # preview every affected path
 
 The installer merges Claude and Codex configuration. Settings it manages take its values; other settings and hooks are kept unless you pass `--replace-config`.
 
-Claude may push and open pull requests without a prompt, but `gh pr merge` always asks (`permissions.ask`), so a merge waits for you. Permission lists are merged: entries you added stay, and an entry the installer added before is removed once it no longer ships one, so upgrading drops the earlier `gh pr merge` allow entry. The install state records which entries the installer added; a first install owns none, so it removes nothing. Python bytecode (`__pycache__`, `*.pyc`) is never installed, the installed hooks and checks keep theirs under `${XDG_CACHE_HOME:-$HOME/.cache}/agent-hooks`, and an install quietly removes any `__pycache__` folder left in the folders it manages.
+Claude may push and open pull requests without a prompt, and the `merge-gate` hook decides `gh pr merge`. Permission lists are merged: entries you added stay, and an entry the installer added before is removed once it no longer ships one, so upgrading drops the earlier `gh pr merge` allow and ask entries. The install state records which entries the installer added; a first install owns none, so it removes nothing. Python bytecode (`__pycache__`, `*.pyc`) is never installed, the installed hooks and checks keep theirs under `${XDG_CACHE_HOME:-$HOME/.cache}/agent-hooks`, and an install quietly removes any `__pycache__` folder left in the folders it manages.
 
 Later installs update packaged skill files and remove only stale files it previously installed. Unmanaged files are kept. Every install and rollback saves the previous state.
 
 ## Hooks
 
-Rules a machine can check run as hooks. Rules that need judgement are plain-English instructions in `AGENTS.md`. Four more hooks:
+Rules a machine can check run as hooks. Rules that need judgement are plain-English instructions in `AGENTS.md`. Five more hooks:
 
 - `migration-generator` refuses a hand-written Laravel migration and points to `php artisan make:migration`.
 - `block-sed-in-place` refuses `sed -i` in any form (`-i ''`, `-i.bak`, `-I`, `--in-place`, combined flags, through `xargs`, `find -exec` or `sh -c`) and points to Edit or Write. In-place `sed` differs between GNU and BSD, and the edit tools keep every change visible. It only reads the command and never runs anything; read-only `sed` is allowed.
+- `merge-gate` decides `gh pr merge`, also behind `env`, `command` or a `cd`. It allows the merge when the repository (from `-R`, a pull request URL, the `cd` target or the working folder's `origin`) is listed in `${XDG_CONFIG_HOME:-$HOME/.config}/agents/merge-allowed`, one `owner/repo` per line, or when the latest prompt of the session (of the parent session, for a subagent) asks to merge, as in "merge it in", and does not negate it, as in "don't merge" or "before merging". Otherwise it denies in a headless run (`claude -p` or the SDK) and asks in an interactive one.
 - `explain-tool-errors` adds one line after a failed shell command whose output shows a BSD flag given to a GNU tool: `stat -f` formats and `cp -c`. Each hint comes once per session and agent.
 - `watch-pr` tells Claude to keep watching a pull request with the `watch-pr` skill after it opens one with `gh pr create`, marks one ready with `gh pr ready`, or pushes a branch whose pull request is open. A push counts only once the remote-tracking branch matches the pushed commit, so a rejected push, a tag push or a deletion says nothing. It asks `gh pr view` only after a push, gives it 3 seconds, and stays silent when `gh` is missing or signed out.
 
