@@ -5,7 +5,6 @@ from collections.abc import Iterator
 
 from agent_hooks import event, shell
 
-RECURSIVE_FLAGS = {"-r", "-R", "--recursive"}
 SCRIPT_RUNNERS = {"bash", "sh", "zsh"}
 REMOVER_SCRIPTS = {"safe-remove.sh"}
 
@@ -20,9 +19,9 @@ def removed_operands(command: shell.SimpleCommand) -> tuple[str | None, list[str
         return command.directory, words[1:]
 
     if command.name == "rm":
-        arguments = shell.parse_arguments(words[1:])
+        arguments = shell.parse_arguments(shell.without_redirects(words[1:]))
 
-        return command.directory, arguments.operands if arguments.flags & RECURSIVE_FLAGS else []
+        return command.directory, arguments.operands if arguments.flags & shell.RECURSIVE_FLAGS else []
 
     if command.name != "git":
         return command.directory, []

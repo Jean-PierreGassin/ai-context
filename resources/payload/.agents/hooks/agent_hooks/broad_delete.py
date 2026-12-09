@@ -9,11 +9,17 @@ REASON = (
     "List the exact paths you created and delete those; a recursive delete with a glob or variable can remove other sessions' files. "
     'A variable written "${name:?}", or one set from mktemp earlier in the same command, is allowed.'
 )
-RECURSIVE_FLAGS = {"-r", "-R", "--recursive"}
 EXPANDING_CHARACTERS = set("*?[$`")
 VARIABLE_REFERENCE = re.compile(r"\$\{(?P<guarded>\w+):\?[^}]*\}|\$\{?(?P<plain>\w+)\}?")
-MKTEMP_ASSIGNMENT = re.compile(r"(?P<name>\w+)=(?P<quote>[\"']?)(?P<opener>\$\(|`)\s*mktemp\b")
-PARENTHESIS_DEPTH = {"(": 1, ")": -1}
+QUOTED_MKTEMP = re.compile(r"\w+=(?:\$\(\s*mktemp\b[^()`]*\)|`\s*mktemp\b[^`]*`)")
+ASSIGNMENT_ONLY = re.compile(r"\w+=")
+ASSIGNED_NAME = re.compile(r"(?<![\w$])(\w+)[+:]?=")
+VARIABLE_USE = re.compile(r"\$\{?(\w+)")
+NAME = re.compile(r"[A-Za-z_]\w*")
+MKTEMP = "mktemp"
+SUBSTITUTION_OPENER = "$("
+SUBSTITUTION_DEPTH = {"$(": 1, "(": 1, ")": -1}
+CREATED, TOUCHED, USED = "created", "touched", "used"
 TEMPORARY = "/dev/null/mktemp"
 UNKNOWN = "\0"
 PARENT = ".."
@@ -28,13 +34,13 @@ def expands(word: str) -> bool:
 
 
 def rm_targets(words: list[str]) -> list[str] | None:
-    arguments = shell.parse_arguments(words[1:])
+    arguments = shell.parse_arguments(shell.without_redirects(words[1:]))
 
-    return arguments.operands if arguments.flags & RECURSIVE_FLAGS else None
+    return arguments.operands if arguments.flags & shell.RECURSIVE_FLAGS else None
 
 
 def find_targets(words: list[str]) -> list[str] | None:
-    arguments = words[1:]
+    arguments = shell.without_redirects(words[1:])
     starts = []
 
     while arguments and not arguments[0].startswith(FIND_EXPRESSION_START):
@@ -85,59 +91,86 @@ def is_protected(path: str, protected: set[str], session: str) -> bool:
     return is_ancestor or name in SCRATCH_NAMES or name in COLLECTION_NAMES or name == session
 
 
-def substitution_end(command: str, start: int, opener: str) -> int:
-    if opener == "`":
-        closing = command.find("`", start)
+def substitution_end(tokens: list[shell.Word | str], start: int) -> int:
+    depth = 0
 
-        return len(command) if closing < 0 else closing + 1
-
-    depth = 1
-
-    for index in range(start, len(command)):
-        depth += PARENTHESIS_DEPTH.get(command[index], 0)
+    for index in range(start, len(tokens)):
+        depth += SUBSTITUTION_DEPTH.get(tokens[index], 0) if isinstance(tokens[index], str) else 0
 
         if depth == 0:
-            return index + 1
+            return index
 
-    return len(command)
+    return len(tokens)
 
 
-def with_temporary_paths(command: str) -> str:
-    parts = []
-    position = 0
+def is_mktemp_assignment(tokens: list[shell.Word | str], index: int) -> bool:
+    word = tokens[index]
 
-    for assignment in MKTEMP_ASSIGNMENT.finditer(command):
-        if assignment.start() < position:
+    if word.quoted:
+        return QUOTED_MKTEMP.fullmatch(word.text) is not None
+
+    following = tokens[index + 1 : index + 3]
+
+    if not ASSIGNMENT_ONLY.fullmatch(word.text) or following[:1] != [SUBSTITUTION_OPENER] or not isinstance(following[-1], shell.Word):
+        return False
+
+    end = substitution_end(tokens, index + 1)
+    after = tokens[end + 1 : end + 2]
+
+    return following[-1].text == MKTEMP and not any(isinstance(token, shell.Word) for token in after)
+
+
+def temporary_names(command: str) -> set[str]:
+    tokens = list(shell.tokens(shell.without_heredocs(command)))
+    events: dict[str, list[tuple[str, int]]] = {}
+
+    for index, token in enumerate(tokens):
+        if not isinstance(token, shell.Word):
             continue
 
-        end = substitution_end(command, assignment.end(), assignment.group("opener"))
+        created = ASSIGNED_NAME.match(token.text).group(1) if is_mktemp_assignment(tokens, index) else ""
 
-        if assignment.group("quote") and command[end : end + 1] == assignment.group("quote"):
-            end += 1
+        if created:
+            events.setdefault(created, []).append((CREATED, index))
 
-        parts += [command[position : assignment.start()], assignment.group("name") + "=" + TEMPORARY]
-        position = end
+        touched = {name for name in ASSIGNED_NAME.findall(token.text) if name != created}
+        touched |= {token.text} if NAME.fullmatch(token.text) else set()
 
-    return "".join(parts) + command[position:]
+        for name in touched:
+            events.setdefault(name, []).append((TOUCHED, index))
+
+        for name in VARIABLE_USE.findall(token.text):
+            events.setdefault(name, []).append((USED, index))
+
+    return {name for name, found in events.items() if is_temporary(found)}
 
 
-def known_target(target: str, command: shell.SimpleCommand) -> str:
+def is_temporary(events: list[tuple[str, int]]) -> bool:
+    assignments = [(kind, index) for kind, index in events if kind != USED]
+
+    if len(assignments) != 1 or assignments[0][0] != CREATED:
+        return False
+
+    return all(index > assignments[0][1] for kind, index in events if kind == USED)
+
+
+def known_target(target: str, command: shell.SimpleCommand, temporary: set[str]) -> str:
     def substitute(reference: re.Match[str]) -> str:
-        value = command.variables.get(reference.group("guarded") or reference.group("plain"), "")
+        name = reference.group("guarded") or reference.group("plain")
 
-        if value.startswith(TEMPORARY):
-            return value
+        if name in temporary:
+            return TEMPORARY
 
         if reference.group("guarded") is None:
             return "$"
 
-        return value or UNKNOWN
+        return command.variables.get(name) or UNKNOWN
 
     return VARIABLE_REFERENCE.sub(substitute, target)
 
 
-def is_broad_target(target: str, command: shell.SimpleCommand, protected: set[str], session: str) -> bool:
-    known = known_target(target, command)
+def is_broad_target(target: str, command: shell.SimpleCommand, protected: set[str], session: str, temporary: set[str]) -> bool:
+    known = known_target(target, command, temporary)
 
     if expands(known.replace(UNKNOWN, "")):
         return True
@@ -150,24 +183,25 @@ def is_broad_target(target: str, command: shell.SimpleCommand, protected: set[st
     return path is None or is_protected(os.path.realpath(path), protected, session)
 
 
-def is_broad(command: shell.SimpleCommand, protected: set[str], session: str) -> bool:
+def is_broad(command: shell.SimpleCommand, protected: set[str], session: str, temporary: set[str]) -> bool:
     targets = deleted_targets(command)
 
     if targets is None:
         return False
 
-    return not targets or any(is_broad_target(target, command, protected, session) for target in targets)
+    return not targets or any(is_broad_target(target, command, protected, session, temporary) for target in targets)
 
 
 def main(arguments: list[str]) -> int:
     hook_event = event.read_event()
-    command = with_temporary_paths(str(hook_event.get("tool_input", {}).get("command", "")))
+    command = str(hook_event.get("tool_input", {}).get("command", ""))
     working_directory = str(hook_event.get("cwd") or os.getcwd())
     protected = protected_directories(working_directory)
     session = str(hook_event.get("session_id") or "")
+    temporary = temporary_names(command)
     simple_commands = shell.nested_commands(command, working_directory)
 
-    if any(is_broad(simple_command, protected, session) for simple_command in simple_commands):
+    if any(is_broad(simple_command, protected, session, temporary) for simple_command in simple_commands):
         event.deny(REASON)
 
     return 0

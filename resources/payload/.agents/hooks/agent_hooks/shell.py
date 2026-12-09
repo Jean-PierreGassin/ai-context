@@ -12,6 +12,7 @@ ASSIGNMENT = re.compile(r"\w+=")
 COMMAND_SEPARATORS = {";", "&", "&&", "||", "|", "\n"}
 SUBSHELL_OPENERS = {"(", "$("}
 REDIRECTS = {"<", ">", ">>", "<<<", ">&", "<&", ">|"}
+RECURSIVE_FLAGS = {"-r", "-R", "--recursive"}
 WRAPPERS = {"command", "env", "time", "exec", "nohup", "sudo", "xargs", "timeout", "nice"}
 WRAPPER_OPTIONS_WITH_VALUES = {
     "xargs": {"-I", "-J", "-L", "-n", "-P", "-s", "-E", "-d", "-a", "-R", "-S"},

@@ -77,6 +77,14 @@ expect 'a mktemp variable reassigned to home is denied' "$denied" "$(check 'tmp=
 expect 'a mktemp variable reassigned to a command is denied' "$denied" "$(check 'tmp=$(mktemp -d); tmp=$(pwd); rm -rf "$tmp"')"
 expect 'the parent of a mktemp folder is denied' "$denied" "$(check 'tmp=$(mktemp -d); rm -rf "$tmp/.."')"
 expect 'the parent of a guarded variable is denied' "$denied" "$(check 'rm -rf "${dir:?}/.."')"
+expect 'a quoted mktemp path with a suffix leaves later commands checked' "$denied" "$(check 'd="$(mktemp -d)/x"; find . -type f -delete')"
+expect 'a mktemp path with a suffix is not a mktemp folder' "$denied" "$(check 'd=$(mktemp -d)/x; rm -rf "$d"')"
+expect 'a mktemp variable reused by a for loop is denied' "$denied" "$(check 'tmp=$(mktemp -d); for tmp in a b; do rm -rf "$tmp"; done')"
+expect 'a mktemp variable read again is denied' "$denied" "$(check 'tmp=$(mktemp -d); read -r tmp; rm -rf "$tmp"')"
+expect 'a mktemp variable set by printf -v is denied' "$denied" "$(check 'tmp=$(mktemp -d); printf -v tmp %s "$HOME"; rm -rf "$tmp"')"
+expect 'a mktemp variable set inside eval is denied' "$denied" "$(check 'tmp=$(mktemp -d); eval "tmp=$HOME"; rm -rf "$tmp"')"
+expect 'a mktemp variable given a default is denied' "$denied" "$(check 'tmp=$(mktemp -d); : "${tmp:=$HOME}"; rm -rf "$tmp"')"
+expect 'an unquoted backtick mktemp variable is denied' "$denied" "$(check 'scratch=`mktemp -d`; rm -r ${scratch}')"
 
 expect 'an explicit temporary path is allowed' '^$' "$(check 'rm -rf /tmp/x/build')"
 expect 'an explicit project path is allowed' '^$' "$(check 'rm -rf build/output')"
@@ -91,7 +99,9 @@ expect 'a quoted guarded variable is allowed' '^$' "$(check 'rm -rf "${dir:?}"')
 expect 'a guarded variable with a path is allowed' '^$' "$(check 'rm -rf "${dir:?set dir first}"/build')"
 expect 'a variable set from mktemp in the same command is allowed' '^$' "$(check 'tmp=$(mktemp -d) && cd "$tmp" && rm -rf "$tmp"')"
 expect 'a path under a quoted mktemp variable is allowed' '^$' "$(check 'work="$(mktemp -d "${TMPDIR:-/tmp}/run.XXXXXX")"; rm -rf "$work/out"')"
-expect 'a backtick mktemp variable is allowed' '^$' "$(check 'scratch=`mktemp -d`; rm -r ${scratch}')"
+expect 'a quoted backtick mktemp variable is allowed' '^$' "$(check 'scratch="`mktemp -d`"; rm -r "${scratch}"')"
+expect 'an exported mktemp variable is allowed' '^$' "$(check 'export work=$(mktemp -d); rm -rf "$work"')"
+expect 'a redirect target is not a delete operand' '^$' "$(check 'rm -rf build/output >"$log" 2>&1')"
 
 if ((failures > 0)); then
   exit 1
