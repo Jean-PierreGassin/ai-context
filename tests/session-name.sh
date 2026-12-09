@@ -114,11 +114,11 @@ record_title() {
 }
 
 for valid in \
-  'ABC-140 - Event resolution - adjusting the gate' \
+  'ABC-140 - Report export - adjusting the gate' \
   'Tooling - Refactor - hardening foundations' \
   'ABC-140 - Search - re-indexing' \
   'Checkout - Bug fix - fixing the read/write split' \
-  'Seat map - Feature - adding row labels' \
+  'Order book - Feature - adding row labels' \
   'Guides - Docs - explaining the setup' \
   'Search - Spike - ranking'; do
   expect "accepts '$valid'" $'^0\n' "$(name "valid-$RANDOM" "$valid")"
@@ -133,15 +133,15 @@ for invalid in \
   'ABC-140 - event-resolution - adjusting the gate' \
   'Checkout - bug-fix - fixing rounding' \
   'tooling - Refactor - hardening foundations' \
-  'ABC-140 - event resolution - adjusting the gate' \
+  'ABC-140 - report export - adjusting the gate' \
   '2026 - Review - planning the year' \
   'ABC-140 -  - adjusting the gate' \
   'workspace/app - Bug fix - fixing rounding' \
   'Billing - Bugfix - fixing rounding' \
   'Billing - bug fix - fixing rounding' \
-  'Seat map - Row labels - adding row labels' \
-  'ABC-140 - Event resolution - adjusting the gate ' \
-  $'ABC-140 - Event resolution - adjusting\nthe gate'; do
+  'Order book - Row labels - adding row labels' \
+  'ABC-140 - Report export - adjusting the gate ' \
+  $'ABC-140 - Report export - adjusting\nthe gate'; do
   expect "rejects '$invalid'" $'^1\n' "$(name "invalid-$RANDOM" "$invalid")"
 done
 
@@ -151,7 +151,7 @@ expect 'an empty session id is refused' $'^2\n.*session id' "$(name '' 'Tooling 
 
 ask="$(prompt asked)"
 expect 'the first prompt asks for a name in the format with an example' \
-  '"hookEventName": "UserPromptSubmit".*"additionalContext".*<TICKET-KEY> - <Area> - <what it does>.*ABC-140 - Event resolution - adjusting the gate' "$ask"
+  '"hookEventName": "UserPromptSubmit".*"additionalContext".*<TICKET-KEY> - <Area> - <what it does>.*ABC-140 - Report export - adjusting the gate' "$ask"
 expect 'the ask asks again on later prompts' '"additionalContext"' "$(prompt asked)"
 expect 'the ask comes a third time' '"additionalContext"' "$(prompt asked)"
 expect 'the ask stops after three prompts' '^$' "$(prompt asked)"
@@ -162,7 +162,7 @@ expect 'a plain start does not ask' '^$' "$(start fresh-start)"
 command="$(jq -r '.hookSpecificOutput.additionalContext' <<<"$ask" | sed -n 's/.*`\(sh .* set .*\)`.*/\1/p')"
 apostrophe_name="Billing - Bug fix - fixing O'Brien's invoice"
 quoted_name="$(python3 -c 'import shlex, sys; print(shlex.quote(sys.argv[1]))' "$apostrophe_name")"
-example_name="'ABC-140 - Event resolution - adjusting the gate'"
+example_name="'ABC-140 - Report export - adjusting the gate'"
 expect 'the suggested command quotes the path with a space and the session id' "^sh '[^']*hooks with space/session-name[.]sh' set asked " "$command"
 expect 'the suggested command runs with an apostrophe in the name' 'Named the session' \
   "$(PATH="$hook_path" sh -c "${command/"$example_name"/"$quoted_name"}" 2>&1)"
@@ -183,10 +183,10 @@ expect 'a rejected session is not asked again' '^$' "$(prompt rejected)"
 
 prompt titled >/dev/null
 expect 'naming without Rex sets only the title' $'^0\n[^\n]*title changes at the next prompt[.]$' \
-  "$(name titled 'ABC-140 - Event resolution - adjusting the gate')"
+  "$(name titled 'ABC-140 - Report export - adjusting the gate')"
 expect 'the next prompt sets the Claude Code title' \
-  '"hookEventName": "UserPromptSubmit", "sessionTitle": "ABC-140 - Event resolution - adjusting the gate"' "$(prompt titled)"
-record_title titled 'ABC-140 - Event resolution - adjusting the gate'
+  '"hookEventName": "UserPromptSubmit", "sessionTitle": "ABC-140 - Report export - adjusting the gate"' "$(prompt titled)"
+record_title titled 'ABC-140 - Report export - adjusting the gate'
 expect 'a confirmed title is not set again' '^$' "$(prompt titled)"
 
 prompt unconfirmed >/dev/null
@@ -246,8 +246,8 @@ new_repository() {
   git -C "$1" -c user.name=test -c user.email=test@example.com commit -q --allow-empty -m init
 }
 
-new_repository "$repositories/seat-map"
-git -C "$repositories/seat-map" worktree add -q "$repositories/worktrees/fix-rounding" -b fix-rounding
+new_repository "$repositories/order-book"
+git -C "$repositories/order-book" worktree add -q "$repositories/worktrees/fix-rounding" -b fix-rounding
 new_repository "$repositories/storefront-app"
 new_repository "$repositories/ShopKit"
 readonly areas_file="$XDG_CONFIG_HOME/agents/session-name"
@@ -285,51 +285,51 @@ saved_label session:fresh calm-reef 1
 REX_STUB_SESSION=session:fresh rex_start block:fresh fresh
 : >"$rex_calls"
 expect 'an agent in a session with the label Rex created names its tab and labels the session with its area' \
-  $'^0\n.*Renamed the Rex tab and labelled the session "Seat-Map"' \
+  $'^0\n.*Renamed the Rex tab and labelled the session "Order-Book"' \
   "$(REX_STUB_SESSION=session:fresh rex_name block:fresh fresh 'Tooling - Refactor - hardening foundations')"
 expect 'the tab gets the kind and description, the session the area of the main checkout' \
-  $'^window rename window:w1 Refactor - hardening foundations\nsession rename session:fresh Seat-Map$' "$(cat "$rex_calls")"
+  $'^window rename window:w1 Refactor - hardening foundations\nsession rename session:fresh Order-Book$' "$(cat "$rex_calls")"
 expect 'the ask says the kind is the type of change' 'Kind is the type of change, one of Bug fix, Feature, Refactor, Docs or Spike, written exactly so' "$(prompt kind-ask)"
-expect 'the ask names the area of the repository' '"additionalContext".*area for this repository is .Seat-Map.[.]' "$(prompt area-ask)"
+expect 'the ask names the area of the repository' '"additionalContext".*area for this repository is .Order-Book.[.]' "$(prompt area-ask)"
 
-event_cwd="$repositories/seat-map"
+event_cwd="$repositories/order-book"
 REX_STUB_SESSION=session:two REX_STUB_WINDOWS=2 rex_start block:first-tab first-tab
 REX_STUB_SESSION=session:two REX_STUB_WINDOWS=2 rex_start block:second-tab second-tab
 saved_label session:two calm-reef 1
-REX_STUB_SESSION=session:two REX_STUB_WINDOWS=2 rex_name block:first-tab first-tab 'Seat map - Bug fix - fixing the seat map' >/dev/null
-saved_label session:two Seat-Map 0
+REX_STUB_SESSION=session:two REX_STUB_WINDOWS=2 rex_name block:first-tab first-tab 'Order book - Bug fix - fixing the order book' >/dev/null
+saved_label session:two Order-Book 0
 : >"$rex_calls"
 expect 'a second agent tab in a session already labelled with the area names only its tab' $'^0\n.*Renamed the Rex tab; the session label stays' \
-  "$(REX_STUB_SESSION=session:two REX_STUB_WINDOWS=2 REX_STUB_LABEL=Seat-Map rex_name block:second-tab second-tab 'Seat map - Feature - adding row labels')"
+  "$(REX_STUB_SESSION=session:two REX_STUB_WINDOWS=2 REX_STUB_LABEL=Order-Book rex_name block:second-tab second-tab 'Order book - Feature - adding row labels')"
 expect 'the second tab carries its own task' $'^window rename window:w1 Feature - adding row labels$' "$(cat "$rex_calls")"
 
 saved_label session:many calm-reef 1
 REX_STUB_SESSION=session:many REX_STUB_WINDOWS=3 rex_start block:many many
 : >"$rex_calls"
-REX_STUB_SESSION=session:many REX_STUB_WINDOWS=3 rex_name block:many many 'Seat map - Bug fix - fixing totals' >/dev/null
-expect 'a session with several tabs and the label Rex created still gets the area' $'\nsession rename session:many Seat-Map$' "$(cat "$rex_calls")"
+REX_STUB_SESSION=session:many REX_STUB_WINDOWS=3 rex_name block:many many 'Order book - Bug fix - fixing totals' >/dev/null
+expect 'a session with several tabs and the label Rex created still gets the area' $'\nsession rename session:many Order-Book$' "$(cat "$rex_calls")"
 
 for kept in 'Website' 'Demo · Website' 'website work' 'rex-orchestra-design' 'launch-test' 'calm-reef'; do
   saved_label "session:kept-$kept" "$kept" 0
   REX_STUB_SESSION="session:kept-$kept" REX_STUB_LABEL="$kept" rex_start block:kept "kept-$kept"
   : >"$rex_calls"
-  REX_STUB_SESSION="session:kept-$kept" REX_STUB_LABEL="$kept" rex_name block:kept "kept-$kept" 'Seat map - Bug fix - fixing checkout' >/dev/null
+  REX_STUB_SESSION="session:kept-$kept" REX_STUB_LABEL="$kept" rex_name block:kept "kept-$kept" 'Order book - Bug fix - fixing checkout' >/dev/null
   expect "a session the user labelled '$kept' keeps its label" $'^window rename window:w1 Bug fix - fixing checkout$' "$(cat "$rex_calls")"
 done
 
 saved_label session:renamed calm-reef 1
 REX_STUB_SESSION=session:renamed REX_STUB_LABEL=my-work rex_start block:renamed renamed
 expect 'a session relabelled since Rex last saved it keeps its label' $'^0\n.*Renamed the Rex tab; the session label stays' \
-  "$(REX_STUB_SESSION=session:renamed REX_STUB_LABEL=my-work rex_name block:renamed renamed 'Seat map - Bug fix - fixing checkout')"
+  "$(REX_STUB_SESSION=session:renamed REX_STUB_LABEL=my-work rex_name block:renamed renamed 'Order book - Bug fix - fixing checkout')"
 
 REX_STUB_SESSION=session:unsaved rex_start block:unsaved unsaved
 expect 'a session Rex has not saved yet keeps its label' $'^0\n.*the session label stays' \
-  "$(REX_STUB_SESSION=session:unsaved rex_name block:unsaved unsaved 'Seat map - Bug fix - fixing checkout')"
+  "$(REX_STUB_SESSION=session:unsaved rex_name block:unsaved unsaved 'Order book - Bug fix - fixing checkout')"
 
 saved_label session:elsewhere calm-reef 1 other
 REX_STUB_SESSION=session:elsewhere rex_start block:elsewhere elsewhere
 expect "another server's saved label is not read" $'^0\n.*the session label stays' \
-  "$(REX_STUB_SESSION=session:elsewhere rex_name block:elsewhere elsewhere 'Seat map - Bug fix - fixing checkout')"
+  "$(REX_STUB_SESSION=session:elsewhere rex_name block:elsewhere elsewhere 'Order book - Bug fix - fixing checkout')"
 
 mkdir -p "$rex_data/servers/stale/snapshot"
 cp "$rex_data/servers/this/runtime.json" "$rex_data/servers/stale/runtime.json"
@@ -337,13 +337,13 @@ saved_label session:ambiguous calm-reef 1
 saved_label session:ambiguous calm-reef 1 stale
 REX_STUB_SESSION=session:ambiguous rex_start block:ambiguous ambiguous
 expect 'two saved servers with the same address keep the label' $'^0\n.*the session label stays' \
-  "$(REX_STUB_SESSION=session:ambiguous rex_name block:ambiguous ambiguous 'Seat map - Bug fix - fixing checkout')"
+  "$(REX_STUB_SESSION=session:ambiguous rex_name block:ambiguous ambiguous 'Order book - Bug fix - fixing checkout')"
 rm -r "$rex_data/servers/stale"
 
 saved_label session:remote calm-reef 1
 REX_STUB_SESSION=session:remote rex_start block:remote remote
 expect 'a server that is not a local socket keeps its label' $'^0\n.*the session label stays' \
-  "$(REX_SERVER=tcp://example.com:7000 REX_STUB_SESSION=session:remote rex_name block:remote remote 'Seat map - Bug fix - fixing checkout')"
+  "$(REX_SERVER=tcp://example.com:7000 REX_STUB_SESSION=session:remote rex_name block:remote remote 'Order book - Bug fix - fixing checkout')"
 
 printf 'Storefront: %s/storefront-*\nWebsite\n# notes: %s/*\n' "$repositories" "$repositories" >"$areas_file"
 event_cwd="$repositories/storefront-app"
@@ -373,7 +373,7 @@ outside_ask="$(prompt outside-ask)"
 expect 'outside a repository the ask names no area' '^asked without an area$' \
   "$([[ "$outside_ask" == *additionalContext* && "$outside_ask" != *'area for this repository'* ]] && echo 'asked without an area')"
 
-event_cwd="$repositories/seat-map"
+event_cwd="$repositories/order-book"
 CLAUDE_PID="$PPID" REX_STUB_SESSION=session:fresh rex_start block:fresh child
 : >"$rex_calls"
 expect 'another session in a terminal a live session owns leaves Rex alone' $'^0\n.*another session' \
@@ -395,7 +395,7 @@ CLAUDE_PID="$dead_pid" REX_STUB_SESSION=session:reused rex_start block:reused fi
 REX_STUB_SESSION=session:reused rex_start block:reused second-owner
 saved_label session:reused calm-reef 1
 : >"$rex_calls"
-REX_STUB_SESSION=session:reused rex_name block:reused second-owner 'ABC-140 - Event resolution - adjusting the gate' >/dev/null
+REX_STUB_SESSION=session:reused rex_name block:reused second-owner 'ABC-140 - Report export - adjusting the gate' >/dev/null
 expect 'a later session takes over a terminal whose owner exited, and a ticket key replaces the kind in the tab' \
   $'^window rename window:w1 ABC-140 - adjusting the gate\n' "$(cat "$rex_calls")"
 
@@ -405,7 +405,7 @@ expect 'a block Rex no longer knows is left alone' $'^0\n.*Rex could not find' \
 
 saved_label session:partial calm-reef 1
 REX_STUB_SESSION=session:partial rex_start block:partial partial
-expect 'a refused tab label is reported on its own' $'^0\n.*Labelled the Rex session "Seat-Map", but Rex refused the tab label' \
+expect 'a refused tab label is reported on its own' $'^0\n.*Labelled the Rex session "Order-Book", but Rex refused the tab label' \
   "$(REX_STUB_SESSION=session:partial REX_STUB_FAIL=window rex_name block:partial partial 'Billing - Bug fix - fixing rounding')"
 saved_label session:partial-session calm-reef 1
 REX_STUB_SESSION=session:partial-session rex_start block:partial-session partial-session
