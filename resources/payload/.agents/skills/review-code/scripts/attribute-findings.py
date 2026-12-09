@@ -31,6 +31,10 @@ LOAD_ERROR = re.compile(
     r"ModuleNotFoundError|ImportError|No module named|Cannot find module|Could not open input file|No such file|not found|collection error|Failed to resolve import",
     re.IGNORECASE,
 )
+HEAD_LOAD_ERROR = re.compile(
+    r"ModuleNotFoundError|ImportError|ERROR collecting|No tests ran|Could not open input file|Cannot find module",
+    re.IGNORECASE,
+)
 DURATION = re.compile(r"\b\d+(\.\d+)?\s*(ms|s|sec|seconds)\b")
 ADDRESS = re.compile(r"0x[0-9a-fA-F]+")
 REPRODUCTION_TIMEOUT_SECONDS = 600
@@ -431,7 +435,7 @@ def reproduction_result(command: str, checkouts: Checkouts) -> str:
     if head.status == 0:
         return "unverified: passes on head"
 
-    if LOAD_ERROR.search(head.output):
+    if HEAD_LOAD_ERROR.search(head.output):
         return "unverified: head could not load the test"
 
     base = run_reproduction(command, checkouts.base_tree)

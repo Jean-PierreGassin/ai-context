@@ -24,8 +24,7 @@ LOCKFILE_DEPENDENCIES = {
 }
 PULL_REQUEST_FIELDS = "number,url,state,baseRefName,headRefName,headRefOid,isCrossRepository"
 PULL_REQUEST_URL = re.compile(r"^https?://(?P<host>[^/]+)/(?P<owner>[^/]+)/(?P<name>[^/]+)/pull/\d+")
-REMOTE_HOST = re.compile(r"^(?:[\w+.-]+://)?(?:[^@/]+@)?(?P<host>[^/:]+)")
-DEFAULT_GITHUB_HOST = "github.com"
+NOT_GITHUB_REMOTE = re.compile(r"none of the git remotes .* known GitHub host", re.IGNORECASE)
 STACK_LIST_LIMIT = 50
 DELETED_AUTHOR = "ghost"
 THREADS_QUERY = """
@@ -95,7 +94,7 @@ def summary(pull_request: dict) -> dict[str, object]:
     return {
         "number": pull_request["number"],
         "url": pull_request["url"],
-        "state": pull_request.get("state", "OPEN"),
+        "state": pull_request["state"],
         "base": pull_request["baseRefName"],
         "head": pull_request["headRefName"],
         "head_sha": pull_request.get("headRefOid", ""),
@@ -109,26 +108,19 @@ def find_pull_request(branch: str, head_sha: str, reference: str | None) -> dict
     if branch == "HEAD":
         return None
 
-    candidates = gh_json("pr", "list", "--head", branch, "--json", PULL_REQUEST_FIELDS)
-    matching = [candidate for candidate in candidates if candidate.get("headRefOid") == head_sha]
+    try:
+        candidates = gh_json("pr", "list", "--head", branch, "--json", PULL_REQUEST_FIELDS)
+    except LookupFailed as error:
+        if NOT_GITHUB_REMOTE.search(str(error)):
+            return None
+
+        raise
+
+    at_head = [candidate for candidate in candidates if candidate.get("headRefOid") == head_sha]
+    same_repository = [candidate for candidate in candidates if not candidate.get("isCrossRepository")]
+    matching = at_head or same_repository
 
     return summary(matching[0]) if matching else None
-
-
-def remote_hosts(repo_root: pathlib.Path) -> set[str]:
-    remotes = git(repo_root, "config", "--get-regexp", r"^remote\..*\.url$").stdout.splitlines()
-    urls = [remote.split(" ", 1)[-1] for remote in remotes]
-
-    return {match["host"] for url in urls if (match := REMOTE_HOST.match(url))}
-
-
-def github_hosts() -> set[str]:
-    try:
-        signed_in = gh_json("auth", "status", "--json", "hosts")["hosts"]
-    except (LookupFailed, KeyError, TypeError):
-        return {DEFAULT_GITHUB_HOST}
-
-    return {DEFAULT_GITHUB_HOST, *signed_in}
 
 
 def repository_of(pull_request: dict[str, object]) -> tuple[str, str, str]:
@@ -143,9 +135,15 @@ def repository_of(pull_request: dict[str, object]) -> tuple[str, str, str]:
 def pull_requests_with(repository: str, side: str, branch: str, state: str) -> tuple[list[dict[str, object]], bool]:
     filters = [f"--{side}", branch, "--state", state, "--limit", str(STACK_LIST_LIMIT)]
     listed = gh_json("pr", "list", "--repo", repository, *filters, "--json", PULL_REQUEST_FIELDS)
-    same_repository = [summary(item) for item in listed if not item.get("isCrossRepository")]
+    neighbours = [item for item in listed if side == "base" or not item.get("isCrossRepository")]
 
-    return same_repository, len(listed) >= STACK_LIST_LIMIT
+    return [summary(item) for item in neighbours], len(listed) >= STACK_LIST_LIMIT
+
+
+def current_pull_requests(pull_requests: list[dict[str, object]]) -> list[dict[str, object]]:
+    open_pull_requests = [item for item in pull_requests if item["state"] == "OPEN"]
+
+    return open_pull_requests or pull_requests[:1]
 
 
 def stack_of(pull_request: dict[str, object], repository: str) -> dict[str, list]:
@@ -160,7 +158,8 @@ def stack_of(pull_request: dict[str, object], repository: str) -> dict[str, list
             continue
 
         visited.add(branch)
-        parents, is_limited = pull_requests_with(repository, "head", branch, "all")
+        listed_parents, is_limited = pull_requests_with(repository, "head", branch, "all")
+        parents = current_pull_requests(listed_parents)
         below.extend(parents)
         pending.extend(parent["base"] for parent in parents if parent["state"] != "MERGED")
         limit_reached.extend([f"head {branch}"] if is_limited else [])
@@ -211,13 +210,10 @@ def without_pull_request(branch: str, head_sha: str) -> dict[str, object]:
 
 
 def fetch_pull_request_context(branch: str, head_sha: str, reference: str | None) -> dict[str, object]:
-    has_gh = shutil.which("gh") is not None
-    known_hosts = github_hosts() if has_gh else {DEFAULT_GITHUB_HOST}
-
-    if reference is None and not remote_hosts(pathlib.Path.cwd()) & known_hosts:
+    if reference is None and not git(pathlib.Path.cwd(), "remote").stdout.strip():
         return without_pull_request(branch, head_sha)
 
-    if not has_gh:
+    if not shutil.which("gh"):
         raise LookupFailed("gh is not installed")
 
     pull_request = find_pull_request(branch, head_sha, reference)

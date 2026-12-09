@@ -69,8 +69,6 @@ elif arguments[:2] == ["pr", "view"]:
     key = f"view {arguments[2]}"
 elif arguments[:2] == ["repo", "view"]:
     key = f"repo {arguments[2]}"
-elif arguments[:2] == ["auth", "status"]:
-    key = "auth"
 else:
     key = f"threads {cursor}"
 
@@ -608,14 +606,14 @@ class AttributeFindingsTests(unittest.TestCase):
 
                 self.assertIn(f"Pull request: #12 {PR_URL.format(12)} (part-2 into part-1)", output)
                 self.assertIn(f"Stack below:\n  #11 open part-1 into main {PR_URL.format(11)}\n", output)
-                self.assertIn(f"Stack above:\n  #13 open part-3 into part-2 {PR_URL.format(13)}\n", output)
+                self.assertIn(f"Stack above:\n  #13 open part-3 into part-2 {PR_URL.format(13)}\n  #98 open part-3 into part-2 {PR_URL.format(98)}\n", output)
                 self.assertIn("Unresolved review threads: 2\n  THREAD_A app.py:2\n    ghost: This column is never read\n    author: Part three reads it\n", output)
                 self.assertIn("  THREAD_B app.py:2\n    bot: The lock is never released\n", output)
                 self.assertNotIn("THREAD_RESOLVED", output)
 
         saved = json.loads(self.saved_context().read_text())
         self.assertEqual([item["number"] for item in saved["stack"]["below"]], [11])
-        self.assertEqual([item["number"] for item in saved["stack"]["above"]], [13])
+        self.assertEqual([item["number"] for item in saved["stack"]["above"]], [13, 98])
         self.assertEqual([item["id"] for item in saved["threads"]], ["THREAD_A", "THREAD_B"])
 
     def test_every_unresolved_thread_needs_a_verdict(self) -> None:
@@ -669,7 +667,7 @@ class AttributeFindingsTests(unittest.TestCase):
 
     def test_stack_below_shows_closed_pull_requests_and_stops_at_a_merged_one(self) -> None:
         self.commit_stacked_part({
-            "head part-1 all": listed(pull_request(9, "part-0", "part-1", state="CLOSED")),
+            "head part-1 all": listed(pull_request(9, "part-0", "part-1", state="CLOSED"), pull_request(6, "part-0", "part-1", state="CLOSED")),
             "head part-0 all": listed(pull_request(8, "older", "part-0", state="MERGED")),
             "head older all": listed(pull_request(7, "main", "older")),
         })
@@ -678,6 +676,18 @@ class AttributeFindingsTests(unittest.TestCase):
 
         self.assertIn(f"Stack below:\n  #9 closed part-1 into part-0 {PR_URL.format(9)}\n  #8 merged part-0 into older {PR_URL.format(8)}\n", output)
         self.assertNotIn("#7", output)
+        self.assertNotIn("#6", output)
+
+    def test_a_long_lived_base_lists_only_its_open_pull_request(self) -> None:
+        releases = [pull_request(number, "main", "part-1", state="MERGED") for number in (40, 30, 20)]
+        self.commit_stacked_part({"head part-1 all": listed(*releases[:1], pull_request(50, "main", "part-1"), *releases[1:])})
+
+        output = self.diff_context()
+
+        self.assertIn(f"Stack below:\n  #50 open part-1 into main {PR_URL.format(50)}\n", output)
+
+        for number in (40, 30, 20):
+            self.assertNotIn(f"#{number} ", output)
 
     def test_a_stack_lookup_that_reaches_its_limit_is_flagged(self) -> None:
         built_on_it = [pull_request(number, "part-2", f"part-3-{number}") for number in range(100, 150)]
@@ -688,19 +698,42 @@ class AttributeFindingsTests(unittest.TestCase):
         self.assertIn("Stack lookup reached the 50 pull request limit for: base part-2\n", output)
         self.assertEqual(json.loads(self.saved_context().read_text())["stack"]["limit_reached"], ["base part-2"])
 
-    def test_a_pull_request_whose_head_is_another_commit_is_not_this_checkout(self) -> None:
-        self.commit_stacked_part({"head part-2 open": listed(pull_request(12, "part-1", "part-2", headRefOid="0" * 40))})
+    def test_unpushed_commits_still_show_the_branch_pull_request(self) -> None:
+        pushed_sha = "0" * 40
+        self.commit_stacked_part({"head part-2 open": listed(pull_request(12, "part-1", "part-2", headRefOid=pushed_sha))})
+
+        report = self.attribute([finding("app.py", 2, "SECRET = 1")])
+
+        self.assertEqual([item["thread"] for item in report["unverified"]], ["THREAD_A", "THREAD_B"])
+        self.assertIn(f"  Its head {pushed_sha} is not this checkout's HEAD {self.head_sha()}\n", self.diff_context())
+
+    def test_a_fork_pull_request_with_the_same_branch_name_is_not_this_branch(self) -> None:
+        fork = pull_request(12, "part-1", "part-2", headRefOid="0" * 40, isCrossRepository=True)
+        self.commit_stacked_part({"head part-2 open": listed(fork)})
 
         report = self.attribute([finding("app.py", 2, "SECRET = 1")])
 
         self.assertEqual(report["unverified"], [])
         self.assertIn("Pull request: none for this branch", self.diff_context())
 
+    def test_a_github_remote_on_an_alternative_host_name_is_looked_up(self) -> None:
+        self.commit_base({"app.py": "VALUE = 1\n"})
+        self.commit_head({"app.py": "VALUE = 1\nSECRET = 1\n"})
+        git(self.repo, "remote", "add", "origin", "ssh://git@ssh.github.com:443/example/shop.git")
+        self.respond({
+            "head feature open": listed(pull_request(20, "main", "feature", headRefOid=self.head_sha())),
+            "repo github.com/example/shop": {"stdout": json.dumps({"defaultBranchRef": {"name": "main"}})},
+            "threads ": threads_page([], None),
+        })
+
+        self.assertIn(f"Pull request: #20 {PR_URL.format(20)} (feature into main)", self.diff_context())
+
     def test_a_remote_on_another_host_has_no_pull_request_to_look_up(self) -> None:
         self.commit_base({"app.py": "VALUE = 1\n"})
         self.commit_head({"app.py": "VALUE = 1\nSECRET = 1\n"})
         git(self.repo, "remote", "add", "origin", "git@git.example.com:team/shop.git")
-        self.respond({"head feature open": {"status": 1, "stderr": "none of the git remotes point to a known GitHub host"}})
+        not_github = "none of the git remotes configured for this repository point to a known GitHub host."
+        self.respond({"head feature open": {"status": 1, "stderr": not_github}})
 
         report = self.attribute([finding("app.py", 2, "SECRET = 1")])
 
@@ -746,6 +779,16 @@ class AttributeFindingsTests(unittest.TestCase):
             [(item["snippet"], item["confidence"]) for item in report["findings"]],
             [("=", "plausible"), ("SECRET", "plausible"), ("SECRET = 1", "confirmed"), ("compute_total(price, quantity)", "confirmed")],
         )
+
+    def test_a_failure_message_that_mentions_not_found_is_still_evidence(self) -> None:
+        users_test = "import unittest\n\nimport app\n\n\nclass UsersTest(unittest.TestCase):\n    def test_user(self):\n        if \"a\" not in app.USERS:\n            self.fail(\"user not found\")\n"
+        self.commit_base({"app.py": "USERS = [\"a\"]\n", "tests/test_users.py": users_test})
+        self.commit_head({"app.py": "USERS = []\n"})
+
+        report = self.attribute([finding("app.py", 1, "USERS = [\"b\"]", reproduction="python3 -m unittest tests/test_users.py")])
+
+        self.assertEqual(self.reproduction_results(report), ["passes on base"])
+        self.assertEqual(report["findings"][0]["confidence"], "confirmed")
 
     def test_a_test_the_head_cannot_load_is_no_evidence(self) -> None:
         broken_test = "import missing_module\n"
