@@ -354,7 +354,7 @@ expect 'a retried stop does not block on style findings again' '^$' "$(run_hook 
 expect 'the next turn shows the rest of a long list' '"decision": "block".*many.ts:17 if without braces' "$(gated_turn)"
 
 printf 'if (elsewhere) return;\n' >"$shell_project/elsewhere.ts"
-expect 'a turn names an edited repository outside the working directory' '"decision": "block".*In [^"]*shell-project, python3 on[^"]*elsewhere.ts:1 if without braces' "$(run_hook turn '{"session_id":"shell","cwd":"'"$temporary_root"'"}')"
+expect 'a turn names an edited repository outside the working directory' '"decision": "block".*In [^"]*shell-project, style-check\.py on[^"]*elsewhere.ts:1 if without braces' "$(run_hook turn '{"session_id":"shell","cwd":"'"$temporary_root"'"}')"
 
 expect 'a turn outside any repository the session touched is silent' '^$' "$(run_hook turn '{"session_id":"elsewhere","cwd":"'"$temporary_root"'"}')"
 
@@ -377,7 +377,7 @@ run_hook edit '{"session_id":"family","agent_id":"helper","agent_type":"general-
 printf 'if (helper) return;\n' >"$helper_project/late.ts"
 expect 'a running subagent'"'"'s repository is left to it at the parent'"'"'s turn' '^$' "$(family_turn)"
 printf '{"agentType":"general-purpose","finished":true}' >"${helper_transcript%.jsonl}.meta.json"
-expect 'a finished subagent'"'"'s repository is checked at the parent'"'"'s turn' '"decision": "block".*In [^"]*helper-project, python3 on[^"]*late.ts:1 if without braces' "$(family_turn)"
+expect 'a finished subagent'"'"'s repository is checked at the parent'"'"'s turn' '"decision": "block".*In [^"]*helper-project, style-check\.py on[^"]*late.ts:1 if without braces' "$(family_turn)"
 
 readonly pauser_project="$temporary_root/pauser-project"
 readonly pauser_transcript="$temporary_root/family/subagents/agent-pauser.jsonl"
@@ -398,7 +398,7 @@ printf '{"agentType":"general-purpose","finished":true}' >"${pauser_transcript%.
 jq -nc '{type: "user", message: {content: "<task-notification>\n<task-id>pauser</task-id>\n<status>completed</status>\n</task-notification>"}}' >>"$family_transcript"
 expect 'a paused subagent'"'"'s repository is left to it at the parent'"'"'s turn' '^$' "$(family_turn)"
 jq -nc '{type: "assistant", message: {content: [{type: "tool_use", id: "toolu_stop", name: "TaskStop", input: {task_id: "pauser"}}]}}' >>"$family_transcript"
-expect 'a stopped subagent'"'"'s repository is checked at the parent'"'"'s turn' '"decision": "block".*In [^"]*pauser-project, python3 on[^"]*late.ts:1 if without braces' "$(family_turn)"
+expect 'a stopped subagent'"'"'s repository is checked at the parent'"'"'s turn' '"decision": "block".*In [^"]*pauser-project, style-check\.py on[^"]*late.ts:1 if without braces' "$(family_turn)"
 
 cat >"$XDG_CONFIG_HOME/agents/verify-changes" <<'EOF'
 format * src/*.txt perl -pi -e 's/messy/tidy/' $FILES
@@ -479,6 +479,19 @@ hooks_directory="$repository_root/resources/payload/.agents/hooks"
 expect 'an older python3 hands the linters to a newer python3.N on PATH' "^$temporary_root/pythons/python3.12$" "$(PATH="$temporary_root/pythons" "$(command -v python3)" -I -B -c "$pick_python" "$hooks_directory")"
 expect 'with no newer Python the style check still runs on python3' '^python3$' "$(PATH="$temporary_root" "$(command -v python3)" -I -B -c "$pick_python" "$hooks_directory")"
 expect 'a new enough python3 keeps its own interpreter' '^/' "$(python3 -I -B -c 'import sys; sys.path.insert(0, sys.argv[1]); from agent_hooks import check_runner; print(check_runner.linters_python())' "$hooks_directory")"
+
+check_label='
+import subprocess, sys
+sys.path.insert(0, sys.argv[1])
+from agent_hooks import check_runner
+check_runner.run_grouped = lambda command, timeout, **options: subprocess.CompletedProcess(command, 1, "- a.txt:1 finding\n", "")
+command = sys.argv[2] or check_runner.STYLE_CHECK_COMMAND
+check = check_runner.Check("turn", "*", "*", command)
+print(check_runner.run_check(check_runner.Config("", []), ".", check, sys.argv[3:], {}).splitlines()[0])
+'
+expect 'the style check is named by its script, with a short file list' '^style-check\.py on a\.txt, b\.txt, c\.txt and 2 more:$' "$(python3 -I -B -c "$check_label" "$hooks_directory" '' a.txt b.txt c.txt d.txt e.txt)"
+expect 'a configured check is named by the tool it runs' '^pint on a\.php:$' "$(python3 -I -B -c "$check_label" "$hooks_directory" 'files=$(printf "%s\n" $FILES | grep -v x); [ -z "$files" ] || ./vendor/bin/pint $files' a.php)"
+expect 'a bare command is named by its first word' '^eslint on a\.ts, b\.ts:$' "$(python3 -I -B -c "$check_label" "$hooks_directory" 'eslint $FILES' a.ts b.ts)"
 
 if ((failures > 0)); then
   exit 1

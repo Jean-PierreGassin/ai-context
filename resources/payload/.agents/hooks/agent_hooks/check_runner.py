@@ -23,6 +23,7 @@ CHECK_FIELDS = 4
 PARALLEL_CHECK_PHASES = {"edit", "turn"}
 CHECK_TIMEOUT_SECONDS = {"edit": 150, "format": 150, "turn": 150, "handoff": 600}
 REPORTED_OUTPUT_LINES = 40
+LABELLED_FILES = 3
 SKIPPED_EXIT_CODES = {0, 126, 127}
 CHECKS_DIRECTORY = pathlib.Path(__file__).resolve().parents[2] / "checks"
 LINTERS_PATH = CHECKS_DIRECTORY.parent / "linters" / "linters.py"
@@ -174,9 +175,18 @@ def run_check(config: Config, root: str, check: Check, files: list[str], environ
 
     output = completed.stdout + completed.stderr
     output_lines = output.strip().splitlines()
-    tool_name = os.path.basename(check.command.split()[0])
 
-    return tool_name + " on " + ", ".join(files) + ":\n" + "\n".join(output_lines[-REPORTED_OUTPUT_LINES:])
+    return check_label(check, files) + ":\n" + "\n".join(output_lines[-REPORTED_OUTPUT_LINES:])
+
+
+def check_label(check: Check, files: list[str]) -> str:
+    words = check.command.split()
+    paths = [word.strip("'\"") for word in words if "/" in word and not word.startswith(("-", "$("))]
+    tool_name = os.path.basename(paths[-1] if paths else words[0])
+    more = len(files) - LABELLED_FILES
+    shown = ", ".join(files[:LABELLED_FILES]) + (f" and {more} more" if more > 0 else "")
+
+    return f"{tool_name} on {shown}"
 
 
 def in_parallel(run: Callable[[Item], list[str]], items: list[Item]) -> list[str]:
