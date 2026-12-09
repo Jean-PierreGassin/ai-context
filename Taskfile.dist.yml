@@ -97,12 +97,14 @@ tasks:
       - python3 ./tests/skill-scripts.py
       - python3 ./tests/watch-prs.py
       - python3 ./tests/attribute-findings.py
+      - python3 ./tests/release.py
       - bash ./tests/config.sh
       - bash ./tests/retired-managed-files.sh
       - bash ./tests/verify-changes.sh
       - bash ./tests/block-no-verify.sh
       - bash ./tests/block-sed-in-place.sh
       - bash ./tests/block-rex-new.sh
+      - bash ./tests/release-gate.sh
       - bash ./tests/review-trigger.sh
       - bash ./tests/agent-tab.sh
       - bash ./tests/explain-tool-errors.sh
