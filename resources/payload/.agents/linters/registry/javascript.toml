@@ -15,7 +15,7 @@ arguments = ["--config", "{layer}", "--format", "json", "--no-warn-ignored", "{f
 
 [provision]
 installer = "npm"
-manifest = "eslint/package.json"
+files = ["eslint/package.json", "eslint/package-lock.json"]
 executable = "node_modules/eslint/bin/eslint.js"
 runner = "node"
 needs = ["node"]

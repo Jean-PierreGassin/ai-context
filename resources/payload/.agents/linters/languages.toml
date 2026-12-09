@@ -16,8 +16,7 @@ arguments = ["--format=gcc", "{files}"]
 
 [provision]
 installer = "pip"
-package = "shellcheck-py"
-version = "0.11.0.1"
+files = ["provision/shellcheck.txt"]
 executable = "bin/shellcheck"
 '''
 

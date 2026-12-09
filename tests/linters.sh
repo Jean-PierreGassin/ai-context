@@ -417,6 +417,7 @@ mkdir -p "$stub_bin" "$empty_home"
 cat >"$stub_bin/npm" <<'EOF'
 #!/usr/bin/env bash
 printf '%s home=%s cache=%s\n' "$*" "$HOME" "${npm_config_cache:-}" >>"$STUB_RECORD/npm-calls"
+ls >>"$STUB_RECORD/npm-files"
 [[ -z "${STUB_OFFLINE:-}" ]] || exit 1
 mkdir -p node_modules/eslint/bin
 cat >node_modules/eslint/bin/eslint.js <<'STUB'
@@ -433,6 +434,7 @@ EOF
 cat >"$stub_bin/uv" <<'EOF'
 #!/usr/bin/env bash
 printf '%s home=%s cache=%s\n' "$*" "$HOME" "${UV_CACHE_DIR:-}" >>"$STUB_RECORD/uv-calls"
+ls >>"$STUB_RECORD/uv-files"
 [[ -z "${STUB_OFFLINE:-}" ]] || exit 1
 while [[ "$1" != --target ]]; do shift; done
 mkdir -p "$2/bin"
@@ -451,6 +453,7 @@ EOF
 cat >"$stub_bin/composer" <<'EOF'
 #!/usr/bin/env bash
 printf '%s home=%s cache=%s\n' "$*" "$HOME" "${COMPOSER_CACHE_DIR:-}" >>"$STUB_RECORD/composer-calls"
+ls >>"$STUB_RECORD/composer-files"
 [[ -z "${STUB_OFFLINE:-}" ]] || exit 1
 while [[ "$1" != --working-dir ]]; do shift; done
 mkdir -p "$2/vendor/bin"
@@ -501,9 +504,13 @@ expect 'nothing is installed during an edit' '^0$' "$(installer_calls)"
 expect_absent 'the rules a pinned linter covers wait for the turn' 'pick.(ts|py):4 else after' "$output"
 
 output="$(provision_run turn)"
-expect 'npm installs the pinned ESLint at the end of the turn' 'install' "$(cat "$STUB_RECORD/npm-calls" 2>/dev/null)"
-expect 'uv installs the pinned Ruff at the end of the turn' 'pip install .*--target .*/provision-cache/agents/linters/tools/ruff ruff==' "$(cat "$STUB_RECORD/uv-calls" 2>/dev/null)"
-expect 'composer installs the pinned PHPStan at the end of the turn' 'require .*phpstan/phpstan:' "$(cat "$STUB_RECORD/composer-calls" 2>/dev/null)"
+expect 'npm installs the pinned ESLint from its lockfile at the end of the turn' '^ci .*--ignore-scripts' "$(cat "$STUB_RECORD/npm-calls" 2>/dev/null)"
+expect 'npm installs next to the shipped lockfile' 'package-lock.json' "$(cat "$STUB_RECORD/npm-files" 2>/dev/null)"
+expect 'uv installs the pinned Ruff from hashed requirements at the end of the turn' 'pip install .*--target .*/provision-cache/agents/linters/tools/ruff .*--require-hashes --only-binary :all: -r ruff.txt' "$(cat "$STUB_RECORD/uv-calls" 2>/dev/null)"
+expect 'the shipped Ruff requirements carry hashes' '^ruff==.*--hash=sha256:' "$(tr -d '\n\\' <"$repository_root/resources/payload/.agents/linters/provision/ruff.txt" 2>/dev/null)"
+expect 'the shipped ShellCheck requirements carry hashes' '^shellcheck-py==.*--hash=sha256:' "$(tr -d '\n\\' <"$repository_root/resources/payload/.agents/linters/provision/shellcheck.txt" 2>/dev/null)"
+expect 'composer installs the pinned PHPStan from its lockfile at the end of the turn' '^install .*--no-dev' "$(cat "$STUB_RECORD/composer-calls" 2>/dev/null)"
+expect 'composer installs next to the shipped lockfile' 'composer.lock' "$(cat "$STUB_RECORD/composer-files" 2>/dev/null)"
 expect 'installers keep their caches under the cache home' '^3$' "$(grep -c 'cache=.*/provision-cache/agents/linters/' <(cat "$STUB_RECORD"/*-calls))"
 expect 'the pinned ESLint is used' 'pick.ts:2 if without braces' "$output"
 expect 'the pinned Ruff is used' 'pick.py:2 else after an early exit' "$output"

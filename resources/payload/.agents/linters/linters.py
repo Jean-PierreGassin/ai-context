@@ -514,11 +514,12 @@ def pinned_executable(entry: Entry) -> Path:
     return pinned_directory(entry) / entry.provision.get("executable", "")
 
 
-def pinned_stamp(entry: Entry) -> str:
-    manifest = entry.provision.get("manifest", "")
-    pinned = (LINTERS_DIRECTORY / manifest).read_text() if manifest else ""
+def pinned_files(entry: Entry) -> list[Path]:
+    return [LINTERS_DIRECTORY / name for name in entry.provision.get("files", [])]
 
-    return pinned or f"{entry.provision.get('package', '')}@{entry.provision.get('version', '')}"
+
+def pinned_stamp(entry: Entry) -> str:
+    return "\0".join(path.read_text() for path in pinned_files(entry) if path.is_file())
 
 
 def is_provisioned(entry: Entry) -> bool:
@@ -527,30 +528,29 @@ def is_provisioned(entry: Entry) -> bool:
     return pinned_executable(entry).is_file() and stamp.is_file() and stamp.read_text() == pinned_stamp(entry)
 
 
-def npm_command(entry: Entry, directory: Path) -> list[str] | None:
+def npm_command(_entry: Entry, _directory: Path) -> list[str] | None:
     npm = shutil.which("npm")
-    shutil.copyfile(LINTERS_DIRECTORY / entry.provision["manifest"], directory / "package.json")
 
-    return [npm, "install", "--no-audit", "--no-fund", "--ignore-scripts", "--omit=dev", "--no-package-lock", "--loglevel=error"] if npm else None
+    return [npm, "ci", "--no-audit", "--no-fund", "--ignore-scripts", "--omit=dev", "--loglevel=error"] if npm else None
 
 
 def pip_command(entry: Entry, directory: Path) -> list[str] | None:
-    requirement = f"{entry.provision['package']}=={entry.provision['version']}"
+    requirements = [option for path in pinned_files(entry) for option in ("-r", path.name)]
+    locked_options = ["--require-hashes", "--only-binary", ":all:", *requirements]
     uv = shutil.which("uv")
     python = shutil.which("python3")
 
     if uv:
-        return [uv, "pip", "install", "--quiet", "--target", str(directory), requirement]
+        return [uv, "pip", "install", "--quiet", "--target", str(directory), *locked_options]
 
-    pip = [python, "-m", "pip", "install", "--quiet", "--no-cache-dir", "--disable-pip-version-check", "--target", str(directory), requirement]
+    pip = [python, "-m", "pip", "install", "--quiet", "--no-cache-dir", "--disable-pip-version-check", "--target", str(directory), *locked_options]
 
     return pip if python else None
 
 
-def composer_command(entry: Entry, directory: Path) -> list[str] | None:
+def composer_command(_entry: Entry, directory: Path) -> list[str] | None:
     composer = shutil.which("composer")
-    requirement = f"{entry.provision['package']}:{entry.provision['version']}"
-    command = [composer, "require", "--no-interaction", "--no-plugins", "--no-scripts", "--no-progress", "--quiet", "--working-dir", str(directory), requirement]
+    command = [composer, "install", "--no-dev", "--no-interaction", "--no-plugins", "--no-scripts", "--no-progress", "--quiet", "--working-dir", str(directory)]
 
     return command if composer else None
 
@@ -581,11 +581,15 @@ def installer_for(entry: Entry) -> Installer | None:
 
 def install(entry: Entry, installer: Installer) -> bool:
     directory = pinned_directory(entry)
+    files = pinned_files(entry)
     command = installer.command(entry, directory)
     environment = {name: value.format(cache=cache_home()) for name, value in installer.environment.items()}
 
-    if not command:
+    if not command or not files or not all(path.is_file() for path in files):
         return False
+
+    for path in files:
+        shutil.copyfile(path, directory / path.name)
 
     try:
         completed = run_grouped(command, PROVISION_TIMEOUT_SECONDS, cwd=directory, env={**os.environ, **environment})

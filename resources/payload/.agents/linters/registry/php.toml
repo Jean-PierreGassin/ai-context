@@ -18,8 +18,7 @@ environment = { AGENTS_LINTERS_PRIVATE = "{private}" }
 
 [provision]
 installer = "composer"
-package = "phpstan/phpstan"
-version = "2.1.54"
+files = ["provision/phpstan/composer.json", "provision/phpstan/composer.lock"]
 executable = "vendor/bin/phpstan"
 needs = ["php"]
 
