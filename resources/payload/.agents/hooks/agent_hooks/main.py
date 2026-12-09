@@ -8,6 +8,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
 HOOK_MODULES = {
     "block-no-verify": "agent_hooks.block_no_verify",
+    "block-rex-new": "agent_hooks.block_rex_new",
     "block-sed-in-place": "agent_hooks.block_sed_in_place",
     "explain-tool-errors": "agent_hooks.explain_tool_errors",
     "merge-gate": "agent_hooks.merge_gate",
@@ -17,6 +18,7 @@ HOOK_MODULES = {
 }
 HOOK_EVENTS = {
     "block-no-verify": "PreToolUse",
+    "block-rex-new": "PreToolUse",
     "merge-gate": "PreToolUse",
     "session-name prompt": "UserPromptSubmit",
     "session-name start": "SessionStart",
