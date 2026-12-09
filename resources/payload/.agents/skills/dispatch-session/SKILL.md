@@ -15,4 +15,4 @@ Answer agents' questions from the code, docs, history or the agent that owns tha
 
 - One agent per worktree, no two on overlapping files, and stay out of their worktrees.
 - Tear down a worktree, and close its tab, after its work merges or is discarded.
-- Run at most one full test suite per project at a time, clean up your processes, and ask before starting a fourth agent.
+- Run at most one full test suite per project at a time, clean up your processes, and run at most two agents at a time, queueing the rest, since each one draws on the user's usage.
