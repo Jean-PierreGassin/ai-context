@@ -44,11 +44,9 @@ merge_json_file() {
          | scan("[.](?:claude|codex|agents)/hooks/[A-Za-z0-9_.-]+[.]sh")
          | sub(".*/"; "")] | unique;
       def merge_hook_event($existing; $desired):
-        reduce $desired[] as $entry ($existing;
-          ($entry | hook_scripts) as $incoming
-          | if ($incoming | length) == 0 then
-              (if index($entry) == null then . + [$entry] else . end)
-            else [.[] | select((managed_hook_scripts - $incoming) == managed_hook_scripts)] + [$entry] end);
+        ([$desired[] | hook_scripts[]] | unique) as $incoming
+        | reduce $desired[] as $entry ([$existing[] | select((managed_hook_scripts - $incoming) == managed_hook_scripts)];
+            if ($entry | hook_scripts | length) > 0 or index($entry) == null then . + [$entry] else . end);
       def runs_retired_script:
         (.command // "") | [scan("[.](?:claude|codex|agents)/hooks/([A-Za-z0-9_.-]+[.]sh)")[0]]
         | any(. as $script | $retired | index($script));

@@ -105,8 +105,13 @@ tasks:
       - bash ./tests/agent-tab.sh
       - bash ./tests/explain-tool-errors.sh
       - bash ./tests/watch-pr.sh
+      - bash ./tests/shell-reads.sh
+      - bash ./tests/keep-cwd.sh
+      - bash ./tests/broad-delete.sh
+      - bash ./tests/missing-module.sh
       - bash ./tests/session-name.sh
       - bash ./tests/hook-health.sh
+      - bash ./tests/state-isolation.sh
       - bash ./tests/background-tasks.sh
       - bash ./tests/weakening.sh
       - bash ./tests/php-style-check.sh

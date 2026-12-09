@@ -189,6 +189,86 @@ class SkillScriptsTests(unittest.TestCase):
         )
         self.assertEqual(bad.returncode, 1)
 
+    def write_claude_stub(self) -> pathlib.Path:
+        stub_bin = self.tmp / "bin"
+        stub_bin.mkdir()
+        claude = stub_bin / "claude"
+        context = json.dumps({"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": "Open notes.txt with Read first"}})
+        events = [
+            {"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "Bash", "input": {"command": "cat notes.txt"}}]}},
+            {"type": "user", "message": {"content": [{"type": "tool_result", "content": "first line"}]}},
+            {"type": "system", "subtype": "hook_response", "hook_name": "PostToolUse:Bash", "outcome": "success", "output": context, "stderr": ""},
+            {"type": "system", "subtype": "hook_response", "hook_name": "Stop", "outcome": "success", "output": '{"systemMessage": "Checks passed"}', "stderr": "quiet hook"},
+            {"type": "system", "subtype": "hook_response", "hook_name": "SessionStart:startup", "outcome": "error", "output": "", "stderr": "node missing"},
+            {"type": "system", "subtype": "thinking_tokens", "estimated_tokens": 50},
+        ]
+        claude.write_text(
+            "#!/usr/bin/env python3\n"
+            "import json, os, sys, time\n"
+            "state = os.environ['XDG_STATE_HOME']\n"
+            f"json.dump({{'path': os.environ['PATH'], 'state': state, 'state_exists': os.path.isdir(state), 'cwd': os.getcwd(), 'arguments': sys.argv[1:]}}, open({str(self.tmp / 'record.json')!r}, 'w'))\n"
+            "time.sleep(float(os.environ.get('STUB_SLEEP', '0')))\n"
+            f"print('\\n'.join(json.dumps(event) for event in {events!r}))\n"
+            "sys.exit(int(os.environ.get('STUB_EXIT', '0')))\n"
+        )
+        claude.chmod(0o755)
+        (self.tmp / "settings.json").write_text("{}\n")
+
+        return stub_bin
+
+    def run_verify_hook(self, path: str, *options: str, env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
+        script = SKILLS_ROOT / "verify" / "scripts" / "verify-hook.py"
+        command = [sys.executable, str(script), "--settings", str(self.tmp / "settings.json"), *options, "--", "Show notes.txt"]
+
+        return run(command, cwd=self.tmp, env={"PATH": path, **(env or {})})
+
+    def test_verify_hook_keeps_the_caller_path_and_isolates_state(self) -> None:
+        tools_bin = self.tmp / "tools"
+        tools_bin.mkdir()
+        caller_path = os.pathsep.join([str(self.write_claude_stub()), str(tools_bin), os.environ["PATH"]])
+        caller_state = self.tmp / "caller-state"
+
+        passed = self.run_verify_hook(caller_path, "--expect-output", "first line", env={"XDG_STATE_HOME": str(caller_state)})
+
+        self.assertEqual(passed.returncode, 0, passed.stdout + passed.stderr)
+        received = json.loads((self.tmp / "record.json").read_text())
+        self.assertEqual(received["path"], caller_path)
+        self.assertTrue(received["state_exists"])
+        self.assertNotEqual(received["state"], str(caller_state))
+        self.assertFalse(os.path.exists(received["state"]))
+        self.assertFalse(os.path.exists(received["cwd"]))
+        self.assertEqual(received["arguments"][-1], "Show notes.txt")
+        self.assertIn("--include-hook-events", received["arguments"])
+        self.assertFalse(caller_state.exists())
+
+    def test_verify_hook_shows_hook_context_and_failures(self) -> None:
+        path = os.pathsep.join([str(self.write_claude_stub()), os.environ["PATH"]])
+
+        shown = self.run_verify_hook(path, "--expect-output", "Open notes.txt with Read first")
+
+        self.assertEqual(shown.returncode, 0, shown.stdout + shown.stderr)
+        self.assertIn("cat notes.txt", shown.stdout)
+        self.assertIn("PostToolUse:Bash context: Open notes.txt with Read first", shown.stdout)
+        self.assertIn("Stop message: Checks passed", shown.stdout)
+        self.assertIn("SessionStart:startup error: node missing", shown.stdout)
+        self.assertNotIn("quiet hook", shown.stdout)
+        self.assertNotIn("thinking_tokens", shown.stdout)
+        self.assertEqual(self.run_verify_hook(path, "--expect-output", "permissionDecision").returncode, 1)
+
+    def test_verify_hook_reports_claude_failures(self) -> None:
+        path = os.pathsep.join([str(self.write_claude_stub()), os.environ["PATH"]])
+        failed = self.run_verify_hook(path, env={"STUB_EXIT": "3"})
+        slow = self.run_verify_hook(path, "--timeout", "1", env={"STUB_SLEEP": "5"})
+        absent = self.run_verify_hook(str(self.tmp / "empty"))
+
+        self.assertEqual(failed.returncode, 1)
+        self.assertIn("claude exited with 3", failed.stderr)
+        self.assertEqual(slow.returncode, 1)
+        self.assertIn("did not finish within 1 seconds", slow.stderr)
+        self.assertEqual(absent.returncode, 1)
+        self.assertIn("claude is not on PATH", absent.stderr)
+        self.assertNotIn("Traceback", failed.stderr + slow.stderr + absent.stderr)
+
     def test_diff_and_pr_context(self) -> None:
         repo = self.tmp / "repo-pr"
         repo.mkdir()
