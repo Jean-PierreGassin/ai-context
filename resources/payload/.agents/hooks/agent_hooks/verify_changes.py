@@ -682,8 +682,9 @@ def kept_findings_report(config: Config, hook_event: dict[str, Any], has_edits: 
     message = hook_event.get("last_assistant_message") or ""
     reasons = kept_findings.listed(message)
     is_handoff = bool(message) and bool(andon.completion_claims(message))
-    is_rechecked = has_edits and (is_handoff or any(entry["strict"] for entry in recorded.values()))
-    present = kept_findings.with_reasons(present_findings(config, recorded) if is_rechecked else recorded, reasons)
+    current = kept_findings.still_present(recorded)
+    is_rechecked = has_edits and (is_handoff or any(entry["strict"] for entry in current.values()))
+    present = kept_findings.with_reasons(present_findings(config, current) if is_rechecked else current, reasons)
     store.update(lambda stored: stored.update({"findings": present}))
     unlisted = [entry for entry in present.values() if not entry["strict"] and not kept_findings.listed_reason(reasons, entry["location"])]
 

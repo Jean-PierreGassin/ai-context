@@ -50,14 +50,30 @@ def strict_locations(failure: str) -> set[str]:
     return {finding.location for finding in parse(failure) if finding.is_strict}
 
 
-def line_text(root: str, file: str, number: int) -> str:
+def stripped_lines(root: str, file: str) -> list[str]:
     try:
         with open(os.path.join(root, file), errors="replace") as source:
-            lines = source.read().splitlines()
+            return [line.strip() for line in source.read().splitlines()]
     except OSError:
-        return ""
+        return []
 
-    return lines[number - 1].strip() if 0 < number <= len(lines) else ""
+
+def line_text(root: str, file: str, number: int) -> str:
+    lines = stripped_lines(root, file)
+
+    return lines[number - 1] if 0 < number <= len(lines) else ""
+
+
+def still_present(findings: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    present = {}
+
+    for entry_key, entry in findings.items():
+        lines = stripped_lines(entry["root"], entry["file"])
+
+        if entry["text"] in lines:
+            present[entry_key] = {**entry, "location": entry["file"] + ":" + str(lines.index(entry["text"]) + 1)}
+
+    return present
 
 
 def key(root: str, file: str, rule: str, text: str) -> str:

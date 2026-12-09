@@ -438,7 +438,7 @@ expect 'a fixed finding is no longer asked for' '^$' "$(kept_turn 'Done.')"
 kept_edit kept.ts 'export const ready = true;\n// the vendor rounds up\n' >/dev/null
 expect 'a new finding listed as kept passes' '^$' "$(kept_turn 'Done.\n\nKept findings:\n- `kept.ts:2` comment: the vendor contract needs the note')"
 printf 'export const ready = true;\n' >"$kept_project/kept.ts"
-expect 'a turn without edits checks the recorded findings without rerunning the style check' '"decision": "block".*kept.ts:2 comment' "$(kept_turn 'All set.')"
+expect 'a recorded finding whose line is gone never blocks' '^$' "$(kept_turn 'All set.')"
 kept_edit kept.ts 'export const ready = true;\n' >/dev/null
 
 printf 'strict if without braces\n' >"$XDG_CONFIG_HOME/agents/style-check"
