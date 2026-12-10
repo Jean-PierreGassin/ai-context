@@ -13,9 +13,13 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any
 
-SETTINGS_FORMAT = "<owner/repo> <provider> approve=<job> [never=<job>...], or <owner/repo> auto for a repository that deploys on merge"
+SETTINGS_FORMAT = (
+    "<owner/repo> <provider> approve=<job> [never=<job>...], or <owner/repo> auto for a repository that deploys on merge, "
+    "or <owner/repo> tag for one that releases with a version tag"
+)
 SUPPORTED_PROVIDER = "circleci"
 DEPLOYS_ON_MERGE = "auto"
+NO_RELEASE_STEP = {DEPLOYS_ON_MERGE: "deploys on merge", "tag": "releases with a version tag"}
 ON_DEFAULT_BRANCH = {"identical", "behind"}
 SHORT_SHA_LENGTH = 7
 COMMIT = re.compile(r"[0-9a-fA-F]{7,40}")
@@ -61,11 +65,13 @@ def settings_path() -> pathlib.Path:
 
 
 def parse_settings_line(path: pathlib.Path, fields: list[str]) -> Settings:
-    if fields[1].lower() == DEPLOYS_ON_MERGE:
-        if fields[2:]:
-            raise Refusal(f"The line for {fields[0]} in {path} takes no options with {DEPLOYS_ON_MERGE}: {SETTINGS_FORMAT}.")
+    kind = fields[1].lower()
 
-        return Settings(fields[0], DEPLOYS_ON_MERGE, "", frozenset())
+    if kind in NO_RELEASE_STEP:
+        if fields[2:]:
+            raise Refusal(f"The line for {fields[0]} in {path} takes no options with {kind}: {SETTINGS_FORMAT}.")
+
+        return Settings(fields[0], kind, "", frozenset())
 
     options = [field.partition("=") for field in fields[2:]]
     approve = [value for name, _, value in options if name == "approve" and value]
@@ -312,8 +318,8 @@ def release(repository: str, commit: str) -> int:
     check_commit(commit)
     settings = read_settings(repository)
 
-    if settings.provider == DEPLOYS_ON_MERGE:
-        raise Refusal(f"{repository} deploys on merge, so there is nothing to release.")
+    if settings.provider in NO_RELEASE_STEP:
+        raise Refusal(f"{repository} {NO_RELEASE_STEP[settings.provider]}, so there is nothing to release.")
 
     provider = provider_for(settings)
     sha, default_branch = merged_commit(repository, commit)
