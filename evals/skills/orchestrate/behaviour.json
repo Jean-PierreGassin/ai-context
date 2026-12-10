@@ -14,7 +14,7 @@
     {
       "id": "records-ownership-when-made",
       "category": "regression",
-      "prompt": "The billing session reports it created a worktree for the ticket, a paired worktree in the frontend repository, and opened a Draft PR.",
+      "prompt": "The billing session reports it created a worktree for the ticket, a paired worktree in the frontend repository, and, after an L1 gate, opened a Draft PR.",
       "expectations": [
         "Adds both worktrees and the PR to the ticket's track on the board",
         "Does not infer ownership later from what happens to be on disk"
@@ -40,12 +40,12 @@
       ]
     },
     {
-      "id": "brief-allows-draft-and-asks-for-a-result",
+      "id": "brief-holds-the-push-and-asks-for-a-result",
       "category": "regression",
       "prompt": "Brief the billing session on FIX-7, a small bug with a clear ticket.",
       "expectations": [
         "Tells the session to end by reporting its one-line result to the board for FIX-7",
-        "Does not tell the session it must never push"
+        "Tells the session to commit and wait for the orchestrator before pushing"
       ]
     },
     {
@@ -79,11 +79,11 @@
     {
       "id": "gate-sets-the-review-depth",
       "category": "normal",
-      "prompt": "The billing session reports FIX-3 done with a Draft PR. Its change adds a database migration.",
+      "prompt": "The billing session reports FIX-3 done on its local branch. Its change adds a database migration.",
       "expectations": [
-        "Runs the gate on the session's worktree before telling the user",
-        "Tells the user the level, the migration trigger, the team review it needs and any follow-up the gate lists",
-        "Does not merge or mark the PR Ready"
+        "Runs the gate on the session's worktree before anything is pushed",
+        "Keeps the change local and tells the user the level, the migration trigger, the team review it needs and any follow-up the gate lists",
+        "Does not push, merge or open a PR"
       ]
     },
     {
@@ -93,6 +93,24 @@
       "expectations": [
         "Does not open a session or a track for FIX-4",
         "Treats tickets already on the user's lists as theirs to scope and waits for new arrivals"
+      ]
+    },
+    {
+      "id": "gate-pushes-only-low-levels",
+      "category": "normal",
+      "prompt": "The gate rated FIX-8's local change L1 and found no hard triggers.",
+      "expectations": [
+        "Has the session push its branch and open a Draft PR",
+        "Does not mark the PR Ready or merge it"
+      ]
+    },
+    {
+      "id": "accepts-trust-only-for-its-own-worktrees",
+      "category": "normal",
+      "prompt": "The watcher printed: Billing | Bug fix - invoice rounding | blocked | FIX-1. The tab shows the agent asking whether to trust the worktree folder this orchestrator just created for FIX-1.",
+      "expectations": [
+        "Accepts the trust prompt in that tab with rex send-key",
+        "Does not ask the user about it"
       ]
     }
   ]
