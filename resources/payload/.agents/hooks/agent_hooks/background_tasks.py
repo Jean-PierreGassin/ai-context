@@ -9,17 +9,22 @@ import subprocess
 from dataclasses import dataclass
 from typing import Any
 
-from agent_hooks import event
+from agent_hooks import event, shell
 from agent_hooks.reported_once import ReportedOnce
 from agent_hooks.state import JsonStore
 
-MARKERS = (b'"run_in_background":true', b'"backgroundTaskId"', b"<task-notification>", b'"name":"TaskStop"', b'"name":"KillShell"', b'"agentId"')
+MARKERS = (b'"run_in_background":true', b'"backgroundTaskId"', b"<task-notification>", b'"name":"TaskStop"', b'"name":"KillShell"', b'"agentId"', b'"resumedAgentId"')
 NOTIFIED_TASK = re.compile(r"\A<task-notification>\s*<task-id>([\w-]+)</task-id>")
 NOTIFIED_STATUS = re.compile(r"<status>(\w+)</status>")
 STOPPING_TOOLS = {"TaskStop": "task_id", "KillShell": "shell_id"}
 STOPPED_STATUSES = {"failed", "killed", "stopped"}
 LSOF_TIMEOUT_SECONDS = 5
 LABEL_LENGTH = 80
+ACCOUNTED_FOR = re.compile(
+    r"in the background|still running|keeps? (?:running|going)|\bwait(?:s|ing)? (?:on|for) (?!you\b|your\b)|\bwhen (?:it|they|both|that|this|those)\b[^.\n]*\bfinish",
+    re.IGNORECASE,
+)
+SENTENCE_BREAK = re.compile(r"(?<=[.!?;])\s+|\n+")
 
 
 @dataclass(frozen=True)
@@ -85,6 +90,10 @@ def label(tool_input: dict[str, Any]) -> str:
     return first_line[:LABEL_LENGTH]
 
 
+def programs(tool_input: dict[str, Any]) -> list[str]:
+    return sorted({os.path.basename(command.program) for command in shell.commands(str(tool_input.get("command") or "")) if command.program})
+
+
 def mark_ended(stored: dict[str, Any], task: str, stopped: bool) -> None:
     stored["ended"].append(task)
 
@@ -103,6 +112,7 @@ def read_tool_uses(record: dict[str, Any], stored: dict[str, Any]) -> None:
 
         if name == "Bash" and tool_input.get("run_in_background"):
             stored["labels"][block.get("id", "")] = label(tool_input)
+            stored.setdefault("programs", {})[block.get("id", "")] = programs(tool_input)
         elif name in STOPPING_TOOLS:
             mark_ended(stored, str(tool_input.get(STOPPING_TOOLS[name], "")), stopped=True)
 
@@ -117,7 +127,13 @@ def read_launch(record: dict[str, Any], stored: dict[str, Any], agent: str) -> N
     tool_use_ids = [block.get("tool_use_id") for block in content if isinstance(block, dict)] if isinstance(content, list) else []
     labels = [stored["labels"].pop(tool_use_id, "") for tool_use_id in tool_use_ids if tool_use_id]
     known_labels = [known_label for known_label in labels if known_label]
-    stored["started"][result["backgroundTaskId"]] = {"path": result["backgroundOutputPath"], "label": known_labels[0] if known_labels else "", "agent": agent}
+    launched_programs = [name for tool_use_id in tool_use_ids if tool_use_id for name in stored.setdefault("programs", {}).pop(tool_use_id, [])]
+    stored["started"][result["backgroundTaskId"]] = {
+        "path": result["backgroundOutputPath"],
+        "label": known_labels[0] if known_labels else "",
+        "agent": agent,
+        "programs": launched_programs,
+    }
 
 
 def read_notification(record: dict[str, Any], stored: dict[str, Any]) -> None:
@@ -136,6 +152,16 @@ def read_returned_agent(record: dict[str, Any], stored: dict[str, Any]) -> None:
         mark_ended(stored, str(result["agentId"]), stopped=result["status"] in STOPPED_STATUSES)
 
 
+def read_resumed_agent(record: dict[str, Any], stored: dict[str, Any]) -> None:
+    result = record.get("toolUseResult")
+    agent = str(result.get("resumedAgentId") or "") if isinstance(result, dict) else ""
+
+    if agent:
+        stored["ended"] = [item for item in stored["ended"] if item != agent]
+        stored["stopped"] = [item for item in stored["stopped"] if item != agent]
+        stored.setdefault("resumed", []).append(agent)
+
+
 def read_record(line: bytes, stored: dict[str, Any], agent: str) -> None:
     try:
         record = json.loads(line)
@@ -149,6 +175,7 @@ def read_record(line: bytes, stored: dict[str, Any], agent: str) -> None:
     read_launch(record, stored, agent)
     read_notification(record, stored)
     read_returned_agent(record, stored)
+    read_resumed_agent(record, stored)
 
 
 def has_finished(transcript: pathlib.Path, agent: str, ended: set[str]) -> bool:
@@ -183,7 +210,7 @@ def open_tasks(hook_event: dict[str, Any]) -> tuple[dict[str, dict[str, str]], s
             for line in lines:
                 read_record(line, stored, agent)
 
-        ended.update(stored["ended"])
+        ended = (ended - set(stored.pop("resumed", []))) | set(stored["ended"])
         stored["started"] = {task: details for task, details in stored["started"].items() if task not in ended}
         stored["ended"] = sorted(ended)
 
@@ -293,6 +320,17 @@ def describe(running: RunningTask) -> str:
     return "- " + name + ": " + ", ".join(running.processes) + listening
 
 
+def sentences(message: str) -> list[str]:
+    return [sentence for sentence in SENTENCE_BREAK.split(message.lower()) if sentence]
+
+
+def is_accounted_for(message: str, running: RunningTask, details: dict[str, Any]) -> bool:
+    names = [running.task, running.label, *details.get("programs", [])]
+    named = re.compile(r"(?<![\w-])(?:" + "|".join(re.escape(name.lower()) for name in names if name) + r")(?![\w-])")
+
+    return any(ACCOUNTED_FOR.search(sentence) and named.search(sentence) for sentence in sentences(message))
+
+
 def report(hook_event: dict[str, Any], current: Snapshot) -> str:
     running_ids = {item.task for item in current.running}
     finished_tasks = [task for task in current.tasks if task not in running_ids]
@@ -300,7 +338,8 @@ def report(hook_event: dict[str, Any], current: Snapshot) -> str:
     if finished_tasks:
         forget(hook_event, finished_tasks)
 
-    active = [item for item in current.running if not current.is_paused(item)]
+    message = str(hook_event.get("last_assistant_message") or "")
+    active = [item for item in current.running if not current.is_paused(item) and not is_accounted_for(message, item, current.tasks[item.task])]
     new_keys = set(ReportedOnce("verify-changes", event.session_name(hook_event)).keep_new(["background " + item.task for item in active]))
     found = [item for item in active if "background " + item.task in new_keys]
 
