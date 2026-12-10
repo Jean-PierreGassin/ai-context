@@ -19,6 +19,7 @@ from agent_hooks import event, locations, repository, state
 
 HOOK_NAME = "session-name"
 TAB_LOCK_NAME = "agent-tab"
+ALREADY_IN_AREA = "already in the area session"
 REX_TIMEOUT_SECONDS = 3
 UNIX_SERVER = "unix://"
 PART_COUNT = 3
@@ -365,11 +366,30 @@ def rename_rex(session_id: str, name: str) -> str:
     renamed_tab = renamed("window", "rename", rex_window, tab_label(name))
     area = store(session_id).update(lambda stored: stored_area(stored, os.getcwd()))
     named_area = "" if area else listed_area(name_area(name))
+    named_reply = named_area_reply(session_id, named_area, renamed_tab) if named_area else ""
 
-    if named_area and placed(session_id, named_area):
-        moved = " Renamed the Rex tab and moved it" if renamed_tab else " Rex refused the tab label, but the tab moved"
+    return named_reply or area_label_reply(location, area, renamed_tab)
 
-        return moved + " into the " + json.dumps(named_area) + " session."
+
+def named_area_reply(session_id: str, area: str, renamed_tab: bool) -> str:
+    outcome = placed(session_id, area)
+
+    if outcome == ALREADY_IN_AREA:
+        tab = " Renamed the Rex tab" if renamed_tab else " Rex refused the tab label"
+
+        return tab + "; it is already in the " + json.dumps(area) + " session."
+
+    return moved_reply(area, renamed_tab, outcome) if outcome else ""
+
+
+def moved_reply(area: str, renamed_tab: bool, closed: str) -> str:
+    moved = " Renamed the Rex tab and moved it" if renamed_tab else " Rex refused the tab label, but the tab moved"
+
+    return moved + " into the " + json.dumps(area) + " session and " + closed + "."
+
+
+def area_label_reply(location: dict[str, Any], area: str, renamed_tab: bool) -> str:
+    rex_session = str(location.get("session_id") or "")
 
     if not may_label_session(location, area):
         return " Renamed the Rex tab; the session label stays as it is." if renamed_tab else " Rex refused the tab label; carry on with the task."
@@ -378,9 +398,7 @@ def rename_rex(session_id: str, name: str) -> str:
     closed = moved_tab(location, home)
 
     if closed:
-        moved = " Renamed the Rex tab and moved it" if renamed_tab else " Rex refused the tab label, but the tab moved"
-
-        return moved + " into the " + json.dumps(area) + " session and " + closed + "."
+        return moved_reply(area, renamed_tab, closed)
 
     renamed_session = renamed("session", "rename", rex_session, area)
     outcomes = {
@@ -415,34 +433,34 @@ def on_cwd_change(hook_event: dict[str, Any]) -> None:
         placed(session_id, area)
 
 
-def placed(session_id: str, area: str) -> bool:
+def placed(session_id: str, area: str) -> str:
     stored = store(session_id).load()
 
     if stored.get("start_area") != "" or stored.get("placed_area"):
-        return False
+        return ""
 
     lock_path = locations.state_directory(TAB_LOCK_NAME) / "lock"
     lock_path.parent.mkdir(parents=True, exist_ok=True)
 
     with open(lock_path, "w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        is_placed = placed_tab(area)
+        outcome = placed_tab(area)
 
-    if is_placed:
+    if outcome:
         store(session_id).merge({"area": area, "placed_area": area})
 
-    return is_placed
+    return outcome
 
 
-def placed_tab(area: str) -> bool:
+def placed_tab(area: str) -> str:
     location = rex_location()
     rex_session = str(location.get("session_id") or "")
 
     if not rex_session:
-        return False
+        return ""
 
     if is_area_label(rex_session_view(location).get("label"), area):
-        return True
+        return ALREADY_IN_AREA
 
     home = area_session(area, rex_session)
 
@@ -450,7 +468,7 @@ def placed_tab(area: str) -> bool:
         created = rex_json("new", area, "--shell=none", "--json", "--", "/usr/bin/true")
         home = str(created.get("session_id") or "")
 
-    return bool(moved_tab(location, home))
+    return moved_tab(location, home)
 
 
 def close_if_empty(location: dict[str, Any], rex_session: str) -> str:
