@@ -169,7 +169,7 @@ def parser() -> argparse.ArgumentParser:
     track.add_argument("--worktree", dest="worktrees", action="append", default=[])
     track.add_argument("--scratch", action="append", default=[])
     track.add_argument("--pr", dest="pull_requests", action="append", default=[])
-    show_parser = subcommands.add_parser("show", help="print every track, or one area's")
+    show_parser = subcommands.add_parser("show", help="print every track and open tab, or one area's")
     show_parser.add_argument("area", nargs="?", type=area_name)
     report = subcommands.add_parser("report", help="record a session's one-line result on its track")
     report.add_argument("area", type=area_name)

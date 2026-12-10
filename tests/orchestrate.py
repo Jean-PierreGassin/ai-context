@@ -276,7 +276,7 @@ class OrchestrateTests(unittest.TestCase):
         shown = self.run_script("board.py", "show", "BILLING ")
         status = self.run_script("sessions.py", "status", "Billing")
 
-        self.assertEqual(shown.stdout.splitlines()[:2], ["billing", "  FIX-1 | Invoice rounding"])
+        self.assertEqual(shown.stdout, "billing\n  FIX-1 | Invoice rounding\n  tab Bug fix - invoice rounding | FIX-1 | -s session:area -w window:added\n")
         self.assertEqual(status.stdout, "billing | Bug fix - invoice rounding | idle | FIX-1\n")
 
     def test_drop_removes_a_track_and_refuses_an_unknown_one(self) -> None:
