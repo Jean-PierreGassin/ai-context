@@ -20,6 +20,9 @@ from agent_hooks import event, locations, repository, state
 HOOK_NAME = "session-name"
 TAB_LOCK_NAME = "agent-tab"
 ALREADY_IN_AREA = "already in the area session"
+LABELLED_IN_PLACE = "labelled its own session"
+GATHERED = "gathered the area session's tabs"
+GATHER_LEFT_OPEN = "left the area session open"
 REX_TIMEOUT_SECONDS = 3
 UNIX_SERVER = "unix://"
 PART_COUNT = 3
@@ -189,7 +192,7 @@ def ask(session_id: str, area: str) -> str:
         "It is named once and keeps that name. Format: " + FORMAT + ", such as " + EXAMPLES + ". " + RULES + area_hint + " "
         "It sets the session title and, inside a terminal multiplexer it knows, the tab label `<Kind> - <what it does>` "
         "and, for a session that still has the label Rex generated, the session label to the area, "
-        "or moves the tab into the session that already carries the area. "
+        "or joins the tab with the session that already carries the area. "
         "Do not rename the session or tab any other way. Run, with your name in place of the example, quoted for the shell: `" + command + "`"
     )
 
@@ -379,7 +382,18 @@ def named_area_reply(session_id: str, area: str, renamed_tab: bool) -> str:
 
         return tab + "; it is already in the " + json.dumps(area) + " session."
 
-    return moved_reply(area, renamed_tab, outcome) if outcome else ""
+    return placed_reply(area, renamed_tab, outcome) if outcome else ""
+
+
+def placed_reply(area: str, renamed_tab: bool, outcome: str) -> str:
+    tab = " Renamed the Rex tab and" if renamed_tab else " Rex refused the tab label, but"
+    replies = {
+        LABELLED_IN_PLACE: tab + " labelled its session " + json.dumps(area) + ".",
+        GATHERED: tab + " brought the " + json.dumps(area) + " session's tabs into this one, now labelled " + json.dumps(area) + ".",
+        GATHER_LEFT_OPEN: tab + " brought tabs from the " + json.dumps(area) + " session into this one, but left the " + json.dumps(area) + " session open.",
+    }
+
+    return replies.get(outcome) or moved_reply(area, renamed_tab, outcome)
 
 
 def moved_reply(area: str, renamed_tab: bool, closed: str) -> str:
@@ -395,10 +409,10 @@ def area_label_reply(location: dict[str, Any], area: str, renamed_tab: bool) -> 
         return " Renamed the Rex tab; the session label stays as it is." if renamed_tab else " Rex refused the tab label; carry on with the task."
 
     home = area_session(area, rex_session)
-    closed = moved_tab(location, home)
+    closed = kept_in_place(location, home, area) if home and is_alone(location) else moved_tab(location, home)
 
     if closed:
-        return moved_reply(area, renamed_tab, closed)
+        return placed_reply(area, renamed_tab, closed)
 
     renamed_session = renamed("session", "rename", rex_session, area)
     outcomes = {
@@ -464,11 +478,43 @@ def placed_tab(area: str) -> str:
 
     home = area_session(area, rex_session)
 
+    if is_alone(location):
+        return kept_in_place(location, home, area)
+
     if not home:
         created = rex_json("new", area, "--shell=none", "--json", "--", "/usr/bin/true")
         home = str(created.get("session_id") or "")
 
     return moved_tab(location, home)
+
+
+def window_ids(view: dict[str, Any]) -> list[str]:
+    return [str(window.get("window_id")) for window in view.get("windows") or [] if isinstance(window, dict)]
+
+
+def is_alone(location: dict[str, Any]) -> bool:
+    return window_ids(rex_session_view(location)) == [str(location.get("window_id") or "")]
+
+
+def kept_in_place(location: dict[str, Any], home: str, area: str) -> str:
+    """Make a lone tab's own session the area session, so the tab the user is watching never moves or loses focus."""
+    rex_session = str(location.get("session_id") or "")
+    rex_window = str(location.get("window_id") or "")
+
+    if home:
+        for window in window_ids(rex_json("session", "inspect", home, "--json")):
+            if not renamed("window", "move", "-s", home, window, "--to", rex_session, "--before", rex_window):
+                return GATHER_LEFT_OPEN
+
+        left = rex_json("session", "inspect", home, "--json")
+
+        if left.get("session_id") != home or left.get("windows") or not renamed("session", "kill", home):
+            return GATHER_LEFT_OPEN
+
+    if not renamed("session", "rename", rex_session, area):
+        return ""
+
+    return GATHERED if home else LABELLED_IN_PLACE
 
 
 def close_if_empty(location: dict[str, Any], rex_session: str) -> str:

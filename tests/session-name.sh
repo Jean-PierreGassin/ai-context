@@ -57,7 +57,10 @@ if [ "$1 $2" = "session list" ]; then
   exit 0
 fi
 if [ "$1 $2" = "session inspect" ]; then
+  # The agent's session holds its tab window:w1 plus REX_STUB_WINDOWS others until w1 moves out;
+  # any other session holds REX_STUB_HOME_WINDOWS tabs window:h1... until they move out.
   inspected="$3"
+  moved_out=0
   while read -r call; do
     case "$call" in
       "window move"*)
@@ -65,12 +68,20 @@ if [ "$1 $2" = "session inspect" ]; then
         [ "$REX_STUB_AFTER_MOVE" = other ] && inspected=session:other
         ;;
     esac
+    case "$call" in
+      "window move -s $3 "*) moved_out=$((moved_out + 1)) ;;
+    esac
   done <"$REX_STUB_CALLS"
   printf '{"session_id":"%s","label":"%s","windows":[' "$inspected" "$REX_STUB_LABEL"
-  index=1
-  while [ "$index" -le "$REX_STUB_WINDOWS" ]; do
-    [ "$index" -gt 1 ] && printf ','
-    printf '{"window_id":"window:w%s"}' "$index"
+  if [ "$3" = "$REX_STUB_SESSION" ]; then
+    prefix=w first=$((moved_out + 1)) last=$((REX_STUB_WINDOWS + 1))
+  else
+    prefix=h first=$((moved_out + 1)) last="${REX_STUB_HOME_WINDOWS:-1}"
+  fi
+  index="$first"
+  while [ "$index" -le "$last" ]; do
+    [ "$index" -gt "$first" ] && printf ','
+    printf '{"window_id":"window:%s%s"}' "$prefix" "$index"
     index=$((index + 1))
   done
   printf ']}\n'
@@ -328,11 +339,12 @@ saved_label session:spare calm-reef 1
 area_sessions='{"sessions":[{"session_id":"session:spare","label":"calm-reef"},{"session_id":"session:home","label":"Order-Book"}]}'
 REX_STUB_SESSION=session:spare rex_start block:spare spare
 : >"$rex_calls"
-expect 'a new session whose area already has a session moves its tab there and closes the empty one' \
-  $'^0\n.*moved it into the "Order-Book" session and closed the empty one' \
+expect 'a new lone session whose area already has a session takes in its tabs instead of moving away' \
+  $'^0\n.*brought the "Order-Book" session.s tabs into this one, now labelled "Order-Book"' \
   "$(REX_STUB_SESSION=session:spare REX_STUB_WINDOWS=0 REX_STUB_SESSIONS="$area_sessions" rex_name block:spare spare 'Order book - Review - checking the totals change')"
-expect 'the tab moves to the area session and the emptied session ends' \
-  $'^window rename window:w1 Review - checking the totals change\nwindow move -s session:spare window:w1 --to session:home --focus\nsession kill session:spare$' "$(cat "$rex_calls")"
+expect 'the area tabs move in, the emptied area session ends and this session takes the area label' \
+  $'^window rename window:w1 Review - checking the totals change\nwindow move -s session:home window:h1 --to session:spare --before window:w1\nsession kill session:home\nsession rename session:spare Order-Book$' \
+  "$(cat "$rex_calls")"
 
 for after_move in fail other; do
   saved_label "session:unsure-$after_move" calm-reef 1
@@ -342,7 +354,7 @@ for after_move in fail other; do
     rex_name block:unsure "unsure-$after_move" 'Order book - Chore - raising the limit')"
   expect "a session whose inspect after the move gives '$after_move' is moved from" '^window move ' "$(grep '^window move' "$rex_calls")"
   expect "a session whose inspect after the move gives '$after_move' is never ended" '^0$' "$(grep -c 'session kill' "$rex_calls" || true)"
-  expect "a session whose inspect after the move gives '$after_move' is reported as left open" 'left the old session open' "$unsure_output"
+  expect "a session whose inspect after the move gives '$after_move' is reported as left open" 'left the "Order-Book" session open' "$unsure_output"
 done
 
 saved_label session:busy calm-reef 1
@@ -430,8 +442,8 @@ cwd_change() {
 REX_STUB_SESSION=session:task rex_start block:task task
 : >"$rex_calls"
 REX_STUB_SESSION=session:task REX_STUB_WINDOWS=0 REX_STUB_SESSIONS="$area_sessions" cwd_change task "$repositories/order-book" block:task
-expect 'an agent started outside any area moves its tab into the session of the area it enters and closes the emptied one' \
-  $'^window move -s session:task window:w1 --to session:home --focus\nsession kill session:task$' "$(cat "$rex_calls")"
+expect 'a lone agent started outside any area keeps its tab and takes in the session of the area it enters' \
+  $'^window move -s session:home window:h1 --to session:task --before window:w1\nsession kill session:home\nsession rename session:task Order-Book$' "$(cat "$rex_calls")"
 expect 'the ask then names the area it entered' 'area for this repository is .Order-Book.[.]' "$(prompt task)"
 
 : >"$rex_calls"
@@ -443,9 +455,8 @@ REX_STUB_SESSION=session:lone rex_start block:lone lone
 REX_STUB_SESSION=session:lone cwd_change lone "$temporary_root" block:lone
 expect 'a folder outside any repository moves nothing' '^$' "$(cat "$rex_calls")"
 REX_STUB_SESSION=session:lone REX_STUB_WINDOWS=0 cwd_change lone "$repositories/worktrees/fix-rounding" block:lone
-expect 'without a session for the area, one is created for the tab, using the area of the main checkout' \
-  $'^new Order-Book --shell=none --json -- /usr/bin/true\nwindow move -s session:lone window:w1 --to session:created --focus\nsession kill session:lone$' \
-  "$(cat "$rex_calls")"
+expect 'without a session for the area, a lone tab labels its own session, using the area of the main checkout' \
+  $'^session rename session:lone Order-Book$' "$(cat "$rex_calls")"
 
 REX_STUB_SESSION=session:busy-task rex_start block:busy-task busy-task
 : >"$rex_calls"
@@ -545,7 +556,8 @@ REX_STUB_SESSION=session:lowercase rex_start block:lowercase lowercase
 : >"$rex_calls"
 REX_STUB_SESSION=session:lowercase REX_STUB_WINDOWS=0 REX_STUB_SESSIONS="$lowercase_sessions" cwd_change lowercase "$repositories/order-book" block:lowercase
 expect 'a session labelled with the area in another case is the area session' \
-  $'^window move -s session:lowercase window:w1 --to session:lowercase-home --focus\nsession kill session:lowercase$' "$(cat "$rex_calls")"
+  $'^window move -s session:lowercase-home window:h1 --to session:lowercase --before window:w1\nsession kill session:lowercase-home\nsession rename session:lowercase Order-Book$' \
+  "$(cat "$rex_calls")"
 
 REX_STUB_SESSION=session:in-lowercase rex_start block:in-lowercase in-lowercase
 : >"$rex_calls"
@@ -562,10 +574,10 @@ REX_STUB_SESSION=session:named rex_start block:named named
 : >"$rex_calls"
 named_output="$(REX_STUB_SESSION=session:named REX_STUB_WINDOWS=0 REX_STUB_SESSIONS="$storefront_sessions" \
   rex_name block:named named 'StoreFront - Investigation - checking the basket')"
-expect 'outside a repository a name whose area is listed, in any case, moves the tab into that area session' \
-  $'^0\n.*moved it into the "Storefront" session and closed the empty one[.]$' "$named_output"
-expect 'the tab is renamed, moved into the area session and the emptied session ends' \
-  $'^window rename window:w1 Investigation - checking the basket\nwindow move -s session:named window:w1 --to session:storefront-home --focus\nsession kill session:named$' \
+expect 'outside a repository a name whose area is listed, in any case, joins the lone tab with that area session' \
+  $'^0\n.*brought the "Storefront" session.s tabs into this one, now labelled "Storefront"[.]$' "$named_output"
+expect 'the tab is renamed and stays, the area tabs move in and the emptied area session ends' \
+  $'^window rename window:w1 Investigation - checking the basket\nwindow move -s session:storefront-home window:h1 --to session:named --before window:w1\nsession kill session:storefront-home\nsession rename session:named Storefront$' \
   "$(cat "$rex_calls")"
 : >"$rex_calls"
 REX_STUB_SESSION=session:storefront-home REX_STUB_SESSIONS="$storefront_sessions" cwd_change named "$repositories/order-book" block:named
@@ -595,6 +607,30 @@ REX_STUB_SESSION=session:unlisted-name REX_STUB_SESSIONS="$storefront_sessions" 
   rex_name block:unlisted-name unlisted-name 'Rex - Investigation - checking the hook' >/dev/null
 expect 'outside a repository a name whose area is not listed names only the tab' \
   $'^window rename window:w1 Investigation - checking the hook$' "$(cat "$rex_calls")"
+
+REX_STUB_SESSION=session:task-tab rex_start block:task-tab task-tab
+: >"$rex_calls"
+task_tab_output="$(REX_STUB_SESSION=session:task-tab REX_STUB_WINDOWS=0 REX_STUB_HOME_WINDOWS=2 REX_STUB_SESSIONS="$storefront_sessions" \
+  rex_name block:task-tab task-tab 'Storefront - Bug fix - fixing the basket')"
+expect 'a lone task tab stays in its own session, which takes in the area session tabs and then its label' \
+  $'^window rename window:w1 Bug fix - fixing the basket\nwindow move -s session:storefront-home window:h1 --to session:task-tab --before window:w1\nwindow move -s session:storefront-home window:h2 --to session:task-tab --before window:w1\nsession kill session:storefront-home\nsession rename session:task-tab Storefront$' \
+  "$(cat "$rex_calls")"
+expect 'a lone task tab is reported as staying put' \
+  $'^0\n.*Renamed the Rex tab and brought the "Storefront" session.s tabs into this one, now labelled "Storefront"[.]$' "$task_tab_output"
+
+REX_STUB_SESSION=session:first-task rex_start block:first-task first-task
+: >"$rex_calls"
+first_task_output="$(REX_STUB_SESSION=session:first-task REX_STUB_WINDOWS=0 rex_name block:first-task first-task 'Storefront - Feature - adding a basket note')"
+expect 'a lone task tab with no area session yet labels its own session instead of moving' \
+  $'^window rename window:w1 Feature - adding a basket note\nsession rename session:first-task Storefront$' "$(cat "$rex_calls")"
+expect 'a lone task tab that only labelled its session says so' $'^0\n.*Renamed the Rex tab and labelled its session "Storefront"[.]$' "$first_task_output"
+
+REX_STUB_SESSION=session:stuck-task rex_start block:stuck-task stuck-task
+: >"$rex_calls"
+stuck_output="$(REX_STUB_SESSION=session:stuck-task REX_STUB_WINDOWS=0 REX_STUB_AFTER_MOVE=other REX_STUB_SESSIONS="$storefront_sessions" \
+  rex_name block:stuck-task stuck-task 'Storefront - Chore - tidying the basket')"
+expect 'an area session that cannot be confirmed empty is never ended or relabelled away' '^0$' "$(grep -c 'session kill\|session rename' "$rex_calls" || true)"
+expect 'an area session left running is reported as left open' 'left the "Storefront" session open' "$stuck_output"
 rm "$areas_file"
 
 if ((failures > 0)); then
