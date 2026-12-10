@@ -106,6 +106,7 @@ record_change() {
     case "$change_message" in
       *CLAUDE.md*) record_planned_target 'Claude instructions' "${change_message##* }" ;;
       *AGENTS.md*) record_planned_target 'Shared instructions' "${change_message##* }" ;;
+      */pre-push) record_planned_target 'Public repository guard' "${change_message##* }" ;;
       *\.agents/*)
         if [[ "$scope" == global ]]; then
           record_planned_target 'Shared skills and hooks' "$home_display/.agents/"

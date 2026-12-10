@@ -34,6 +34,7 @@ Usage:
   ai-context linters hooks [directory]
   ai-context linters warm [directory]
   ai-context hooks status
+  ai-context guard enable <path>
   ai-context help [command]
 
 Install targets the current project by default. Existing configuration is merged,
@@ -121,6 +122,16 @@ durations. Hooks configured in the global and current project Claude settings
 that have not run in the last week are listed.
 EOF
       ;;
+    guard)
+      cat <<'EOF'
+Usage: ai-context guard enable <path>
+
+List the repository at <path> for the public repository guard and, when its
+origin is public or its visibility is unknown, place a pre-push hook that refuses
+pushes carrying terms from the public-denylist. An existing pre-push hook keeps
+running after it. Global installs place the hook in every listed repository.
+EOF
+      ;;
     *) fail "unknown help topic: $1" ;;
   esac
 }
@@ -170,6 +181,13 @@ case "$command_name" in
     [[ $# -eq 1 && "$1" == status ]] || fail 'usage: ai-context hooks status'
     exec python3 -I -X pycache_prefix="${XDG_CACHE_HOME:-$HOME/.cache}/agent-hooks" "$repository_root/scripts/hook_status.py" \
       --settings "$HOME/.claude/settings.json" --settings "$caller_dir/.claude/settings.json"
+    ;;
+  guard)
+    [[ "${1:-}" != help && "${1:-}" != -h && "${1:-}" != --help ]] || {
+      usage_command guard
+      exit 0
+    }
+    exec "$repository_root/scripts/guard.sh" "$@"
     ;;
   install | doctor | history | rollback) ;;
   *) fail "unknown command: $command_name" ;;

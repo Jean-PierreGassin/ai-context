@@ -27,7 +27,7 @@ def skips_hooks(command: shell.SimpleCommand) -> bool:
 def main(arguments: list[str]) -> int:
     command = event.command(event.read_event())
 
-    if any(skips_hooks(simple_command) for simple_command in shell.commands(command)):
+    if any(skips_hooks(simple_command) for simple_command in shell.nested_commands(command)):
         event.deny(REASON)
 
     return 0

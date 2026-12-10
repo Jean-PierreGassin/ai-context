@@ -126,6 +126,12 @@
             "command": "sh \"$CLAUDE_PROJECT_DIR/.agents/hooks/release-gate.sh\"",
             "timeout": 5,
             "onFailure": "block"
+          },
+          {
+            "type": "command",
+            "command": "sh \"$CLAUDE_PROJECT_DIR/.agents/hooks/public-repo-guard.sh\"",
+            "timeout": 15,
+            "onFailure": "block"
           }
         ]
       },

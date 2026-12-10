@@ -2,7 +2,7 @@
 input="$(cat)"
 
 case "$input" in
-  *git*) ;;
+  *[gG][iI][tT]*) ;;
   *)
     . "$(dirname -- "$0")/log-run.sh"
     log_run block-no-verify skipped "$input"

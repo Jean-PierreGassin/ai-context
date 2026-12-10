@@ -15,8 +15,8 @@ RETENTION_SECONDS = 30 * 24 * 60 * 60
 
 
 class JsonStore:
-    def __init__(self, hook_name: str, name: str) -> None:
-        self.directory = locations.state_directory(hook_name)
+    def __init__(self, hook_name: str, name: str, directory: pathlib.Path | None = None) -> None:
+        self.directory = directory or locations.state_directory(hook_name)
         self.path = self.directory / (name + ".json")
         self.lock_path = self.directory / (name + ".lock")
 

@@ -10,6 +10,7 @@ from agent_hooks import andon, locations, patterns
 HOOK_PATH = pathlib.Path(__file__).resolve().parents[1] / "verify-changes.sh"
 HANDOFF_COMMAND = "sh " + shlex.quote(str(HOOK_PATH)) + " handoff"
 AFTER_EDITS = "after-edits"
+LINK_LABEL = re.compile(r"\[([^\]\n]+)\]\(")
 
 
 @dataclass(frozen=True)
@@ -33,10 +34,19 @@ def load_response_rules() -> list[ResponseRule]:
     return rules
 
 
-def response_rules_report(message: str, rules: list[ResponseRule], has_edits: bool) -> str:
+def linked_labels(message: str) -> list[str]:
+    return LINK_LABEL.findall(message)
+
+
+def is_broken(rule: ResponseRule, text: str, labels: list[str]) -> bool:
+    return any(not any(match.group(0) in label for label in labels) for match in rule.expression.finditer(text))
+
+
+def response_rules_report(message: str, rules: list[ResponseRule], has_edits: bool, linked_earlier: list[str]) -> str:
     readable_text = andon.prose(message)
+    labels = [*linked_earlier, *linked_labels(message)]
     applicable_rules = [rule for rule in rules if has_edits or not rule.is_after_edits]
-    broken_rules = [rule.name for rule in applicable_rules if rule.expression.search(readable_text)]
+    broken_rules = [rule.name for rule in applicable_rules if is_broken(rule, readable_text, labels)]
 
     if not broken_rules:
         return ""
