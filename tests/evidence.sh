@@ -190,6 +190,56 @@ run "ls $project/screens/cart-old.png"
 tool Read "$(jq -nc --arg path "$project/screens/cart-old.png" '{file_path: $path}')" 'image'
 expect 'reading an image that was only listed does not count' '"decision": "block".*Cart.vue' "$(stop 'Done: `cart-old.png` shows the new total.')"
 
+start behaviour-test-script
+edit "$project/tools/parse.py"
+run 'python3 tests/parse.py'
+expect 'a test script sharing the changed file name does not count' '"decision": "block".*tools/parse.py' "$(stop 'Fixed: `python3 tests/parse.py` passes.')"
+
+start behaviour-sql-in-title
+edit "$project/app/order.py"
+run "gh pr create --title 'Select rows from the cart' --body x"
+expect 'SQL-like words in another command do not count' '"decision": "block".*app/order.py' "$(stop 'Fixed: `gh pr create` opened it.')"
+
+start behaviour-database-named-test
+edit "$project/app/order.py"
+run "mysql test -e 'select total from orders'" '42'
+expect 'a database named test still counts' '^$' "$(stop "Fixed: \`mysql test -e 'select total from orders'\` returns 42.")"
+
+start behaviour-linter-word-in-url
+edit "$project/app/order.py"
+run 'curl -s http://localhost:8000/products/black' '{"total": 42}'
+expect 'a linter name in a URL still counts' '^$' "$(stop 'Fixed: `curl -s http://localhost:8000/products/black` returns the total.')"
+
+start behaviour-unrelated-tool
+edit "$project/app/order.py"
+tool mcp__github__get_pull_request '{"number": 12}' '{}'
+tool mcp__notion__notion-fetch '{"id": "x"}' '{}'
+expect 'a code host or notes tool does not count' '"decision": "block".*app/order.py' "$(stop 'Fixed.')"
+
+start behaviour-screenshot-word
+edit "$project/app/order.py"
+run 'curl -s http://localhost:8000/api/orders/7' '{"total": 42}'
+expect 'the word screenshot does not cite a request' '"decision": "block".*Cite it' "$(stop 'Fixed. No screenshot needed.')"
+
+start behaviour-include-flag
+edit "$project/tools/parse.rb"
+run 'ruby -Ilib tools/parse.rb samples/order.json' 'total=42'
+expect 'an include flag is not an in-place edit' '^$' "$(stop 'Fixed: `ruby -Ilib tools/parse.rb samples/order.json` prints total=42.')"
+
+start behaviour-workflow-script
+edit "$project/.github/scripts/release.py"
+expect 'a script under .github is behaviour' '"decision": "block".*release.py' "$(stop 'Done.')"
+
+start behaviour-php-ending-in-test
+edit "$project/app/Contest.php"
+expect 'a PHP class ending in test is behaviour' '"decision": "block".*Contest.php' "$(stop 'Done.')"
+
+start ui-grepped-image
+edit "$project/src/components/Cart.vue"
+run "ls $project/screens | grep cart-old.png"
+tool Read "$(jq -nc --arg path "$project/screens/cart-old.png" '{file_path: $path}')" 'image'
+expect 'reading an image a search found does not count' '"decision": "block".*Cart.vue' "$(stop 'Done: `cart-old.png` shows the new total.')"
+
 start behaviour-earlier
 run 'curl -s http://localhost:8000/api/orders/7'
 edit "$project/app/order.py"

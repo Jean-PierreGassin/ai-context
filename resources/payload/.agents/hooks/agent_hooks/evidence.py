@@ -15,18 +15,17 @@ from agent_hooks.transcript import ToolCall, Transcript
 
 EDIT_TOOLS = {"Edit", "Write", "MultiEdit", "NotebookEdit"}
 DOCS = ["*.md", "*.mdx", "*.rst", "*.adoc", "*.txt", "*/docs/*", "*/license*", "*/changelog*"]
-TESTS = ["*/test/*", "*/tests/*", "*/spec/*", "*/__tests__/*", "*_test.*", "*.test.*", "*.spec.*", "*/test_*.py", "*test.php", "*_spec.rb"]
-CONFIG = [
-    *("*." + extension for extension in ("json", "yaml", "yml", "toml", "ini", "cfg", "conf", "lock")),
-    *("*/." + name for name in ("env*", "git*", "*rc", "*ignore", "editorconfig", "tool-versions", "node-version", "python-version")),
-]
+TESTS = ["*/test/*", "*/tests/*", "*/spec/*", "*/__tests__/*", "*_test.*", "*.test.*", "*.spec.*", "*/test_*.py", "*_spec.rb"]
+CASED_TESTS = ["*Test.php"]
+CONFIG = ["*." + extension for extension in ("json", "yaml", "yml", "toml", "ini", "cfg", "conf", "lock")]
+CONFIG_NAMES = [".env*", ".*rc", ".*ignore", ".gitattributes", ".gitmodules", ".editorconfig", ".tool-versions", ".node-version", ".python-version"]
 UI = [
     *("*." + extension for extension in ("vue", "svelte", "jsx", "tsx", "css", "scss", "sass", "less", "html", "htm", "twig", "erb", "hbs", "njk", "liquid")),
     *("*/" + folder + "/*" for folder in ("views", "templates", "components", "pages", "layouts")),
 ]
 VISUAL_TOOLS = r"screenshot|proof|capture"
-DATA_TOOLS = r"^mcp__.*(?:query|sql|database|navigate|request|fetch)"
-DATA_COMMANDS = r"\b(?:artisan|manage\.py|rake|tinker|verify-http\.py|verify-cli\.py)\b|\brails (?:runner|r)\b|\bselect\b.+\bfrom\b"
+DATA_TOOLS = r"^mcp__.*(?:sql|database|navigate|http|(?:run|execute)_?query)"
+DATA_COMMANDS = r"\b(?:artisan|manage\.py|rake|tinker|verify-http\.py|verify-cli\.py)\b|\brails (?:runner|r)\b"
 CLIENTS = {"curl", "wget", "xh", "http", "https", "mysql", "psql", "sqlite3", "mongosh", "mongo", "redis-cli", "duckdb", "clickhouse-client", "sqlcmd"}
 INTERPRETERS = {"sh", "bash", "zsh", "python", "python3", "node", "php", "ruby", "perl", "deno", "bun", "tsx", "ts-node", "go", "cargo", "java", "npx"}
 PACKAGE_RUNNERS = {"npm", "pnpm", "yarn", "bun"}
@@ -39,7 +38,7 @@ TEST_POSITIONS = 3
 TEXT_TOOLS = {"grep", "rg", "ag", "echo", "printf", "cat", "sed", "awk", "git", "head", "tail", "less", "jq", "ls", "find"}
 SYNTAX_CHECK_FLAGS = {"php": {"-l", "--syntax-check"}, "node": {"-c", "--check"}, "ruby": {"-c"}, "perl": {"-c"}, "sh": {"-n"}, "bash": {"-n"}, "zsh": {"-n"}}
 SYNTAX_CHECK_MODULES = {"py_compile", "compileall"}
-LISTING_PROGRAMS = {"ls", "stat", "file", "find", "du", "open", "cat", "identify", "exiftool", "mdls", "wc", "test"}
+NOT_PRODUCING = TEXT_TOOLS | {"stat", "file", "du", "open", "identify", "exiftool", "mdls", "wc", "test", "cp", "mv", "ln", "sort", "uniq", "xargs", "basename", "dirname", "realpath"}
 NOT_RUNTIME_SCRIPTS = re.compile(r"\b(?:lint|format|fmt|typecheck|type-check|check|build|test|dev|serve|start|watch|preview)\b")
 IMAGE = re.compile(r"[\w.@~+-]+\.(?:png|jpe?g|gif|webp)\b", re.IGNORECASE)
 SCREENSHOT_WORD = re.compile(r"screen ?shot|captured?\b", re.IGNORECASE)
@@ -47,7 +46,7 @@ TOKEN_SEPARATORS = re.compile(r"[\s'\"`=,;()]+")
 SHORTEST_TOKEN = 4
 FILES_NAMED = 3
 PACKAGE_RUN_OPERANDS = 2
-IN_PLACE_FLAG = re.compile(r"^-\w*i\w*$")
+IN_PLACE_FLAG = re.compile(r"^-[a-hj-zA-HJ-Z]*i[\w.]*$|^--in-place\b")
 EVIDENCE_LINE_PARTS = 3
 NEEDS = {"ui": "visual", "behaviour": "runtime"}
 
@@ -103,9 +102,12 @@ def matches(relative_path: str, globs: list[str]) -> bool:
 
 
 def file_kind(relative_path: str, found_patterns: Patterns) -> str:
-    kinds = [("docs", DOCS), ("tests", TESTS), ("config", CONFIG), ("ui", found_patterns.ui)]
+    name = os.path.basename(relative_path).lower()
+    is_test = matches(relative_path, TESTS) or any(fnmatch.fnmatchcase(relative_path, glob) for glob in CASED_TESTS)
+    is_config = matches(relative_path, CONFIG) or any(fnmatch.fnmatchcase(name, glob) for glob in CONFIG_NAMES)
+    kinds = [("docs", matches(relative_path, DOCS)), ("tests", is_test), ("config", is_config), ("ui", matches(relative_path, found_patterns.ui))]
 
-    return next((kind for kind, globs in kinds if matches(relative_path, globs)), "behaviour")
+    return next((kind for kind, matched in kinds if matched), "behaviour")
 
 
 def edited_file(call: ToolCall) -> str:
@@ -156,16 +158,29 @@ def is_syntax_check(program: str, arguments: list[str]) -> bool:
     return any(argument in flags for argument in arguments) or program.startswith("python") and any(argument in SYNTAX_CHECK_MODULES for argument in arguments)
 
 
-def is_runtime_command(words: list[str], found_patterns: Patterns, changed_names: set[str]) -> bool:
-    if not words or is_test_run(words) or any(os.path.basename(word) in LINTERS for word in words):
+def names_changed_file(word: str, changed_paths: set[str]) -> bool:
+    cleaned = word.removeprefix("./")
+
+    if "/" not in cleaned:
+        return any(os.path.basename(path) == cleaned for path in changed_paths)
+
+    return any(cleaned == path or cleaned.endswith("/" + path) or path.endswith("/" + cleaned) for path in changed_paths)
+
+
+def is_runtime_command(words: list[str], found_patterns: Patterns, changed_paths: set[str]) -> bool:
+    if not words:
         return False
 
     program = os.path.basename(words[0])
+    leading = [word for word in words if not word.startswith("-")][:TEST_POSITIONS]
 
-    if program in TEXT_TOOLS or is_syntax_check(program, words[1:]):
+    if program in CLIENTS:
+        return True
+
+    if program in TEXT_TOOLS or is_syntax_check(program, words[1:]) or is_test_run(words) or any(os.path.basename(word) in LINTERS for word in leading):
         return False
 
-    if program in CLIENTS or found_patterns.data_commands.search(" ".join(words)):
+    if found_patterns.data_commands.search(" ".join(words)):
         return True
 
     operands = [word for word in words[1:] if not word.startswith("-")]
@@ -177,12 +192,12 @@ def is_runtime_command(words: list[str], found_patterns: Patterns, changed_names
     if any(IN_PLACE_FLAG.match(word) for word in words[1:]):
         return False
 
-    is_runner = program in INTERPRETERS or program in changed_names
+    is_runner = program in INTERPRETERS or names_changed_file(words[0], changed_paths)
 
-    return is_runner and any(os.path.basename(word) in changed_names for word in words)
+    return is_runner and any(names_changed_file(word, changed_paths) for word in words)
 
 
-def is_runtime(call: ToolCall, found_patterns: Patterns, changed_names: set[str]) -> bool:
+def is_runtime(call: ToolCall, found_patterns: Patterns, changed_paths: set[str]) -> bool:
     command = call.tool_input.get("command")
 
     if not isinstance(command, str):
@@ -190,7 +205,7 @@ def is_runtime(call: ToolCall, found_patterns: Patterns, changed_names: set[str]
 
     simple_commands = shell.commands(command)
 
-    return any(is_runtime_command(unwrapped(simple.words), found_patterns, changed_names) for simple in simple_commands)
+    return any(is_runtime_command(unwrapped(simple.words), found_patterns, changed_paths) for simple in simple_commands)
 
 
 def is_visual_tool(call: ToolCall, found_patterns: Patterns) -> bool:
@@ -223,12 +238,12 @@ def produces_files(call: ToolCall) -> bool:
 
     programs = [os.path.basename(simple.words[0]) for simple in shell.commands(command) if simple.words]
 
-    return any(program not in LISTING_PROGRAMS for program in programs)
+    return any(program not in NOT_PRODUCING for program in programs)
 
 
 def last_edits(calls: list[ToolCall], found_patterns: Patterns, root_of: Callable[[str], str]) -> tuple[dict[tuple[str, str], tuple[int, str, str]], set[str]]:
     last = {}
-    changed_names = set()
+    changed_paths = set()
 
     for index, call in enumerate(calls):
         path = edited_file(call)
@@ -244,19 +259,19 @@ def last_edits(calls: list[ToolCall], found_patterns: Patterns, root_of: Callabl
             last[(root, kind)] = (index, relative_path, call.identifier)
 
         if kind == "behaviour":
-            changed_names.add(os.path.basename(relative_path))
+            changed_paths.add(relative_path)
 
-    return last, changed_names
+    return last, changed_paths
 
 
 def assess(found: Transcript, found_patterns: Patterns, root_of: Callable[[str], str] = repository_root) -> Assessment:
-    last, changed_names = last_edits(found.calls, found_patterns, root_of)
+    last, changed_paths = last_edits(found.calls, found_patterns, root_of)
     gaps = []
     evidence: dict[str, ToolCall] = {}
 
     for (root, kind), (index, relative_path, identifier) in sorted(last.items()):
         later = found.calls[index + 1 :]
-        counted = visual_calls(later, found_patterns) if kind == "ui" else [call for call in later if is_runtime(call, found_patterns, changed_names)]
+        counted = visual_calls(later, found_patterns) if kind == "ui" else [call for call in later if is_runtime(call, found_patterns, changed_paths)]
         evidence.update((call.identifier, call) for call in counted)
 
         if not counted:
@@ -282,12 +297,12 @@ def citation_tokens(call: ToolCall) -> set[str]:
     return {word for word in words if len(word) >= SHORTEST_TOKEN and not word.startswith("-")}
 
 
-def is_cited(message: str, evidence: list[ToolCall]) -> bool:
+def is_cited(message: str, evidence: list[ToolCall], found_patterns: Patterns) -> bool:
     spans = [message[start:end] for start, end in andon.markdown_code_spans(message)]
     tokens = {token for call in evidence for token in citation_tokens(call)}
     images = {image.lower() for call in evidence for image in IMAGE.findall(call_text(call))}
     named_in_text = any(token in message for token in tokens if "/" in token)
-    is_tool_capture = any(not IMAGE.search(call_text(call)) and call.name != "Read" for call in evidence)
+    is_tool_capture = any(is_visual_tool(call, found_patterns) and not IMAGE.search(call_text(call)) for call in evidence)
 
     if any(token in span for span in spans for token in tokens) or named_in_text or any(image in message.lower() for image in images):
         return True
@@ -330,7 +345,8 @@ def cite_report(claims: list[str]) -> str:
 
 def report(hook_event: dict[str, Any], claims: list[str], message: str) -> str:
     found = transcript.read(str(hook_event.get("transcript_path") or ""))
-    assessment = assess(found, load_patterns())
+    found_patterns = load_patterns()
+    assessment = assess(found, found_patterns)
 
     if not assessment.state:
         return ""
@@ -345,7 +361,7 @@ def report(hook_event: dict[str, Any], claims: list[str], message: str) -> str:
 
         return missing_report(claims, new_gaps, working_root) if new_gaps else ""
 
-    if is_cited(message, assessment.evidence) or not reported.is_first("evidence-cite " + assessment.state):
+    if is_cited(message, assessment.evidence, found_patterns) or not reported.is_first("evidence-cite " + assessment.state):
         return ""
 
     return cite_report(claims)

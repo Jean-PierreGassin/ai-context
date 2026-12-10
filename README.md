@@ -282,10 +282,10 @@ When a turn ends on a claim that the work is finished ("Done.") and the handoff 
 The same claim also needs evidence from the session's tool calls, its subagents' included, made after the last edit in each repository:
 
 - A change to a UI file (templates, components, views, styles) needs a visual check after its last edit: a screenshot or page-capture tool, a `screenshot` action, or an image a command wrote that the agent then read
-- A change to any other file that is not docs, tests or config needs a run on real input after its last edit: an HTTP or database client (`curl`, `psql`, ...), a framework command (`artisan`, `manage.py`, ...), a package script run on an input that is not a test, lint, build or server, the changed script itself (not an in-place rewrite of it), or a data tool from an MCP server. Tests and linters alone do not count
+- A change to any other file that is not docs, tests or config needs a run on real input after its last edit: an HTTP or database client (`curl`, `psql`, ...), a framework command (`artisan`, `manage.py`, ...), a package script run on an input that is not a test, lint, build or server, the changed script itself (not an in-place rewrite or a syntax check of it), or a database, HTTP or browser-navigation tool from an MCP server. Tests, linters and text tools (`grep`, `git`, ...) alone do not count
 - The reply has to cite it: the image's name, a token of the command in a code span, a path or URL it used, or the word "screenshot" for a tool capture
 
-Each gap blocks once per file edit, naming the files. A claim in reply to a question that changed nothing, and a subagent's report to its parent, are left alone. Add patterns in the same `verify-changes` file:
+Each gap blocks once per file edit, naming the files. A claim in reply to a question that changed nothing, and a subagent's report to its parent, need no evidence, though the handoff reminder still applies. Add patterns in the same `verify-changes` file:
 
 ```text
 evidence ui *.screen

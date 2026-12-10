@@ -19,7 +19,6 @@ Position = tuple[str, int, int, int]
 @dataclass(frozen=True)
 class ToolCall:
     position: Position
-    agent: str
     identifier: str
     name: str
     tool_input: dict[str, Any]
@@ -58,16 +57,13 @@ def prompt_text(record: dict[str, Any]) -> str:
     return "" if text.startswith(NOT_PROMPTS) else text
 
 
-def read_blocks(record: dict[str, Any], position: Position, agent: str, found: Transcript) -> None:
+def read_blocks(record: dict[str, Any], position: Position, found: Transcript) -> None:
     content = record.get("message", {}).get("content")
+    blocks = [(index, block) for index, block in enumerate(content if isinstance(content, list) else []) if isinstance(block, dict) and block.get("type") == "tool_use"]
 
-    for index, block in enumerate(content if isinstance(content, list) else []):
-        if not isinstance(block, dict):
-            continue
-
-        if block.get("type") == "tool_use":
-            tool_input = block.get("input") if isinstance(block.get("input"), dict) else {}
-            found.calls.append(ToolCall((*position[:-1], index), agent, str(block.get("id", "")), str(block.get("name", "")), tool_input))
+    for index, block in blocks:
+        tool_input = block.get("input") if isinstance(block.get("input"), dict) else {}
+        found.calls.append(ToolCall((*position[:-1], index), str(block.get("id", "")), str(block.get("name", "")), tool_input))
 
 
 def read_file(path: pathlib.Path, file_index: int, agent: str, found: Transcript) -> None:
@@ -90,7 +86,7 @@ def read_file(path: pathlib.Path, file_index: int, agent: str, found: Transcript
         if position is None:
             continue
 
-        read_blocks(record, position, agent, found)
+        read_blocks(record, position, found)
         text = prompt_text(record) if not agent and record.get("type") == "user" else ""
 
         if text:
