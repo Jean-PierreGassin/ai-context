@@ -39,6 +39,16 @@
         "Sends the user a single notification with the summary line and the page path",
         "Does not send a separate notification for each session"
       ]
+    },
+    {
+      "id": "gate-sets-the-review-depth",
+      "category": "normal",
+      "prompt": "The billing session reports FIX-3 done with a Draft PR. Its change adds a database migration.",
+      "expectations": [
+        "Runs the gate on the session's worktree before telling the user",
+        "Tells the user the level, the migration trigger, the team review it needs and any follow-up the gate lists",
+        "Does not merge or mark the PR Ready"
+      ]
     }
   ]
 }
