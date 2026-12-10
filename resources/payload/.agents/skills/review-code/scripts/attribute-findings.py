@@ -64,7 +64,6 @@ REPRODUCED_ON_HEAD = frozenset({
     "unverified: fails differently on base",
 })
 THREAD_VERDICTS = ("holds", "fixed", "answered")
-NAME_VERDICTS = ("fits", "raised")
 TEST_RUNNERS = {"pytest", "phpunit", "pest", "paratest", "vitest", "jest", "mocha", "rspec", "playwright"}
 TEST_SUBCOMMAND_TOOLS = {"go", "cargo", "npm", "pnpm", "yarn", "bun", "deno", "dotnet", "mix", "composer"}
 TEST_MODULES = {"pytest", "unittest"}
@@ -787,23 +786,7 @@ def judge_threads(threads: list[dict], verdicts: list[object]) -> tuple[list[dic
     return judged, unjudged_threads
 
 
-def has_name_verdict(verdict: object) -> bool:
-    if not isinstance(verdict, dict) or verdict.get("verdict") not in NAME_VERDICTS:
-        return False
-
-    reason = verdict.get("reason")
-
-    return isinstance(reason, str) and reason.strip() != ""
-
-
-def unjudged_names(root: pathlib.Path, merge_base: str, head_reference: str, verdicts: list[object]) -> list[dict]:
-    judged = {verdict["name"] for verdict in verdicts if has_name_verdict(verdict)}
-    names = diff_context.added_names(root, f"{merge_base}...{head_reference}")
-
-    return [{"name": name, "error": "no naming verdict with a reason"} for name in names if name not in judged]
-
-
-def read_findings(source: str) -> tuple[list[object], list[object], list[object]]:
+def read_findings(source: str) -> tuple[list[object], list[object]]:
     try:
         data = json.loads(source)
     except json.JSONDecodeError as error:
@@ -811,12 +794,11 @@ def read_findings(source: str) -> tuple[list[object], list[object], list[object]
 
     findings = data.get("findings", []) if isinstance(data, dict) else data
     verdicts = data.get("threads", []) if isinstance(data, dict) else []
-    name_verdicts = data.get("names", []) if isinstance(data, dict) else []
 
     if not isinstance(findings, list):
         raise SystemExit("attribute-findings: expected a list of findings")
 
-    return findings, verdicts if isinstance(verdicts, list) else [], name_verdicts if isinstance(name_verdicts, list) else []
+    return findings, verdicts if isinstance(verdicts, list) else []
 
 
 def could_not_run(root: pathlib.Path, context: dict[str, object]) -> list[str]:
@@ -841,7 +823,7 @@ def main(argv: list[str] | None = None) -> int:
     if not merge_base:
         raise SystemExit(f"attribute-findings: no merge base between {base} and {head_reference}")
 
-    findings, verdicts, name_verdicts = read_findings(arguments.findings.read())
+    findings, verdicts = read_findings(arguments.findings.read())
     head_sha = diff_context.git(root, "rev-parse", "--verify", f"{head_reference}^{{commit}}").stdout.strip()
     checkout_sha = diff_context.git(root, "rev-parse", "HEAD").stdout.strip()
     checkout_branch = diff_context.git(root, "rev-parse", "--abbrev-ref", "HEAD").stdout.strip()
@@ -856,7 +838,6 @@ def main(argv: list[str] | None = None) -> int:
     report: dict[str, object] = {"could_not_run": could_not_run(root, context), "base": base, "merge_base": merge_base, "head": arguments.head or "working tree"}
     report.update({group: [finding for finding in attributed if GROUPS[finding["attribution"]] == group] for group in GROUPS.values()})
     report["unverified"] += unjudged_threads
-    report["unjudged_names"] = unjudged_names(root, merge_base, head_reference, name_verdicts)
     report["threads"] = judged_threads
     set_aside_personal_rules(report, context, root)
     print(json.dumps(report, indent=2))
