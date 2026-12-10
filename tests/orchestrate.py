@@ -123,7 +123,10 @@ elif arguments[:2] == ["block", "call"] and arguments[-1] == "program_status":
         sys.stderr.write("block not found\n")
         sys.exit(1)
     stamp = scenario.get("stamps", {}).get(block, "")
-    print(json.dumps({"records": [{"state": state, "app": "claude-code", "updated_at": stamp} for state in scenario["status"][block]]}))
+    message = scenario.get("messages", {}).get(block, "")
+    print(json.dumps({"records": [{"state": state, "app": "claude-code", "updated_at": stamp, "msg": message} for state in scenario["status"][block]]}))
+elif arguments[:2] == ["block", "call"] and arguments[-1] == "title":
+    print(json.dumps({"title": scenario.get("titles", {}).get(option("-b"), "")}))
 else:
     sys.stderr.write("unexpected rex call: " + " ".join(arguments) + "\n")
     sys.exit(1)
@@ -1035,10 +1038,12 @@ class OrchestrateTests(unittest.TestCase):
 
         self.assertEqual((listed.returncode, listed.stdout), (0, "stray " + str(stray.resolve()) + " | forgotten | locked\n"))
         self.assertTrue(stray.exists())
-    def test_the_panel_shows_every_area_at_a_glance(self) -> None:
+    def panel_scenario(self) -> None:
         self.open_tabs()
         scenario = self.tabs_scenario(["blocked"], ["working"])
-        scenario["windows"]["session:area"].append({"window_id": "window:third", "label": "Docs - glossary", "block_ids": ["block:third"]})
+        scenario["windows"]["session:area"][0]["label"] = "Bug fix - rounding"
+        scenario["windows"]["session:area"].append({"window_id": "window:third", "label": "Window 1a2b3c4d", "block_ids": ["block:third"]})
+        scenario.update(titles={"block:third": "Docs - glossary"}, messages={"block:third": "glossary drafted"})
         scenario["windows"]["session:area"].append({"window_id": "window:mine", "label": "FIX-2", "block_ids": ["block:mine"]})
         scenario["status"].update({"block:third": ["idle"], "block:mine": ["working"]})
         self.write_scenario(scenario)
@@ -1051,6 +1056,9 @@ class OrchestrateTests(unittest.TestCase):
         stored["windows"].append({"session_id": "session:area", "window_id": "window:gone", "label": "Closed by the user", "folder": "", "track": "", "adopted": True})
         self.board_path().write_text(json.dumps(stored))
 
+    def test_the_panel_shows_every_area_at_a_glance(self) -> None:
+        self.panel_scenario()
+
         frame = self.run_script("panel.py", "--once")
 
         self.assertEqual(frame.returncode, 0, frame.stderr)
@@ -1059,15 +1067,37 @@ class OrchestrateTests(unittest.TestCase):
             frame.stdout.splitlines()[1:],
             [
                 "",
-                'STATE      AREA     TAB                         OWNER  TICKET   PR         NEXT',
-                '● blocked  Billing  Bug fix - invoice rounding  agent  FIX-1    billing#4  done: tests pass',
-                '○ idle     Billing  Docs - glossary             you',
-                '◐ working  Billing  Feature - row labels        agent  Feature',
-                '◐ working  Billing  FIX-2                       you    FIX-2               needs you: pick a provider',
-                '– no tab   Billing  Card fees                          FIX-3               queued: waiting for a slot',
+                'STATE      AREA     TAB                   OWNER  TICKET   PR         NEXT',
+                '● blocked  Billing  Bug fix - rounding    agent  FIX-1    billing#4  done: tests pass',
+                '○ idle     Billing  Docs - glossary       you                        glossary drafted',
+                '◐ working  Billing  Feature - row labels  agent  Feature',
+                '◐ working  Billing  FIX-2                 you    FIX-2               needs you: pick a provider',
+                '– no tab   Billing  Card fees                    FIX-3               queued: waiting for a slot',
             ],
         )
         self.assertEqual([window["window_id"] for window in self.board()["windows"]], ["window:first", "window:second", "window:gone"])
+
+    def test_the_panel_gives_each_tab_two_lines_when_the_table_does_not_fit(self) -> None:
+        self.panel_scenario()
+
+        frame = subprocess.run([sys.executable, str(self.scripts / "panel.py"), "--once"], env={**self.environment, "COLUMNS": "70"}, capture_output=True, text=True, check=False)
+
+        self.assertEqual(
+            frame.stdout.splitlines()[1:],
+            [
+                "",
+                '● blocked  Bug fix - rounding',
+                '           Billing · agent · FIX-1 · billing#4 · done: tests pass',
+                '○ idle     Docs - glossary',
+                '           Billing · you · glossary drafted',
+                '◐ working  Feature - row labels',
+                '           Billing · agent · Feature',
+                '◐ working  FIX-2',
+                '           Billing · you · FIX-2 · needs you: pick a provider',
+                '– no tab   Card fees',
+                '           Billing · FIX-3 · queued: waiting for a slot',
+            ],
+        )
 
     def test_the_panel_fits_its_pane_and_stops_cleanly(self) -> None:
         self.open_tabs()
