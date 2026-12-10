@@ -70,13 +70,20 @@ def response_rules_report(message: str, rules: list[ResponseRule], has_edits: bo
     )
 
 
-def claims_report(claims: list[str], unverified_repositories: list[str]) -> str:
-    quoted_claims = ", ".join('"' + claim + '"' for claim in claims)
+EVIDENCE_QUESTIONS = (
+    " Passing tests do not prove it works. If it reads or writes data, did you run it against real data"
+    " (call its endpoint, run its command or query the database) and see the result? If it changes a page,"
+    " did you run it from its worktree and take a screenshot as proof? Show that evidence in your reply"
+    " (the screenshot's path, or the command and what it returned), or say plainly what you did not check and why."
+)
 
-    return (
-        "Your reply says the work is finished (" + quoted_claims + "), but you changed "
-        + ", ".join(unverified_repositories)
-        + " after its handoff checks last passed. Run "
-        + HANDOFF_COMMAND
-        + " from the repository root and show its output, or say plainly what is still unverified."
-    )
+
+def claims_report(claims: list[str], unverified_repositories: list[str], asks_for_evidence: bool = False) -> str:
+    quoted_claims = ", ".join('"' + claim + '"' for claim in claims)
+    changed = ", ".join(unverified_repositories)
+    handoff = "Run " + HANDOFF_COMMAND + " from the repository root and show its output"
+
+    if asks_for_evidence:
+        return "Your reply says the work is finished (" + quoted_claims + "), but you changed " + changed + " after its handoff checks last passed." + EVIDENCE_QUESTIONS + " " + handoff + " too."
+
+    return "Your reply says the work is finished (" + quoted_claims + "), but you changed " + changed + " after its handoff checks last passed. " + handoff + ", or say plainly what is still unverified."

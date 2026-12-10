@@ -675,6 +675,18 @@ class WatchPrsTests(unittest.TestCase):
         status, lines, _ = self.watch("example/app#12", "--until-green")
         self.assertEqual((status, lines), (0, ["example/app#12: green: checks passed and reviews settled; still a Draft, so ask the user whether to mark it Ready"]))
 
+    def test_until_green_in_a_merge_allowed_repository_says_to_merge(self) -> None:
+        (self.config / "agents" / "merge-allowed").write_text("# merged without asking\nExample/App\n")
+
+        for draft in (True, False):
+            with self.subTest(draft=draft):
+                self.given({"example/app#12": [pull(checks=[check_run("lint")], draft=draft)]})
+                status, lines, _ = self.watch("example/app#12", "--until-green", "--reset")
+                self.assertEqual(
+                    (status, lines),
+                    (0, ["example/app#12: green: checks passed and reviews settled; the repository is merge-allowed, so mark it Ready and merge it"]),
+                )
+
     def test_until_green_ignores_a_hold_and_the_workflow_waiting_on_it(self) -> None:
         self.given({"example/app#12": [pull(checks=hold_on_parent_workflow())]})
         status, lines, _ = self.watch("example/app#12", "--until-green")
