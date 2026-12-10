@@ -270,7 +270,7 @@ def reviewed_summary(start: str, end: str, status: str = NO_ACTIONABLE) -> str:
     return (
         "<!-- coderabbit-ai-generated:v1 -->\n\n<!-- This is an auto-generated comment: summarize by coderabbit.ai -->\n"
         "<!-- recent_review_status_start -->\n\n" + status + "\n\n<!-- recent_review_status_end -->\n"
-        "<!-- walkthrough_start -->\n\n## Walkthrough\n\nThe deploy config retries the broker check.\n\n<!-- walkthrough_end -->\n"
+        "<!-- walkthrough_start -->\n\n## Walkthrough\n\nThe export keeps rows with a null date.\n\n<!-- walkthrough_end -->\n"
         "<!-- recent_review_start -->\n<details>\n<dl>\n<dd>\n<br>\n\n"
         "Reviewing files that changed from the base of the PR and between " + start + " and " + end + ".\n\n"
         "</dd>\n</dl>\n</details>\n<!-- recent_review_end -->"
@@ -383,7 +383,7 @@ class WatchPrsTests(unittest.TestCase):
             expected=["lint"],
             comments=[comment("C0", "coderabbitai", -900, summary, bot=True, updated=summary_updated)],
             reviews=[first_review, *(reviews or [])],
-            threads=[thread("T1", thread_comments, path="config/deploy.php")],
+            threads=[thread("T1", thread_comments, path="src/export.py")],
         )
 
     def assert_only_triggers_posted(self) -> None:
@@ -692,7 +692,7 @@ class WatchPrsTests(unittest.TestCase):
             (
                 0,
                 [
-                    "example/app#12: resolved coderabbitai's thread on config/deploy.php: it reviewed 2222222 with no actionable comments https://github.com/example/app/pull/12#RC1",
+                    "example/app#12: resolved coderabbitai's thread on src/export.py: it reviewed 2222222 with no actionable comments https://github.com/example/app/pull/12#RC1",
                     "example/app#12: green: checks passed and reviews settled",
                 ],
             ),
@@ -740,8 +740,8 @@ class WatchPrsTests(unittest.TestCase):
         self.assertEqual(
             lines[1:],
             [
-                "example/app#12: reopened the thread on config/deploy.php: a comment arrived while it was being resolved",
-                "example/app#12: review comment by alice on config/deploy.php https://github.com/example/app/pull/12#RC2",
+                "example/app#12: reopened the thread on src/export.py: a comment arrived while it was being resolved",
+                "example/app#12: review comment by alice on src/export.py https://github.com/example/app/pull/12#RC2",
             ],
         )
         self.assertEqual(self.watch("example/app#12", "--until-green", "--timeout", "5m")[:2], (3, []))

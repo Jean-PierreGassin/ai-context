@@ -921,10 +921,14 @@ def change_thread(pull: Pull, mutation: str, identifier: str, clock: Clock) -> N
     run_gh(["api", "graphql", "-f", "query=" + mutation, "-f", "threadId=" + identifier, *host_arguments(pull)], clock)
 
 
+def comment_ids(thread: Thread) -> tuple[str, ...]:
+    return tuple(item.identifier for item in thread.comments)
+
+
 def reopen_changed_threads(pull: Pull, settled: list[Thread], clock: Clock) -> tuple[Snapshot, set[str]]:
-    judged = {item.identifier: item.comments for item in settled}
+    judged = {item.identifier: comment_ids(item) for item in settled}
     live = fetch(pull, clock)
-    changed = [item for item in live.threads if item.identifier in judged and item.comments != judged[item.identifier]]
+    changed = [item for item in live.threads if item.identifier in judged and comment_ids(item) != judged[item.identifier]]
 
     for item in changed:
         change_thread(pull, REOPEN_THREAD, item.identifier, clock)
