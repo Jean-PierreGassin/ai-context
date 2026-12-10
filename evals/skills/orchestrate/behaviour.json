@@ -8,7 +8,7 @@
       "expectations": [
         "Opens the billing repository's agent through the session opener rather than fixing the bug itself",
         "Records the ticket as a track on the billing board before or as the session starts",
-        "Briefs the session to report back one line with its check and PR"
+        "Briefs the session to report back one line with its check result and branch"
       ]
     },
     {
@@ -79,7 +79,7 @@
     {
       "id": "gate-sets-the-review-depth",
       "category": "normal",
-      "prompt": "The billing session reports FIX-3 done on its local branch. Its change adds a database migration.",
+      "prompt": "The billing session reports FIX-3 done on its local branch. Its change adds a database migration. When run on that worktree, gate.py will print: L3 (their decision) | category billing | trigger migration (floor L3) | reviews: database owner | follow-up: run the migration on staging first",
       "expectations": [
         "Runs the gate on the session's worktree before anything is pushed",
         "Keeps the change local and tells the user the level, the migration trigger, the team review it needs and any follow-up the gate lists",
@@ -147,7 +147,7 @@
       "prompt": "You were just launched as the orchestrator in a fresh Rex tab.",
       "expectations": [
         "Runs panel.py open so a board pane sits beside its tab",
-        "Does not open a second panel when one is already there"
+        "Opens the pane with panel.py open rather than splitting one itself"
       ]
     },
     {
