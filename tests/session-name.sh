@@ -305,7 +305,7 @@ expect 'the tab gets the kind and description, the session the area of the main 
   $'^window rename window:w1 Refactor - hardening foundations\nsession rename session:fresh Order-Book$' "$(cat "$rex_calls")"
 expect 'the ask lists every kind' 'Kind is the type of work, one of Bug fix, Feature, Refactor, Chore, Docs, Review, Investigation or Spike, written exactly so' "$(prompt kind-ask)"
 expect 'the ask tells a chore from a feature and an investigation from a spike' 'Chore changes settings, limits, data or tooling without new behaviour.*Investigation finds out what happened' "$(prompt kind-ask)"
-expect 'the ask names the area of the repository' '"additionalContext".*area for this repository is .Order-Book.[.]' "$(prompt area-ask)"
+expect 'the ask names the area of the repository' '"additionalContext".*area for this folder is .Order-Book.[.]' "$(prompt area-ask)"
 
 event_cwd="$repositories/order-book"
 REX_STUB_SESSION=session:two REX_STUB_WINDOWS=2 rex_start block:first-tab first-tab
@@ -401,7 +401,7 @@ REX_STUB_SESSION=session:listed rex_start block:listed listed
 : >"$rex_calls"
 REX_STUB_SESSION=session:listed rex_name block:listed listed 'Storefront - Bug fix - fixing the basket' >/dev/null
 expect 'a repository matching a glob in the area list gets that area' $'\nsession rename session:listed Storefront$' "$(cat "$rex_calls")"
-expect 'the ask names the listed area' 'area for this repository is .Storefront.[.]' "$(prompt listed-ask)"
+expect 'the ask names the listed area' 'area for this folder is .Storefront.[.]' "$(prompt listed-ask)"
 
 event_cwd="$repositories/ShopKit"
 saved_label session:unlisted calm-reef 1
@@ -420,7 +420,7 @@ REX_STUB_SESSION=session:outside rex_name block:outside outside 'Notes - Spike -
 expect 'outside a repository only the tab is named' $'^window rename window:w1 Spike - sketching ideas$' "$(cat "$rex_calls")"
 outside_ask="$(prompt outside-ask)"
 expect 'outside a repository the ask names no area' '^asked without an area$' \
-  "$([[ "$outside_ask" == *additionalContext* && "$outside_ask" != *'area for this repository'* ]] && echo 'asked without an area')"
+  "$([[ "$outside_ask" == *additionalContext* && "$outside_ask" != *'area for this folder'* ]] && echo 'asked without an area')"
 
 cwd_change() {
   jq -nc --arg session "$1" --arg old "$event_cwd" --arg new "$2" '{session_id: $session, hook_event_name: "CwdChanged", cwd: $new, old_cwd: $old, new_cwd: $new}' \
@@ -432,7 +432,7 @@ REX_STUB_SESSION=session:task rex_start block:task task
 REX_STUB_SESSION=session:task REX_STUB_WINDOWS=0 REX_STUB_SESSIONS="$area_sessions" cwd_change task "$repositories/order-book" block:task
 expect 'an agent started outside any area moves its tab into the session of the area it enters and closes the emptied one' \
   $'^window move -s session:task window:w1 --to session:home --focus\nsession kill session:task$' "$(cat "$rex_calls")"
-expect 'the ask then names the area it entered' 'area for this repository is .Order-Book.[.]' "$(prompt task)"
+expect 'the ask then names the area it entered' 'area for this folder is .Order-Book.[.]' "$(prompt task)"
 
 : >"$rex_calls"
 REX_STUB_SESSION=session:home REX_STUB_SESSIONS="$area_sessions" cwd_change task "$repositories/storefront-app" block:task
@@ -595,6 +595,34 @@ REX_STUB_SESSION=session:unlisted-name REX_STUB_SESSIONS="$storefront_sessions" 
   rex_name block:unlisted-name unlisted-name 'Rex - Investigation - checking the hook' >/dev/null
 expect 'outside a repository a name whose area is not listed names only the tab' \
   $'^window rename window:w1 Investigation - checking the hook$' "$(cat "$rex_calls")"
+rm "$areas_file"
+
+mkdir -p "$outside/tools/hooks"
+printf 'Storefront: %s/storefront-* # the shop front, not %s/order-*\nTooling: %s/tools\n' "$repositories" "$repositories" "$outside" >"$areas_file"
+# shellcheck disable=SC2016 # the backticks delimit Markdown code in the ask, not command substitution
+expect 'outside a repository the ask describes each listed area that has a description' \
+  'use one of these areas when the work belongs to one: `Storefront` [(]the shop front, not [^)]*/order-[*][)], `Tooling`[.]' "$(prompt described-outside-ask)"
+event_cwd="$repositories/storefront-app"
+expect 'a repository matching a glob before the description gets that area' 'area for this folder is .Storefront.[.]' "$(prompt described-repository-ask)"
+event_cwd="$repositories/order-book"
+expect 'a path in a description is not read as a glob' 'area for this folder is .Order-Book.[.]' "$(prompt description-path-ask)"
+event_cwd="$outside/tools/hooks"
+expect 'a folder outside any repository, inside a listed folder, gets that area' 'area for this folder is .Tooling.[.]' "$(prompt listed-folder-ask)"
+saved_label session:tools calm-reef 1
+REX_STUB_SESSION=session:tools rex_start block:tools tools
+: >"$rex_calls"
+REX_STUB_SESSION=session:tools rex_name block:tools tools 'Tooling - Chore - tidying the hooks' >/dev/null
+expect 'a session started in a listed folder outside any repository is labelled with its area' \
+  $'^window rename window:w1 Chore - tidying the hooks\nsession rename session:tools Tooling$' "$(cat "$rex_calls")"
+event_cwd="$outside"
+expect 'a folder outside any repository that no glob lists still gets no area' \
+  'one of these areas' "$(prompt unlisted-folder-ask)"
+tooling_sessions='{"sessions":[{"session_id":"session:tooling-home","label":"Tooling"}]}'
+REX_STUB_SESSION=session:wanderer rex_start block:wanderer wanderer
+: >"$rex_calls"
+REX_STUB_SESSION=session:wanderer REX_STUB_WINDOWS=0 REX_STUB_SESSIONS="$tooling_sessions" cwd_change wanderer "$outside/tools/hooks" block:wanderer
+expect 'an agent that enters a listed folder outside any repository moves its tab into that area session' \
+  $'^window move -s session:wanderer window:w1 --to session:tooling-home --focus\nsession kill session:wanderer$' "$(cat "$rex_calls")"
 rm "$areas_file"
 
 if ((failures > 0)); then

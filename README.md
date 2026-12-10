@@ -93,7 +93,7 @@ Settings live in `${XDG_CONFIG_HOME:-$HOME/.config}/agents/`, one file each:
 | `public-denylist` | Regexes kept out of public repositories |
 | `review-triggers` | Comments that request an automated review |
 | `watch-pr` | Check globs to ignore, `noise <regex>` bot comments, and `unreviewed <owner/repo>` for repositories no review bot covers |
-| `session-name` | Areas and their path globs |
+| `session-name` | `<Area>: <globs> [# what the area covers]`; the description steers naming outside a repository, and a folder inside a listed one gets its area |
 | `ticket-state` | `acli <path>` when the Atlassian CLI is not on `PATH` |
 | `verify-changes` | Your change checks and evidence patterns |
 | `style-check` | Repositories with camelCase constants, and rules that can't be kept |

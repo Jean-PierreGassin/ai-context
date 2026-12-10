@@ -92,30 +92,50 @@ def main_checkout(directory: str) -> str:
     return str(path.parent) if path.name == ".git" else repository.toplevel(directory)
 
 
-def listed_areas() -> list[tuple[str, list[str]]]:
+def described_areas() -> list[tuple[str, list[str], str]]:
     lines = locations.config_lines(HOOK_NAME)
     areas = []
 
     for line in lines:
-        area, _, globs = line.partition(":")
+        area, _, rest = line.partition(":")
+        globs, _, description = rest.partition("#")
 
         if area.strip() and not area.lstrip().startswith("#"):
-            areas.append((area.strip(), [os.path.expanduser(glob) for glob in globs.split()]))
+            areas.append((area.strip(), [os.path.expanduser(glob) for glob in globs.split()], description.strip()))
 
     return areas
+
+
+def listed_areas() -> list[tuple[str, list[str]]]:
+    return [(area, globs) for area, globs, _ in described_areas()]
+
+
+def matching_area(folder: str) -> str:
+    for area, globs in listed_areas():
+        if any(fnmatch.fnmatch(folder, glob) or fnmatch.fnmatch(folder, os.path.realpath(glob)) for glob in globs):
+            return area
+
+    return ""
 
 
 def area_for(directory: str) -> str:
     checkout = main_checkout(directory)
 
-    if not checkout:
+    if checkout:
+        return matching_area(checkout) or WORD_START.sub(lambda match: match.group(1) + match.group(2).upper(), os.path.basename(checkout))
+
+    if not directory or not os.path.isdir(directory):
         return ""
 
-    for area, globs in listed_areas():
-        if any(fnmatch.fnmatch(checkout, glob) or fnmatch.fnmatch(checkout, os.path.realpath(glob)) for glob in globs):
+    folder = pathlib.Path(os.path.realpath(directory))
+
+    for enclosing in (folder, *folder.parents):
+        area = matching_area(str(enclosing))
+
+        if area:
             return area
 
-    return WORD_START.sub(lambda match: match.group(1) + match.group(2).upper(), os.path.basename(checkout))
+    return ""
 
 
 def is_area_label(label: Any, area: str) -> bool:
@@ -180,9 +200,9 @@ def named_by_user(session_id: str, transcript_path: str) -> bool:
 def ask(session_id: str, area: str) -> str:
     script = str(pathlib.Path(__file__).resolve().parents[1] / "session-name.sh")
     command = " ".join(shlex.quote(word) for word in ("sh", script, "set", session_id, EXAMPLE))
-    listed_names = ", ".join("`" + listed + "`" for listed, _ in listed_areas())
+    listed_names = ", ".join("`" + listed + "`" + (" (" + description + ")" if description else "") for listed, _, description in described_areas())
     listed_hint = " Outside a repository, use one of these areas when the work belongs to one: " + listed_names + "." if listed_names else ""
-    area_hint = " The area for this repository is `" + area + "`." if area else listed_hint
+    area_hint = " The area for this folder is `" + area + "`." if area else listed_hint
 
     return (
         "Name this session once a request identifies the work (a greeting is not enough), before anything else that turn. "
