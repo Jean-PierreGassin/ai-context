@@ -50,17 +50,19 @@ expect() {
 }
 
 stop() {
-  jq -nc --arg session "$session" --arg transcript "$transcript" \
-    '{session_id: $session, transcript_path: $transcript, stop_hook_active: false, last_assistant_message: "I started it."}' \
+  local message="${1:-I started it.}"
+
+  jq -nc --arg session "$session" --arg transcript "$transcript" --arg message "$message" \
+    '{session_id: $session, transcript_path: $transcript, stop_hook_active: false, last_assistant_message: $message}' \
     | sh "$hook" turn
 }
 
 launch() {
-  local file="$1" task="$2" description="$3"
+  local file="$1" task="$2" description="$3" command="${4:-npm run dev}"
   local tool_use="toolu_$task" output="$tasks/$task.output"
 
-  jq -nc --arg id "$tool_use" --arg description "$description" \
-    '{type: "assistant", message: {role: "assistant", content: [{type: "tool_use", id: $id, name: "Bash", input: {command: "npm run dev", description: $description, run_in_background: true}}]}}' >>"$file"
+  jq -nc --arg id "$tool_use" --arg description "$description" --arg command "$command" \
+    '{type: "assistant", message: {role: "assistant", content: [{type: "tool_use", id: $id, name: "Bash", input: {command: $command, description: $description, run_in_background: true}}]}}' >>"$file"
   jq -nc --arg id "$tool_use" --arg task "$task" --arg output "$output" \
     '{type: "user", message: {role: "user", content: [{tool_use_id: $id, type: "tool_result", content: ("Command running in background with ID: " + $task)}]}, toolUseResult: {stdout: "", stderr: "", interrupted: false, backgroundTaskId: $task, backgroundOutputPath: $output}}' >>"$file"
 }
@@ -190,6 +192,35 @@ keep_running bkilledagent
 notify_waiting five
 notify five killed
 expect 'a background command a killed subagent left running blocks' '"decision": "block".*Watch the queue' "$(stop)"
+
+readonly resumed_transcript="$temporary_root/projects/app/$session/subagents/agent-eight.jsonl"
+: >"$resumed_transcript"
+notify eight stopped
+jq -nc '{type: "user", message: {role: "user", content: [{tool_use_id: "toolu_resume_eight", type: "tool_result", content: "Resuming agent eight"}]}, toolUseResult: {success: true, resumedAgentId: "eight"}}' >>"$transcript"
+launch "$resumed_transcript" bresumed "Rerun the suite"
+keep_running bresumed
+expect 'a background command of a subagent resumed after a stop is left to it' '^$' "$(stop)"
+stop_task TaskStop task_id eight
+expect 'a background command a resumed subagent left running blocks once it stops again' '"decision": "block".*Rerun the suite' "$(stop)"
+
+launch "$transcript" bnamed "Run the full suite" "vite --port 5173"
+keep_running bnamed
+expect 'a running command the reply names by its task id is left alone' '^$' "$(stop 'The suite (task bnamed) keeps going; I check it next.')"
+expect 'a running command the reply names by its description is left alone' '^$' "$(stop 'I wait for run the full suite to end.')"
+expect 'a running command the reply names by its program is left alone' '^$' "$(stop 'The vite dev server is still running in the background.')"
+expect 'a reply that waits on the user does not cover a running command' '"decision": "block".*Run the full suite' "$(stop 'Waiting for your approval.')"
+
+launch "$transcript" bunnamed "Build the bundle"
+keep_running bunnamed
+expect 'a background phrase that names no command does not cover one' '"decision": "block".*Build the bundle' "$(stop 'The checks are running in the background, and I report when they finish.')"
+
+launch "$transcript" bother "Watch the logs"
+keep_running bother
+expect 'a background phrase naming another command does not cover this one' '"decision": "block".*Watch the logs' "$(stop 'Run the full suite keeps running in the background. I made the change to the logs.')"
+
+launch "$transcript" bwatch "Watch the tests" "npm test -- --watch"
+keep_running bwatch
+expect 'a program another running command shares does not cover this one' '"decision": "block".*Watch the tests' "$(stop 'The npm dev server is still running in the background.')"
 
 launch "$transcript" blate "Serve the docs"
 keep_running blate
