@@ -640,6 +640,18 @@ class OrchestrateTests(unittest.TestCase):
         self.assertEqual(same.returncode, 3)
         self.assertEqual(blocked_again.stdout, "Billing | Bug fix - invoice rounding | blocked | FIX-1\n")
 
+    def test_the_watcher_ignores_a_busy_neighbour_pane_while_a_tab_stays_blocked(self) -> None:
+        scenario = self.tabs_scenario(["blocked"], ["working"])
+        scenario["windows"]["session:area"][0]["block_ids"].append("block:neighbour")
+        scenario = {**scenario, "status": {**scenario["status"], "block:neighbour": ["working"]}, "stamps": {"block:first": "2026-12-10T09:00:00+10:00", "block:neighbour": "2026-12-10T09:01:00+10:00"}}
+        first = self.watching(scenario, "--timeout", "3")
+        first.communicate(timeout=30)
+        self.write_scenario({**scenario, "stamps": {**scenario["stamps"], "block:neighbour": "2026-12-10T09:02:00+10:00"}})
+
+        still_blocked = self.run_script("watch-sessions.py", "--timeout", "3")
+
+        self.assertEqual((still_blocked.returncode, still_blocked.stdout), (3, "no change within 3s\n"))
+
     def test_notify_needs_a_rex_pane_and_a_title(self) -> None:
         environment = {name: value for name, value in self.environment.items() if name != "REX_BLOCK"}
         outside = subprocess.run([sys.executable, str(self.scripts / "notify.py"), "Billing", "FIX-1 is blocked"], env=environment, capture_output=True, text=True, check=False)

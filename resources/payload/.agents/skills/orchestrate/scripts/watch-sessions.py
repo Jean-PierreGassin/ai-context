@@ -30,10 +30,11 @@ RECONCILE_SECONDS = 60.0
 READ_BYTES = 65536
 
 
-def reported_at(window: dict[str, Any], open_blocks: dict[str, list[str]] | None) -> str:
+def reported_at(window: dict[str, Any], open_blocks: dict[str, list[str]] | None, state: str) -> str:
     answers = [sessions.session_name.rex_json("block", "call", "-s", window["session_id"], "-b", block, "program_status") for block in (open_blocks or {}).get(window["window_id"], [])]
+    records = [record for answer in answers for record in answer.get("records") or [] if isinstance(record, dict)]
 
-    return max((str(record.get("updated_at", "")) for answer in answers for record in answer.get("records") or [] if isinstance(record, dict)), default="")
+    return max((str(record.get("updated_at", "")) for record in records if record.get("state") == state), default="")
 
 
 def tab_states() -> dict[str, dict[str, tuple[str, str]]]:
@@ -42,8 +43,9 @@ def tab_states() -> dict[str, dict[str, tuple[str, str]]]:
     for stored in board.load_all():
         windows = stored.get("windows", [])
         blocks_by_session = {session: sessions.open_windows(session) for session in {window["session_id"] for window in windows}}
+        tab_states_by_window = {window["window_id"]: sessions.tab_state(sessions.pane_states(window, blocks_by_session[window["session_id"]])) for window in windows}
         states[stored.get("area", "")] = {
-            window["window_id"]: (sessions.tab_state(sessions.pane_states(window, blocks_by_session[window["session_id"]])), reported_at(window, blocks_by_session[window["session_id"]]))
+            window["window_id"]: (tab_states_by_window[window["window_id"]], reported_at(window, blocks_by_session[window["session_id"]], tab_states_by_window[window["window_id"]]))
             for window in windows
         }
 
