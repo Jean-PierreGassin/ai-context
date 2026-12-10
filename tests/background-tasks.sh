@@ -58,11 +58,11 @@ stop() {
 }
 
 launch() {
-  local file="$1" task="$2" description="$3"
+  local file="$1" task="$2" description="$3" command="${4:-npm run dev}"
   local tool_use="toolu_$task" output="$tasks/$task.output"
 
-  jq -nc --arg id "$tool_use" --arg description "$description" \
-    '{type: "assistant", message: {role: "assistant", content: [{type: "tool_use", id: $id, name: "Bash", input: {command: "npm run dev", description: $description, run_in_background: true}}]}}' >>"$file"
+  jq -nc --arg id "$tool_use" --arg description "$description" --arg command "$command" \
+    '{type: "assistant", message: {role: "assistant", content: [{type: "tool_use", id: $id, name: "Bash", input: {command: $command, description: $description, run_in_background: true}}]}}' >>"$file"
   jq -nc --arg id "$tool_use" --arg task "$task" --arg output "$output" \
     '{type: "user", message: {role: "user", content: [{tool_use_id: $id, type: "tool_result", content: ("Command running in background with ID: " + $task)}]}, toolUseResult: {stdout: "", stderr: "", interrupted: false, backgroundTaskId: $task, backgroundOutputPath: $output}}' >>"$file"
 }
@@ -203,11 +203,11 @@ expect 'a background command of a subagent resumed after a stop is left to it' '
 stop_task TaskStop task_id eight
 expect 'a background command a resumed subagent left running blocks once it stops again' '"decision": "block".*Rerun the suite' "$(stop)"
 
-launch "$transcript" bnamed "Run the full suite"
+launch "$transcript" bnamed "Run the full suite" "vite --port 5173"
 keep_running bnamed
 expect 'a running command the reply names by its task id is left alone' '^$' "$(stop 'The suite (task bnamed) keeps going; I check it next.')"
 expect 'a running command the reply names by its description is left alone' '^$' "$(stop 'I wait for run the full suite to end.')"
-expect 'a running command the reply names by its program is left alone' '^$' "$(stop 'The npm dev server is still running in the background.')"
+expect 'a running command the reply names by its program is left alone' '^$' "$(stop 'The vite dev server is still running in the background.')"
 expect 'a reply that waits on the user does not cover a running command' '"decision": "block".*Run the full suite' "$(stop 'Waiting for your approval.')"
 
 launch "$transcript" bunnamed "Build the bundle"
@@ -217,6 +217,16 @@ expect 'a background phrase that names no command does not cover one' '"decision
 launch "$transcript" bother "Watch the logs"
 keep_running bother
 expect 'a background phrase naming another command does not cover this one' '"decision": "block".*Watch the logs' "$(stop 'Run the full suite keeps running in the background. I made the change to the logs.')"
+
+launch "$transcript" bwatch "Watch the tests" "npm test -- --watch"
+keep_running bwatch
+expect 'a program another running command shares does not cover this one' '"decision": "block".*Watch the tests' "$(stop 'The npm dev server is still running in the background.')"
+
+launch "$transcript" bprwatcher "Watch PR 12" "python3 /home/someone/.agents/skills/watch-pr/scripts/watch-prs.py example/app#12 --until-green"
+keep_running bprwatcher
+launch "$transcript" breviewserver "Open the diff for review" "plannotator review"
+keep_running breviewserver
+expect 'the pull request watcher and a review server are left running' '^$' "$(stop)"
 
 launch "$transcript" blate "Serve the docs"
 keep_running blate

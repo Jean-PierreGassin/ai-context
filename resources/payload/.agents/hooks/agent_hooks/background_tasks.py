@@ -6,6 +6,7 @@ import pathlib
 import re
 import shutil
 import subprocess
+from collections import Counter
 from dataclasses import dataclass
 from typing import Any
 
@@ -25,6 +26,7 @@ ACCOUNTED_FOR = re.compile(
     re.IGNORECASE,
 )
 SENTENCE_BREAK = re.compile(r"(?<=[.!?;])\s+|\n+")
+MEANT_TO_KEEP_RUNNING = re.compile(r"(?:^|[\s/])watch-prs\.py\b|(?:^|[\s/])plannotator\b")
 
 
 @dataclass(frozen=True)
@@ -113,6 +115,7 @@ def read_tool_uses(record: dict[str, Any], stored: dict[str, Any]) -> None:
         if name == "Bash" and tool_input.get("run_in_background"):
             stored["labels"][block.get("id", "")] = label(tool_input)
             stored.setdefault("programs", {})[block.get("id", "")] = programs(tool_input)
+            stored.setdefault("kept", {})[block.get("id", "")] = bool(MEANT_TO_KEEP_RUNNING.search(str(tool_input.get("command") or "")))
         elif name in STOPPING_TOOLS:
             mark_ended(stored, str(tool_input.get(STOPPING_TOOLS[name], "")), stopped=True)
 
@@ -128,11 +131,13 @@ def read_launch(record: dict[str, Any], stored: dict[str, Any], agent: str) -> N
     labels = [stored["labels"].pop(tool_use_id, "") for tool_use_id in tool_use_ids if tool_use_id]
     known_labels = [known_label for known_label in labels if known_label]
     launched_programs = [name for tool_use_id in tool_use_ids if tool_use_id for name in stored.setdefault("programs", {}).pop(tool_use_id, [])]
+    kept = [stored.setdefault("kept", {}).pop(tool_use_id, False) for tool_use_id in tool_use_ids if tool_use_id]
     stored["started"][result["backgroundTaskId"]] = {
         "path": result["backgroundOutputPath"],
         "label": known_labels[0] if known_labels else "",
         "agent": agent,
         "programs": launched_programs,
+        "keeps_running": any(kept),
     }
 
 
@@ -324,8 +329,14 @@ def sentences(message: str) -> list[str]:
     return [sentence for sentence in SENTENCE_BREAK.split(message.lower()) if sentence]
 
 
-def is_accounted_for(message: str, running: RunningTask, details: dict[str, Any]) -> bool:
-    names = [running.task, running.label, *details.get("programs", [])]
+def shared_programs(current: Snapshot) -> set[str]:
+    counts = Counter(program for item in current.running for program in set(current.tasks[item.task].get("programs", [])))
+
+    return {program for program, count in counts.items() if count > 1}
+
+
+def is_accounted_for(message: str, running: RunningTask, details: dict[str, Any], shared: set[str]) -> bool:
+    names = [running.task, running.label, *(program for program in details.get("programs", []) if program not in shared)]
     named = re.compile(r"(?<![\w-])(?:" + "|".join(re.escape(name.lower()) for name in names if name) + r")(?![\w-])")
 
     return any(ACCOUNTED_FOR.search(sentence) and named.search(sentence) for sentence in sentences(message))
@@ -339,7 +350,12 @@ def report(hook_event: dict[str, Any], current: Snapshot) -> str:
         forget(hook_event, finished_tasks)
 
     message = str(hook_event.get("last_assistant_message") or "")
-    active = [item for item in current.running if not current.is_paused(item) and not is_accounted_for(message, item, current.tasks[item.task])]
+    shared = shared_programs(current)
+    active = [
+        item
+        for item in current.running
+        if not current.is_paused(item) and not current.tasks[item.task].get("keeps_running") and not is_accounted_for(message, item, current.tasks[item.task], shared)
+    ]
     new_keys = set(ReportedOnce("verify-changes", event.session_name(hook_event)).keep_new(["background " + item.task for item in active]))
     found = [item for item in active if "background " + item.task in new_keys]
 

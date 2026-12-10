@@ -159,11 +159,13 @@ def pull(
     threads: list[dict] | None = None,
     decision: str | None = None,
     expected: list[str] | None = None,
+    draft: bool = False,
 ) -> dict:
     rollup = None if checks is None else {"contexts": {"nodes": checks}}
     protection = {"requiredStatusCheckContexts": expected} if expected else None
     return {
         "number": number,
+        "isDraft": draft,
         "baseRef": {"branchProtectionRule": protection, "rules": {"nodes": [{"parameters": {}}]}},
         "url": "https://github.com/example/app/pull/" + str(number),
         "state": state,
@@ -582,6 +584,11 @@ class WatchPrsTests(unittest.TestCase):
         self.given({"example/app#12": [running, green_with_thread, green]})
         status, lines, _ = self.watch("example/app#12", "--until-green")
         self.assertEqual((status, lines), (0, ["example/app#12: green: checks passed and reviews settled"]))
+
+    def test_until_green_on_a_draft_says_it_can_be_marked_ready(self) -> None:
+        self.given({"example/app#12": [pull(checks=[check_run("lint")], draft=True)]})
+        status, lines, _ = self.watch("example/app#12", "--until-green")
+        self.assertEqual((status, lines), (0, ["example/app#12: green: checks passed and reviews settled; still a Draft, so ask the user whether to mark it Ready"]))
 
     def test_until_green_ignores_a_hold_and_the_workflow_waiting_on_it(self) -> None:
         self.given({"example/app#12": [pull(checks=hold_on_parent_workflow())]})

@@ -58,6 +58,7 @@ CHANGES_REQUESTED = "CHANGES_REQUESTED"
 PENDING_REVIEW = "PENDING"
 CANCELLED = "cancelled"
 GREEN = "green: checks passed and reviews settled"
+GREEN_DRAFT = GREEN + "; still a Draft, so ask the user whether to mark it Ready"
 NOTHING_LEFT = "nothing left to watch: every pull request is merged or closed"
 STILL_LIMITED = "the reviewer is still rate limited after the review was requested again; not requesting again"
 UNIT_SECONDS = {"": 1, "s": 1, "m": 60, "h": 3600}
@@ -106,7 +107,7 @@ query($owner: String!, $name: String!, $number: Int!) {
   viewer { login }
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
-      state mergeable headRefOid reviewDecision
+      state isDraft mergeable headRefOid reviewDecision
       baseRef {
         branchProtectionRule { requiredStatusCheckContexts }
         rules(first: 50) { nodes { parameters { ... on RequiredStatusChecksParameters { requiredStatusChecks { context } } } } }
@@ -234,6 +235,7 @@ class Snapshot:
     comments: tuple[Note, ...]
     reviews: tuple[Note, ...]
     threads: tuple[Thread, ...]
+    is_draft: bool = False
 
     def is_other(self, note: Note) -> bool:
         return note.is_bot or note.author != self.viewer
@@ -474,6 +476,7 @@ def parse_snapshot(data: dict[str, Any], check_nodes: list[dict[str, Any]] | Non
         tuple(map(note, nodes(pull_request, "comments"))),
         tuple(map(note, nodes(pull_request, "reviews"))),
         tuple(map(thread, thread_nodes)),
+        bool(pull_request.get("isDraft")),
     )
 
 
@@ -670,7 +673,7 @@ def pull_events(options: argparse.Namespace, poll: Poll) -> list[str]:
 
     if settled and is_green(snapshot, considered, holds):
         poll.upcoming.green_head = snapshot.head
-        lines.append(GREEN)
+        lines.append(GREEN_DRAFT if snapshot.is_draft else GREEN)
 
     return lines
 

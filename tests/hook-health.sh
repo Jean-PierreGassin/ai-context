@@ -163,7 +163,7 @@ expect 'migration-generator run by its bare file name logs its run' '"hook":"mig
 
 cat >"$project/.claude/settings.json" <<'EOF'
 {"hooks":{
-  "PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"sh \"$CLAUDE_PROJECT_DIR/.agents/hooks/block-no-verify.sh\""}]},
+  "PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"sh \"$CLAUDE_PROJECT_DIR/.agents/hooks/block-no-verify.sh\""},{"type":"command","command":"sh \"$CLAUDE_PROJECT_DIR/.agents/hooks/merge-gate.sh\""}]},
     {"matcher":"Write","hooks":[{"type":"command","command":"bash \"$CLAUDE_PROJECT_DIR/.agents/hooks/migration-generator.sh\" claude \"$CLAUDE_PROJECT_DIR\"","if":"Write(**/database/migrations/**)"}]}],
   "Stop":[{"matcher":"","hooks":[{"type":"command","command":"sh \"$CLAUDE_PROJECT_DIR/.agents/hooks/verify-changes.sh\" turn"}]}]}}
 EOF
@@ -175,12 +175,19 @@ expect 'a hook that only skipped commands has still run' 'block-no-verify +1 +1 
 expect 'a hook that only skipped commands is not reported as silent' '^0$' "$(grep -c 'No runs.*block-no-verify' <<<"$skip_status" || true)"
 expect 'a conditional hook with no runs is not reported as silent' '^0$' "$(grep -c 'No runs in the last 7 days: .*migration-generator' <<<"$skip_status" || true)"
 expect 'a conditional hook with no runs is listed as conditional' 'No runs in the last 7 days, but these run only when their condition matches: migration-generator' "$skip_status"
+expect 'a hook never reached is reported as silent' 'No runs in the last 7 days: merge-gate' "$skip_status"
+
+bash_event seven 'gh pr merge 1' | XDG_STATE_HOME="$skip_state" CLAUDE_CODE_ENTRYPOINT=cli sh "$hooks/merge-gate.sh" >/dev/null
+reached_status="$(cd "$project" && XDG_STATE_HOME="$skip_state" HOME="$temporary_root/home" "$repository_root/bin/ai-context" hooks status)"
+expect 'a hook that exits before logging is not reported as silent' '^0$' "$(grep -c 'No runs in the last 7 days: .*merge-gate' <<<"$reached_status" || true)"
+expect 'a hook that exits before logging is listed as reached' 'Reached in the last 7 days but exited before logging a run: merge-gate' "$reached_status"
+expect 'a reached hook adds no log line' '^1$' "$(wc -l <"$skip_state/agents/hook-health/runs.jsonl" | tr -d ' ')"
 
 status_output="$(cd "$project" && HOME="$temporary_root/home" "$repository_root/bin/ai-context" hooks status)"
 expect 'status lists each logged hook' 'watch-pr +[0-9]+ +[0-9]+ +2 +4 +2 ' "$status_output"
 expect 'status shows durations' 'block-no-verify( +[0-9]+){9}' "$status_output"
 expect 'status lists the migration hook' 'migration-generator +5 +5 +3 +0 +0 +1 +0 ' "$status_output"
-expect 'status names configured hooks with no runs' 'No runs in the last 7 days: verify-changes turn' "$status_output"
+expect 'status names configured hooks with no runs' 'No runs in the last 7 days: merge-gate, verify-changes turn' "$status_output"
 expect 'status logs every configured hook' '^0$' "$(grep -c 'Not logged' <<<"$status_output" || true)"
 expect 'status has a help topic' 'hooks status' "$("$repository_root/bin/ai-context" help hooks)"
 
@@ -235,6 +242,7 @@ plant_marker delta delta-check delta 0
 stop_output="$(jq -nc --arg cwd "$project" '{session_id: "delta", cwd: $cwd, stop_hook_active: false}' | sh "$hooks/verify-changes.sh" turn)"
 expect 'a notice on Stop reaches the user' '"systemMessage": ".*The delta-check check that started' "$stop_output"
 expect 'a notice on Stop gives the model no extra turn' '^0$' "$(grep -c additionalContext <<<"$stop_output" || true)"
+expect 'a turn run logs how long each stage took' '"hook":"verify-changes turn".*"stages":\{"configured checks":[0-9]+,"background":[0-9]+,"style":[0-9]+,"completion":[0-9]+\}' "$(grep -F '"hook":"verify-changes turn"' "$log" | tail -n 1)"
 
 if ((failures > 0)); then
   exit 1

@@ -26,6 +26,8 @@ def main() -> int:
             ("a different rule number is a different finding", "app.py:2 E501 line too long", "app.py:2 E502 line too long", False),
             ("a different rule after a colon is a different finding", "app.py:2 rule:12 broken", "app.py:2 rule:13 broken", False),
             ("a different identifier is a different finding", "app.py:2 unused name total2", "app.py:2 unused name total3", False),
+            ("a different parameter is a different finding", "app.py:2 parameter 1 has no annotation", "app.py:2 parameter 2 has no annotation", False),
+            ("a different argument is a different finding", "app.py:2 argument 1 is unused", "app.py:2 argument 2 is unused", False),
             ("a different version is a different finding", "app.py:2 needs python 3.12", "app.py:2 needs python 3.13", False),
         ]
         failures = [label for label, first, second, expected in cases if same_key(first, second, roots) != expected]
