@@ -1,0 +1,314 @@
+from __future__ import annotations
+
+import fnmatch
+import functools
+import json
+import os
+import re
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import Any
+
+from agent_hooks import andon, edits, event, locations, patterns, repository, shell, transcript
+from agent_hooks.reported_once import ReportedOnce
+from agent_hooks.transcript import ToolCall, Transcript
+
+EDIT_TOOLS = {"Edit", "Write", "MultiEdit", "NotebookEdit"}
+DOCS = ["*.md", "*.mdx", "*.rst", "*.adoc", "*.txt", "*/docs/*", "*/license*", "*/changelog*"]
+TESTS = ["*/test/*", "*/tests/*", "*/spec/*", "*/__tests__/*", "*_test.*", "*.test.*", "*.spec.*", "*/test_*.py", "*test.php", "*_spec.rb"]
+CONFIG = ["*.json", "*.yaml", "*.yml", "*.toml", "*.ini", "*.cfg", "*.conf", "*.lock", "*/.env*", "*/.github/*", "*/.gitignore", "*/.editorconfig"]
+UI = [
+    *("*." + extension for extension in ("vue", "svelte", "jsx", "tsx", "css", "scss", "sass", "less", "html", "htm", "twig", "erb", "hbs", "njk", "liquid")),
+    *("*/" + folder + "/*" for folder in ("views", "templates", "components", "pages", "layouts")),
+]
+VISUAL_TOOLS = r"screenshot|proof|capture"
+DATA_TOOLS = r"^mcp__.*(?:query|sql|database|navigate|request|fetch)"
+DATA_COMMANDS = r"\b(?:artisan|manage\.py|rake|tinker|verify-http\.py|verify-cli\.py)\b|\brails (?:runner|r)\b|\bselect\b.+\bfrom\b"
+CLIENTS = {"curl", "wget", "xh", "http", "https", "mysql", "psql", "sqlite3", "mongosh", "mongo", "redis-cli", "duckdb", "clickhouse-client", "sqlcmd"}
+INTERPRETERS = {"sh", "bash", "zsh", "python", "python3", "node", "php", "ruby", "perl", "deno", "bun", "tsx", "ts-node", "go", "cargo", "java", "npx"}
+PACKAGE_RUNNERS = {"npm", "pnpm", "yarn", "bun"}
+PACKAGE_RUN_VERBS = {"run", "run-script", "exec", "dlx"}
+WRAPPERS = {"timeout", "nice", "caffeinate", "nohup", "time", "env", "command", "exec", "xargs", "sudo"}
+LINTERS = {"eslint", "phpstan", "pint", "rector", "ruff", "mypy", "tsc", "vue-tsc", "prettier", "shellcheck", "black", "flake8", "stylelint", "rubocop", "golangci-lint", "biome", "php-cs-fixer"}
+TEST_COMMAND = re.compile(r"\b(?:test|tests|spec|pest|phpunit|pytest|jest|vitest|mocha|rspec|cypress)\b")
+NOT_RUNTIME_SCRIPTS = re.compile(r"\b(?:lint|format|fmt|typecheck|type-check|check|build|test|dev|serve|start|watch|preview)\b")
+IMAGE = re.compile(r"[\w.@~+-]+\.(?:png|jpe?g|gif|webp)\b", re.IGNORECASE)
+SCREENSHOT_WORD = re.compile(r"screen ?shot|captured?\b", re.IGNORECASE)
+TOKEN_SEPARATORS = re.compile(r"[\s'\"`=,;()]+")
+SHORTEST_TOKEN = 4
+FILES_NAMED = 3
+PACKAGE_RUN_OPERANDS = 2
+IN_PLACE_FLAG = re.compile(r"^-\w*i\w*$")
+EVIDENCE_LINE_PARTS = 3
+NEEDS = {"ui": "visual", "behaviour": "runtime"}
+
+
+@dataclass(frozen=True)
+class Patterns:
+    ui: list[str]
+    visual: re.Pattern[str]
+    data_tools: re.Pattern[str]
+    data_commands: re.Pattern[str]
+
+
+@dataclass(frozen=True)
+class Gap:
+    root: str
+    kind: str
+    file: str
+    edit: str
+
+
+@dataclass(frozen=True)
+class Assessment:
+    gaps: list[Gap]
+    evidence: list[ToolCall]
+    state: str
+
+
+def load_patterns() -> Patterns:
+    config = locations.config_file("verify-changes")
+    lines = config.read_text().splitlines() if config.is_file() else []
+    configured: dict[str, list[str]] = {"ui": [], "visual": [], "data-tool": [], "data-command": []}
+
+    for line in lines:
+        parts = line.split(None, EVIDENCE_LINE_PARTS - 1)
+
+        if len(parts) == EVIDENCE_LINE_PARTS and parts[0] == "evidence" and parts[1] in configured:
+            configured[parts[1]].append(parts[2].strip())
+
+    def combined(default: str, kind: str) -> re.Pattern[str]:
+        valid = [pattern for pattern in configured[kind] if patterns.is_valid_pattern(pattern)]
+
+        return re.compile("|".join([default, *valid]), re.IGNORECASE)
+
+    return Patterns(
+        UI + configured["ui"], combined(VISUAL_TOOLS, "visual"), combined(DATA_TOOLS, "data-tool"), combined(DATA_COMMANDS, "data-command")
+    )
+
+
+def matches(relative_path: str, globs: list[str]) -> bool:
+    path = "/" + relative_path.lower()
+
+    return any(fnmatch.fnmatchcase(path, glob.lower()) for glob in globs)
+
+
+def file_kind(relative_path: str, found_patterns: Patterns) -> str:
+    kinds = [("docs", DOCS), ("tests", TESTS), ("config", CONFIG), ("ui", found_patterns.ui)]
+
+    return next((kind for kind, globs in kinds if matches(relative_path, globs)), "behaviour")
+
+
+def edited_file(call: ToolCall) -> str:
+    if call.name not in EDIT_TOOLS:
+        return ""
+
+    return str(call.tool_input.get("file_path") or call.tool_input.get("notebook_path") or "")
+
+
+@functools.cache
+def repository_root(path: str) -> str:
+    directory = edits.nearest_existing_directory(path)
+
+    return repository.toplevel(directory) if directory else ""
+
+
+def call_text(call: ToolCall) -> str:
+    return json.dumps(call.tool_input)
+
+
+def unwrapped(words: list[str]) -> list[str]:
+    remaining = list(words)
+
+    while remaining and remaining[0] in WRAPPERS:
+        remaining.pop(0)
+
+        while remaining and (remaining[0].startswith("-") or remaining[0].isdigit() or "=" in remaining[0]):
+            remaining.pop(0)
+
+    return remaining
+
+
+def is_package_run_on_input(arguments: list[str]) -> bool:
+    operands = [argument for argument in arguments if not argument.startswith("-")]
+
+    return len(operands) > PACKAGE_RUN_OPERANDS and operands[0] in PACKAGE_RUN_VERBS and not NOT_RUNTIME_SCRIPTS.search(operands[1])
+
+
+def is_runtime_command(words: list[str], found_patterns: Patterns, changed_names: set[str]) -> bool:
+    line = " ".join(words)
+
+    if not words or TEST_COMMAND.search(line) or any(os.path.basename(word) in LINTERS for word in words):
+        return False
+
+    program = words[0]
+
+    if program in CLIENTS or found_patterns.data_commands.search(line):
+        return True
+
+    if program in PACKAGE_RUNNERS:
+        return is_package_run_on_input(words[1:])
+
+    if any(IN_PLACE_FLAG.match(word) for word in words[1:]):
+        return False
+
+    is_runner = program in INTERPRETERS or program in changed_names
+
+    return is_runner and any(os.path.basename(word) in changed_names for word in words)
+
+
+def is_runtime(call: ToolCall, found_patterns: Patterns, changed_names: set[str]) -> bool:
+    command = call.tool_input.get("command")
+
+    if not isinstance(command, str):
+        return bool(found_patterns.data_tools.search(call.name))
+
+    simple_commands = shell.commands(command)
+
+    return any(is_runtime_command(unwrapped(simple.words), found_patterns, changed_names) for simple in simple_commands)
+
+
+def is_visual_tool(call: ToolCall, found_patterns: Patterns) -> bool:
+    action = call.tool_input.get("action")
+
+    return bool(found_patterns.visual.search(call.name)) or isinstance(action, str) and bool(found_patterns.visual.search(action))
+
+
+def visual_calls(calls: list[ToolCall], found_patterns: Patterns) -> list[ToolCall]:
+    produced: set[str] = set()
+    found = []
+
+    for call in calls:
+        images = {name.lower() for name in IMAGE.findall(call_text(call))}
+
+        if is_visual_tool(call, found_patterns) or call.name == "Read" and images and images <= produced:
+            found.append(call)
+
+        produced.update(images)
+
+    return found
+
+
+def last_edits(calls: list[ToolCall], found_patterns: Patterns, root_of: Callable[[str], str]) -> tuple[dict[tuple[str, str], tuple[int, str, str]], set[str]]:
+    last = {}
+    changed_names = set()
+
+    for index, call in enumerate(calls):
+        path = edited_file(call)
+        root = root_of(path) if path else ""
+
+        if not root:
+            continue
+
+        relative_path = os.path.relpath(os.path.realpath(path), os.path.realpath(root))
+        kind = file_kind(relative_path, found_patterns)
+
+        if kind in NEEDS:
+            last[(root, kind)] = (index, relative_path, call.identifier)
+
+        if kind == "behaviour":
+            changed_names.add(os.path.basename(relative_path))
+
+    return last, changed_names
+
+
+def assess(found: Transcript, found_patterns: Patterns, root_of: Callable[[str], str] = repository_root) -> Assessment:
+    last, changed_names = last_edits(found.calls, found_patterns, root_of)
+    gaps = []
+    evidence: dict[str, ToolCall] = {}
+
+    for (root, kind), (index, relative_path, identifier) in sorted(last.items()):
+        later = found.calls[index + 1 :]
+        counted = visual_calls(later, found_patterns) if kind == "ui" else [call for call in later if is_runtime(call, found_patterns, changed_names)]
+        evidence.update((call.identifier, call) for call in counted)
+
+        if not counted:
+            gaps.append(Gap(root, kind, relative_path, identifier))
+
+    state = " ".join(root + ":" + kind + ":" + identifier for (root, kind), (_index, _path, identifier) in sorted(last.items()))
+
+    return Assessment(gaps, list(evidence.values()), state)
+
+
+def answers_question(found: Transcript) -> bool:
+    if not found.prompts or not found.prompts[-1].text.endswith("?"):
+        return False
+
+    asked_at = found.prompts[-1].position
+
+    return not any(edited_file(call) for call in found.calls if call.position > asked_at)
+
+
+def citation_tokens(call: ToolCall) -> set[str]:
+    words = TOKEN_SEPARATORS.split(str(call.tool_input.get("command") or " ".join(str(value) for value in call.tool_input.values())))
+
+    return {word for word in words if len(word) >= SHORTEST_TOKEN and not word.startswith("-")}
+
+
+def is_cited(message: str, evidence: list[ToolCall]) -> bool:
+    spans = [message[start:end] for start, end in andon.markdown_code_spans(message)]
+    tokens = {token for call in evidence for token in citation_tokens(call)}
+    images = {image.lower() for call in evidence for image in IMAGE.findall(call_text(call))}
+    named_in_text = any(token in message for token in tokens if "/" in token)
+    is_tool_capture = any(not IMAGE.search(call_text(call)) and call.name != "Read" for call in evidence)
+
+    if any(token in span for span in spans for token in tokens) or named_in_text or any(image in message.lower() for image in images):
+        return True
+
+    return is_tool_capture and bool(SCREENSHOT_WORD.search(message))
+
+
+def named_files(gaps: list[Gap], kind: str, working_root: str) -> str:
+    files = [("" if gap.root == working_root else repository.repository_name(gap.root) + "/") + gap.file for gap in gaps if gap.kind == kind]
+    shown = ", ".join("`" + file + "`" for file in files[:FILES_NAMED])
+
+    return shown + (" and " + str(len(files) - FILES_NAMED) + " more" if len(files) > FILES_NAMED else "")
+
+
+def missing_report(claims: list[str], gaps: list[Gap], working_root: str) -> str:
+    quoted_claims = ", ".join('"' + claim + '"' for claim in claims)
+    parts = []
+
+    if any(gap.kind == "ui" for gap in gaps):
+        parts.append("nothing after the last edit to " + named_files(gaps, "ui", working_root) + " looked at it: take a screenshot of the page it changes")
+
+    if any(gap.kind == "behaviour" for gap in gaps):
+        parts.append(
+            "nothing after the last edit to "
+            + named_files(gaps, "behaviour", working_root)
+            + " ran it on real input: call its endpoint, run its command or query its data (tests and linters alone do not count)"
+        )
+
+    return "You said it works (" + quoted_claims + "), but " + "; and ".join(parts) + ". Then cite what you saw in your reply."
+
+
+def cite_report(claims: list[str]) -> str:
+    quoted_claims = ", ".join('"' + claim + '"' for claim in claims)
+
+    return (
+        "You said it works (" + quoted_claims + ") without showing the evidence. "
+        "Cite it in your reply: the screenshot's path, or the command you ran and what it returned."
+    )
+
+
+def report(hook_event: dict[str, Any], claims: list[str], message: str) -> str:
+    found = transcript.read(str(hook_event.get("transcript_path") or ""))
+    assessment = assess(found, load_patterns())
+
+    if not assessment.state:
+        return ""
+
+    reported = ReportedOnce("verify-changes", event.session_name(hook_event))
+    cwd = str(hook_event.get("cwd") or "")
+    working_root = repository.toplevel(cwd) if cwd and os.path.isdir(cwd) else ""
+
+    if assessment.gaps:
+        keys = {"evidence " + gap.root + ":" + gap.kind + ":" + gap.edit: gap for gap in assessment.gaps}
+        new_gaps = [keys[key] for key in reported.keep_new(list(keys), len(keys))]
+
+        return missing_report(claims, new_gaps, working_root) if new_gaps else ""
+
+    if is_cited(message, assessment.evidence) or not reported.is_first("evidence-cite " + assessment.state):
+        return ""
+
+    return cite_report(claims)

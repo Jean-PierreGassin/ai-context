@@ -276,7 +276,24 @@ Each finding is reported once per session. The agent undoes it or says why it is
 
 ### Finished-work claims
 
-When a turn ends on a claim that the work is finished ("Done.") and the handoff checks you configured have not passed since the last edit, the agent is told once to run them, by the hook's full path, or say what is unverified. "Ready" on its own describes a state ("the worktree is ready"), so it counts only as "ready for review", "ready to merge" and the like.
+When a turn ends on a claim that the work is finished ("Done.") and the handoff checks you configured have not passed since the last edit, the agent is told once to run them, by the hook's full path, or say what is unverified. "Ready" on its own describes a state ("the worktree is ready"), so it counts only as "ready for review", "ready for your review", "ready to merge" and the like. A phrase inside a condition ("until the data is fixed", "once the build is done") is not a claim, and neither is a named state ("the ticket is now Done"), or a pull request's or review thread's state ("PR #12 is Ready", "the threads on #12 are resolved").
+
+The same claim also needs evidence from the session's tool calls, its subagents' included, made after the last edit in each repository:
+
+- A change to a UI file (templates, components, views, styles) needs a visual check after its last edit: a screenshot or page-capture tool, a `screenshot` action, or an image a command wrote that the agent then read
+- A change to any other file that is not docs, tests or config needs a run on real input after its last edit: an HTTP or database client (`curl`, `psql`, ...), a framework command (`artisan`, `manage.py`, ...), a package script run on an input that is not a test, lint, build or server, the changed script itself (not an in-place rewrite of it), or a data tool from an MCP server. Tests and linters alone do not count
+- The reply has to cite it: the image's name, a token of the command in a code span, a path or URL it used, or the word "screenshot" for a tool capture
+
+Each gap blocks once per file edit, naming the files. A claim in reply to a question that changed nothing, and a subagent's report to its parent, are left alone. Add patterns in the same `verify-changes` file:
+
+```text
+evidence ui *.screen
+evidence visual \bsnap_page\b
+evidence data-tool ^mcp__warehouse__
+evidence data-command \bshopctl\b
+```
+
+`ui` takes a path glob; `visual` and `data-tool` match tool names, `data-command` a shell command. Each adds to the defaults.
 
 Claims are found by the detector from [Andon](https://github.com/PrimeFoldTools/Andon), copied unchanged under its MIT license into `.agents/hooks/agent_hooks/third_party/andon/`, with its corpus in `tests/third_party/andon/`.
 

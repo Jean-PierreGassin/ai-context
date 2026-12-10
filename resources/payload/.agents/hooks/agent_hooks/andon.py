@@ -7,7 +7,7 @@ from types import ModuleType
 
 MAXIMUM_CLAIMS = 5
 BLOCKQUOTE = re.compile(r"^ {0,3}>")
-HANDOFF_TARGET = r"(?:for\s+(?:review|merge|production|release)|to\s+(?:merge|ship|deploy|release))\b"
+HANDOFF_TARGET = r"(?:for\s+(?:your\s+|you\s+to\s+)?(?:review|merge|production|release)|to\s+(?:merge|ship|deploy|release))\b"
 READY_CLOSURE = re.compile(r"(?<!production[\s-])\bready\W*$", re.IGNORECASE)
 SENTENCE_BREAK = re.compile(r"[.,!?;:\n]")
 CONDITION = re.compile(r"\b(?:once|when|whenever|if|after|until|till|before|unless|as\s+soon\s+as)\b", re.IGNORECASE)
@@ -16,6 +16,11 @@ CONTRACTED_READY_CLAIM = re.compile(
     r"\b(?:it|this|that|everything)['’]s\s+(?:(?:all|now)\s+)?ready\s+" + HANDOFF_TARGET + r"(?=[^.!?\n]*(?:[.!\n]|$))",
     re.IGNORECASE,
 )
+CLAUSE_BOUNDARY = re.compile(r"[.!?;:\n]|\s[-–]\s|\*\*")
+LINK_TARGET = re.compile(r"\]\([^)\s]*\)|https?://\S+")
+LOWERCASE_READY = re.compile(r"\bready\b")
+STATE_NAME = re.compile(r"\s[A-Z][a-z]+\W*$")
+ITEM_STATUS = re.compile(r"\b(?:PRs?|pull requests?|merge requests?|review threads?)\b|\bthreads? on\b", re.IGNORECASE)
 
 
 @functools.cache
@@ -33,15 +38,31 @@ def is_conditional(before: str) -> bool:
     return bool(CONDITION.search(clause))
 
 
+def clause_before(text: str, start: int) -> str:
+    readable = LINK_TARGET.sub(lambda link: " " * len(link.group(0)), text[:start])
+    boundaries = list(CLAUSE_BOUNDARY.finditer(readable))
+
+    return readable[boundaries[-1].end() :] if boundaries else readable
+
+
+def is_status_report(text: str, start: int, phrase: str) -> bool:
+    is_state_name = phrase[:1].islower() and bool(STATE_NAME.search(phrase))
+    is_item_status = bool(ITEM_STATUS.search(clause_before(text, start))) and not LOWERCASE_READY.search(phrase)
+
+    return is_state_name or is_item_status
+
+
 def completion_claims(message: str) -> list[str]:
     hook = claim_check_hook()
     text = hook._claim_reading(message)
     matches = [
         phrase
         for phrase, start, end in hook._iter_claim_matches(text)
-        if not is_status_ready(phrase, text[end:]) and not is_conditional(text[:start])
+        if not is_status_ready(phrase, text[end:]) and not is_conditional(text[:start]) and not is_status_report(text, start, phrase)
     ]
-    matches += [match.group(0) for match in CONTRACTED_READY_CLAIM.finditer(prose(text))]
+    readable_text = prose(text)
+    contracted = CONTRACTED_READY_CLAIM.finditer(readable_text)
+    matches += [match.group(0) for match in contracted if not is_status_report(readable_text, match.start(), match.group(0))]
     claims: dict[str, str] = {}
 
     for match in matches:

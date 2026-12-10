@@ -20,10 +20,12 @@ from agent_hooks import (
     completion,
     edits,
     event,
+    evidence,
     handoff_passes,
     kept_findings,
     repository,
     tool_changes,
+    transcript,
     weakening,
 )
 from agent_hooks.branch_changes import added_on_branch, changed_since, content_fingerprint, file_digest, file_stamps, head, merge_base, session_files
@@ -245,22 +247,32 @@ def unverified_edits(config: Config, session: str) -> dict[str, float]:
     return unverified
 
 
-def claims_reports(config: Config, hook_event: dict[str, Any], message: str) -> list[str]:
+def handoff_claims_report(config: Config, hook_event: dict[str, Any], claims: list[str]) -> str:
     session = event.session_name(hook_event)
     unverified = unverified_edits(config, session)
 
     if not unverified:
-        return []
+        return ""
 
     report_key = "unverified " + " ".join(root + "@" + str(edited_at) for root, edited_at in sorted(unverified.items()))
-    claims = andon.completion_claims(message)
 
-    if not claims or not ReportedOnce("verify-changes", session).is_first(report_key):
-        return []
+    if not ReportedOnce("verify-changes", session).is_first(report_key):
+        return ""
 
     repository_names = sorted(repository.repository_name(root) for root in unverified)
 
-    return [completion.claims_report(claims, repository_names)]
+    return completion.claims_report(claims, repository_names)
+
+
+def claims_reports(config: Config, hook_event: dict[str, Any], message: str) -> list[str]:
+    claims = andon.completion_claims(message)
+
+    if not claims or hook_event.get("agent_id") or evidence.answers_question(transcript.read(str(hook_event.get("transcript_path") or ""))):
+        return []
+
+    reports = [handoff_claims_report(config, hook_event, claims), evidence.report(hook_event, claims, message)]
+
+    return [report for report in reports if report]
 
 
 def response_rules_reports(settings: Settings, hook_event: dict[str, Any], message: str, has_edits: bool) -> list[str]:

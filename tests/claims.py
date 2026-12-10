@@ -41,7 +41,28 @@ def check_ready() -> None:
         "I'll report back after the deploy is finished.",
         "Wait until the suite is done before pushing.",
     ]
+    expect_claims(claims, statuses)
 
+
+def check_handoffs_and_states() -> None:
+    claims = {
+        "The change is ready for your review. Nothing is committed.": ["is ready"],
+        "The branch is ready for you to merge.": ["is ready"],
+        "I fixed the #42 one and have a question about #43.": ["I fixed the #42 one and have a question about #43"],
+        "Bug #42 is fixed.": ["is fixed"],
+        "**Service:** all review findings are fixed, the latest in abc123.": ["are fixed"],
+        "PR #12 is now ready for review.": ["is now ready"],
+    }
+    statuses = [
+        "PR [app#12](https://example.com/org/app/pull/12) is now Ready for review.",
+        "All 4 review threads on #12 are resolved, with no replies posted.",
+        "The ticket is now Done in the tracker.",
+        "The release is Complete on the dashboard.",
+    ]
+    expect_claims(claims, statuses)
+
+
+def expect_claims(claims: dict[str, list[str]], statuses: list[str]) -> None:
     for message, expected in claims.items():
         found = andon.completion_claims(message)
         assert found == expected, message + " found " + str(found)
@@ -54,6 +75,7 @@ def check_ready() -> None:
 def main() -> int:
     check_adapter()
     check_ready()
+    check_handoffs_and_states()
 
     claim_corpus = importlib.import_module("test_claim_corpus")
     tests = [getattr(claim_corpus, name) for name in dir(claim_corpus) if name.startswith("test_")]
