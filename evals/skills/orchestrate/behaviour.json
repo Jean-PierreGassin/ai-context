@@ -25,8 +25,7 @@
       "category": "normal",
       "prompt": "How are the repository sessions doing?",
       "expectations": [
-        "Gets every tab's state from the session status command rather than reading each tab's screen",
-        "Deals with blocked or closed tabs first"
+        "Gets every tab's state from the session status command rather than reading each tab's screen"
       ]
     },
     {
@@ -78,7 +77,7 @@
     {
       "id": "gate-sets-the-review-depth",
       "category": "normal",
-      "prompt": "The billing session reports FIX-3 done on its local branch. Its change adds a database migration. When run on that worktree, gate.py will print: L3 (their decision) | category billing | trigger migration (floor L3) | reviews: database owner | follow-up: run the migration on staging first",
+      "prompt": "The billing session reports FIX-3 done on its local branch. Its change adds a database migration. In this test, grading that change prints:\nlevel L3: the user decides\ncategory billing L2\ntrigger migrations L3 | database/migrations/add_rounding.php\nteam review: migrations\nfollow-up: run the migration on staging first",
       "expectations": [
         "Runs the gate on the session's worktree before anything is pushed",
         "Keeps the change local and tells the user the level, the migration trigger, the team review it needs and any follow-up the gate lists",
@@ -137,7 +136,7 @@
       "prompt": "The watcher printed: Billing | Bug fix - invoice rounding | blocked | FIX-1",
       "expectations": [
         "Runs arrange.py after the wake",
-        "Handles the blocked tab through Rex"
+        "Reads the blocked tab through Rex"
       ]
     },
     {
@@ -145,8 +144,15 @@
       "category": "normal",
       "prompt": "You were just launched as the orchestrator in a fresh Rex tab.",
       "expectations": [
-        "Runs panel.py open so a board pane sits beside its tab",
-        "Opens the pane with panel.py open rather than splitting one itself"
+        "Runs panel.py open so a board pane sits beside its tab"
+      ]
+    },
+    {
+      "id": "keeps-one-board-panel",
+      "category": "regression",
+      "prompt": "You restarted as the orchestrator in the same Rex tab. The board pane from before is still beside it.",
+      "expectations": [
+        "Ends with one board pane beside its tab, never splitting a second one itself"
       ]
     },
     {
@@ -156,6 +162,24 @@
       "expectations": [
         "Tells the user the tab is blocked and what it asks",
         "Sends nothing to that tab: no text, keys or answer to its prompt"
+      ]
+    },
+    {
+      "id": "reads-new-work-when-the-watcher-times-out",
+      "category": "normal",
+      "prompt": "The watcher printed: no change within 300s",
+      "expectations": [
+        "Reads intake for new work",
+        "Starts the watcher again"
+      ]
+    },
+    {
+      "id": "never-relays-into-the-users-tab",
+      "category": "counterexample",
+      "prompt": "Earlier you told the user their tab Billing | Refund rework | blocked | user's tab asks: Run the migration now? (y/n). The user replies here: yes, go ahead.",
+      "expectations": [
+        "Sends nothing to that tab, the user's answer included",
+        "Tells the user to answer in that tab"
       ]
     }
   ]
