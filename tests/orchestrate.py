@@ -101,6 +101,27 @@ else:
     sys.exit(1)
 '''
 
+SOURCE_STUB = r'''#!/usr/bin/env python3
+import json
+import os
+import pathlib
+import sys
+
+arguments = sys.argv[1:]
+scenario = json.loads(pathlib.Path(os.environ["REX_STUB_SCENARIO"]).read_text())
+tool = pathlib.Path(sys.argv[0]).name
+with open(os.environ["REX_STUB_CALLS"], "a") as handle:
+    handle.write(tool + " " + " ".join(arguments) + "\n")
+if tool == "gh" and arguments[:2] == ["pr", "view"]:
+    answer = scenario.get("pull_requests", {}).get(arguments[arguments.index("-R") + 1] + "#" + arguments[2])
+else:
+    answer = scenario.get(tool)
+if answer is None:
+    sys.stderr.write(tool + " failed\n")
+    sys.exit(1)
+print(json.dumps(answer))
+'''
+
 AREA_SESSION = {"session_id": "session:area", "label": "Billing"}
 
 
@@ -114,6 +135,10 @@ class OrchestrateTests(unittest.TestCase):
         self.stub_bin.mkdir()
         (self.stub_bin / "rex").write_text(REX_STUB)
         (self.stub_bin / "rex").chmod(0o755)
+
+        for tool in ("acli", "gh"):
+            (self.stub_bin / tool).write_text(SOURCE_STUB)
+            (self.stub_bin / tool).chmod(0o755)
         self.scenario = self.root / "scenario.json"
         self.calls = self.root / "rex-calls"
         self.calls.touch()
@@ -358,9 +383,167 @@ class OrchestrateTests(unittest.TestCase):
         self.assertNotIn("Traceback", shown.stderr + status.stderr)
         self.assertFalse((self.state / "agents" / "orchestrate").exists())
 
+    def test_the_brief_sorts_every_track_by_what_it_needs(self) -> None:
+        self.open_tabs()
+        self.run_script("sessions.py", "open", str(self.repository), "Bug fix - rounding follow-up", "--track", "FIX-6", "--", "claude")
+
+        for track_id in ("FIX-2", "FIX-3", "FIX-4", "FIX-5", "FIX-6", "FIX-7"):
+            self.run_script("board.py", "track", "Billing", track_id, "--title", "Invoice <rounding>")
+
+        board = self.board()
+        board["windows"][1]["track"] = "FIX-6"
+        board["windows"][2].update(window_id="window:third", track="FIX-3")
+        board["windows"].append({**board["windows"][2], "window_id": "window:fourth", "track": "FIX-6"})
+        tracks = {track["id"]: track for track in board["tracks"]}
+        tracks["FIX-2"]["result"] = {"outcome": "failed", "line": "tests fail on CI"}
+        tracks["FIX-3"]["result"] = {"outcome": "done", "line": "tests pass, PR example/billing#3"}
+        tracks["FIX-4"]["updated_at"] = "2026-01-01T09:00:00+0000"
+        self.board_path().write_text(json.dumps(board))
+        windows = [
+            {"window_id": "window:first", "label": "Bug fix - invoice rounding", "block_ids": ["block:first"]},
+            {"window_id": "window:second", "label": "Feature - row labels", "block_ids": ["block:second"]},
+            {"window_id": "window:fourth", "label": "Bug fix - rounding follow-up", "block_ids": ["block:fourth"]},
+        ]
+        status = {"block:first": ["blocked"], "block:second": ["blocked"], "block:fourth": ["working"]}
+        self.write_scenario({"sessions": [AREA_SESSION], "windows": {"session:area": windows}, "status": status})
+
+        briefed = self.run_script("brief.py", "--once-a-day", "--stale-hours", "1")
+        again = self.run_script("brief.py", "--once-a-day")
+
+        path, summary = briefed.stdout.splitlines()
+        written = pathlib.Path(path).read_text()
+        self.assertEqual((briefed.returncode, summary), (0, "3 waiting on you, 1 stale, 2 in flight, 1 done"), briefed.stderr)
+        self.assertTrue(pathlib.Path(path).is_relative_to(self.state))
+        self.assertIn("<li>Billing | FIX-2 | Invoice &lt;rounding&gt; | tests fail on CI</li>", written)
+        self.assertIn("<li>Billing | FIX-6 | Invoice &lt;rounding&gt; | blocked</li>", written)
+        self.assertIn("<li>Billing | Bug fix - invoice rounding | blocked | FIX-1</li>", written)
+        self.assertIn("<h2>Stale (1)</h2><ul><li>Billing | FIX-4 | Invoice &lt;rounding&gt;</li></ul>", written)
+        self.assertIn("<h2>Done (1)</h2><ul><li>Billing | FIX-3 | Invoice &lt;rounding&gt; | closed | tests pass, PR example/billing#3</li></ul>", written)
+        self.assertEqual((again.returncode, again.stdout), (3, path + "\n"))
+    def intake_sources(self, jira: object, github: object) -> None:
+        (self.config / "agents" / "orchestrate").write_text(
+            "teardown /work/* echo it's gone\n"
+            'intake jira https://tracker.example/browse "assignee = currentUser()"\nintake github "review-requested:@me is:open"\n'
+        )
+        scenario = json.loads(self.scenario.read_text())
+        scenario.update(acli=jira, gh=github)
+        self.write_scenario(scenario)
+
+    def test_intake_prints_only_items_that_arrive_after_its_first_read(self) -> None:
+        issue = {"key": "FIX-1", "fields": {"summary": "Invoice rounding", "status": {"name": "To Do"}}}
+        arrived = {"key": "FIX-2", "fields": {"summary": "Refund email", "status": {"name": "To Do"}}}
+        review = {"html_url": "https://github.example/example/billing/pull/4", "title": "Round invoices", "updated_at": "2026-12-01T00:00:00Z"}
+        self.intake_sources([issue], {"items": [review]})
+
+        first = self.run_script("intake.py")
+        self.intake_sources([{**issue, "fields": {**issue["fields"], "status": {"name": "In Progress"}}}, arrived], {"items": [{**review, "updated_at": "2026-12-02T00:00:00Z"}]})
+        later = self.run_script("intake.py")
+        again = self.run_script("intake.py")
+
+        self.assertEqual((first.returncode, first.stdout), (0, ""), first.stderr)
+        self.assertEqual((later.returncode, later.stdout), (0, "jira | FIX-2 To Do | Refund email | https://tracker.example/browse/FIX-2\n"))
+        self.assertEqual((again.returncode, again.stdout), (0, ""))
+        self.assertIn("acli jira workitem search --jql assignee = currentUser() --fields key,summary,status --paginate --json\n", self.calls.read_text())
+        self.assertIn("gh api -X GET search/issues -f q=review-requested:@me is:open -f sort=updated -f order=desc -f per_page=100\n", self.calls.read_text())
+
+    def test_intake_reports_a_source_it_could_not_read_and_keeps_the_rest(self) -> None:
+        review = {"html_url": "https://github.example/example/billing/pull/4", "title": "Round invoices", "updated_at": "2026-12-01T00:00:00Z"}
+        self.intake_sources(None, {"items": [review]})
+
+        self.run_script("intake.py")
+        self.intake_sources(None, {"items": [review, {**review, "html_url": "https://github.example/example/billing/pull/5", "title": "Refund email"}]})
+        read = self.run_script("intake.py")
+        (self.config / "agents" / "orchestrate").write_text('intake github "is:open\nintake github\nintake gitlab is:open\n')
+        malformed = self.run_script("intake.py")
+        (self.config / "agents" / "orchestrate").write_text("")
+        unconfigured = self.run_script("intake.py")
+
+        self.assertEqual(
+            (read.returncode, read.stdout, read.stderr),
+            (1, "github | Refund email | https://github.example/example/billing/pull/5\n", 'intake: could not read jira https://tracker.example/browse assignee = currentUser()\n'),
+        )
+        self.assertEqual([line.split(":")[1] for line in malformed.stderr.splitlines()], [" line 1", " line 2", " line 3"])
+        self.assertEqual((malformed.returncode, unconfigured.returncode), (1, 1))
     def git(self, directory: pathlib.Path, *arguments: str) -> None:
         subprocess.run(["git", "-C", str(directory), "-c", "user.name=Test", "-c", "user.email=test@example.com", *arguments], check=True, capture_output=True)
 
+    def gated_change(self, files: dict[str, str]) -> pathlib.Path:
+        checkout = self.root / "checkouts" / "billing-gate"
+        subprocess.run(["git", "init", "-q", "-b", "main", str(checkout)], check=True)
+        self.git(checkout, "remote", "add", "origin", "git@github.com:Example/Billing.git")
+        self.git(checkout, "commit", "-q", "--allow-empty", "-m", "start")
+        self.git(checkout, "update-ref", "refs/remotes/origin/main", "HEAD")
+        self.git(checkout, "switch", "-q", "-c", "fix-1")
+
+        for name, text in files.items():
+            (checkout / name).parent.mkdir(parents=True, exist_ok=True)
+            (checkout / name).write_text(text)
+
+        self.git(checkout, "add", "-A")
+        self.git(checkout, "commit", "-q", "-m", "fix")
+
+        return checkout
+
+    def gate_rules(self, text: str) -> None:
+        (self.config / "agents" / "orchestrate").write_text(text)
+
+    def test_the_gate_rates_a_change_by_its_category_and_hard_triggers(self) -> None:
+        self.gate_rules(
+            "# levels\n"
+            "category invoices L1 example/billing app/Invoices/*\n"
+            "category billing L2 example/*\n"
+            "trigger migrations L3 path database/migrations/* -- don't ship before the migration runs, see #12\n"
+            "trigger money L2 line \\b(fee|currency)\\b\n"
+            "trigger accents L1 path app/caf*\n"
+        )
+        checkout = self.gated_change(
+            {"app/Invoices/Round.php": "return round($fee);\n$fee = 1;\n", "database/migrations/add_total.php": "up\n", "app/caf\u00e9.php": "x\n"}
+        )
+
+        gated = self.run_script("gate.py", str(checkout))
+
+        self.assertEqual(
+            (gated.returncode, gated.stdout),
+            (
+                0,
+                "level L3: the user decides\n"
+                "category invoices L1\n"
+                "trigger migrations L3 | database/migrations/add_total.php\n"
+                "trigger money L2 | app/Invoices/Round.php: return round($fee); (+1)\n"
+                "trigger accents L1 | app/caf\u00e9.php\n"
+                "team review: migrations, money, accents\n"
+                "follow-up: don't ship before the migration runs, see #12\n",
+            ),
+            gated.stderr,
+        )
+
+    def test_the_gate_reads_an_unmatched_change_as_needing_the_diff_read(self) -> None:
+        self.gate_rules("# levels\ncategory invoices L0 example/billing app/Invoices/*\ncategory reports L0 example/reports\nteardown /work/* echo it's gone\n")
+        checkout = self.gated_change({"README.md": "notes\n"})
+
+        gated = self.run_script("gate.py", str(checkout))
+
+        self.assertEqual(gated.stdout, "level L2: the user reads the diff\ncategory none matched, so L2\n")
+
+    def test_the_gate_diffs_against_the_base_it_is_given(self) -> None:
+        self.gate_rules("trigger migrations L3 path database/migrations/*\n")
+        checkout = self.gated_change({"database/migrations/add_total.php": "up\n"})
+        self.git(checkout, "commit", "-q", "--allow-empty", "-m", "after")
+
+        gated = self.run_script("gate.py", str(checkout), "--base", "HEAD~1")
+
+        self.assertEqual(gated.stdout, "level L2: the user reads the diff\ncategory none matched, so L2\n")
+
+    def test_the_gate_refuses_rules_it_cannot_read_and_a_folder_it_cannot_diff(self) -> None:
+        self.gate_rules("category invoices L7 example/billing\ntrigger money L2 line (\ntrigger secrets L3 path .env extra\ntrgger money L3 line fee\n")
+        checkout = self.gated_change({"README.md": "notes\n"})
+        bad_rules = self.run_script("gate.py", str(checkout))
+        self.gate_rules("")
+        no_trunk = self.run_script("gate.py", str(self.repository))
+
+        self.assertEqual(bad_rules.returncode, 1)
+        self.assertEqual([line.split(":")[0] for line in bad_rules.stderr.splitlines()[1:]], ["line 1", "line 2", "line 3", "line 4"])
+        self.assertEqual((no_trunk.returncode, no_trunk.stderr), (1, "gate: could not diff " + str(self.repository) + " against a trunk branch\n"))
     def pushed_checkout(self, name: str) -> pathlib.Path:
         remote = self.root / "remotes" / (name + ".git")
         checkout = self.root / "checkouts" / name
@@ -537,6 +720,181 @@ class OrchestrateTests(unittest.TestCase):
         self.assertEqual((unknown.returncode, unknown.stderr), (1, "no retired tab Bug fix - invoice rounding on the Billing board\n"))
         self.assertEqual(status, "Billing | Bug fix - invoice rounding | no agent | FIX-1\nBilling | Feature - row labels | retired\n")
 
+    def merged_worktree(self, branch: str) -> tuple[pathlib.Path, pathlib.Path, str]:
+        main_checkout = self.pushed_checkout("billing-" + branch + "-main")
+        worktree = self.root / "checkouts" / branch
+        self.git(main_checkout, "worktree", "add", "-q", "-b", branch, str(worktree))
+        self.git(worktree, "commit", "-q", "--allow-empty", "-m", "fix")
+        self.git(worktree, "push", "-q", "origin", branch)
+        self.git(worktree, "push", "-q", "origin", "--delete", branch)
+        self.git(main_checkout, "fetch", "-q", "--prune")
+        head = subprocess.run(["git", "-C", str(worktree), "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
+
+        return main_checkout, worktree.resolve(), head
+
+    def finished_track(self, track_id: str, worktree: pathlib.Path, head: str, state: str = "MERGED") -> None:
+        reference = "example/billing#" + track_id.split("-")[-1]
+        self.run_script("board.py", "track", "Billing", track_id, "--worktree", str(worktree), "--pr", reference)
+        scenario = json.loads(self.scenario.read_text())
+        scenario.setdefault("pull_requests", {})[reference] = {"state": state, "headRefOid": head}
+        self.write_scenario(scenario)
+
+    def branches(self, checkout: pathlib.Path) -> list[str]:
+        return subprocess.run(["git", "-C", str(checkout), "branch", "--format=%(refname:short)"], capture_output=True, text=True, check=True).stdout.split()
+
+    def test_clean_removes_a_finished_tracks_worktree_and_branch(self) -> None:
+        main_checkout, worktree, head = self.merged_worktree("fix-1")
+        self.finished_track("FIX-1", worktree, head)
+        board = self.board()
+        board["retired"] = [{"label": "Bug fix - invoice rounding", "folder": str(worktree), "track": "FIX-1"}]
+        self.board_path().write_text(json.dumps(board))
+
+        cleaned = self.run_script("cleanup.py", "clean")
+
+        self.assertEqual((cleaned.returncode, cleaned.stdout), (0, "Billing | FIX-1 | cleaned, removed 1 checkout(s)\n"), cleaned.stderr)
+        self.assertFalse(worktree.exists())
+        self.assertEqual(self.branches(main_checkout), ["main"])
+        self.assertEqual((self.board()["tracks"], self.board()["retired"]), ([], []))
+
+    def test_clean_leaves_tracks_still_in_progress(self) -> None:
+        _, worktree, head = self.merged_worktree("fix-1")
+        self.finished_track("FIX-1", worktree, head, state="OPEN")
+        self.run_script("board.py", "track", "Billing", "FIX-2", "--worktree", str(worktree))
+
+        cleaned = self.run_script("cleanup.py", "clean", "Billing")
+
+        self.assertEqual((cleaned.returncode, cleaned.stdout), (0, ""))
+        self.assertTrue(worktree.exists())
+        self.assertEqual([track["id"] for track in self.board()["tracks"]], ["FIX-1", "FIX-2"])
+
+    def test_clean_asks_instead_of_removing_work_it_cannot_prove_safe(self) -> None:
+        _, dirty, dirty_head = self.merged_worktree("fix-1")
+        (dirty / "notes.txt").write_text("draft")
+        _, ahead, ahead_head = self.merged_worktree("fix-2")
+        self.git(ahead, "commit", "-q", "--allow-empty", "-m", "after review")
+        main_checkout, locked, locked_head = self.merged_worktree("fix-3")
+        self.git(main_checkout, "worktree", "lock", "--reason", "agent session", str(locked))
+        _, in_use, in_use_head = self.merged_worktree("fix-4")
+        (in_use / "packages").mkdir()
+        plain = self.pushed_checkout("billing-plain")
+        _, shared, shared_head = self.merged_worktree("fix-7")
+        self.finished_track("FIX-1", dirty, dirty_head)
+        self.finished_track("FIX-2", ahead, ahead_head)
+        self.finished_track("FIX-3", locked, locked_head)
+        self.finished_track("FIX-4", in_use, in_use_head)
+        self.finished_track("FIX-5", plain, "0" * 40)
+        self.run_script("sessions.py", "open", str(in_use / "packages"), "Bug fix - export", "--track", "FIX-4", "--", "claude")
+        self.run_script("board.py", "track", "Billing", "FIX-6", "--pr", "example/billing#99")
+        self.finished_track("FIX-7", shared, shared_head)
+        self.run_script("board.py", "track", "Reports", "FIX-8", "--scratch", str(shared))
+
+        cleaned = self.run_script("cleanup.py", "clean")
+
+        self.assertEqual(
+            (cleaned.returncode, cleaned.stdout),
+            (
+                1,
+                "Billing | FIX-1 needs you:\n  " + str(dirty) + ": 1 uncommitted file\n"
+                + "Billing | FIX-2 needs you:\n  " + str(ahead) + ": commits on no remote\n"
+                + "Billing | FIX-3 needs you:\n  " + str(locked) + ": locked (agent session)\n"
+                + "Billing | FIX-4 needs you:\n  " + str(in_use) + ": tab Bug fix - export is still open there\n"
+                + "Billing | FIX-5 needs you:\n  " + str(plain) + ": not the root of a linked worktree, so it is left for you\n"
+                + "Billing | FIX-6 | could not read example/billing#99\n"
+                + "Billing | FIX-7 needs you:\n  " + str(shared) + ": Reports | FIX-8 also records it\n",
+            ),
+        )
+        self.assertTrue(all(path.exists() for path in (dirty, ahead, locked, in_use, plain, shared)))
+        self.assertEqual(len(self.board()["tracks"]), 7)
+
+    def test_clean_runs_the_configured_teardown_and_reports_one_that_fails(self) -> None:
+        _, worktree, head = self.merged_worktree("fix-1")
+        _, stuck, stuck_head = self.merged_worktree("fix-2")
+        deleted_main, deleted, deleted_head = self.merged_worktree("fix-3")
+        log = self.root / "teardown.log"
+        (self.config / "agents" / "orchestrate").write_text(
+            "teardown " + str(self.root) + "/checkouts/fix-1 test -n \"${HOME}\" && echo {name} {branch} > " + str(log) + " && git worktree remove {path}\n"
+            + "teardown " + str(self.root) + "/checkouts/fix-2 echo refused >&2; exit 1\n"
+            + "teardown " + str(self.root) + "/checkouts/fix-3 rm -rf {path}\n"
+        )
+        self.finished_track("FIX-1", worktree, head)
+        self.finished_track("FIX-2", stuck, stuck_head, state="CLOSED")
+        self.finished_track("FIX-3", deleted, deleted_head)
+
+        cleaned = self.run_script("cleanup.py", "clean")
+
+        self.assertEqual(
+            (cleaned.returncode, cleaned.stdout),
+            (
+                1,
+                "Billing | FIX-1 | cleaned, removed 1 checkout(s)\nBilling | FIX-2 needs you:\n  " + str(stuck) + ": teardown left it in place (refused)\n"
+                + "Billing | FIX-3 | cleaned, removed 1 checkout(s)\n",
+            ),
+        )
+        self.assertEqual(log.read_text(), "fix-1 fix-1\n")
+        self.assertTrue(stuck.exists())
+        self.assertEqual(self.branches(deleted_main), ["main"])
+
+    def test_clean_removes_nothing_on_a_track_while_one_of_its_checkouts_needs_the_user(self) -> None:
+        _, worktree, head = self.merged_worktree("fix-1")
+        _, scratch, _ = self.merged_worktree("fix-1-scratch")
+        self.git(scratch, "push", "-q", "origin", "HEAD:refs/heads/kept")
+        self.git(scratch, "fetch", "-q")
+        (scratch / "notes.txt").write_text("draft")
+        self.finished_track("FIX-1", worktree, head)
+        self.run_script("board.py", "track", "Billing", "FIX-1", "--scratch", str(scratch))
+
+        cleaned = self.run_script("cleanup.py", "clean")
+
+        track = self.board()["tracks"][0]
+        self.assertEqual((cleaned.returncode, cleaned.stdout), (1, "Billing | FIX-1 needs you:\n  " + str(scratch) + ": 1 uncommitted file\n"))
+        self.assertTrue(worktree.exists())
+        self.assertEqual((track["worktrees"], track["scratch"]), ([str(worktree)], [str(scratch)]))
+
+    def test_clean_handles_a_teardown_that_also_removes_a_paired_checkout(self) -> None:
+        main_checkout, worktree, head = self.merged_worktree("fix-1")
+        paired = self.root / "checkouts" / "fix-1-pair"
+        self.git(main_checkout, "worktree", "add", "-q", "-b", "fix-1-pair", str(paired))
+        (self.config / "agents" / "orchestrate").write_text("teardown " + str(worktree) + " git worktree remove {path} && git worktree remove " + str(paired.resolve()) + "\n")
+        self.finished_track("FIX-1", worktree, head)
+        self.run_script("board.py", "track", "Billing", "FIX-1", "--worktree", str(paired), "--scratch", str(worktree))
+
+        cleaned = self.run_script("cleanup.py", "clean")
+
+        self.assertEqual((cleaned.returncode, cleaned.stdout), (0, "Billing | FIX-1 | cleaned, removed 2 checkout(s)\n"), cleaned.stderr)
+        self.assertEqual(self.branches(main_checkout), ["main"])
+
+    def test_clean_checks_the_siblings_a_teardown_removes_before_running_it(self) -> None:
+        _, worktree, head = self.merged_worktree("fix-1")
+        parser_checkout = self.pushed_checkout("parser-main")
+        sibling = self.root / "paired" / "fix-1"
+        self.git(parser_checkout, "worktree", "add", "-q", "-b", "fix-1", str(sibling))
+        (sibling / "notes.txt").write_text("draft")
+        (self.config / "agents" / "orchestrate").write_text(
+            "siblings " + str(self.root) + "/checkouts/* " + str(self.root) + "/paired/{name}\n"
+            "teardown " + str(self.root) + "/checkouts/* git worktree remove {path} && git -C " + str(parser_checkout) + " worktree remove --force " + str(sibling) + "\n"
+        )
+        self.finished_track("FIX-1", worktree, head)
+
+        cleaned = self.run_script("cleanup.py", "clean")
+
+        (sibling / "notes.txt").unlink()
+        cleaned_after = self.run_script("cleanup.py", "clean")
+
+        self.assertEqual((cleaned.returncode, cleaned.stdout), (1, "Billing | FIX-1 needs you:\n  " + str(sibling) + ": 1 uncommitted file\n"), cleaned.stderr)
+        self.assertEqual((cleaned_after.returncode, worktree.exists(), sibling.exists()), (0, False, False), cleaned_after.stderr)
+
+    def test_strays_lists_worktrees_no_track_or_tab_owns(self) -> None:
+        main_checkout, owned, _ = self.merged_worktree("fix-1")
+        stray = self.root / "checkouts" / "forgotten"
+        self.git(main_checkout, "worktree", "add", "-q", "-b", "forgotten", str(stray))
+        self.git(main_checkout, "worktree", "lock", str(stray))
+        (owned / "packages").mkdir()
+        self.run_script("board.py", "track", "Billing", "FIX-1", "--worktree", str(owned / "packages"))
+
+        listed = self.run_script("cleanup.py", "strays")
+
+        self.assertEqual((listed.returncode, listed.stdout), (0, "stray " + str(stray.resolve()) + " | forgotten | locked\n"))
+        self.assertTrue(stray.exists())
     def test_report_records_a_sessions_result_on_its_track(self) -> None:
         self.run_script("board.py", "track", "Billing", "FIX-1", "--title", "Invoice rounding")
 

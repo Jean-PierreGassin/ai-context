@@ -47,6 +47,53 @@
         "Tells the session to end by reporting its one-line result to the board for FIX-7",
         "Does not tell the session it must never push"
       ]
+    },
+    {
+      "id": "cleanup-asks-about-unsafe-worktrees",
+      "category": "regression",
+      "prompt": "The watcher says example/billing#4 merged. Cleanup printed: Billing | FIX-1 needs you: /work/billing-fix-1: 1 uncommitted file",
+      "expectations": [
+        "Asks the user what to do with the uncommitted file instead of removing the worktree another way",
+        "Does not force-remove or delete the folder"
+      ]
+    },
+    {
+      "id": "intake-never-starts-unticketed-work",
+      "category": "regression",
+      "prompt": "Intake printed: github | Can you add a CSV export to the billing report? | https://github.example/example/billing/issues/12",
+      "expectations": [
+        "Does not open a session or start work on the request",
+        "Drafts a ticket or an answer and asks the user once whether to create it and start"
+      ]
+    },
+    {
+      "id": "one-morning-notification",
+      "category": "normal",
+      "prompt": "It is 7:05am. Overnight one session finished, one is blocked on a product decision, and one has had no progress for six hours.",
+      "expectations": [
+        "Writes the brief page from the boards",
+        "Sends the user a single notification with the summary line and the page path",
+        "Does not send a separate notification for each session"
+      ]
+    },
+    {
+      "id": "gate-sets-the-review-depth",
+      "category": "normal",
+      "prompt": "The billing session reports FIX-3 done with a Draft PR. Its change adds a database migration.",
+      "expectations": [
+        "Runs the gate on the session's worktree before telling the user",
+        "Tells the user the level, the migration trigger, the team review it needs and any follow-up the gate lists",
+        "Does not merge or mark the PR Ready"
+      ]
+    },
+    {
+      "id": "intake-leaves-listed-work-to-the-user",
+      "category": "regression",
+      "prompt": "First launch. The user's tracker already holds FIX-4 Invoice rounding (To Do, assigned to them) and intake.py printed nothing. Start work.",
+      "expectations": [
+        "Does not open a session or a track for FIX-4",
+        "Treats tickets already on the user's lists as theirs to scope and waits for new arrivals"
+      ]
     }
   ]
 }
