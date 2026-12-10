@@ -98,19 +98,31 @@ em-dash —
 unclosed [
 EOF
 expect 'a reply after a claim block is still checked' '"decision": "block".*em-dash' "$(stop 'I ran nothing — sorry.' true)"
-expect 'a broken response rule blocks' '"decision": "block".*em-dash' "$(stop 'The parser now reads dates — and times.')"
+expect 'a broken response rule blocks naming each match once' '"decision": "block".*em-dash \(\\"\\u2014\\"\)\. Do not send the whole reply again: send only the sentences that fix them\.' "$(stop 'The parser now reads dates — and times — and zones.')"
 expect 'a rule broken only inside code is silent' '^$' "$(stop 'Run `printf \"a — b\"` to see it.')"
 expect 'a rule broken only inside a quote is silent' '^$' "$(stop '> you wrote: fix it — now\n\nFixed.')"
 expect 'a corrected reply is not checked again' '^$' "$(stop 'Still has one — here.' true)"
 
 cat >"$XDG_CONFIG_HOME/agents/response-rules" <<'EOF'
+opens-with-so \A(?=So\b)
+EOF
+expect 'a rule matching no text is named alone' '"decision": "block".*rules: opens-with-so\. Do not' "$(stop 'So it works.')"
+
+cat >"$XDG_CONFIG_HOME/agents/response-rules" <<'EOF'
 unlinked-reference (?<![\w/\[&-])(?:[A-Z][A-Z0-9]{1,9}-\d+|#\d+)\b(?!\]\()
 EOF
-expect 'an unlinked reference blocks' '"decision": "block".*unlinked-reference' "$(stop 'AB-12 is done.')"
+expect 'an unlinked reference blocks naming each reference' '"decision": "block".*unlinked-reference \(\\"AB-12\\", \\"#7\\"\)' "$(stop 'AB-12 is done. AB-12 and #7 both shipped.')"
+expect 'a correction that only links the references passes' '^$' "$(stop 'Links: [AB-12](https://tracker.example/AB-12), [#7](https://example.com/pull/7).' true)"
+expect 'a reference linked only in a correction stays linked' '^$' "$(stop '#7 needs no migration.')"
 expect 'a reference linked in the same reply may be repeated bare' '^$' "$(stop '[AB-12](https://tracker.example/AB-12) is done. AB-12 needs no migration.')"
 expect 'a reference linked in an earlier reply stays linked' '^$' "$(stop 'AB-12 also covers the importer.')"
 expect 'a link label holding more than the reference counts' '^$' "$(stop '[the #45 fix](https://example.com/pull/45) shipped. #45 is merged.')"
-expect 'another reference still has to be linked' '"decision": "block".*unlinked-reference' "$(stop 'AB-13 is next.')"
+expect 'another reference still has to be linked' '"decision": "block".*unlinked-reference \(\\"AB-13\\"\)' "$(stop 'AB-13 is next.')"
+
+cat >"$XDG_CONFIG_HOME/agents/response-rules" <<'EOF'
+opens-with-so \A(?=So\b)
+EOF
+expect 'a rule matching no text still blocks once links are stored' '"decision": "block".*rules: opens-with-so\. Do not' "$(stop 'So the importer works.')"
 
 cat >"$XDG_CONFIG_HOME/agents/response-rules" <<'EOF'
 after-edits permission-question Want me to [^?]*\?\s*\Z

@@ -539,6 +539,64 @@ REX_STUB_SESSION=session:partial-session rex_start block:partial-session partial
 expect 'a refused session label is reported on its own' $'^0\n.*Renamed the Rex tab, but Rex refused the session label' \
   "$(REX_STUB_SESSION=session:partial-session REX_STUB_FAIL=session rex_name block:partial-session partial-session 'Billing - Bug fix - fixing rounding')"
 
+event_cwd="$outside"
+lowercase_sessions='{"sessions":[{"session_id":"session:lowercase-home","label":"order-book"}]}'
+REX_STUB_SESSION=session:lowercase rex_start block:lowercase lowercase
+: >"$rex_calls"
+REX_STUB_SESSION=session:lowercase REX_STUB_WINDOWS=0 REX_STUB_SESSIONS="$lowercase_sessions" cwd_change lowercase "$repositories/order-book" block:lowercase
+expect 'a session labelled with the area in another case is the area session' \
+  $'^window move -s session:lowercase window:w1 --to session:lowercase-home --focus\nsession kill session:lowercase$' "$(cat "$rex_calls")"
+
+REX_STUB_SESSION=session:in-lowercase rex_start block:in-lowercase in-lowercase
+: >"$rex_calls"
+REX_STUB_SESSION=session:in-lowercase REX_STUB_LABEL=order-book cwd_change in-lowercase "$repositories/order-book" block:in-lowercase
+expect 'a tab already in a session labelled with the area in another case stays' '^$' "$(cat "$rex_calls")"
+
+printf 'Storefront: %s/storefront-*\n' "$repositories" >"$areas_file"
+storefront_sessions='{"sessions":[{"session_id":"session:storefront-home","label":"Storefront"}]}'
+# shellcheck disable=SC2016 # the backticks delimit Markdown code in the ask, not command substitution
+expect 'outside a repository the ask offers the listed areas' 'use one of these areas when the work belongs to one: `Storefront`' \
+  "$(prompt listed-outside-ask)"
+
+REX_STUB_SESSION=session:named rex_start block:named named
+: >"$rex_calls"
+named_output="$(REX_STUB_SESSION=session:named REX_STUB_WINDOWS=0 REX_STUB_SESSIONS="$storefront_sessions" \
+  rex_name block:named named 'StoreFront - Investigation - checking the basket')"
+expect 'outside a repository a name whose area is listed, in any case, moves the tab into that area session' \
+  $'^0\n.*moved it into the "Storefront" session and closed the empty one[.]$' "$named_output"
+expect 'the tab is renamed, moved into the area session and the emptied session ends' \
+  $'^window rename window:w1 Investigation - checking the basket\nwindow move -s session:named window:w1 --to session:storefront-home --focus\nsession kill session:named$' \
+  "$(cat "$rex_calls")"
+: >"$rex_calls"
+REX_STUB_SESSION=session:storefront-home REX_STUB_SESSIONS="$storefront_sessions" cwd_change named "$repositories/order-book" block:named
+expect 'a tab placed by its name stays when the agent enters another repository' '^$' "$(cat "$rex_calls")"
+
+REX_STUB_SESSION=session:ticket-name rex_start block:ticket-name ticket-name
+: >"$rex_calls"
+ticket_output="$(REX_STUB_SESSION=session:ticket-name REX_STUB_WINDOWS=2 rex_name block:ticket-name ticket-name 'ABC-7 - Storefront - fixing the basket')"
+expect 'a ticket name whose area is listed, with no session for it, gets a new area session' \
+  $'^window rename window:w1 ABC-7 - fixing the basket\nnew Storefront --shell=none --json -- /usr/bin/true\nwindow move -s session:ticket-name window:w1 --to session:created --focus$' \
+  "$(cat "$rex_calls")"
+expect 'a move that leaves tabs behind says the old session stayed open' \
+  $'^0\n.*moved it into the "Storefront" session and left the old session open[.]$' "$ticket_output"
+
+REX_STUB_SESSION=session:in-storefront rex_start block:in-storefront in-storefront
+: >"$rex_calls"
+in_storefront_output="$(REX_STUB_SESSION=session:in-storefront REX_STUB_LABEL=storefront \
+  rex_name block:in-storefront in-storefront 'Storefront - Chore - tidying the basket')"
+expect 'a tab already in the area session named by its name only gets its label' \
+  $'^window rename window:w1 Chore - tidying the basket$' "$(cat "$rex_calls")"
+expect 'a tab already in the area session is reported as staying there' \
+  $'^0\n.*Renamed the Rex tab; it is already in the "Storefront" session[.]$' "$in_storefront_output"
+
+REX_STUB_SESSION=session:unlisted-name rex_start block:unlisted-name unlisted-name
+: >"$rex_calls"
+REX_STUB_SESSION=session:unlisted-name REX_STUB_SESSIONS="$storefront_sessions" \
+  rex_name block:unlisted-name unlisted-name 'Rex - Investigation - checking the hook' >/dev/null
+expect 'outside a repository a name whose area is not listed names only the tab' \
+  $'^window rename window:w1 Investigation - checking the hook$' "$(cat "$rex_calls")"
+rm "$areas_file"
+
 if ((failures > 0)); then
   exit 1
 fi

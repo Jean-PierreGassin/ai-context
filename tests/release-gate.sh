@@ -22,7 +22,7 @@ export XDG_STATE_HOME="$temporary_root/state"
 export XDG_CACHE_HOME="$temporary_root/cache"
 
 mkdir -p "$XDG_CONFIG_HOME/agents" "$python_stub" "$failing_python" "$skill/scripts" "$project/scripts"
-printf '# owner/repo provider approve=<job> [never=<job>...]\nexample/app circleci approve=deploy never=deploy-staging\n' >"$XDG_CONFIG_HOME/agents/release"
+printf '# owner/repo provider approve=<job> [never=<job>...]\nexample/app circleci approve=deploy never=deploy-staging\nexample/service auto\nexample/broken circleci\n' >"$XDG_CONFIG_HOME/agents/release"
 printf '#!/bin/sh\necho python-started\n' >"$python_stub/python3"
 printf '#!/bin/sh\nexit 1\n' >"$failing_python/python3"
 chmod +x "$python_stub/python3" "$failing_python/python3"
@@ -148,9 +148,32 @@ expect 'the release script without a yes is denied' deny "$(decision "$script")"
 expect 'the denial gives the exact question to ask' \
   'Ask the user in your reply with exactly this sentence: Release example/app at 0123abc to production? (job deploy). Run the script only after they say yes in chat.' \
   "$(reason "$script")"
-expect_match 'a repository without a settings line is denied and the denial says the script refuses' \
-  'Release example/unlisted at 0123abc to production\?.*no line for example/unlisted in .*/agents/release, so the script will refuse' \
-  "$(reason "python3 $skill/scripts/release.py example/unlisted 0123abc")"
+settings_file="$(cd "$XDG_CONFIG_HOME/agents" && pwd)/release"
+readonly settings_file
+readonly unlisted="python3 $skill/scripts/release.py example/unlisted 0123abc"
+readonly on_merge="python3 $skill/scripts/release.py example/service 0123abc"
+readonly broken="python3 $skill/scripts/release.py example/broken 0123abc"
+expect 'a repository without a settings line is denied without the release question' \
+  "No release is configured for example/unlisted in $settings_file, so there is nothing to run or to ask the user. Say so in one line." \
+  "$(reason "$unlisted")"
+expect 'a repository that deploys on merge is denied without the release question' \
+  "example/service deploys on merge, per $settings_file, so there is nothing to run or to ask the user. Report that the merge ships automatically." \
+  "$(reason "$on_merge")"
+expect 'a release line without an approve job is denied without the release question' \
+  "The line for example/broken in $settings_file has no approve=<job>, so the script will refuse. Report that the line needs fixing; do not ask the user to release." \
+  "$(reason "$broken")"
+
+for repository in example/service example/unlisted example/broken; do
+  conversation "$(assistant "Merged. Release $repository at 0123abc to production?")" "$(human 'yes')" "$(in_flight "python3 $skill/scripts/release.py $repository 0123abc")"
+  expect "a yes never releases $repository" deny "$(decision "python3 $skill/scripts/release.py $repository 0123abc")"
+done
+expect 'a yes denied for a repository with nothing to release is not spent' absent "$([[ -e "$XDG_STATE_HOME/agents/release-gate/used" ]] && echo present || echo absent)"
+
+for next_step in "python3 $skill/scripts/after-merge.py example/release-notes 0123abc" "python3 scripts/after-merge.py example/app 0123abc"; do
+  expect "the read-only next step is left alone: $next_step" none "$(decision "$next_step")"
+done
+
+conversation "$(human 'merge it')" "$(assistant 'Merged #12.')"
 rm "$transcript"
 expect 'a missing transcript is denied' deny "$(decision "$script")"
 
@@ -185,6 +208,45 @@ conversation "$(assistant "$question")" "$(human 'yes')" "$(tool_call 'gh pr vie
 expect 'notifications and hook feedback after the yes neither void nor approve' allow "$(decision "$script")"
 conversation "$(assistant "$question  ")" "$(human 'yes')" "$(in_flight "$script")"
 expect 'whitespace after the question allows' allow "$(decision "$script")"
+
+for named in 'Release example/app #12 "Add the refund screen" at 0123abc to production?' 'Release example/app "Hotfix the login redirect" at 0123abc to production?' \
+  'Release app #12 "Add the refund screen" at 0123abc to production?' 'Release App at 0123abc to production?' \
+  'Release example/app #12 "Say "hi" at 0999fff to production" at 0123abc to production?'; do
+  conversation "$(assistant "Merged. $named")" "$(human 'yes')" "$(in_flight "$script")"
+  expect "a yes to a question naming the change allows: $named" allow "$(decision "$script")"
+done
+
+for named in 'Release example/app-admin #12 "Add the refund screen" at 0123abc to production?' 'Release app-admin #12 "Add the refund screen" at 0123abc to production?' \
+  'Release other/app #12 "Add the refund screen" at 0123abc to production?' 'Release example at 0123abc to production?' \
+  'Release example/app #12 "Add the refund screen" at 0999fff to production?' 'Release app to production?' 'Release app "Add the refund screen" to production?' \
+  'Release example/app #12 Add the refund screen at 0123abc to production?' 'Release example/app #12 "Add the refund screen" at 0123abc to production? Release example/app at 0123abc to production?'; do
+  conversation "$(assistant "Merged. $named")" "$(human 'yes')" "$(in_flight "$script")"
+  expect "a yes to another or malformed named question is denied: $named" deny "$(decision "$script")"
+done
+
+mkdir -p "$temporary_root/gh-stub"
+cat >"$temporary_root/gh-stub/gh" <<'EOF'
+#!/bin/sh
+printf '%s\n' "$*" >>"${0%/*}/calls.log"
+case "$2" in
+  repos/example/app/pulls/12) echo 0123abcdef0123456789abcdef0123456789abcd ;;
+  repos/example/app/pulls/14) echo 0999fffdef0123456789abcdef0123456789abcd ;;
+  repos/example/app/pulls/15) ;;
+  *) echo 'HTTP 404: Not Found' >&2; exit 1 ;;
+esac
+EOF
+chmod +x "$temporary_root/gh-stub/gh"
+
+for named in 'Release app #12 "Add the refund screen" to production?' 'Release example/app #12 to production?'; do
+  conversation "$(assistant "Merged. $named")" "$(human 'yes')" "$(in_flight "$script")"
+  expect "a yes to a question naming a PR merged at the commit allows: $named" allow "$(PATH="$temporary_root/gh-stub:$PATH" decision "$script")"
+done
+expect 'the PR is looked up with gh' 'api repos/example/app/pulls/12 --jq select(.merged_at) | .merge_commit_sha' "$(head -1 "$temporary_root/gh-stub/calls.log")"
+
+for named in 'Release app #14 "Another change" to production?' 'Release app #15 "Not merged yet" to production?' 'Release app #16 "Unknown" to production?'; do
+  conversation "$(assistant "Merged. $named")" "$(human 'yes')" "$(in_flight "$script")"
+  expect "a yes to a PR whose merge commit is not the commit is denied: $named" deny "$(PATH="$temporary_root/gh-stub:$PATH" decision "$script")"
+done
 tool=Monitor
 conversation "$(assistant 'Merged #12.')"
 expect 'the release script through Monitor without a yes is denied' deny "$(decision "$script")"
