@@ -52,6 +52,9 @@ GROUPS = {
 NEAR_LINES = 3
 MEANINGFUL_SNIPPET_CHARACTERS = 12
 NO_CODE_EVIDENCE = "no code evidence"
+RULE_SOURCE_NOT_CITED = "rule source not cited"
+GOAL_SOURCE = "goal"
+RULE_SOURCE = re.compile(r"^(?P<path>.+):(?P<line>\d+)$")
 REPRODUCED_ON_HEAD = frozenset({
     "passes on base",
     "fails on base too",
@@ -652,12 +655,44 @@ def has_code_evidence(finding: dict, review: ReviewRange) -> bool:
         return False
 
 
-def require_code_evidence(finding: dict, review: ReviewRange) -> None:
-    if finding.get("confidence") != "confirmed" or has_code_evidence(finding, review):
+def cites_rule_source(finding: dict, review: ReviewRange) -> bool:
+    source = finding.get("rule_source")
+
+    if source == GOAL_SOURCE:
+        return True
+
+    match = RULE_SOURCE.match(source.strip()) if isinstance(source, str) else None
+
+    if match is None:
+        return False
+
+    path = pathlib.Path(os.path.expandvars(match["path"])).expanduser()
+    path = path if path.is_absolute() else review.root / path
+
+    return path.is_file() and 1 <= int(match["line"]) <= len(read_file(path).splitlines())
+
+
+def downgrade_reason(finding: dict, review: ReviewRange) -> str | None:
+    if not has_code_evidence(finding, review):
+        return NO_CODE_EVIDENCE
+
+    if not cites_rule_source(finding, review):
+        return RULE_SOURCE_NOT_CITED
+
+    return None
+
+
+def require_evidence(finding: dict, review: ReviewRange) -> None:
+    if finding.get("confidence") != "confirmed":
+        return
+
+    reason = downgrade_reason(finding, review)
+
+    if reason is None:
         return
 
     finding["confidence"] = "plausible"
-    finding["downgraded"] = NO_CODE_EVIDENCE
+    finding["downgraded"] = reason
 
 
 def attribute(findings: list[object], review: ReviewRange) -> list[dict]:
@@ -665,7 +700,7 @@ def attribute(findings: list[object], review: ReviewRange) -> list[dict]:
     attributed = [attribute_one(finding, review) for finding in findings]
 
     for finding in attributed:
-        require_code_evidence(finding, review)
+        require_evidence(finding, review)
 
     return attributed
 
