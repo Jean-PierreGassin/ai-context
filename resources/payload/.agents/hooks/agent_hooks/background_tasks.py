@@ -26,7 +26,7 @@ ACCOUNTED_FOR = re.compile(
     re.IGNORECASE,
 )
 SENTENCE_BREAK = re.compile(r"(?<=[.!?;])\s+|\n+")
-MEANT_TO_KEEP_RUNNING = re.compile(r"(?:^|[\s/])watch-prs\.py\b|(?:^|[\s/])plannotator\b")
+MEANT_TO_KEEP_RUNNING = re.compile(r"(?:^|[\s/])watch-(?:prs|sessions)\.py\b|(?:^|[\s/])plannotator\b")
 
 
 @dataclass(frozen=True)

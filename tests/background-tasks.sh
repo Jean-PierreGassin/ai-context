@@ -226,7 +226,9 @@ launch "$transcript" bprwatcher "Watch PR 12" "python3 /home/someone/.agents/ski
 keep_running bprwatcher
 launch "$transcript" breviewserver "Open the diff for review" "plannotator review"
 keep_running breviewserver
-expect 'the pull request watcher and a review server are left running' '^$' "$(stop)"
+launch "$transcript" bsessionwatcher "Wait on repository sessions" "python3 /home/someone/.agents/skills/orchestrate/scripts/watch-sessions.py --timeout 1800"
+keep_running bsessionwatcher
+expect 'the pull request watcher, session watcher and a review server are left running' '^$' "$(stop)"
 
 launch "$transcript" blate "Serve the docs"
 keep_running blate

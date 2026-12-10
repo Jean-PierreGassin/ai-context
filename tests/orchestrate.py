@@ -59,6 +59,18 @@ elif arguments[0] == "new":
     scenario["windows"]["session:created"] = [{"window_id": "window:first", "label": label, "block_ids": ["block:first-new"]}]
     scenario_path.write_text(json.dumps(scenario))
     print(json.dumps({"session_id": "session:created", "initial_windows": [{"window_id": "window:first", "block_ids": ["block:first-new"]}]}))
+elif arguments[0] == "events":
+    import time
+    session = option("-s")
+    time.sleep(scenario.get("event_delay", 0))
+    if scenario.get("after_events"):
+        scenario["status"].update(scenario.pop("after_events"))
+        scenario_path.write_text(json.dumps(scenario))
+    for name in scenario.get("events", {}).get(session, []):
+        block_event = {"type": "block_event", "payload": {"name": name, "block_id": "block:first"}}
+        event = {"type": "session_event", "payload": {"event": block_event if name.startswith("program_") else {"type": name, "payload": {}}}}
+        print(json.dumps(event), flush=True)
+    time.sleep(30)
 elif arguments[0] == "kill":
     scenario["sessions"] = [listed for listed in scenario["sessions"] if listed["session_id"] != arguments[1]]
     scenario["windows"].pop(arguments[1], None)
@@ -82,7 +94,8 @@ elif arguments[:2] == ["block", "call"] and arguments[-1] == "program_status":
     if block not in scenario["status"]:
         sys.stderr.write("block not found\n")
         sys.exit(1)
-    print(json.dumps({"records": [{"state": state, "app": "claude-code"} for state in scenario["status"][block]]}))
+    stamp = scenario.get("stamps", {}).get(block, "")
+    print(json.dumps({"records": [{"state": state, "app": "claude-code", "updated_at": stamp} for state in scenario["status"][block]]}))
 else:
     sys.stderr.write("unexpected rex call: " + " ".join(arguments) + "\n")
     sys.exit(1)
@@ -882,6 +895,128 @@ class OrchestrateTests(unittest.TestCase):
 
         self.assertEqual((listed.returncode, listed.stdout), (0, "stray " + str(stray.resolve()) + " | forgotten | locked\n"))
         self.assertTrue(stray.exists())
+    def test_report_records_a_sessions_result_on_its_track(self) -> None:
+        self.run_script("board.py", "track", "Billing", "FIX-1", "--title", "Invoice rounding")
+
+        reported = self.run_script("board.py", "report", "Billing", "FIX-1", "done", "tests pass,\n PR example/billing#4")
+        unknown = self.run_script("board.py", "report", "Billing", "FIX-9", "done", "tests pass")
+        unnamed = self.run_script("board.py", "report", "Reports", "FIX-1", "done", "tests pass")
+        invalid = self.run_script("board.py", "report", "Billing", "FIX-1", "finished", "tests pass")
+
+        self.assertEqual(reported.returncode, 0, reported.stderr)
+        self.assertEqual(self.run_script("board.py", "show").stdout, "Billing\n  FIX-1 | Invoice rounding | done: tests pass, PR example/billing#4\n")
+        self.assertEqual((unknown.returncode, unknown.stderr), (1, "no track FIX-9 on the Billing board\n"))
+        self.assertEqual((unnamed.returncode, invalid.returncode), (1, 2))
+        self.assertFalse((self.state / "agents" / "orchestrate" / "boards" / "reports").exists())
+
+    def watching(self, scenario: dict, *arguments: str) -> subprocess.Popen[str]:
+        self.open_tabs()
+        self.write_scenario(scenario)
+
+        return subprocess.Popen(
+            [sys.executable, str(self.scripts / "watch-sessions.py"), *arguments],
+            env=self.environment,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            stdin=subprocess.DEVNULL,
+            text=True,
+        )
+
+    def tabs_scenario(self, first: list[str], second: list[str]) -> dict:
+        windows = [
+            {"window_id": "window:first", "label": "Bug fix - invoice rounding", "block_ids": ["block:first"]},
+            {"window_id": "window:second", "label": "Feature - row labels", "block_ids": ["block:second"]},
+        ]
+
+        return {"sessions": [AREA_SESSION], "windows": {"session:area": windows}, "status": {"block:first": first, "block:second": second}}
+
+    def test_the_watcher_wakes_when_a_tab_needs_the_orchestrator(self) -> None:
+        for event_name in ("program_status_changed", "program_status_removed", "window_closed"):
+            with self.subTest(event_name):
+                scenario = {
+                    **self.tabs_scenario(["working"], ["working"]),
+                    "events": {"session:area": [event_name]},
+                    "event_delay": 1.5,
+                    "after_events": {"block:first": ["blocked"]},
+                }
+                self.board_path().unlink(missing_ok=True)
+
+                watcher = self.watching(scenario, "--timeout", "20")
+                output, errors = watcher.communicate(timeout=30)
+
+                self.assertEqual((watcher.returncode, output), (0, "Billing | Bug fix - invoice rounding | blocked | FIX-1\n"), errors)
+
+    def test_the_watcher_ignores_events_that_do_not_change_a_state(self) -> None:
+        scenario = {**self.tabs_scenario(["working"], ["working"]), "events": {"session:area": ["pwd_changed"]}, "event_delay": 1, "after_events": {"block:first": ["blocked"]}}
+
+        watcher = self.watching(scenario, "--timeout", "4")
+        output, errors = watcher.communicate(timeout=30)
+
+        self.assertEqual((watcher.returncode, output), (3, "no change within 4s\n"), errors)
+
+    def test_the_watcher_wakes_when_a_session_reports_its_result(self) -> None:
+        self.run_script("board.py", "track", "Billing", "FIX-1")
+        watcher = self.watching(self.tabs_scenario(["working"], ["working"]), "--timeout", "20")
+
+        self.run_script("board.py", "report", "Billing", "FIX-1", "blocked", "needs a product decision on rounding")
+        output, errors = watcher.communicate(timeout=30)
+        again = self.run_script("watch-sessions.py", "--timeout", "3")
+
+        self.assertEqual((watcher.returncode, output), (0, "Billing | FIX-1 | blocked: needs a product decision on rounding\n"), errors)
+        self.assertEqual((again.returncode, again.stdout), (3, "no change within 3s\n"))
+
+    def test_the_watcher_stays_quiet_while_agents_keep_working(self) -> None:
+        scenario = {**self.tabs_scenario(["working"], []), "events": {"session:area": ["program_status_changed"]}, "foreground": {"block:second": "npm"}}
+
+        watcher = self.watching(scenario, "--timeout", "3")
+        output, errors = watcher.communicate(timeout=30)
+
+        self.assertEqual((watcher.returncode, output), (3, "no change within 3s\n"), errors)
+
+    def test_the_watcher_reports_each_new_state_once_even_from_before_it_started(self) -> None:
+        first = self.watching(self.tabs_scenario(["idle"], ["working"]), "--timeout", "3")
+        reported, _ = first.communicate(timeout=30)
+        again = self.run_script("watch-sessions.py", "--timeout", "3")
+        self.write_scenario(self.tabs_scenario(["working"], ["working"]))
+        working = self.run_script("watch-sessions.py", "--timeout", "3")
+        self.write_scenario(self.tabs_scenario(["idle"], ["working"]))
+        idle_again = self.run_script("watch-sessions.py", "--timeout", "3")
+
+        self.assertEqual(reported, "Billing | Bug fix - invoice rounding | idle | FIX-1\n")
+        self.assertEqual((again.returncode, working.returncode), (3, 3))
+        self.assertEqual(idle_again.stdout, "Billing | Bug fix - invoice rounding | idle | FIX-1\n")
+
+    def test_the_watcher_reports_a_new_block_after_the_last_one_was_answered(self) -> None:
+        scenario = {**self.tabs_scenario(["blocked"], ["working"]), "stamps": {"block:first": "2026-12-10T09:00:00+10:00"}}
+        first = self.watching(scenario, "--timeout", "3")
+        reported, _ = first.communicate(timeout=30)
+        same = self.run_script("watch-sessions.py", "--timeout", "3")
+        self.write_scenario({**scenario, "stamps": {"block:first": "2026-12-10T09:05:00+10:00"}})
+        blocked_again = self.run_script("watch-sessions.py", "--timeout", "3")
+
+        self.assertEqual(reported, "Billing | Bug fix - invoice rounding | blocked | FIX-1\n")
+        self.assertEqual(same.returncode, 3)
+        self.assertEqual(blocked_again.stdout, "Billing | Bug fix - invoice rounding | blocked | FIX-1\n")
+
+    def test_the_watcher_ignores_a_busy_neighbour_pane_while_a_tab_stays_blocked(self) -> None:
+        scenario = self.tabs_scenario(["blocked"], ["working"])
+        scenario["windows"]["session:area"][0]["block_ids"].append("block:neighbour")
+        scenario = {**scenario, "status": {**scenario["status"], "block:neighbour": ["working"]}, "stamps": {"block:first": "2026-12-10T09:00:00+10:00", "block:neighbour": "2026-12-10T09:01:00+10:00"}}
+        first = self.watching(scenario, "--timeout", "3")
+        first.communicate(timeout=30)
+        self.write_scenario({**scenario, "stamps": {**scenario["stamps"], "block:neighbour": "2026-12-10T09:02:00+10:00"}})
+
+        still_blocked = self.run_script("watch-sessions.py", "--timeout", "3")
+
+        self.assertEqual((still_blocked.returncode, still_blocked.stdout), (3, "no change within 3s\n"))
+
+    def test_notify_needs_a_rex_pane_and_a_title(self) -> None:
+        environment = {name: value for name, value in self.environment.items() if name != "REX_BLOCK"}
+        outside = subprocess.run([sys.executable, str(self.scripts / "notify.py"), "Billing", "FIX-1 is blocked"], env=environment, capture_output=True, text=True, check=False)
+        untitled = self.run_script("notify.py", " ", "FIX-1 is blocked")
+
+        self.assertEqual((outside.returncode, outside.stderr), (1, "notify: not in a Rex pane, so no notification was sent\n"))
+        self.assertEqual(untitled.returncode, 2)
 
     def test_boards_stay_in_the_state_folder(self) -> None:
         self.run_script("board.py", "track", "Billing", "FIX-1", "--title", "Invoice rounding")
