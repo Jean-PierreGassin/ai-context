@@ -249,7 +249,7 @@ def unverified_edits(config: Config, session: str) -> dict[str, float]:
     return unverified
 
 
-def handoff_claims_report(config: Config, hook_event: dict[str, Any], claims: list[str]) -> str:
+def handoff_claims_report(config: Config, hook_event: dict[str, Any], claims: list[str], asks_for_evidence: bool) -> str:
     session = event.session_name(hook_event)
     unverified = unverified_edits(config, session)
 
@@ -263,7 +263,7 @@ def handoff_claims_report(config: Config, hook_event: dict[str, Any], claims: li
 
     repository_names = sorted(repository.repository_name(root) for root in unverified)
 
-    return completion.claims_report(claims, repository_names)
+    return completion.claims_report(claims, repository_names, asks_for_evidence)
 
 
 def claims_reports(config: Config, hook_event: dict[str, Any], message: str) -> list[str]:
@@ -273,7 +273,8 @@ def claims_reports(config: Config, hook_event: dict[str, Any], message: str) -> 
         return []
 
     needs_evidence = not hook_event.get("agent_id") and not evidence.answers_question(transcript.read(str(hook_event.get("transcript_path") or "")))
-    reports = [handoff_claims_report(config, hook_event, claims), evidence.report(hook_event, claims, message) if needs_evidence else ""]
+    evidence_report = evidence.report(hook_event, claims, message) if needs_evidence else ""
+    reports = [handoff_claims_report(config, hook_event, claims, needs_evidence and not evidence_report), evidence_report]
 
     return [report for report in reports if report]
 

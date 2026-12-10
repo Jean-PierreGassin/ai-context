@@ -88,7 +88,7 @@ Settings live in `${XDG_CONFIG_HOME:-$HOME/.config}/agents/`, one file each:
 | File | Purpose |
 | --- | --- |
 | `release` | How each repository releases: `<owner/repo> circleci approve=<job> [never=<job>...]`, `auto` or `tag` |
-| `merge-allowed` | Repositories where headless merges are allowed |
+| `merge-allowed` | Repositories whose finished, green PRs are marked Ready and merged without asking, headless included |
 | `public-denylist` | Regexes kept out of public repositories |
 | `review-triggers` | Comments that request an automated review |
 | `watch-pr` | Check globs to ignore, `noise <regex>` bot comments, and `unreviewed <owner/repo>` for repositories no review bot covers |

@@ -69,6 +69,8 @@ elif arguments[:2] == ["pr", "view"]:
     key = f"view {arguments[2]}"
 elif arguments[:2] == ["repo", "view"]:
     key = f"repo {arguments[2]}"
+elif arguments[:2] == ["api", "user"]:
+    key = "user"
 else:
     key = f"threads {cursor}"
 
@@ -99,6 +101,7 @@ def finding(file: str, line: int, snippet: str, **extra: str) -> dict[str, objec
         "problem": "problem",
         "failure": "failure",
         "rule": "rule",
+        "rule_source": "goal",
         "confidence": "confirmed",
         **extra,
     }
@@ -865,8 +868,11 @@ class AttributeFindingsTests(unittest.TestCase):
             labelled("snippet absent", finding("app.py", secret_line, "SECRET = 2")),
             labelled("no snippet", {**finding("app.py", secret_line, ""), "snippet": None}),
             labelled("removed line", finding("guard.py", 2, "if not confirmed:")),
-            labelled("branch level", {"failure": "failure", "rule": "rule", "confidence": "confirmed"}),
-            labelled("branch level reproduced", {"failure": "failure", "rule": "rule", "confidence": "confirmed", "reproduction": RUN_VALUE_TEST}),
+            labelled("branch level", {"failure": "failure", "rule": "rule", "rule_source": "goal", "confidence": "confirmed"}),
+            labelled(
+                "branch level reproduced",
+                {"failure": "failure", "rule": "rule", "rule_source": "goal", "confidence": "confirmed", "reproduction": RUN_VALUE_TEST},
+            ),
             labelled("reproduction passes on head", {**finding("app.py", secret_line, "SECRET = 2"), "reproduction": "python3 -m unittest tests/test_passing.py"}),
             labelled("plausible", {**finding("app.py", 2, "SECRET = 1"), "confidence": "plausible"}),
         ])
@@ -887,6 +893,80 @@ class AttributeFindingsTests(unittest.TestCase):
                 "plausible": ("plausible", None),
             },
         )
+
+    def test_confirmed_needs_a_rule_source_that_opens(self) -> None:
+        self.commit_evidence_change()
+        rules = self.tmp / "rules.md"
+        rules.write_text("# Rules\n\n- Keep secrets out of code\n")
+        secret_line = 18
+        patched_environment = mock.patch.dict(os.environ, {"HOME": str(self.tmp), "RULES_HOME": str(self.tmp)})
+        patched_environment.start()
+        self.addCleanup(patched_environment.stop)
+
+        def sourced(source: object) -> dict[str, object]:
+            return {**finding("app.py", secret_line, "SECRET = 1"), "problem": str(source), "rule_source": source}
+
+        report = self.attribute([
+            sourced("goal"),
+            sourced(f"{rules}:3"),
+            sourced("~/rules.md:3"),
+            sourced("$RULES_HOME/rules.md:3"),
+            sourced("app.py:1"),
+            sourced("rules"),
+            sourced(f"{rules}:9"),
+            sourced(f"{self.tmp}/missing.md:1"),
+            sourced(None),
+        ])
+
+        confidences = {item["problem"]: (item["confidence"], item.get("downgraded")) for item in report["findings"]}
+        self.assertEqual(
+            confidences,
+            {
+                "goal": ("confirmed", None),
+                f"{rules}:3": ("confirmed", None),
+                "~/rules.md:3": ("confirmed", None),
+                "$RULES_HOME/rules.md:3": ("confirmed", None),
+                "app.py:1": ("confirmed", None),
+                "rules": ("plausible", "rule source not cited"),
+                f"{rules}:9": ("plausible", "rule source not cited"),
+                f"{self.tmp}/missing.md:1": ("plausible", "rule source not cited"),
+                "None": ("plausible", "rule source not cited"),
+            },
+        )
+
+    def test_a_listed_personal_rule_is_set_aside_on_someone_elses_pull_request(self) -> None:
+        rules = self.tmp / "rules.md"
+        rules.write_text("# Rules\n\n- One link per line\n- Name what it holds\n")
+        formatting = self.tmp / "formatting.md"
+        formatting.write_text("- Brace every if\n")
+        config = self.tmp / "config"
+        (config / "agents").mkdir(parents=True)
+        (config / "agents" / "review-code").write_text(f"# personal style\nset-aside {rules}:3\nset-aside {formatting}\n")
+        os.environ["XDG_CONFIG_HOME"] = str(config)
+
+        def sourced(source: str) -> dict[str, object]:
+            return {**finding("app.py", 2, "SECRET = 1"), "problem": source, "rule_source": source}
+
+        findings = [sourced(f"{rules}:3"), sourced(f"{formatting}:1"), sourced(f"{rules}:4"), sourced("goal")]
+        self.commit_stacked_part()
+        responses = json.loads(pathlib.Path(os.environ["GH_STUB_RESPONSES"]).read_text())
+
+        for author, set_aside in (("someone", [f"{rules}:3", f"{formatting}:1"]), ("me", [])):
+            with self.subTest(author=author):
+                self.saved_context().unlink(missing_ok=True)
+                self.respond({
+                    **responses,
+                    "view 12": {"stdout": json.dumps(pull_request(12, "part-1", "part-2", headRefOid=self.head_sha(), author={"login": author}))},
+                    "user": {"stdout": json.dumps({"login": "me"})},
+                })
+
+                report = self.attribute(findings, "--pr", "12")
+
+                self.assertEqual([item["problem"] for item in report["set_aside"]], set_aside)
+                self.assertEqual(
+                    [item["problem"] for item in report["findings"]],
+                    [item["problem"] for item in findings if item["problem"] not in set_aside],
+                )
 
 
 if __name__ == "__main__":
