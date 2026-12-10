@@ -163,6 +163,33 @@ edit "$project/app/order.py"
 tool mcp__warehouse__run_query '{"sql": "select total from orders where id = 7"}' '42'
 expect 'a data tool call after the edit counts' '^$' "$(stop 'Fixed: `select total from orders where id = 7` returns 42.')"
 
+start behaviour-grep-sql
+edit "$project/app/order.py"
+run 'grep -rn "select total from orders" app'
+expect 'a search for SQL text does not count' '"decision": "block".*app/order.py' "$(stop 'Fixed: `grep -rn "select total from orders" app` finds it.')"
+
+start behaviour-test-in-url
+edit "$project/app/order.py"
+run 'curl -s http://localhost:8000/test/orders/7' '{"total": 42}'
+expect 'a request whose URL says test still counts' '^$' "$(stop 'Fixed: `curl -s http://localhost:8000/test/orders/7` returns the total.')"
+
+start behaviour-syntax-check
+edit "$project/app/Order.php"
+run 'php -l app/Order.php' 'No syntax errors detected'
+run 'python3 -m py_compile app/Order.php'
+expect 'a syntax check does not count' '"decision": "block".*app/Order.php' "$(stop 'Fixed: `php -l app/Order.php` finds no errors.')"
+
+start behaviour-bun-script
+edit "$project/tools/parse.ts"
+run 'bun tools/parse.ts samples/order.json' 'total=42'
+expect 'running the changed script with bun counts' '^$' "$(stop 'Fixed: `bun tools/parse.ts samples/order.json` prints total=42.')"
+
+start ui-listed-image
+edit "$project/src/components/Cart.vue"
+run "ls $project/screens/cart-old.png"
+tool Read "$(jq -nc --arg path "$project/screens/cart-old.png" '{file_path: $path}')" 'image'
+expect 'reading an image that was only listed does not count' '"decision": "block".*Cart.vue' "$(stop 'Done: `cart-old.png` shows the new total.')"
+
 start behaviour-earlier
 run 'curl -s http://localhost:8000/api/orders/7'
 edit "$project/app/order.py"
@@ -200,6 +227,8 @@ expect 'a tests-only change needs no evidence' '^$' "$(stop 'Done.')"
 start config-only
 edit "$project/config/app.yaml"
 edit "$project/package.json"
+edit "$project/.prettierrc"
+edit "$project/.gitattributes"
 expect 'a config-only change needs no evidence' '^$' "$(stop 'Done.')"
 
 start outside

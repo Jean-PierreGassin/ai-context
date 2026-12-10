@@ -23,7 +23,6 @@ class ToolCall:
     identifier: str
     name: str
     tool_input: dict[str, Any]
-    output: str = ""
 
 
 @dataclass(frozen=True)
@@ -36,7 +35,6 @@ class Prompt:
 class Transcript:
     calls: list[ToolCall] = dataclasses.field(default_factory=list)
     prompts: list[Prompt] = dataclasses.field(default_factory=list)
-    outputs: dict[str, str] = dataclasses.field(default_factory=dict)
 
 
 def block_text(content: Any) -> str:
@@ -70,8 +68,6 @@ def read_blocks(record: dict[str, Any], position: Position, agent: str, found: T
         if block.get("type") == "tool_use":
             tool_input = block.get("input") if isinstance(block.get("input"), dict) else {}
             found.calls.append(ToolCall((*position[:-1], index), agent, str(block.get("id", "")), str(block.get("name", "")), tool_input))
-        elif block.get("type") == "tool_result":
-            found.outputs[str(block.get("tool_use_id", ""))] = block_text(block.get("content"))
 
 
 def read_file(path: pathlib.Path, file_index: int, agent: str, found: Transcript) -> None:
@@ -112,7 +108,7 @@ def read(transcript_path: str) -> Transcript:
     for file_index, (path, agent) in enumerate(background_tasks.transcript_files(transcript)):
         read_file(path, file_index, agent, found)
 
-    found.calls = sorted((dataclasses.replace(call, output=found.outputs.get(call.identifier, "")) for call in found.calls), key=lambda call: call.position)
+    found.calls.sort(key=lambda call: call.position)
     found.prompts.sort(key=lambda prompt: prompt.position)
 
     return found

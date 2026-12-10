@@ -16,7 +16,10 @@ from agent_hooks.transcript import ToolCall, Transcript
 EDIT_TOOLS = {"Edit", "Write", "MultiEdit", "NotebookEdit"}
 DOCS = ["*.md", "*.mdx", "*.rst", "*.adoc", "*.txt", "*/docs/*", "*/license*", "*/changelog*"]
 TESTS = ["*/test/*", "*/tests/*", "*/spec/*", "*/__tests__/*", "*_test.*", "*.test.*", "*.spec.*", "*/test_*.py", "*test.php", "*_spec.rb"]
-CONFIG = ["*.json", "*.yaml", "*.yml", "*.toml", "*.ini", "*.cfg", "*.conf", "*.lock", "*/.env*", "*/.github/*", "*/.gitignore", "*/.editorconfig"]
+CONFIG = [
+    *("*." + extension for extension in ("json", "yaml", "yml", "toml", "ini", "cfg", "conf", "lock")),
+    *("*/." + name for name in ("env*", "git*", "*rc", "*ignore", "editorconfig", "tool-versions", "node-version", "python-version")),
+]
 UI = [
     *("*." + extension for extension in ("vue", "svelte", "jsx", "tsx", "css", "scss", "sass", "less", "html", "htm", "twig", "erb", "hbs", "njk", "liquid")),
     *("*/" + folder + "/*" for folder in ("views", "templates", "components", "pages", "layouts")),
@@ -30,7 +33,13 @@ PACKAGE_RUNNERS = {"npm", "pnpm", "yarn", "bun"}
 PACKAGE_RUN_VERBS = {"run", "run-script", "exec", "dlx"}
 WRAPPERS = {"timeout", "nice", "caffeinate", "nohup", "time", "env", "command", "exec", "xargs", "sudo"}
 LINTERS = {"eslint", "phpstan", "pint", "rector", "ruff", "mypy", "tsc", "vue-tsc", "prettier", "shellcheck", "black", "flake8", "stylelint", "rubocop", "golangci-lint", "biome", "php-cs-fixer"}
-TEST_COMMAND = re.compile(r"\b(?:test|tests|spec|pest|phpunit|pytest|jest|vitest|mocha|rspec|cypress)\b")
+TEST_RUNNERS = {"pest", "phpunit", "pytest", "jest", "vitest", "mocha", "rspec", "cypress"}
+TEST_VERB = re.compile(r"^(?:test|tests|spec)(?::[\w:-]+)?$")
+TEST_POSITIONS = 3
+TEXT_TOOLS = {"grep", "rg", "ag", "echo", "printf", "cat", "sed", "awk", "git", "head", "tail", "less", "jq", "ls", "find"}
+SYNTAX_CHECK_FLAGS = {"php": {"-l", "--syntax-check"}, "node": {"-c", "--check"}, "ruby": {"-c"}, "perl": {"-c"}, "sh": {"-n"}, "bash": {"-n"}, "zsh": {"-n"}}
+SYNTAX_CHECK_MODULES = {"py_compile", "compileall"}
+LISTING_PROGRAMS = {"ls", "stat", "file", "find", "du", "open", "cat", "identify", "exiftool", "mdls", "wc", "test"}
 NOT_RUNTIME_SCRIPTS = re.compile(r"\b(?:lint|format|fmt|typecheck|type-check|check|build|test|dev|serve|start|watch|preview)\b")
 IMAGE = re.compile(r"[\w.@~+-]+\.(?:png|jpe?g|gif|webp)\b", re.IGNORECASE)
 SCREENSHOT_WORD = re.compile(r"screen ?shot|captured?\b", re.IGNORECASE)
@@ -135,18 +144,34 @@ def is_package_run_on_input(arguments: list[str]) -> bool:
     return len(operands) > PACKAGE_RUN_OPERANDS and operands[0] in PACKAGE_RUN_VERBS and not NOT_RUNTIME_SCRIPTS.search(operands[1])
 
 
-def is_runtime_command(words: list[str], found_patterns: Patterns, changed_names: set[str]) -> bool:
-    line = " ".join(words)
+def is_test_run(words: list[str]) -> bool:
+    leading = [word for word in words if not word.startswith("-")][:TEST_POSITIONS]
 
-    if not words or TEST_COMMAND.search(line) or any(os.path.basename(word) in LINTERS for word in words):
+    return any(os.path.basename(word) in TEST_RUNNERS for word in leading) or any(TEST_VERB.match(word) for word in leading[1:])
+
+
+def is_syntax_check(program: str, arguments: list[str]) -> bool:
+    flags = SYNTAX_CHECK_FLAGS.get(program.rstrip("0123456789."), set())
+
+    return any(argument in flags for argument in arguments) or program.startswith("python") and any(argument in SYNTAX_CHECK_MODULES for argument in arguments)
+
+
+def is_runtime_command(words: list[str], found_patterns: Patterns, changed_names: set[str]) -> bool:
+    if not words or is_test_run(words) or any(os.path.basename(word) in LINTERS for word in words):
         return False
 
-    program = words[0]
+    program = os.path.basename(words[0])
 
-    if program in CLIENTS or found_patterns.data_commands.search(line):
+    if program in TEXT_TOOLS or is_syntax_check(program, words[1:]):
+        return False
+
+    if program in CLIENTS or found_patterns.data_commands.search(" ".join(words)):
         return True
 
-    if program in PACKAGE_RUNNERS:
+    operands = [word for word in words[1:] if not word.startswith("-")]
+    runs_a_file = program in INTERPRETERS and bool(operands) and operands[0] not in PACKAGE_RUN_VERBS
+
+    if program in PACKAGE_RUNNERS and not runs_a_file:
         return is_package_run_on_input(words[1:])
 
     if any(IN_PLACE_FLAG.match(word) for word in words[1:]):
@@ -184,9 +209,21 @@ def visual_calls(calls: list[ToolCall], found_patterns: Patterns) -> list[ToolCa
         if is_visual_tool(call, found_patterns) or call.name == "Read" and images and images <= produced:
             found.append(call)
 
-        produced.update(images)
+        if images and produces_files(call):
+            produced.update(images)
 
     return found
+
+
+def produces_files(call: ToolCall) -> bool:
+    command = call.tool_input.get("command")
+
+    if not isinstance(command, str):
+        return False
+
+    programs = [os.path.basename(simple.words[0]) for simple in shell.commands(command) if simple.words]
+
+    return any(program not in LISTING_PROGRAMS for program in programs)
 
 
 def last_edits(calls: list[ToolCall], found_patterns: Patterns, root_of: Callable[[str], str]) -> tuple[dict[tuple[str, str], tuple[int, str, str]], set[str]]:
