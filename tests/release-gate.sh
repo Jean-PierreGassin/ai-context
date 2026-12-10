@@ -210,12 +210,14 @@ conversation "$(assistant "$question  ")" "$(human 'yes')" "$(in_flight "$script
 expect 'whitespace after the question allows' allow "$(decision "$script")"
 
 for named in 'Release example/app #12 "Add the refund screen" at 0123abc to production?' 'Release example/app "Hotfix the login redirect" at 0123abc to production?' \
+  'Release app #12 "Add the refund screen" at 0123abc to production?' 'Release App at 0123abc to production?' \
   'Release example/app #12 "Say "hi" at 0999fff to production" at 0123abc to production?'; do
   conversation "$(assistant "Merged. $named")" "$(human 'yes')" "$(in_flight "$script")"
   expect "a yes to a question naming the change allows: $named" allow "$(decision "$script")"
 done
 
-for named in 'Release example/app-admin #12 "Add the refund screen" at 0123abc to production?' 'Release example/app #12 "Add the refund screen" at 0999fff to production?' \
+for named in 'Release example/app-admin #12 "Add the refund screen" at 0123abc to production?' 'Release app-admin #12 "Add the refund screen" at 0123abc to production?' \
+  'Release other/app #12 "Add the refund screen" at 0123abc to production?' 'Release example at 0123abc to production?''Release example/app #12 "Add the refund screen" at 0999fff to production?' \
   'Release example/app #12 Add the refund screen at 0123abc to production?' 'Release example/app #12 "Add the refund screen" at 0123abc to production? Release example/app at 0123abc to production?'; do
   conversation "$(assistant "Merged. $named")" "$(human 'yes')" "$(in_flight "$script")"
   expect "a yes to another or malformed named question is denied: $named" deny "$(decision "$script")"

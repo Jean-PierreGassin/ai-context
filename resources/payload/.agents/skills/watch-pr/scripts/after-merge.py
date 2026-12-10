@@ -9,6 +9,7 @@ import sys
 import types
 
 RELEASE_SCRIPT = pathlib.Path(__file__).resolve().with_name("release.py")
+TITLE_LENGTH = 40
 
 
 def load_release() -> types.ModuleType:
@@ -30,12 +31,19 @@ def change_name(release: types.ModuleType, repository: str, commit: str) -> str:
     landed = [pull for pull in merged if str(pull.get("merge_commit_sha") or "").lower().startswith(commit.lower())]
 
     for pull in landed or merged:
-        return f'#{pull["number"]} "{pull["title"]}"'
+        return f'#{pull["number"]} "{shortened(str(pull["title"]))}"'
 
     details = json.loads(release.gh(f"repos/{repository}/commits/{commit}"))
     subject = str(details["commit"]["message"]).partition("\n")[0].strip()
 
-    return f'"{subject}"' if subject else ""
+    return f'"{shortened(subject)}"' if subject else ""
+
+
+def shortened(title: str) -> str:
+    if len(title) <= TITLE_LENGTH:
+        return title
+
+    return (title[: TITLE_LENGTH + 1].rpartition(" ")[0] or title[:TITLE_LENGTH]).rstrip() + "…"
 
 
 def named_change(release: types.ModuleType, repository: str, commit: str) -> str:
@@ -50,19 +58,18 @@ def next_step(release: types.ModuleType, repository: str, commit: str) -> str:
     release.check_commit(commit)
     settings = release.find_settings(repository)
 
-    if settings is None:
-        return f"No release is configured for {repository} in {release.settings_path()}."
+    label = repository.rpartition("/")[2]
 
-    short = commit[: release.SHORT_SHA_LENGTH]
+    if settings is None:
+        return f"No release configured for {label}."
 
     if settings.provider == release.DEPLOYS_ON_MERGE:
         name = named_change(release, repository, commit)
-        return f"{repository} deploys on merge, so {name + ' (' + short + ')' if name else short} ships to production without a release step."
+        return f"{label} {name or commit[: release.SHORT_SHA_LENGTH]} ships on merge; nothing to release."
 
     release.provider_for(settings)
-    name = named_change(release, repository, commit)
 
-    return release.release_question(repository, commit, name)
+    return release.release_question(label, commit, named_change(release, repository, commit))
 
 
 def main(arguments: list[str]) -> int:

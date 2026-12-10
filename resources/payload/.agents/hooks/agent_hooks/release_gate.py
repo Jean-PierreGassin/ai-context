@@ -183,7 +183,9 @@ def asks_about(repository: str, commit: str) -> Callable[[str], bool]:
         if len(questions) != 1 or reply[questions[0].end() :].strip():
             return False
 
-        return questions[0][1].lower() == repository.lower() and same_commit(questions[0][2], commit)
+        named = questions[0][1].lower()
+
+        return named in (repository.lower(), repository.rpartition("/")[2].lower()) and same_commit(questions[0][2], commit)
 
     return check
 

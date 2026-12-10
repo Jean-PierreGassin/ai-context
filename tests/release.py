@@ -492,7 +492,7 @@ sys.stdout.write(json.dumps(responses[endpoint]))
 
         result = self.after_merge(REPOSITORY, SHA)
 
-        self.assertEqual((result.returncode, result.stdout, result.stderr), (0, 'Release example/app #12 "Add the refund screen" at ' + SHORT_SHA + " to production?\n", ""))
+        self.assertEqual((result.returncode, result.stdout, result.stderr), (0, 'Release app #12 "Add the refund screen" at ' + SHORT_SHA + " to production?\n", ""))
 
     def test_a_repository_that_deploys_on_merge_asks_nothing_and_names_the_pull_request(self) -> None:
         self.serve(self.pulls("Example/App-Service", SHORT_SHA, {"number": 7, "title": "Retry failed webhooks", "merge_commit_sha": SHA, "merged_at": "2026-01-01T10:00:00Z"}))
@@ -500,7 +500,7 @@ sys.stdout.write(json.dumps(responses[endpoint]))
         result = self.after_merge("Example/App-Service", SHORT_SHA)
 
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(result.stdout, 'Example/App-Service deploys on merge, so #7 "Retry failed webhooks" (' + SHORT_SHA + ") ships to production without a release step.\n")
+        self.assertEqual(result.stdout, 'App-Service #7 "Retry failed webhooks" ships on merge; nothing to release.\n')
         self.assertNotIn("?", result.stdout)
 
     def test_the_merged_pull_request_whose_merge_commit_is_the_commit_is_named(self) -> None:
@@ -515,19 +515,32 @@ sys.stdout.write(json.dumps(responses[endpoint]))
 
         result = self.after_merge(REPOSITORY, SHORT_SHA)
 
-        self.assertEqual(result.stdout, 'Release example/app #12 "Add the refund screen" at ' + SHORT_SHA + " to production?\n")
+        self.assertEqual(result.stdout, 'Release app #12 "Add the refund screen" at ' + SHORT_SHA + " to production?\n")
 
     def test_a_commit_without_a_pull_request_is_named_by_its_subject(self) -> None:
         self.serve({**self.pulls(REPOSITORY, SHORT_SHA), "repos/" + REPOSITORY + "/commits/" + SHORT_SHA: {"sha": SHA, "commit": {"message": "Hotfix the login redirect\n\nPushed directly."}}})
 
         result = self.after_merge(REPOSITORY, SHORT_SHA)
 
-        self.assertEqual((result.returncode, result.stdout), (0, 'Release example/app "Hotfix the login redirect" at ' + SHORT_SHA + " to production?\n"))
+        self.assertEqual((result.returncode, result.stdout), (0, 'Release app "Hotfix the login redirect" at ' + SHORT_SHA + " to production?\n"))
+
+    def test_a_long_title_is_cut_at_a_word(self) -> None:
+        title = "session-name: move a tab started outside any repository into the area it starts working in"
+        self.serve(self.pulls(REPOSITORY, SHORT_SHA, {"number": 186, "title": title, "merge_commit_sha": SHA, "merged_at": "2026-01-01T10:00:00Z"}))
+
+        result = self.after_merge(REPOSITORY, SHORT_SHA)
+
+        self.assertEqual(result.stdout, 'Release app #186 "session-name: move a tab started outside…" at ' + SHORT_SHA + " to production?\n")
+
+    def test_a_deploy_on_merge_commit_that_cannot_be_named_is_named_by_its_sha(self) -> None:
+        result = self.after_merge("example/app-service", SHORT_SHA)
+
+        self.assertEqual((result.returncode, result.stdout), (0, "app-service " + SHORT_SHA + " ships on merge; nothing to release.\n"))
 
     def test_a_failed_lookup_still_gives_the_plain_line_and_says_why(self) -> None:
         result = self.after_merge(REPOSITORY, SHORT_SHA)
 
-        self.assertEqual((result.returncode, result.stdout), (0, "Release example/app at " + SHORT_SHA + " to production?\n"))
+        self.assertEqual((result.returncode, result.stdout), (0, "Release app at " + SHORT_SHA + " to production?\n"))
         self.assertIn("Could not name the change at " + SHORT_SHA + ": gh api repos/example/app/commits/" + SHORT_SHA, result.stderr)
         self.assertIn("HTTP 404", result.stderr)
 
@@ -535,7 +548,7 @@ sys.stdout.write(json.dumps(responses[endpoint]))
         result = self.after_merge("example/unlisted", SHORT_SHA)
 
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(result.stdout, "No release is configured for example/unlisted in " + str(self.settings) + ".\n")
+        self.assertEqual(result.stdout, "No release configured for unlisted.\n")
         self.assertEqual(self.gh_calls(), [])
 
     def test_a_missing_settings_file_configures_no_release(self) -> None:
@@ -543,7 +556,7 @@ sys.stdout.write(json.dumps(responses[endpoint]))
 
         result = self.after_merge(REPOSITORY, SHORT_SHA)
 
-        self.assertEqual((result.returncode, result.stdout), (0, "No release is configured for example/app in " + str(self.settings) + ".\n"))
+        self.assertEqual((result.returncode, result.stdout), (0, "No release configured for app.\n"))
 
     def test_a_malformed_line_is_refused(self) -> None:
         for line, refusal in (
