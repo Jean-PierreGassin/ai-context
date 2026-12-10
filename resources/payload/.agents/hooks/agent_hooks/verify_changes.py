@@ -21,6 +21,7 @@ from agent_hooks import (
     edits,
     event,
     handoff_passes,
+    health,
     kept_findings,
     repository,
     tool_changes,
@@ -498,8 +499,10 @@ def run_turn(settings: Settings, hook_event: dict[str, Any]) -> None:
     state = turn_state(hook_event)
     stored = state.load()
     changes = existing_changes(stored)
-    formatted, format_failures = format_changes(settings.config, changes) if changes else ("", [])
-    turn_failures = format_failures + (failures(settings.config, "turn", changes) if changes else [])
+
+    with health.timed("configured checks"):
+        formatted, format_failures = format_changes(settings.config, changes) if changes else ("", [])
+        turn_failures = format_failures + (failures(settings.config, "turn", changes) if changes else [])
 
     if turn_failures and hook_event.get("stop_hook_active") and stored.get("blocked"):
         state.clear()
@@ -514,15 +517,18 @@ def run_turn(settings: Settings, hook_event: dict[str, Any]) -> None:
         return
 
     state.clear()
-    current = background_tasks.snapshot(hook_event)
-    background_report = background_tasks.report(hook_event, current)
-    found_reports = [
-        turn_style_report(settings.config, hook_event, current),
-        kept_findings_report(settings.config, hook_event, bool(changes)),
-        *completion_reports(settings, hook_event, bool(changes)),
-        background_report,
-    ]
-    reports = joined(*found_reports)
+
+    with health.timed("background"):
+        current = background_tasks.snapshot(hook_event)
+        background_report = background_tasks.report(hook_event, current)
+
+    with health.timed("style"):
+        style_reports = [turn_style_report(settings.config, hook_event, current), kept_findings_report(settings.config, hook_event, bool(changes))]
+
+    with health.timed("completion"):
+        found_completion = completion_reports(settings, hook_event, bool(changes))
+
+    reports = joined(*style_reports, *found_completion, background_report)
 
     if reports:
         event.block(joined(formatted, reports))
