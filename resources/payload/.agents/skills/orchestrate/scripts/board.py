@@ -87,12 +87,21 @@ def track_line(track: dict[str, Any]) -> str:
     return "  " + SEPARATOR.join(part for part in parts if part)
 
 
+def tab_line(window: dict[str, Any]) -> str:
+    parts = ["tab " + window.get("label", ""), window.get("track", ""), "-s " + window["session_id"] + " -w " + window["window_id"]]
+
+    return "  " + SEPARATOR.join(part for part in parts if part)
+
+
 def show(area: str) -> int:
     for board in load_all(area):
         print(board.get("area", ""))
 
         for track in board.get("tracks", []):
             print(track_line(track))
+
+        for window in board.get("windows", []):
+            print(tab_line(window))
 
     return 0
 
@@ -160,7 +169,7 @@ def parser() -> argparse.ArgumentParser:
     track.add_argument("--worktree", dest="worktrees", action="append", default=[])
     track.add_argument("--scratch", action="append", default=[])
     track.add_argument("--pr", dest="pull_requests", action="append", default=[])
-    show_parser = subcommands.add_parser("show", help="print every track, or one area's")
+    show_parser = subcommands.add_parser("show", help="print every track and open tab, or one area's")
     show_parser.add_argument("area", nargs="?", type=area_name)
     report = subcommands.add_parser("report", help="record a session's one-line result on its track")
     report.add_argument("area", type=area_name)
