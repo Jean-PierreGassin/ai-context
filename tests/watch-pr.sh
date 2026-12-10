@@ -183,6 +183,19 @@ expect 'a failed pull request creation is silent' '^$' "$(
     '{cwd: $cwd, tool_name: "Bash", tool_input: {command: "gh pr create --fill"}, tool_response: {stdout: "", stderr: "a pull request already exists"}}' \
     | PATH="$stub_bin:$PATH" sh "$hook"
 )"
+: >"$gh_calls"
+expect 'an existing pull request named by a failed creation is not assigned' '^$' "$(
+  jq -nc --arg cwd "$project" \
+    '{cwd: $cwd, tool_name: "Bash", tool_input: {command: "gh pr create --fill 2>&1 | tail -n 3"}, tool_response: {stdout: "a pull request for branch \"feature\" into branch \"main\" already exists:\nhttps://example.com/pull/5\n", stderr: ""}}' \
+    | PATH="$stub_bin:$PATH" sh "$hook"
+)"
+expect 'an existing pull request is never edited' '^0$' "$(grep -c 'pr edit' "$gh_calls" || true)"
+: >"$gh_calls"
+expect 'a push chained with opening a pull request assigns you' 'opened a pull request.*assigned you' "$(
+  jq -nc --arg cwd "$project" \
+    '{cwd: $cwd, tool_name: "Bash", tool_input: {command: "git push -u origin head-push && gh pr create --draft --fill"}, tool_response: {stdout: "Creating draft pull request\nhttps://example.com/pull/8\n", stderr: ""}}' \
+    | PATH="$stub_bin:$PATH" sh "$hook"
+)"
 expect 'marking a pull request ready adds context' 'watch-pr' "$(
   jq -nc --arg cwd "$project" '{cwd: $cwd, tool_name: "Bash", tool_input: {command: "gh pr ready 8"}, tool_response: {stdout: "", stderr: ""}}' | sh "$hook"
 )"

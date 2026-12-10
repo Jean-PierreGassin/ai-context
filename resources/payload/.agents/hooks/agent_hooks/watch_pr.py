@@ -11,6 +11,7 @@ from agent_hooks import event, gh, repository, shell
 
 GH_TIMEOUT_SECONDS = 3
 PULL_REQUEST_URL = re.compile(r"https://\S+/pull/\d+")
+ALREADY_EXISTS = "already exists"
 NO_BRANCH_PUSH_FLAGS = {"--tags", "--delete", "-d", "--dry-run", "-n", "--mirror", "--all", "--branches", "--prune"}
 WATCH = "Keep watching it for CI, conflicts and review feedback with the watch-pr skill until it is merged or closed."
 
@@ -133,7 +134,8 @@ def assignment(url: str, directory: str) -> str:
 
 def pull_request_context(command: shell.SimpleCommand, output: str, directory: str) -> str:
     action = command.words[1:3]
-    created = PULL_REQUEST_URL.findall(output) if action == ["pr", "create"] else []
+    opened = action == ["pr", "create"] and ALREADY_EXISTS not in output
+    created = PULL_REQUEST_URL.findall(output) if opened else []
 
     if created:
         return "You opened a pull request. " + assignment(created[-1], directory) + WATCH
@@ -148,14 +150,16 @@ def context(hook_event: dict[str, Any]) -> str:
     response = hook_event.get("tool_response")
     output = str(response.get("stdout", "")) + str(response.get("stderr", "")) if isinstance(response, dict) else str(response or "")
     working_directory = event.working_directory(hook_event)
+    commands = list(shell.nested_commands(event.command(hook_event), working_directory))
 
-    for simple_command in shell.nested_commands(event.command(hook_event), working_directory):
-        if simple_command.name == "git":
-            found = push_context(simple_command, working_directory)
-        elif simple_command.name == "gh":
-            found = pull_request_context(simple_command, output, simple_command.directory or working_directory)
-        else:
-            found = ""
+    for simple_command in commands:
+        found = pull_request_context(simple_command, output, simple_command.directory or working_directory) if simple_command.name == "gh" else ""
+
+        if found:
+            return found
+
+    for simple_command in commands:
+        found = push_context(simple_command, working_directory) if simple_command.name == "git" else ""
 
         if found:
             return found

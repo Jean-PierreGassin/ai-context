@@ -53,7 +53,7 @@ To update: `git -C "$HOME/.local/share/ai-context" pull --ff-only && ai-context 
 | `session-name` | Names each session `<Area> - <Kind> - <what it does>` and its Rex tab |
 | `shell-reads` | Explains why an edit after a shell read fails |
 | `verify-changes` | Runs change checks on edited files (below) |
-| `watch-pr` | Reminds Claude to watch a PR it opened or pushed to |
+| `watch-pr` | Reminds Claude to watch a PR it opened or pushed to, and assigns you to a PR it opened with no assignee |
 
 Every hook run is logged; `ai-context hooks status` shows crashes, timeouts and slow hooks.
 
