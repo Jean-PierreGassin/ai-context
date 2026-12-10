@@ -481,6 +481,17 @@ REX_BLOCK=block:task hook_path="$stub_bin:$bare_bin" start task compact >/dev/nu
 REX_STUB_SESSION=session:home cwd_change task "$repositories/storefront-app" block:task
 expect 'a placed tab stays where it is after compacting outside a repository' '^$' "$(cat "$rex_calls")"
 
+REX_STUB_SESSION=session:resumed rex_start block:resumed resumed
+event_cwd="$repositories/order-book"
+REX_BLOCK=block:resumed hook_path="$stub_bin:$bare_bin" start resumed resume >/dev/null
+event_cwd="$outside"
+: >"$rex_calls"
+REX_STUB_SESSION=session:resumed cwd_change resumed "$repositories/storefront-app" block:resumed
+expect 'a session resumed in an area keeps its tab where it is' '^$' "$(cat "$rex_calls")"
+expect 'placing a tab shares the lock agent-tab takes to find or create area sessions, and keeps no other state' 'lock' \
+  "$(ls "$XDG_STATE_HOME/agents/agent-tab")"
+expect 'placing a tab keeps no state of its own about area sessions' '^$' "$(ls "$XDG_STATE_HOME/agents/session-name" | grep area-sessions || true)"
+
 REX_STUB_SESSION=session:retry rex_start block:retry retry
 : >"$rex_calls"
 REX_STUB_SESSION=session:retry REX_STUB_SESSIONS="$area_sessions" REX_STUB_FAIL=window cwd_change retry "$repositories/order-book" block:retry

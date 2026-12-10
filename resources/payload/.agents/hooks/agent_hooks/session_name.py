@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import contextlib
+import fcntl
 import fnmatch
 import json
 import os
@@ -17,6 +18,7 @@ from typing import Any
 from agent_hooks import event, locations, repository, state
 
 HOOK_NAME = "session-name"
+TAB_LOCK_NAME = "agent-tab"
 REX_TIMEOUT_SECONDS = 3
 UNIX_SERVER = "unix://"
 PART_COUNT = 3
@@ -241,8 +243,11 @@ def on_start(hook_event: dict[str, Any]) -> None:
     directory = event.working_directory(hook_event)
 
     def remember(stored: dict[str, Any]) -> dict[str, Any]:
+        if hook_event.get("source") != "compact":
+            stored.pop("placed_area", None)
+            stored["start_area"] = area_for(directory)
+
         stored.update(transcript=transcript_path, area=stored.get("placed_area") or area_for(directory))
-        stored.setdefault("start_area", stored["area"])
         return dict(stored)
 
     stored = store(session_id).update(remember)
@@ -350,7 +355,8 @@ def rename_rex(session_id: str, name: str) -> str:
     if not may_label_session(location, area):
         return " Renamed the Rex tab; the session label stays as it is." if renamed_tab else " Rex refused the tab label; carry on with the task."
 
-    closed = moved_tab(location, area_session(area, rex_session))
+    home = area_session(area, rex_session)
+    closed = moved_tab(location, home)
 
     if closed:
         moved = " Renamed the Rex tab and moved it" if renamed_tab else " Rex refused the tab label, but the tab moved"
@@ -390,7 +396,14 @@ def on_cwd_change(hook_event: dict[str, Any]) -> None:
     if not area or stored.get("start_area") != "" or stored.get("placed_area"):
         return
 
-    if state.JsonStore(HOOK_NAME, "area-sessions").update(lambda _sessions: placed_tab(area)):
+    lock_path = locations.state_directory(TAB_LOCK_NAME) / "lock"
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+
+    with open(lock_path, "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        placed = placed_tab(area)
+
+    if placed:
         store(session_id).merge({"area": area, "placed_area": area})
 
 
