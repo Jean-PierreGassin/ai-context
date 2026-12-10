@@ -61,10 +61,12 @@ elif arguments[0] == "new":
     print(json.dumps({"session_id": "session:created", "initial_windows": [{"window_id": "window:first", "block_ids": ["block:first-new"]}]}))
 elif arguments[0] == "events":
     import time
-    session = option("-s")
+    session = option("-s") if "-s" in arguments else "server"
     time.sleep(scenario.get("event_delay", 0))
-    if scenario.get("after_events"):
+    if session in scenario.get("events", {}) and scenario.get("after_events"):
         scenario["status"].update(scenario.pop("after_events"))
+        for opened, windows in scenario.pop("after_windows", {}).items():
+            scenario["windows"].setdefault(opened, []).extend(windows)
         scenario_path.write_text(json.dumps(scenario))
     for name in scenario.get("events", {}).get(session, []):
         block_event = {"type": "block_event", "payload": {"name": name, "block_id": "block:first"}}
@@ -88,7 +90,10 @@ elif arguments[:2] == ["window", "ls"]:
 elif arguments[:2] == ["block", "call"] and arguments[-1] == "process":
     foreground = scenario.get("foreground", {}).get(option("-b"), "zsh")
     last_exit = {"code": 0} if option("-b") in scenario.get("exited", []) else None
-    print(json.dumps({"child": {"name": "zsh"}, "foreground": {"name": foreground} if foreground else None, "last_exit": last_exit}))
+    folder = scenario.get("folders", {}).get(option("-b"), "")
+    print(json.dumps({"child": {"name": "zsh", "cwd": folder}, "foreground": {"name": foreground, "cwd": folder} if foreground else None, "last_exit": last_exit}))
+elif arguments[0] == "whoami":
+    print(json.dumps({"window_id": scenario.get("whoami", "")}))
 elif arguments[:2] == ["block", "call"] and arguments[-1] == "program_status":
     block = option("-b")
     if block not in scenario["status"]:
@@ -583,6 +588,43 @@ class OrchestrateTests(unittest.TestCase):
 
         return scenario
 
+    def test_status_takes_in_every_tab_but_its_own(self) -> None:
+        orchestrator = {"session_id": "session:orchestrator", "label": "Orchestrator"}
+        self.write_scenario({
+            "sessions": [AREA_SESSION, orchestrator],
+            "windows": {
+                "session:area": [{"window_id": "window:mine", "label": "FIX-9 - my work", "block_ids": ["block:mine"]}],
+                "session:orchestrator": [{"window_id": "window:self", "label": "Orchestrator", "block_ids": ["block:self"]}],
+            },
+            "status": {"block:mine": ["blocked"], "block:self": ["working"]},
+            "folders": {"block:mine": str(self.repository)},
+            "whoami": "window:self",
+        })
+
+        status = self.run_script("sessions.py", "status")
+        again = self.run_script("sessions.py", "status")
+
+        self.assertEqual((status.stdout, again.stdout), ("Billing | FIX-9 - my work | blocked\n", "Billing | FIX-9 - my work | blocked\n"), status.stderr)
+        self.assertEqual(
+            self.board()["windows"],
+            [{"session_id": "session:area", "window_id": "window:mine", "label": "FIX-9 - my work", "folder": str(self.repository), "track": "", "adopted": True}],
+        )
+
+    def test_retire_leaves_tabs_the_user_opened(self) -> None:
+        self.write_scenario({
+            "sessions": [AREA_SESSION],
+            "windows": {"session:area": [{"window_id": "window:mine", "label": "FIX-9 - my work", "block_ids": ["block:mine"]}]},
+            "status": {"block:mine": ["idle"]},
+            "folders": {"block:mine": str(self.repository)},
+        })
+        self.run_script("sessions.py", "status")
+
+        retired = self.run_script("sessions.py", "retire", "Billing")
+
+        self.assertEqual(retired.returncode, 0, retired.stderr)
+        self.assertNotIn("window close", self.calls.read_text())
+        self.assertEqual([window["window_id"] for window in self.board()["windows"]], ["window:mine"])
+
     def test_retire_closes_idle_tabs_and_keeps_their_tracks(self) -> None:
         self.idle_tabs_with_worktree(self.pushed_checkout("billing-fix"))
 
@@ -959,6 +1001,21 @@ class OrchestrateTests(unittest.TestCase):
                 output, errors = watcher.communicate(timeout=30)
 
                 self.assertEqual((watcher.returncode, output), (0, "Billing | Bug fix - invoice rounding | blocked | FIX-1\n"), errors)
+
+    def test_the_watcher_reports_a_tab_the_user_opens_while_it_waits(self) -> None:
+        opened = {"window_id": "window:mine", "label": "FIX-9 - my work", "block_ids": ["block:mine"]}
+        scenario = {
+            **self.tabs_scenario(["working"], ["working"]),
+            "events": {"server": ["window_created"]},
+            "event_delay": 1.5,
+            "after_events": {"block:mine": ["working"]},
+            "after_windows": {"session:area": [opened]},
+        }
+
+        watcher = self.watching(scenario, "--timeout", "20")
+        output, errors = watcher.communicate(timeout=30)
+
+        self.assertEqual((watcher.returncode, output), (0, "Billing | FIX-9 - my work | new tab\n"), errors)
 
     def test_the_watcher_ignores_events_that_do_not_change_a_state(self) -> None:
         scenario = {**self.tabs_scenario(["working"], ["working"]), "events": {"session:area": ["pwd_changed"]}, "event_delay": 1, "after_events": {"block:first": ["blocked"]}}

@@ -152,7 +152,57 @@ def busy_state(panes: list[str]) -> str:
     return most_urgent(busy) if busy else ""
 
 
+def own_window_id() -> str:
+    return str(session_name.rex_json("whoami", "--json").get("window_id") or "")
+
+
+def agent_folder(session: str, blocks: list[str]) -> str:
+    for block in blocks:
+        answer = session_name.rex_json("block", "call", "-s", session, "-b", block, "process")
+        folder = ((answer.get("foreground") or {}).get("cwd") or (answer.get("child") or {}).get("cwd") or "") if answer else ""
+
+        if folder:
+            return str(folder)
+
+    return ""
+
+
+def unrecorded_tabs() -> list[tuple[str, dict[str, Any]]]:
+    recorded = {window["window_id"] for stored in board.load_all() for window in stored.get("windows", [])} | {own_window_id()}
+    found = []
+
+    for listed in session_name.rex_json("session", "list", "--json").get("sessions") or []:
+        session = str(listed.get("session_id"))
+        windows = session_name.rex_json("window", "ls", "-s", session, "--json").get("windows") or []
+
+        for window in windows:
+            if not isinstance(window, dict) or str(window.get("window_id")) in recorded:
+                continue
+
+            folder = agent_folder(session, window_blocks(window))
+            area = str(listed.get("label") or "") or session_name.area_for(folder)
+            tab = {"session_id": session, "window_id": str(window.get("window_id")), "label": str(window.get("label") or ""), "folder": folder, "track": "", "adopted": True}
+            found += [(area, tab)] if area else []
+
+    return found
+
+
+def adopt(stored: dict[str, Any], area: str, window: dict[str, Any]) -> bool:
+    if any(recorded["window_id"] == window["window_id"] for recorded in stored.get("windows", [])):
+        return False
+
+    record_window(stored, area, window)
+
+    return True
+
+
+def adopt_open_tabs() -> list[tuple[str, dict[str, Any]]]:
+    return [(area, window) for area, window in unrecorded_tabs() if board.store(area).update(lambda stored, chosen=area, tab=window: adopt(stored, chosen, tab))]
+
+
 def status(area: str) -> int:
+    adopt_open_tabs()
+
     for stored in board.load_all(area):
         area_name = stored.get("area", "")
 
@@ -222,8 +272,9 @@ def retire(area: str) -> int:
         print("no board for " + area, file=sys.stderr)
         return 1
 
-    tabs = windows_with_panes(stored.get("windows", []))
-    blockers = retire_blockers(stored, tabs)
+    opened_here = {**stored, "windows": [window for window in stored.get("windows", []) if not window.get("adopted")]}
+    tabs = windows_with_panes(opened_here["windows"])
+    blockers = retire_blockers(opened_here, tabs)
 
     if blockers:
         print("\n  ".join([stored.get("area", area) + " stays open:", *blockers]))
