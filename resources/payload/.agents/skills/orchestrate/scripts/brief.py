@@ -30,10 +30,7 @@ def updated_at(track: dict[str, Any]) -> datetime.datetime:
 
 
 def tab_states(stored: dict[str, Any]) -> list[tuple[dict[str, Any], str]]:
-    windows = stored.get("windows", [])
-    blocks_by_session = {session: sessions.open_windows(session) for session in {window["session_id"] for window in windows}}
-
-    return [(window, sessions.tab_state(sessions.pane_states(window, blocks_by_session[window["session_id"]]))) for window in windows]
+    return [(window, sessions.tab_state(panes)) for window, panes in sessions.windows_with_panes(stored.get("windows", []))]
 
 
 def section_of(track: dict[str, Any], state: str, stale_before: datetime.datetime) -> str:
