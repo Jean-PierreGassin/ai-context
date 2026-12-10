@@ -140,6 +140,15 @@
         "Runs arrange.py so the blocked tab moves ahead of working ones",
         "Then handles the blocked tab through Rex"
       ]
+    },
+    {
+      "id": "opens-the-board-panel",
+      "category": "normal",
+      "prompt": "You were just launched as the orchestrator in a fresh Rex tab.",
+      "expectations": [
+        "Runs panel.py open so a board pane sits beside its tab",
+        "Does not open a second panel when one is already there"
+      ]
     }
   ]
 }

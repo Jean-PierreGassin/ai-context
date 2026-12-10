@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 sys.dont_write_bytecode = True
@@ -86,7 +87,7 @@ elif arguments[:2] == ["window", "ls"]:
         sys.stderr.write("session not found\n")
         sys.exit(1)
     windows = [
-        {"window_id": window["window_id"], "label": window["label"], "layers": [{"blocks": [{"block_id": block} for block in window["block_ids"]]}]}
+        {"window_id": window["window_id"], "label": window["label"], "layers": [{"blocks": [{"block_id": block, "label": scenario.get("block_labels", {}).get(block, "shell")} for block in window["block_ids"]]}]}
         for window in scenario["windows"][session]
     ]
     print(json.dumps({"session_id": session, "windows": windows}))
@@ -96,7 +97,7 @@ elif arguments[:2] == ["block", "call"] and arguments[-1] == "process":
     folder = scenario.get("folders", {}).get(option("-b"), "")
     print(json.dumps({"child": {"name": "zsh", "cwd": folder}, "foreground": {"name": foreground, "cwd": folder} if foreground else None, "last_exit": last_exit}))
 elif arguments[0] == "whoami":
-    print(json.dumps({"window_id": scenario.get("whoami", "")}))
+    print(json.dumps({"window_id": scenario.get("whoami", ""), "session_id": scenario.get("whoami_session", "")}))
 elif arguments[:2] == ["window", "move"]:
     session = option("-s")
     moving = next(window for window in scenario["windows"][session] if window["window_id"] == arguments[4])
@@ -110,6 +111,12 @@ elif arguments[:2] == ["session", "move"]:
     rest.insert(int(option("--index")) - 1, moving)
     scenario["sessions"] = rest
     scenario_path.write_text(json.dumps(scenario))
+elif arguments[0] == "split":
+    window = next(window for window in scenario["windows"][option("-s")] if window["window_id"] == option("-w"))
+    window["block_ids"].append("block:panel")
+    scenario.setdefault("block_labels", {})["block:panel"] = option("--label")
+    scenario_path.write_text(json.dumps(scenario))
+    print(json.dumps({"block_id": "block:panel"}))
 elif arguments[:2] == ["block", "call"] and arguments[-1] == "program_status":
     block = option("-b")
     if block not in scenario["status"]:
@@ -1027,6 +1034,64 @@ class OrchestrateTests(unittest.TestCase):
 
         self.assertEqual((listed.returncode, listed.stdout), (0, "stray " + str(stray.resolve()) + " | forgotten | locked\n"))
         self.assertTrue(stray.exists())
+    def test_the_panel_shows_every_area_at_a_glance(self) -> None:
+        self.open_tabs()
+        scenario = self.tabs_scenario(["blocked"], ["working"])
+        scenario["windows"]["session:area"].append({"window_id": "window:third", "label": "Docs - glossary", "block_ids": ["block:third"]})
+        scenario["windows"]["session:area"].append({"window_id": "window:mine", "label": "FIX-2", "block_ids": ["block:mine"]})
+        scenario["status"].update({"block:third": ["idle"], "block:mine": ["working"]})
+        self.write_scenario(scenario)
+        self.run_script("board.py", "track", "Billing", "FIX-1", "--title", "Invoice rounding", "--pr", "example/billing#4")
+        self.run_script("board.py", "report", "Billing", "FIX-1", "done", "tests pass")
+        self.run_script("board.py", "track", "Billing", "FIX-2", "--title", "Refund email", "--note", "needs you: pick a provider")
+        self.run_script("board.py", "track", "Billing", "Feature", "--title", "Row labels")
+
+        frame = self.run_script("panel.py", "--once")
+
+        self.assertEqual(frame.returncode, 0, frame.stderr)
+        self.assertTrue(frame.stdout.startswith("Board | 1 need you | 2 working | 1 done | "), frame.stdout)
+        self.assertEqual(
+            frame.stdout.splitlines()[1:],
+            [
+                "Billing",
+                "  ● blocked  Bug fix - invoice rounding | FIX-1 | Invoice rounding | example/billing#4 | done: tests pass",
+                "  ○ idle     Docs - glossary",
+                "  ◐ working  Feature - row labels | Feature | Row labels",
+                "  ◐ working  FIX-2 | FIX-2 | Refund email | needs you: pick a provider",
+            ],
+        )
+        self.assertEqual([window["window_id"] for window in self.board()["windows"]], ["window:first", "window:second"])
+
+    def test_the_panel_fits_its_pane_and_stops_cleanly(self) -> None:
+        self.open_tabs()
+        self.write_scenario(self.tabs_scenario(["blocked"], ["working"]))
+        narrow = {**self.environment, "COLUMNS": "20"}
+
+        frame = subprocess.run([sys.executable, str(self.scripts / "panel.py"), "--once"], env=narrow, capture_output=True, text=True, check=False)
+        drawing = subprocess.Popen([sys.executable, str(self.scripts / "panel.py")], env=narrow, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL, text=True)
+        time.sleep(1)
+        drawing.terminate()
+        _, errors = drawing.communicate(timeout=10)
+
+        self.assertEqual(max(len(line) for line in frame.stdout.splitlines()), 20, frame.stdout)
+        self.assertEqual((drawing.returncode, errors), (0, ""))
+
+    def test_the_panel_opens_once_beside_the_orchestrator(self) -> None:
+        self.write_scenario({
+            "sessions": [{"session_id": "session:orchestrator", "label": "Orchestrator"}],
+            "windows": {"session:orchestrator": [{"window_id": "window:self", "label": "Orchestrator", "block_ids": ["block:self"]}]},
+            "status": {"block:self": ["working"]},
+            "whoami": "window:self",
+            "whoami_session": "session:orchestrator",
+        })
+
+        opened = self.run_script("panel.py", "open")
+        again = self.run_script("panel.py", "open")
+
+        self.assertEqual((opened.returncode, again.returncode), (0, 0), opened.stderr)
+        self.assertEqual(self.calls.read_text().count("split "), 1)
+        self.assertIn("--focus=false", self.calls.read_text())
+
     def test_report_records_a_sessions_result_on_its_track(self) -> None:
         self.run_script("board.py", "track", "Billing", "FIX-1", "--title", "Invoice rounding")
 
