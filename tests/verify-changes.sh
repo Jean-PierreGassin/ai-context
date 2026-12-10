@@ -332,6 +332,20 @@ expect 'a turn does not repeat a finding the edit already reported' '^$' "$(shel
 printf 'pub fn ready() -> bool {\n    // always ready\n    true\n}\n' >"$shell_project/lib.rs"
 expect 'a turn style-checks a Rust file a shell command wrote' '"decision": "block".*lib.rs:2 comment' "$(shell_turn)"
 
+long_function() {
+  printf 'export function grow(): void {\n'
+  for number in $(seq 1 "$1"); do
+    printf '  step%s();\n' "$number"
+  done
+  printf '}\n'
+}
+
+long_function 52 >"$shell_project/grow.ts"
+expect 'a turn reports a function past the length limit' '"decision": "block".*grow.ts:1 function of 54 lines' "$(shell_turn)"
+long_function 53 >"$shell_project/grow.ts"
+expect 'a kept long function is not reported again when it grows' '^$' "$(shell_turn)"
+rm "$shell_project/grow.ts"
+
 readonly gated_transcript="$temporary_root/gated.jsonl"
 : >"$gated_transcript"
 
