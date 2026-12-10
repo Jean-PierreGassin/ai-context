@@ -19,6 +19,7 @@ def load_release() -> types.ModuleType:
 
     module = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = module
+    sys.dont_write_bytecode = True
     spec.loader.exec_module(module)
 
     return module

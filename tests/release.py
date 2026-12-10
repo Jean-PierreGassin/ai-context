@@ -581,6 +581,19 @@ sys.stdout.write(json.dumps(responses[endpoint]))
                 self.assertIn(refusal, result.stderr)
                 self.assertEqual(self.gh_calls(), [])
 
+    def test_running_it_leaves_no_bytecode_in_the_skill(self) -> None:
+        skill = self.root / "skill"
+        skill.mkdir()
+        shutil.copy(AFTER_MERGE, skill)
+        shutil.copy(SCRIPT, skill)
+        environment = {key: value for key, value in os.environ.items() if not key.startswith("PYTHON")}
+        environment.update({"PATH": str(self.bin) + os.pathsep + os.environ["PATH"], "XDG_CONFIG_HOME": str(self.root / "config"), "AFTER_MERGE_STUB_DIRECTORY": str(self.root)})
+
+        result = subprocess.run(["python3", str(skill / AFTER_MERGE.name), "example/unlisted", SHORT_SHA], capture_output=True, text=True, env=environment, timeout=60)
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(sorted(path.name for path in skill.iterdir()), sorted([AFTER_MERGE.name, SCRIPT.name]))
+
     def test_a_commit_that_is_not_hex_is_refused(self) -> None:
         result = self.after_merge(REPOSITORY, "main")
 
