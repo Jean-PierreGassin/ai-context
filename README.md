@@ -133,7 +133,7 @@ Each check line is `<phase> <repository> <path glob> <command>`:
 
 Commands run from the repository root. `edit` and `turn` checks run side by side, so a `turn` check must only read files; `format` and `handoff` checks run one at a time per repository. A missing command is skipped.
 
-A failed check is reported to the agent once. A finding that names a `path:line` is remembered by its file, rule and line text, so moving the line does not report it again. A failed `turn` check blocks once; after one fix attempt it is shown to you instead. State is per session, and a subagent's edits are its own: they never fail its parent's configured `turn` checks. The bundled style check at the end of a turn covers repositories a subagent edited once that subagent has finished and has no background command still running, naming the repository when it is not the working directory's.
+A failed check is reported to the agent once. A finding that names a `path:line` is remembered by its file, rule and line text, so moving the line, or a count in the finding changing (a function's length), does not report it again; rule codes, identifiers and versions still tell findings apart. A failed `turn` check blocks once; after one fix attempt it is shown to you instead. State is per session, and a subagent's edits are its own: they never fail its parent's configured `turn` checks. The bundled style check at the end of a turn covers repositories a subagent edited once that subagent has finished and has no background command still running, naming the repository when it is not the working directory's.
 
 `edit` and `turn` checks you configure see only the agent's Edit and Write tool changes. `handoff` checks see every change on the branch, however it was made.
 
