@@ -188,6 +188,10 @@ def main(arguments: list[str]) -> int:
     if arguments[:1] == ["pre-push"]:
         return pre_push.main(arguments[1:])
 
+    if arguments[:1] == ["visibility"]:
+        print(repository_visibility.of_origin(arguments[1]))
+        return 0
+
     try:
         hook_event = event.read_event()
         command_line = str(hook_event.get("tool_input", {}).get("command", ""))

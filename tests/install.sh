@@ -94,6 +94,8 @@ install_stub_tools() {
   chmod +x "$fixture_root/bin/task"
   export PATH="$fixture_root/bin:$PATH"
   export XDG_STATE_HOME="$state_home"
+  export XDG_CONFIG_HOME="$fixture_root/config"
+  export XDG_CACHE_HOME="$fixture_root/cache"
 }
 
 # ---------- Project install ----------

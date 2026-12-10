@@ -84,5 +84,9 @@ def visibility(name: str) -> str:
     return found
 
 
+def of_origin(directory: str) -> str:
+    return visibility(from_url(repository.git(directory, "config", "--get", "remote.origin.url"))).lower() or "unknown"
+
+
 def is_private(name: str) -> bool:
     return visibility(name) in NOT_PUBLIC

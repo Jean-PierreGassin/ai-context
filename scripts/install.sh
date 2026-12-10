@@ -190,6 +190,7 @@ install_global() {
     "$payload_root/.codex/hooks.json" >"$global_codex_hooks"
   install_structured_configuration "$global_claude_settings" "$home_display/" "$global_codex_hooks"
   rm -f "$global_claude_settings" "$global_codex_hooks"
+  place_listed_public_repo_guards
 }
 
 install_structured_configuration() {
