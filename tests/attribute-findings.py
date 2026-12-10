@@ -958,6 +958,22 @@ class AttributeFindingsTests(unittest.TestCase):
         self.assertIn("Names added:\n" + "".join(f"  {name}\n" for name in expected), output)
         self.assertEqual(json.loads(self.saved_context().read_text())["names"], expected)
 
+    def test_every_added_name_needs_a_verdict(self) -> None:
+        self.commit_base({"app.php": "<?php\n"})
+        self.commit_head({"app.php": "<?php\n$expiredUpload = 1;\n$dismissedRecent = 2;\n$openRecent = 3;\n"})
+        verdicts = [
+            {"name": "app.php:2 expiredUpload", "verdict": "fits", "reason": "Names the upload it holds"},
+            {"name": "app.php:3 dismissedRecent", "verdict": "raised", "reason": "No noun"},
+            {"name": "app.php:4 openRecent", "verdict": "fits", "reason": " "},
+        ]
+
+        report = self.attribute({"findings": [], "names": verdicts})
+
+        self.assertEqual(
+            [(item["name"], item["error"]) for item in report["unjudged_names"]],
+            [("app.php:4 openRecent", "no naming verdict with a reason")],
+        )
+
     def test_a_listed_personal_rule_is_set_aside_on_someone_elses_pull_request(self) -> None:
         rules = self.tmp / "rules.md"
         rules.write_text("# Rules\n\n- One link per line\n- Name what it holds\n")
