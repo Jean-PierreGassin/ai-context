@@ -22,7 +22,7 @@ CIRCLECI_OPTIONS_WITH_VALUES = {"-c", "--config"}
 READERS = {"git", "gh", "grep", "rg", "cat", "head", "tail", "less", "wc", "ls", "diff", "echo", "printf"}
 INTERPRETER = re.compile(r"^(?:python[\d.]*|uv|uvx|pipx|sh|bash|zsh|dash|node|perl|ruby)$")
 APPROVE = "approve"
-DEPLOYS_ON_MERGE = "auto"
+NO_RELEASE_STEP = {"auto": ("deploys on merge", "ships automatically"), "tag": ("releases with a version tag", "ships with the next version tag")}
 RERUN_SEGMENTS = {"rerun", "retry"}
 DENIAL = (
     "Release to production only with the watch-pr skill's scripts/release.py, after the user says yes in chat; "
@@ -159,8 +159,9 @@ def nothing_to_release(repository: str, line: tuple[str, str] | None) -> str:
 
     if line is None:
         return "No release is configured for " + repository + " in " + settings + ", so there is nothing to run or to ask the user. Say so in one line."
-    if line[0] == DEPLOYS_ON_MERGE:
-        return repository + " deploys on merge, per " + settings + ", so there is nothing to run or to ask the user. Report that the merge ships automatically."
+    if line[0] in NO_RELEASE_STEP:
+        how, ships = NO_RELEASE_STEP[line[0]]
+        return repository + " " + how + ", per " + settings + ", so there is nothing to run or to ask the user. Report that the merge " + ships + "."
     if not line[1]:
         return "The line for " + repository + " in " + settings + " has no approve=<job>, so the script will refuse. Report that the line needs fixing; do not ask the user to release."
 
