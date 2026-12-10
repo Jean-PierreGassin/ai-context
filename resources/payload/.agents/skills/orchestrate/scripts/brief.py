@@ -53,7 +53,7 @@ def section_of(track: dict[str, Any], state: str, stale_before: datetime.datetim
 
 def item_text(area: str, track: dict[str, Any], state: str) -> str:
     result_line = (track.get("result") or {}).get("line", "")
-    parts = [area, board.track_line(track).strip(), state, result_line]
+    parts = [area, track["id"], track.get("title", ""), ", ".join(track.get("pull_requests", [])), track.get("note", ""), state, result_line]
 
     return board.SEPARATOR.join(part for part in parts if part)
 
