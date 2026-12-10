@@ -99,8 +99,8 @@ helper_cases() {
     {"session_id":"session:01c","label":"Seat-Map"},
     {"session_id":"session:01b","label":"Seat-Map"},
     {"session_id":"session:01d","label":"Seat-Map work"},
-    {"session_id":"session:01e","label":"seat-map"}]}'
-  expect 'a tab opens in the newest session labelled exactly with the area' $'0\nsession:01c window:added' \
+    {"session_id":"session:01e","label":"seat-map notes"}]}'
+  expect 'a tab opens in the newest session labelled with the area' $'0\nsession:01c window:added' \
     "$(open_tab "$seat_map" 'Bug fix - invoice rounding' -- claude --model sonnet)"
   expect 'the tab is labelled, runs the command in the folder and keeps focus where it was' \
     "window new -s session:01c --focus=false --cwd $seat_map --json Bug fix - invoice rounding -- claude --model sonnet" "$(calls)"
@@ -113,6 +113,10 @@ helper_cases() {
   expect 'a relative folder is resolved' $'0\nsession:01c window:added' "$(cd "$repositories" && open_tab seat-map 'Docs - setup' -- claude)"
   expect 'the relative folder is passed as an absolute path' \
     "window new -s session:01c --focus=false --cwd $seat_map --json Docs - setup -- claude" "$(calls)"
+
+  sessions '{"sessions":[{"session_id":"session:01g","label":"seat-map"}]}'
+  expect 'a session labelled with the area in another case is the area session' $'0\nsession:01g window:added' \
+    "$(open_tab "$seat_map" 'Docs - setup' -- claude)"
 
   sessions '{"sessions":[{"session_id":"session:01d","label":"Seat-Map work"}]}'
   expect 'without an area session, one is created labelled with the area' $'0\nsession:created window:first' \
