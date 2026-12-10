@@ -22,7 +22,19 @@ LOCKFILE_DEPENDENCIES = {
     "bun.lock": ("node_modules",),
     "bun.lockb": ("node_modules",),
 }
-PULL_REQUEST_FIELDS = "number,url,state,baseRefName,headRefName,headRefOid,isCrossRepository"
+PULL_REQUEST_FIELDS = "number,url,state,baseRefName,headRefName,headRefOid,isCrossRepository,author"
+NAME_PATTERNS = (
+    re.compile(r"\bconst\s+(?:[\w\\?|]+\s+)?([A-Z][A-Z0-9_]*)\s*="),
+    re.compile(r"\$(\w+)\s*=(?![=>])"),
+    re.compile(r"\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*[=:]"),
+    re.compile(r"(?:public|protected|private)\s+(?:readonly\s+)?[\w\\?|]+\s+\$(\w+)"),
+    re.compile(r"\b(?:function|def|fn)\s+([A-Za-z_]\w*)"),
+    re.compile(r"\b(?:class|interface|trait|enum)\s+([A-Z]\w*)"),
+    re.compile(r"\b(?:it|test|describe)\(\s*(?:'([^']+)'|\"([^\"]+)\")"),
+)
+PYTHON_ASSIGNMENT = re.compile(r"^\s*([a-z_][a-z0-9_]*)\s*(?::[^=]+)?=(?!=)")
+ADDED_HUNK = re.compile(r"^@@ -\S+ \+(\d+)")
+ADDED_PATH_PREFIX = "+++ b/"
 PULL_REQUEST_URL = re.compile(r"^https?://(?P<host>[^/]+)/(?P<owner>[^/]+)/(?P<name>[^/]+)/pull/\d+")
 NOT_GITHUB_REMOTE = re.compile(r"none of the git remotes .* known GitHub host", re.IGNORECASE)
 STACK_LIST_LIMIT = 50
@@ -98,7 +110,40 @@ def summary(pull_request: dict) -> dict[str, object]:
         "base": pull_request["baseRefName"],
         "head": pull_request["headRefName"],
         "head_sha": pull_request.get("headRefOid", ""),
+        "author": (pull_request.get("author") or {}).get("login", ""),
     }
+
+
+def names_in(path: str, line: str) -> list[str]:
+    patterns = (*NAME_PATTERNS, PYTHON_ASSIGNMENT) if path.endswith(".py") else NAME_PATTERNS
+    found = []
+
+    for pattern in patterns:
+        for match in pattern.finditer(line):
+            name = next(group for group in match.groups() if group)
+
+            if name not in found:
+                found.append(name)
+
+    return found
+
+
+def added_names(repo_root: pathlib.Path, diff_range: str) -> list[str]:
+    patch = git(repo_root, "diff", "-U0", "--no-color", "--no-ext-diff", diff_range).stdout
+    names, path, line_number = [], None, 0
+
+    for row in patch.splitlines():
+        hunk = ADDED_HUNK.match(row)
+
+        if row.startswith("+++ "):
+            path = row.removeprefix(ADDED_PATH_PREFIX) if row.startswith(ADDED_PATH_PREFIX) else None
+        elif hunk:
+            line_number = int(hunk.group(1))
+        elif row.startswith("+") and path:
+            names += [f"{path}:{line_number} {name}" for name in names_in(path, row[1:])]
+            line_number += 1
+
+    return list(dict.fromkeys(names))
 
 
 def find_pull_request(branch: str, head_sha: str, reference: str | None) -> dict[str, object] | None:
@@ -317,6 +362,18 @@ def print_pull_request_context(context: dict[str, object], head_sha: str) -> Non
             for line in more_lines:
                 print(f"      {line}".rstrip())
 
+
+def print_names_and_save(context: dict[str, object], names: list[str], head_sha: str) -> None:
+    if names:
+        print("Names added:")
+
+    for name in names:
+        print(f"  {name}")
+
+    if "error" in context:
+        return
+
+    save_context({**context, "names": names}, context_path(head_sha))
     print(f"Context: {context_path(head_sha)}")
 
 
@@ -364,7 +421,9 @@ def main(argv: list[str] | None = None) -> int:
         for line in missing:
             print(f"  {line}")
 
-    print_pull_request_context(refresh_pull_request_context(head_branch, head_sha, arguments.pr), head_sha)
+    context = refresh_pull_request_context(head_branch, head_sha, arguments.pr)
+    print_pull_request_context(context, head_sha)
+    print_names_and_save(context, added_names(repo_root, diff_range), head_sha)
 
     return 0
 

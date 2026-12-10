@@ -54,6 +54,7 @@ MEANINGFUL_SNIPPET_CHARACTERS = 12
 NO_CODE_EVIDENCE = "no code evidence"
 RULE_SOURCE_NOT_CITED = "rule source not cited"
 GOAL_SOURCE = "goal"
+SET_ASIDE_KEYWORD = "set-aside"
 RULE_SOURCE = re.compile(r"^(?P<path>.+):(?P<line>\d+)$")
 REPRODUCED_ON_HEAD = frozenset({
     "passes on base",
@@ -655,21 +656,69 @@ def has_code_evidence(finding: dict, review: ReviewRange) -> bool:
         return False
 
 
-def cites_rule_source(finding: dict, review: ReviewRange) -> bool:
-    source = finding.get("rule_source")
+def resolved_path(text: str, root: pathlib.Path) -> pathlib.Path:
+    path = pathlib.Path(os.path.expandvars(text)).expanduser()
 
-    if source == GOAL_SOURCE:
-        return True
+    return (path if path.is_absolute() else root / path).resolve()
 
+
+def rule_location(source: object, root: pathlib.Path) -> tuple[pathlib.Path, int] | None:
     match = RULE_SOURCE.match(source.strip()) if isinstance(source, str) else None
 
     if match is None:
+        return None
+
+    path = resolved_path(match["path"], root)
+    line = int(match["line"])
+
+    return (path, line) if path.is_file() and 1 <= line <= len(read_file(path).splitlines()) else None
+
+
+def cites_rule_source(finding: dict, review: ReviewRange) -> bool:
+    source = finding.get("rule_source")
+
+    return source == GOAL_SOURCE or rule_location(source, review.root) is not None
+
+
+def set_aside_entries(root: pathlib.Path) -> list[tuple[pathlib.Path, int | None]]:
+    config_home = pathlib.Path(os.environ.get("XDG_CONFIG_HOME") or pathlib.Path.home() / ".config")
+    entries = []
+
+    for row in read_file(config_home / "agents" / "review-code").splitlines():
+        keyword, _, source = row.strip().partition(" ")
+
+        if keyword != SET_ASIDE_KEYWORD or not source.strip():
+            continue
+
+        match = RULE_SOURCE.match(source.strip())
+        entries.append((resolved_path(match["path"], root), int(match["line"])) if match else (resolved_path(source.strip(), root), None))
+
+    return entries
+
+
+def is_set_aside(finding: dict, entries: list[tuple[pathlib.Path, int | None]], root: pathlib.Path) -> bool:
+    location = rule_location(finding.get("rule_source"), root)
+
+    return location is not None and any(path == location[0] and line in (None, location[1]) for path, line in entries)
+
+
+def someone_elses(pull_request: object) -> bool:
+    author = pull_request.get("author") if isinstance(pull_request, dict) else None
+
+    if not author:
         return False
 
-    path = pathlib.Path(os.path.expandvars(match["path"])).expanduser()
-    path = path if path.is_absolute() else review.root / path
+    try:
+        return diff_context.gh_json("api", "user").get("login") != author
+    except (diff_context.LookupFailed, AttributeError):
+        return False
 
-    return path.is_file() and 1 <= int(match["line"]) <= len(read_file(path).splitlines())
+
+def set_aside_personal_rules(report: dict[str, object], context: dict[str, object], root: pathlib.Path) -> None:
+    entries = set_aside_entries(root)
+    applies = bool(entries) and someone_elses(context.get("pull_request"))
+    report["set_aside"] = [finding for finding in report["findings"] if applies and is_set_aside(finding, entries, root)]
+    report["findings"] = [finding for finding in report["findings"] if finding not in report["set_aside"]]
 
 
 def downgrade_reason(finding: dict, review: ReviewRange) -> str | None:
@@ -790,6 +839,7 @@ def main(argv: list[str] | None = None) -> int:
     report.update({group: [finding for finding in attributed if GROUPS[finding["attribution"]] == group] for group in GROUPS.values()})
     report["unverified"] += unjudged_threads
     report["threads"] = judged_threads
+    set_aside_personal_rules(report, context, root)
     print(json.dumps(report, indent=2))
 
     return 0
