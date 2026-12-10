@@ -123,7 +123,7 @@ edit "$project/app/Order.php"
 run 'php artisan test --filter=OrderTest' 'Tests: 4 passed'
 run 'php vendor/bin/phpstan analyse app/Order.php'
 behaviour_missing="$(stop 'Fixed.')"
-expect 'a behaviour change with only tests and linters blocks' '"decision": "block".*app/Order.php.*real input' "$behaviour_missing"
+expect 'a behaviour change with only tests and linters blocks' '"decision": "block".*app/Order.php.*real data' "$behaviour_missing"
 expect 'the block does not ask for a screenshot of a behaviour change' '^0$' "$(printf '%s' "$behaviour_missing" | grep -c screenshot || true)"
 
 start behaviour-http
@@ -304,6 +304,15 @@ mkdir -p "$transcripts/delegated/subagents"
 edit "$project/src/components/Cart.vue" "$transcripts/delegated/subagents/agent-helper.jsonl"
 tool mcp__browser__take_screenshot '{}' 'image' "$transcripts/delegated/subagents/agent-helper.jsonl"
 expect 'a subagent'"'"'s visual check counts for the parent' '^$' "$(stop 'Done: the helper took a screenshot of the cart.')"
+
+printf 'handoff * app/*.py ! grep -l broken $FILES\n' >"$XDG_CONFIG_HOME/agents/verify-changes"
+start handoff-and-gap
+printf 'total = 42\n' >"$project/app/order.py"
+edit "$project/app/order.py"
+jq -nc --arg session "$session" --arg path "$project/app/order.py" '{session_id: $session, tool_input: {file_path: $path}}' | sh "$hook" edit >/dev/null
+handoff_and_gap="$(stop 'Fixed.')"
+expect 'a handoff report next to an evidence gap names the file' 'handoff.*app/order.py.*real data' "$handoff_and_gap"
+expect 'a handoff report next to an evidence gap does not ask the general questions again' '^0$' "$(printf '%s' "$handoff_and_gap" | grep -c 'Passing tests do not prove' || true)"
 
 cat >"$XDG_CONFIG_HOME/agents/verify-changes" <<'EOF'
 evidence ui *.screen

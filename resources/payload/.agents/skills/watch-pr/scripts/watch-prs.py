@@ -60,6 +60,8 @@ PENDING_REVIEW = "PENDING"
 CANCELLED = "cancelled"
 GREEN = "green: checks passed and reviews settled"
 GREEN_DRAFT = GREEN + "; still a Draft, so ask the user whether to mark it Ready"
+GREEN_MERGE_ALLOWED = GREEN + "; the repository is merge-allowed, so mark it Ready and merge it"
+MERGE_ALLOWED_CONFIG = "merge-allowed"
 NOTHING_LEFT = "nothing left to watch: every pull request is merged or closed"
 STILL_LIMITED = "the reviewer is still rate limited after the review was requested again; not requesting again"
 UNIT_SECONDS = {"": 1, "s": 1, "m": 60, "h": 3600}
@@ -372,6 +374,7 @@ def parse_options(arguments: list[str]) -> argparse.Namespace:
 
     options.unreviewed = {line.removeprefix(UNREVIEWED_PREFIX).strip().lower() for line in configured if line.startswith(UNREVIEWED_PREFIX)}
     options.ignore = [*(line for line in configured if not line.startswith((NOISE_PREFIX, UNREVIEWED_PREFIX))), *options.ignore_check]
+    options.merge_allowed = {line.lower() for line in config_lines(MERGE_ALLOWED_CONFIG)}
 
     if options.interval < MINIMUM_INTERVAL_SECONDS:
         parser.error(f"--interval must be at least {MINIMUM_INTERVAL_SECONDS}s")
@@ -729,7 +732,14 @@ class Poll:
     now: float
 
 
-def pull_events(options: argparse.Namespace, poll: Poll) -> list[str]:
+def green_event(snapshot: Snapshot, merge_allowed: bool) -> str:
+    if merge_allowed:
+        return GREEN_MERGE_ALLOWED
+
+    return GREEN_DRAFT if snapshot.is_draft else GREEN
+
+
+def pull_events(options: argparse.Namespace, poll: Poll, merge_allowed: bool) -> list[str]:
     snapshot = poll.snapshot
     lines = state_events(poll.baseline, snapshot)
 
@@ -745,7 +755,7 @@ def pull_events(options: argparse.Namespace, poll: Poll) -> list[str]:
 
     if settled and is_green(snapshot, considered, holds):
         poll.upcoming.green_head = snapshot.head
-        lines.append(GREEN_DRAFT if snapshot.is_draft else GREEN)
+        lines.append(green_event(snapshot, merge_allowed))
 
     return lines
 
@@ -995,7 +1005,8 @@ def poll_events(options: argparse.Namespace, reviewer: Reviewer | None, polls: d
             wake += [] if due is None else [due]
             poll.absorbed = {item.revision for item in reviewer.notices(poll.snapshot)}
 
-        lines += [f"{pull.label}: {text}" for text in pull_events(options, poll)]
+        merge_allowed = f"{pull.owner}/{pull.name}".lower() in options.merge_allowed
+        lines += [f"{pull.label}: {text}" for text in pull_events(options, poll, merge_allowed)]
 
     return lines, wake
 
