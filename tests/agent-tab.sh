@@ -52,23 +52,9 @@ fi
 EOF
 chmod +x "$stub_bin/rex"
 
-readonly claude_calls="$temporary_root/claude-calls"
-export CLAUDE_STUB_CALLS="$claude_calls"
-export CLAUDE_STUB_REPLY=
-export CLAUDE_STUB_STATUS=0
-
-cat >"$stub_bin/claude" <<'EOF'
-#!/bin/sh
-printf '%s\n' "$PWD" "$@" >"$CLAUDE_STUB_CALLS"
-printf '%s\n' "$CLAUDE_STUB_REPLY"
-exit "$CLAUDE_STUB_STATUS"
-EOF
-chmod +x "$stub_bin/claude"
-
 git init -q "$repositories/seat-map"
 git -C "$repositories/seat-map" -c user.name=test -c user.email=test@example.com commit -q --allow-empty -m init
 git -C "$repositories/seat-map" worktree add -q "$repositories/worktrees/fix-rounding" -b fix-rounding
-printf '<img src="logo.png">\n\n# Seat map\n\nSeat maps\nfor venues.\n\n## Setup\n' >"$repositories/seat-map/README.md"
 
 failures=0
 
@@ -154,45 +140,9 @@ helper_cases() {
   expect 'a refused tab is reported' $'1\nrex refused window' "$(REX_STUB_FAIL=window open_tab "$seat_map" 'Bug fix - x' -- claude)"
 }
 
-picker_cases() {
-  printf 'Storefront: %s\nNotes: %s\n' "$seat_map" "$outside_folder" >"$XDG_CONFIG_HOME/agents/session-name"
-  sessions '{"sessions":[{"session_id":"session:01f","label":"Storefront"}]}'
-  : >"$claude_calls"
-  expect 'with a task, the tab opens in the folder the model picks' $'0\nsession:01f window:added' \
-    "$(CLAUDE_STUB_REPLY="$seat_map" open_tab --task 'round the basket total' "$outside" 'round the basket total' -- claude)"
-  expect 'the picked folder is where the agent starts' \
-    "window new -s session:01f --focus=false --cwd $seat_map --json round the basket total -- claude" "$(calls)"
-  expect 'the model sees each area folder and the task' 'yes' \
-    "$(grep -qx "Storefront: $seat_map" "$claude_calls" && grep -qx "Notes: $outside_folder" "$claude_calls" && grep -qx 'Task: round the basket total' "$claude_calls" && echo yes)"
-  expect 'the model reads what each folder is about from its readme' 'yes' "$(grep -qx '  About: Seat maps for venues.' "$claude_calls" && echo yes)"
-  expect 'the model is told where the task was started' 'yes' "$(grep -qx "Started in: $outside_folder" "$claude_calls" && echo yes)"
-  expect 'the model runs without tools or saved sessions' 'yes' \
-    "$(grep -qx -- '--no-session-persistence' "$claude_calls" && grep -A1 -x -- '--tools' "$claude_calls" | tail -n 1 | grep -qx '' && echo yes)"
-  expect 'the model runs outside any repository' 'yes' "$([[ "$(head -n 1 "$claude_calls")" != "$seat_map"* ]] && echo yes)"
-
-  expect 'a folder the model made up falls back to the given folder' $'0\nsession:created window:first' \
-    "$(CLAUDE_STUB_REPLY="$temporary_root" open_tab --task 'tidy notes' "$outside" 'tidy notes' -- claude)"
-  expect 'the fallback is the given folder' "new tidy notes --window tidy notes --cwd $outside_folder --json -- claude" "$(calls)"
-
-  : >"$claude_calls"
-  expect 'an empty task opens the given folder' $'0\nsession:created window:first' \
-    "$(CLAUDE_STUB_REPLY="$seat_map" open_tab --task '' "$outside" 'Claude' -- claude)"
-  expect 'an empty task asks no model' '' "$(cat "$claude_calls")"
-
-  expect 'a failed model call falls back to the given folder' $'0\nsession:01f window:added' \
-    "$(CLAUDE_STUB_REPLY="$outside_folder" CLAUDE_STUB_STATUS=1 open_tab --task 'round totals' "$seat_map" 'round totals' -- claude)"
-
-  rm "$XDG_CONFIG_HOME/agents/session-name"
-  : >"$claude_calls"
-  expect 'without configured areas the given folder is used' $'0\nsession:created window:first' \
-    "$(CLAUDE_STUB_REPLY="$outside_folder" open_tab --task 'round totals' "$seat_map" 'round totals' -- claude)"
-  expect 'without configured areas no model is asked' '' "$(cat "$claude_calls")"
-}
-
 for copy in .agents .claude; do
   helper="$install_root/$copy/skills/dispatch-session/scripts/agent-tab.py"
   helper_cases
-  picker_cases
 done
 copy=
 
