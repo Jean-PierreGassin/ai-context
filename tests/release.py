@@ -524,13 +524,19 @@ sys.stdout.write(json.dumps(responses[endpoint]))
 
         self.assertEqual((result.returncode, result.stdout), (0, 'Release app "Hotfix the login redirect" at ' + SHORT_SHA + " to production?\n"))
 
-    def test_a_long_title_is_cut_at_a_word(self) -> None:
+    def test_a_long_title_is_shown_in_full(self) -> None:
         title = "session-name: move a tab started outside any repository into the area it starts working in"
-        self.serve(self.pulls(REPOSITORY, SHORT_SHA, {"number": 186, "title": title, "merge_commit_sha": SHA, "merged_at": "2026-01-01T10:00:00Z"}))
+        subject = "Hotfix the login redirect that sent people back to the old checkout page after signing in"
+        self.serve(
+            {
+                **self.pulls(REPOSITORY, SHORT_SHA, {"number": 186, "title": title, "merge_commit_sha": SHA, "merged_at": "2026-01-01T10:00:00Z"}),
+                **self.pulls(REPOSITORY, "fedcba9"),
+                "repos/" + REPOSITORY + "/commits/fedcba9": {"sha": "fedcba9" + "0" * 33, "commit": {"message": subject + "\n\nPushed directly."}},
+            }
+        )
 
-        result = self.after_merge(REPOSITORY, SHORT_SHA)
-
-        self.assertEqual(result.stdout, 'Release app #186 "session-name: move a tab started outside…" to production?\n')
+        self.assertEqual(self.after_merge(REPOSITORY, SHORT_SHA).stdout, 'Release app #186 "' + title + '" to production?\n')
+        self.assertEqual(self.after_merge(REPOSITORY, "fedcba9").stdout, 'Release app "' + subject + '" at fedcba9 to production?\n')
 
     def test_a_deploy_on_merge_commit_that_cannot_be_named_is_named_by_its_sha(self) -> None:
         result = self.after_merge("example/app-service", SHORT_SHA)
