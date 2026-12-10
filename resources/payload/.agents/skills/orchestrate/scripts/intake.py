@@ -44,7 +44,7 @@ def run_json(command: list[str]) -> Any:
         return None
 
 
-def jira_items(browse_url: str, query: str) -> list[tuple[str, str, str]] | None:
+def jira_items(browse_url: str, query: str) -> list[tuple[str, str]] | None:
     found = run_json(["acli", "jira", "workitem", "search", "--jql", query, "--fields", "key,summary,status", "--paginate", "--json"])
 
     if not isinstance(found, list):
@@ -53,21 +53,20 @@ def jira_items(browse_url: str, query: str) -> list[tuple[str, str, str]] | None
     return [jira_item(browse_url, item) for item in found if isinstance(item, dict) and item.get("key")]
 
 
-def jira_item(browse_url: str, item: dict[str, Any]) -> tuple[str, str, str]:
+def jira_item(browse_url: str, item: dict[str, Any]) -> tuple[str, str]:
     fields = item.get("fields") or {}
     status = (fields.get("status") or {}).get("name", "")
-    line = board.SEPARATOR.join(["jira", item["key"] + " " + status, fields.get("summary", ""), browse_url.rstrip("/") + "/" + item["key"]])
 
-    return "jira:" + item["key"], status, line
+    return "jira:" + item["key"], board.SEPARATOR.join(["jira", item["key"] + " " + status, fields.get("summary", ""), browse_url.rstrip("/") + "/" + item["key"]])
 
 
-def github_items(query: str) -> list[tuple[str, str, str]] | None:
+def github_items(query: str) -> list[tuple[str, str]] | None:
     found = run_json(["gh", "api", "-X", "GET", "search/issues", "-f", "q=" + query, "-f", "sort=updated", "-f", "order=desc", "-f", "per_page=" + GITHUB_PAGE_SIZE])
 
     if not isinstance(found, dict) or not isinstance(found.get("items"), list):
         return None
 
-    return [("github:" + item["html_url"], item.get("updated_at", ""), board.SEPARATOR.join(["github", item.get("title", ""), item["html_url"]])) for item in found["items"] if item.get("html_url")]
+    return [("github:" + item["html_url"], board.SEPARATOR.join(["github", item.get("title", ""), item["html_url"]])) for item in found["items"] if item.get("html_url")]
 
 
 def words_of(line: str) -> list[str]:
@@ -86,27 +85,23 @@ def sources() -> tuple[list[tuple[str, list[str]]], list[str]]:
     return valid, invalid
 
 
-def fetch(kind: str, arguments: list[str]) -> list[tuple[str, str, str]] | None:
+def fetch(kind: str, arguments: list[str]) -> list[tuple[str, str]] | None:
     return jira_items(*arguments) if kind == "jira" else github_items(*arguments)
 
 
-def fresh_lines(seen: dict[str, Any], items: list[tuple[str, str, str]]) -> list[str]:
-    return [line for identity, fingerprint, line in items if seen.get(identity) != fingerprint]
+def source_key(kind: str, arguments: list[str]) -> str:
+    return " ".join([kind, *arguments])
 
 
-def add_seen(seen: dict[str, Any], items: list[tuple[str, str, str]]) -> list[str]:
-    fresh = fresh_lines(seen, items)
-    seen.update({identity: fingerprint for identity, fingerprint, _ in items})
+def take_arrivals(seen: dict[str, Any], read: dict[str, list[tuple[str, str]]], configured_keys: set[str]) -> list[str]:
+    arrivals = [line for key, items in read.items() if isinstance(seen.get(key), list) for identity, line in items if identity not in seen[key]]
 
-    return fresh
+    for key in set(seen) - configured_keys:
+        del seen[key]
 
+    seen.update({key: [identity for identity, _ in items] for key, items in read.items()})
 
-def replace_seen(seen: dict[str, Any], items: list[tuple[str, str, str]]) -> list[str]:
-    fresh = fresh_lines(seen, items)
-    seen.clear()
-    seen.update({identity: fingerprint for identity, fingerprint, _ in items})
-
-    return fresh
+    return arrivals
 
 
 def main(arguments: list[str]) -> int:
@@ -120,11 +115,11 @@ def main(arguments: list[str]) -> int:
         print("intake: no intake lines in " + str(locations.config_file(board.STATE_NAME)) + "; " + SOURCE_USAGE, file=sys.stderr)
         return 1
 
-    fetched = [(kind, source_arguments, fetch(kind, source_arguments)) for kind, source_arguments in configured]
-    failed = ["could not read " + kind + " " + " ".join(source_arguments) for kind, source_arguments, items in fetched if items is None]
-    items = [item for _, _, read in fetched if read is not None for item in read]
+    fetched = {source_key(kind, source_arguments): fetch(kind, source_arguments) for kind, source_arguments in configured}
+    failed = ["could not read " + key for key, items in fetched.items() if items is None]
+    read = {key: items for key, items in fetched.items() if items is not None}
     seen_store = state.JsonStore(board.STATE_NAME, SEEN_NAME, locations.state_directory(board.STATE_NAME) / "intake")
-    fresh = seen_store.update(lambda seen: add_seen(seen, items) if failed else replace_seen(seen, items))
+    fresh = seen_store.update(lambda seen: take_arrivals(seen, read, set(fetched)))
     problems = [*invalid, *failed]
 
     print(*dict.fromkeys(fresh), sep="\n", end="\n" if fresh else "")

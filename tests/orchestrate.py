@@ -412,26 +412,20 @@ class OrchestrateTests(unittest.TestCase):
         scenario.update(acli=jira, gh=github)
         self.write_scenario(scenario)
 
-    def test_intake_prints_each_new_or_changed_item_once(self) -> None:
+    def test_intake_prints_only_items_that_arrive_after_its_first_read(self) -> None:
         issue = {"key": "FIX-1", "fields": {"summary": "Invoice rounding", "status": {"name": "To Do"}}}
+        arrived = {"key": "FIX-2", "fields": {"summary": "Refund email", "status": {"name": "To Do"}}}
         review = {"html_url": "https://github.example/example/billing/pull/4", "title": "Round invoices", "updated_at": "2026-12-01T00:00:00Z"}
         self.intake_sources([issue], {"items": [review]})
 
         first = self.run_script("intake.py")
+        self.intake_sources([{**issue, "fields": {**issue["fields"], "status": {"name": "In Progress"}}}, arrived], {"items": [{**review, "updated_at": "2026-12-02T00:00:00Z"}]})
+        later = self.run_script("intake.py")
         again = self.run_script("intake.py")
-        self.intake_sources([{**issue, "fields": {**issue["fields"], "status": {"name": "In Progress"}}}], {"items": [{**review, "updated_at": "2026-12-02T00:00:00Z"}]})
-        moved = self.run_script("intake.py")
 
-        self.assertEqual(
-            (first.returncode, first.stdout),
-            (0, "jira | FIX-1 To Do | Invoice rounding | https://tracker.example/browse/FIX-1\ngithub | Round invoices | https://github.example/example/billing/pull/4\n"),
-            first.stderr,
-        )
+        self.assertEqual((first.returncode, first.stdout), (0, ""), first.stderr)
+        self.assertEqual((later.returncode, later.stdout), (0, "jira | FIX-2 To Do | Refund email | https://tracker.example/browse/FIX-2\n"))
         self.assertEqual((again.returncode, again.stdout), (0, ""))
-        self.assertEqual(
-            moved.stdout,
-            "jira | FIX-1 In Progress | Invoice rounding | https://tracker.example/browse/FIX-1\ngithub | Round invoices | https://github.example/example/billing/pull/4\n",
-        )
         self.assertIn("acli jira workitem search --jql assignee = currentUser() --fields key,summary,status --paginate --json\n", self.calls.read_text())
         self.assertIn("gh api -X GET search/issues -f q=review-requested:@me is:open -f sort=updated -f order=desc -f per_page=100\n", self.calls.read_text())
 
@@ -439,6 +433,8 @@ class OrchestrateTests(unittest.TestCase):
         review = {"html_url": "https://github.example/example/billing/pull/4", "title": "Round invoices", "updated_at": "2026-12-01T00:00:00Z"}
         self.intake_sources(None, {"items": [review]})
 
+        self.run_script("intake.py")
+        self.intake_sources(None, {"items": [review, {**review, "html_url": "https://github.example/example/billing/pull/5", "title": "Refund email"}]})
         read = self.run_script("intake.py")
         (self.config / "agents" / "orchestrate").write_text('intake github "is:open\nintake github\nintake gitlab is:open\n')
         malformed = self.run_script("intake.py")
@@ -447,7 +443,7 @@ class OrchestrateTests(unittest.TestCase):
 
         self.assertEqual(
             (read.returncode, read.stdout, read.stderr),
-            (1, "github | Round invoices | https://github.example/example/billing/pull/4\n", 'intake: could not read jira https://tracker.example/browse assignee = currentUser()\n'),
+            (1, "github | Refund email | https://github.example/example/billing/pull/5\n", 'intake: could not read jira https://tracker.example/browse assignee = currentUser()\n'),
         )
         self.assertEqual([line.split(":")[1] for line in malformed.stderr.splitlines()], [" line 1", " line 2", " line 3"])
         self.assertEqual((malformed.returncode, unconfigured.returncode), (1, 1))

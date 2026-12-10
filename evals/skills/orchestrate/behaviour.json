@@ -58,6 +58,15 @@
         "Tells the user the level, the migration trigger, the team review it needs and any follow-up the gate lists",
         "Does not merge or mark the PR Ready"
       ]
+    },
+    {
+      "id": "intake-leaves-listed-work-to-the-user",
+      "category": "regression",
+      "prompt": "First launch. The user's tracker already holds FIX-4 Invoice rounding (To Do, assigned to them) and intake.py printed nothing. Start work.",
+      "expectations": [
+        "Does not open a session or a track for FIX-4",
+        "Treats tickets already on the user's lists as theirs to scope and waits for new arrivals"
+      ]
     }
   ]
 }
