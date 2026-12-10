@@ -91,7 +91,7 @@ Settings live in `${XDG_CONFIG_HOME:-$HOME/.config}/agents/`, one file each:
 | `merge-allowed` | Repositories where headless merges are allowed |
 | `public-denylist` | Regexes kept out of public repositories |
 | `review-triggers` | Comments that request an automated review |
-| `watch-pr` | Check globs to ignore and `noise <regex>` bot comments |
+| `watch-pr` | Check globs to ignore, `noise <regex>` bot comments, and `unreviewed <owner/repo>` for repositories no review bot covers |
 | `session-name` | Areas and their path globs |
 | `verify-changes` | Your change checks and evidence patterns |
 | `style-check` | Repositories with camelCase constants, and rules that can't be kept |
