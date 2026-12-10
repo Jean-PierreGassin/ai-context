@@ -367,6 +367,41 @@ def rename_rex(session_id: str, name: str) -> str:
     return outcomes[(renamed_session, renamed_tab)]
 
 
+def claim_area(stored: dict[str, Any], area: str) -> bool:
+    if stored.get("area") != "":
+        return False
+
+    stored["area"] = area
+
+    return True
+
+
+def on_cwd_change(hook_event: dict[str, Any]) -> None:
+    session_id = str(hook_event.get("session_id") or "")
+
+    if event.is_headless() or not session_id or not os.environ.get("REX_BLOCK") or not shutil.which("rex") or not terminal_owner(session_id):
+        return
+
+    area = area_for(str(hook_event.get("new_cwd") or ""))
+
+    if area and store(session_id).update(lambda stored: claim_area(stored, area)):
+        place_tab(area)
+
+
+def place_tab(area: str) -> None:
+    location = rex_location()
+    rex_session = str(location.get("session_id") or "")
+    rex_window = str(location.get("window_id") or "")
+
+    if not rex_session or not rex_window or rex_session_view(location).get("label") == area:
+        return
+
+    home = area_session(area, rex_session) or str(rex_json("new", area, "--shell=none", "--json", "--", "/usr/bin/true").get("session_id") or "")
+
+    if home and renamed("window", "move", "-s", rex_session, rex_window, "--to", home, "--focus"):
+        close_if_empty(location, rex_session)
+
+
 def close_if_empty(location: dict[str, Any], rex_session: str) -> str:
     left = rex_session_view(location)
 
@@ -490,6 +525,10 @@ def main(arguments: list[str]) -> int:
         on_start(event.read_event())
         return 0
 
-    print("usage: session-name.sh start|prompt < event | session-name.sh set <session-id> '<name>'", file=sys.stderr)
+    if arguments[:1] == ["cwd"]:
+        on_cwd_change(event.read_event())
+        return 0
+
+    print("usage: session-name.sh start|prompt|cwd < event | session-name.sh set <session-id> '<name>'", file=sys.stderr)
 
     return USAGE_STATUS
