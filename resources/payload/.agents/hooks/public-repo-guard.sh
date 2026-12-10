@@ -7,6 +7,9 @@ case "${1:-}" in
   pre-push | visibility) run "$@" ;;
 esac
 
+case "$0" in */*) hook_directory="${0%/*}" ;; *) hook_directory=. ;; esac
+. "$hook_directory/log-run.sh"
+mark_seen public-repo-guard
 input="$(cat)"
 unquoted="$(printf '%s' "$input" | tr -d "\\\\\"'")" || unquoted="$input"
 
