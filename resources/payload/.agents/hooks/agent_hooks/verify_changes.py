@@ -25,6 +25,7 @@ from agent_hooks import (
     health,
     kept_findings,
     repository,
+    ticket_state,
     tool_changes,
     transcript,
     weakening,
@@ -308,7 +309,9 @@ def completion_reports(settings: Settings, hook_event: dict[str, Any], has_edits
     if not message:
         return []
 
-    return claims_reports(settings.config, hook_event, message) + response_rules_reports(settings, hook_event, message, has_edits)
+    ticket_reports = ticket_state.reports(hook_event) if andon.completion_claims(message) else []
+
+    return claims_reports(settings.config, hook_event, message) + ticket_reports + response_rules_reports(settings, hook_event, message, has_edits)
 
 
 def turn_style_store(hook_event: dict[str, Any]) -> JsonStore:
