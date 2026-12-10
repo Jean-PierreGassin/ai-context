@@ -13,8 +13,9 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any
 
-SETTINGS_FORMAT = "<owner/repo> <provider> approve=<job> [never=<job>...]"
+SETTINGS_FORMAT = "<owner/repo> <provider> approve=<job> [never=<job>...], or <owner/repo> auto for a repository that deploys on merge"
 SUPPORTED_PROVIDER = "circleci"
+DEPLOYS_ON_MERGE = "auto"
 ON_DEFAULT_BRANCH = {"identical", "behind"}
 SHORT_SHA_LENGTH = 7
 COMMIT = re.compile(r"[0-9a-fA-F]{7,40}")
@@ -60,6 +61,12 @@ def settings_path() -> pathlib.Path:
 
 
 def parse_settings_line(path: pathlib.Path, fields: list[str]) -> Settings:
+    if fields[1].lower() == DEPLOYS_ON_MERGE:
+        if fields[2:]:
+            raise Refusal(f"The line for {fields[0]} in {path} takes no options with {DEPLOYS_ON_MERGE}: {SETTINGS_FORMAT}.")
+
+        return Settings(fields[0], DEPLOYS_ON_MERGE, "", frozenset())
+
     options = [field.partition("=") for field in fields[2:]]
     approve = [value for name, _, value in options if name == "approve" and value]
     never = frozenset(value for name, _, value in options if name == "never" and value)
@@ -74,7 +81,7 @@ def parse_settings_line(path: pathlib.Path, fields: list[str]) -> Settings:
     return Settings(fields[0], fields[1].lower(), approve[0], never)
 
 
-def read_settings(repository: str) -> Settings:
+def find_settings(repository: str) -> Settings | None:
     path = settings_path()
     lines = path.read_text().splitlines() if path.is_file() else []
 
@@ -84,7 +91,25 @@ def read_settings(repository: str) -> Settings:
         if fields and fields[0].lower() == repository.lower():
             return parse_settings_line(path, fields if len(fields) > 1 else [*fields, ""])
 
-    raise Refusal(f"No release line for {repository} in {path}. Add one: {SETTINGS_FORMAT}.")
+    return None
+
+
+def read_settings(repository: str) -> Settings:
+    settings = find_settings(repository)
+
+    if settings is None:
+        raise Refusal(f"No release line for {repository} in {settings_path()}. Add one: {SETTINGS_FORMAT}.")
+
+    return settings
+
+
+def check_commit(commit: str) -> None:
+    if not COMMIT.fullmatch(commit):
+        raise Refusal(f"{commit} is not a commit SHA of 7 to 40 hex characters.")
+
+
+def release_question(repository: str, commit: str, change: str = "") -> str:
+    return f"Release {repository}{' ' + change if change else ''} at {commit[:SHORT_SHA_LENGTH]} to production?"
 
 
 def gh(endpoint: str, *arguments: str) -> str:
@@ -284,10 +309,12 @@ def result(deploys: list[Job], waiting: list[Job], title: str) -> int:
 
 
 def release(repository: str, commit: str) -> int:
-    if not COMMIT.fullmatch(commit):
-        raise Refusal(f"{commit} is not a commit SHA of 7 to 40 hex characters.")
-
+    check_commit(commit)
     settings = read_settings(repository)
+
+    if settings.provider == DEPLOYS_ON_MERGE:
+        raise Refusal(f"{repository} deploys on merge, so there is nothing to release.")
+
     provider = provider_for(settings)
     sha, default_branch = merged_commit(repository, commit)
     short = sha[:SHORT_SHA_LENGTH]
@@ -297,7 +324,7 @@ def release(repository: str, commit: str) -> int:
     if not workflows:
         raise Refusal(f"No {provider.label} workflow reported on {short} in its commit statuses or check runs ran on {default_branch}.")
 
-    workflow, job = approval_job(provider, workflows, settings, f"Release {repository} at {short} to production?")
+    workflow, job = approval_job(provider, workflows, settings, release_question(repository, sha))
     print(f"{repository} {short} is on {default_branch}; {provider.label} workflow {workflow}.", flush=True)
 
     if job.status == "success":
