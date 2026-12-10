@@ -97,6 +97,19 @@ elif arguments[:2] == ["block", "call"] and arguments[-1] == "process":
     print(json.dumps({"child": {"name": "zsh", "cwd": folder}, "foreground": {"name": foreground, "cwd": folder} if foreground else None, "last_exit": last_exit}))
 elif arguments[0] == "whoami":
     print(json.dumps({"window_id": scenario.get("whoami", "")}))
+elif arguments[:2] == ["window", "move"]:
+    session = option("-s")
+    moving = next(window for window in scenario["windows"][session] if window["window_id"] == arguments[4])
+    rest = [window for window in scenario["windows"][session] if window is not moving]
+    rest.insert(int(option("--index")) - 1, moving)
+    scenario["windows"][session] = rest
+    scenario_path.write_text(json.dumps(scenario))
+elif arguments[:2] == ["session", "move"]:
+    moving = next(listed for listed in scenario["sessions"] if listed["session_id"] == arguments[2])
+    rest = [listed for listed in scenario["sessions"] if listed is not moving]
+    rest.insert(int(option("--index")) - 1, moving)
+    scenario["sessions"] = rest
+    scenario_path.write_text(json.dumps(scenario))
 elif arguments[:2] == ["block", "call"] and arguments[-1] == "program_status":
     block = option("-b")
     if block not in scenario["status"]:
@@ -648,6 +661,45 @@ class OrchestrateTests(unittest.TestCase):
         self.assertEqual(retired.returncode, 0, retired.stderr)
         self.assertNotIn("window close", self.calls.read_text())
         self.assertEqual([window["window_id"] for window in self.board()["windows"]], ["window:mine"])
+
+    def arranged_scenario(self) -> dict:
+        tab = lambda name: {"window_id": "window:" + name, "label": name, "block_ids": ["block:" + name]}
+
+        return {
+            "sessions": [{"session_id": "session:quiet", "label": "Quiet"}, AREA_SESSION, {"session_id": "session:orchestrator", "label": "Orchestrator"}],
+            "windows": {
+                "session:quiet": [tab("shell")],
+                "session:area": [tab("working"), tab("blocked"), tab("idle"), tab("done"), tab("newer-error")],
+                "session:orchestrator": [tab("self")],
+            },
+            "status": {"block:shell": [], "block:working": ["working"], "block:blocked": ["blocked"], "block:idle": ["idle"], "block:done": ["done"], "block:newer-error": ["error"], "block:self": ["working"]},
+            "stamps": {"block:blocked": "2026-12-11T07:00:00+10:00", "block:newer-error": "2026-12-11T09:00:00+10:00", "block:done": "2026-12-11T08:00:00+10:00", "block:idle": "2026-12-11T08:30:00+10:00"},
+            "whoami": "window:self",
+        }
+
+    def test_arrange_orders_tabs_and_sessions_by_what_they_need(self) -> None:
+        self.write_scenario(self.arranged_scenario())
+
+        arranged = self.run_script("arrange.py")
+        calls_after_first = self.calls.read_text().count(" move ")
+        again = self.run_script("arrange.py")
+
+        scenario = json.loads(self.scenario.read_text())
+        self.assertEqual((arranged.returncode, again.returncode), (0, 0), arranged.stderr)
+        self.assertEqual([window["label"] for window in scenario["windows"]["session:area"]], ["newer-error", "blocked", "idle", "done", "working"])
+        self.assertEqual([listed["label"] for listed in scenario["sessions"]], ["Orchestrator", "Billing", "Quiet"])
+        self.assertEqual(self.calls.read_text().count(" move "), calls_after_first)
+
+    def test_arrange_moves_nothing_it_could_not_read(self) -> None:
+        scenario = self.arranged_scenario()
+        scenario["windows"].pop("session:quiet")
+        self.write_scenario(scenario)
+
+        arranged = self.run_script("arrange.py")
+
+        self.assertEqual(arranged.returncode, 0, arranged.stderr)
+        self.assertNotIn("session move", self.calls.read_text())
+        self.assertIn("window move -s session:area", self.calls.read_text())
 
     def test_retire_closes_idle_tabs_and_keeps_their_tracks(self) -> None:
         self.idle_tabs_with_worktree(self.pushed_checkout("billing-fix"))

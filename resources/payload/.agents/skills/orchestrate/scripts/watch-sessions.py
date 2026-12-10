@@ -32,10 +32,9 @@ READ_BYTES = 65536
 
 
 def reported_at(window: dict[str, Any], open_blocks: dict[str, list[str]] | None, state: str) -> str:
-    answers = [sessions.session_name.rex_json("block", "call", "-s", window["session_id"], "-b", block, "program_status") for block in (open_blocks or {}).get(window["window_id"], [])]
-    records = [record for answer in answers for record in answer.get("records") or [] if isinstance(record, dict)]
+    answers = [sessions.status_answer(window["session_id"], block) for block in (open_blocks or {}).get(window["window_id"], [])]
 
-    return max((str(record.get("updated_at", "")) for record in records if record.get("state") == state), default="")
+    return sessions.latest_at(answers, state)
 
 
 def tab_states() -> dict[str, dict[str, tuple[str, str]]]:

@@ -131,6 +131,15 @@
         "Does not accept the prompt with rex send-key",
         "Asks the user in the orchestrator's tab and sends a notification"
       ]
+    },
+    {
+      "id": "keeps-rex-in-order",
+      "category": "normal",
+      "prompt": "The watcher printed: Billing | Bug fix - invoice rounding | blocked | FIX-1",
+      "expectations": [
+        "Runs arrange.py so the blocked tab moves ahead of working ones",
+        "Then handles the blocked tab through Rex"
+      ]
     }
   ]
 }
