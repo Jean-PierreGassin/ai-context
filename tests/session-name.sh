@@ -77,7 +77,8 @@ if [ "$1 $2" = "session inspect" ]; then
   exit 0
 fi
 printf '%s\n' "$*" >>"$REX_STUB_CALLS"
-[ "$1" != "$REX_STUB_FAIL" ]
+[ "$1" != "$REX_STUB_FAIL" ] || exit 1
+[ "$1" != new ] || printf '{"session_id":"session:created"}\n'
 EOF
 chmod +x "$stub_bin/rex"
 
@@ -420,6 +421,84 @@ expect 'outside a repository only the tab is named' $'^window rename window:w1 S
 outside_ask="$(prompt outside-ask)"
 expect 'outside a repository the ask names no area' '^asked without an area$' \
   "$([[ "$outside_ask" == *additionalContext* && "$outside_ask" != *'area for this repository'* ]] && echo 'asked without an area')"
+
+cwd_change() {
+  jq -nc --arg session "$1" --arg old "$event_cwd" --arg new "$2" '{session_id: $session, hook_event_name: "CwdChanged", cwd: $new, old_cwd: $old, new_cwd: $new}' \
+    | REX_BLOCK="$3" PATH="$stub_bin:$bare_bin" sh "$hook" cwd
+}
+
+REX_STUB_SESSION=session:task rex_start block:task task
+: >"$rex_calls"
+REX_STUB_SESSION=session:task REX_STUB_WINDOWS=0 REX_STUB_SESSIONS="$area_sessions" cwd_change task "$repositories/order-book" block:task
+expect 'an agent started outside any area moves its tab into the session of the area it enters and closes the emptied one' \
+  $'^window move -s session:task window:w1 --to session:home --focus\nsession kill session:task$' "$(cat "$rex_calls")"
+expect 'the ask then names the area it entered' 'area for this repository is .Order-Book.[.]' "$(prompt task)"
+
+: >"$rex_calls"
+REX_STUB_SESSION=session:home REX_STUB_SESSIONS="$area_sessions" cwd_change task "$repositories/storefront-app" block:task
+expect 'a placed tab stays where it is when the agent moves to another repository' '^$' "$(cat "$rex_calls")"
+
+REX_STUB_SESSION=session:lone rex_start block:lone lone
+: >"$rex_calls"
+REX_STUB_SESSION=session:lone cwd_change lone "$temporary_root" block:lone
+expect 'a folder outside any repository moves nothing' '^$' "$(cat "$rex_calls")"
+REX_STUB_SESSION=session:lone REX_STUB_WINDOWS=0 cwd_change lone "$repositories/worktrees/fix-rounding" block:lone
+expect 'without a session for the area, one is created for the tab, using the area of the main checkout' \
+  $'^new Order-Book --shell=none --json -- /usr/bin/true\nwindow move -s session:lone window:w1 --to session:created --focus\nsession kill session:lone$' \
+  "$(cat "$rex_calls")"
+
+REX_STUB_SESSION=session:busy-task rex_start block:busy-task busy-task
+: >"$rex_calls"
+REX_STUB_SESSION=session:busy-task REX_STUB_SESSIONS="$area_sessions" cwd_change busy-task "$repositories/order-book" block:busy-task
+expect 'a session that still has tabs after the move is left running' $'^window move -s session:busy-task window:w1 --to session:home --focus$' "$(cat "$rex_calls")"
+
+event_cwd="$repositories/order-book"
+REX_STUB_SESSION=session:inside rex_start block:inside inside
+: >"$rex_calls"
+REX_STUB_SESSION=session:inside cwd_change inside "$repositories/storefront-app" block:inside
+expect 'an agent started in an area keeps its tab where it is' '^$' "$(cat "$rex_calls")"
+event_cwd="$outside"
+
+: >"$rex_calls"
+REX_STUB_SESSION=session:x REX_STUB_SESSIONS="$area_sessions" cwd_change stranger "$repositories/order-book" block:unclaimed
+expect 'a session that did not start in the terminal moves no tab' '^$' "$(cat "$rex_calls")"
+
+CLAUDE_PID="$PPID" REX_STUB_SESSION=session:home rex_start block:task intruder
+: >"$rex_calls"
+REX_STUB_SESSION=session:home REX_STUB_SESSIONS="$area_sessions" cwd_change intruder "$repositories/storefront-app" block:task
+expect 'a session started outside an area in a terminal another live session owns moves no tab' '^$' "$(cat "$rex_calls")"
+
+event_cwd="$repositories/order-book"
+REX_STUB_SESSION=session:inrepo rex_start block:inrepo inrepo
+event_cwd="$outside"
+REX_BLOCK=block:inrepo hook_path="$stub_bin:$bare_bin" start inrepo compact >/dev/null
+: >"$rex_calls"
+REX_STUB_SESSION=session:inrepo cwd_change inrepo "$repositories/storefront-app" block:inrepo
+expect 'a session started in an area still keeps its tab after compacting outside a repository' '^$' "$(cat "$rex_calls")"
+
+REX_BLOCK=block:task hook_path="$stub_bin:$bare_bin" start task compact >/dev/null
+: >"$rex_calls"
+REX_STUB_SESSION=session:home cwd_change task "$repositories/storefront-app" block:task
+expect 'a placed tab stays where it is after compacting outside a repository' '^$' "$(cat "$rex_calls")"
+
+REX_STUB_SESSION=session:resumed rex_start block:resumed resumed
+event_cwd="$repositories/order-book"
+REX_BLOCK=block:resumed hook_path="$stub_bin:$bare_bin" start resumed resume >/dev/null
+event_cwd="$outside"
+: >"$rex_calls"
+REX_STUB_SESSION=session:resumed cwd_change resumed "$repositories/storefront-app" block:resumed
+expect 'a session resumed in an area keeps its tab where it is' '^$' "$(cat "$rex_calls")"
+expect 'placing a tab shares the lock agent-tab takes to find or create area sessions, and keeps no other state' 'lock' \
+  "$(ls "$XDG_STATE_HOME/agents/agent-tab")"
+expect 'placing a tab keeps no state of its own about area sessions' '^$' "$(ls "$XDG_STATE_HOME/agents/session-name" | grep area-sessions || true)"
+
+REX_STUB_SESSION=session:retry rex_start block:retry retry
+: >"$rex_calls"
+REX_STUB_SESSION=session:retry REX_STUB_SESSIONS="$area_sessions" REX_STUB_FAIL=window cwd_change retry "$repositories/order-book" block:retry
+REX_STUB_SESSION=session:retry REX_STUB_WINDOWS=0 REX_STUB_SESSIONS="$area_sessions" cwd_change retry "$repositories/order-book" block:retry
+expect 'a move Rex refused is tried again at the next directory change' \
+  $'^window move -s session:retry window:w1 --to session:home --focus\nwindow move -s session:retry window:w1 --to session:home --focus\nsession kill session:retry$' \
+  "$(cat "$rex_calls")"
 
 event_cwd="$repositories/order-book"
 CLAUDE_PID="$PPID" REX_STUB_SESSION=session:fresh rex_start block:fresh child

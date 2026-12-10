@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import contextlib
+import fcntl
 import fnmatch
 import json
 import os
@@ -17,6 +18,7 @@ from typing import Any
 from agent_hooks import event, locations, repository, state
 
 HOOK_NAME = "session-name"
+TAB_LOCK_NAME = "agent-tab"
 REX_TIMEOUT_SECONDS = 3
 UNIX_SERVER = "unix://"
 PART_COUNT = 3
@@ -241,7 +243,11 @@ def on_start(hook_event: dict[str, Any]) -> None:
     directory = event.working_directory(hook_event)
 
     def remember(stored: dict[str, Any]) -> dict[str, Any]:
-        stored.update(transcript=transcript_path, area=area_for(directory))
+        if hook_event.get("source") != "compact":
+            stored.pop("placed_area", None)
+            stored["start_area"] = area_for(directory)
+
+        stored.update(transcript=transcript_path, area=stored.get("placed_area") or area_for(directory))
         return dict(stored)
 
     stored = store(session_id).update(remember)
@@ -350,11 +356,12 @@ def rename_rex(session_id: str, name: str) -> str:
         return " Renamed the Rex tab; the session label stays as it is." if renamed_tab else " Rex refused the tab label; carry on with the task."
 
     home = area_session(area, rex_session)
+    closed = moved_tab(location, home)
 
-    if home and renamed("window", "move", "-s", rex_session, rex_window, "--to", home, "--focus"):
+    if closed:
         moved = " Renamed the Rex tab and moved it" if renamed_tab else " Rex refused the tab label, but the tab moved"
 
-        return moved + " into the " + json.dumps(area) + " session and " + close_if_empty(location, rex_session) + "."
+        return moved + " into the " + json.dumps(area) + " session and " + closed + "."
 
     renamed_session = renamed("session", "rename", rex_session, area)
     outcomes = {
@@ -365,6 +372,58 @@ def rename_rex(session_id: str, name: str) -> str:
     }
 
     return outcomes[(renamed_session, renamed_tab)]
+
+
+def moved_tab(location: dict[str, Any], home: str) -> str:
+    rex_session = str(location.get("session_id") or "")
+    rex_window = str(location.get("window_id") or "")
+
+    if not home or not rex_window or not renamed("window", "move", "-s", rex_session, rex_window, "--to", home, "--focus"):
+        return ""
+
+    return close_if_empty(location, rex_session)
+
+
+def on_cwd_change(hook_event: dict[str, Any]) -> None:
+    session_id = str(hook_event.get("session_id") or "")
+
+    if event.is_headless() or not session_id or not os.environ.get("REX_BLOCK") or not shutil.which("rex") or not terminal_owner(session_id):
+        return
+
+    area = area_for(str(hook_event.get("new_cwd") or ""))
+    stored = store(session_id).load()
+
+    if not area or stored.get("start_area") != "" or stored.get("placed_area"):
+        return
+
+    lock_path = locations.state_directory(TAB_LOCK_NAME) / "lock"
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+
+    with open(lock_path, "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        placed = placed_tab(area)
+
+    if placed:
+        store(session_id).merge({"area": area, "placed_area": area})
+
+
+def placed_tab(area: str) -> bool:
+    location = rex_location()
+    rex_session = str(location.get("session_id") or "")
+
+    if not rex_session:
+        return False
+
+    if rex_session_view(location).get("label") == area:
+        return True
+
+    home = area_session(area, rex_session)
+
+    if not home:
+        created = rex_json("new", area, "--shell=none", "--json", "--", "/usr/bin/true")
+        home = str(created.get("session_id") or "")
+
+    return bool(moved_tab(location, home))
 
 
 def close_if_empty(location: dict[str, Any], rex_session: str) -> str:
@@ -490,6 +549,10 @@ def main(arguments: list[str]) -> int:
         on_start(event.read_event())
         return 0
 
-    print("usage: session-name.sh start|prompt < event | session-name.sh set <session-id> '<name>'", file=sys.stderr)
+    if arguments[:1] == ["cwd"]:
+        on_cwd_change(event.read_event())
+        return 0
+
+    print("usage: session-name.sh start|prompt|cwd < event | session-name.sh set <session-id> '<name>'", file=sys.stderr)
 
     return USAGE_STATUS
