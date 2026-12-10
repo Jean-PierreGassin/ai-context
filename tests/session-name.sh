@@ -463,6 +463,32 @@ event_cwd="$outside"
 REX_STUB_SESSION=session:x REX_STUB_SESSIONS="$area_sessions" cwd_change stranger "$repositories/order-book" block:unclaimed
 expect 'a session that did not start in the terminal moves no tab' '^$' "$(cat "$rex_calls")"
 
+CLAUDE_PID="$PPID" REX_STUB_SESSION=session:home rex_start block:task intruder
+: >"$rex_calls"
+REX_STUB_SESSION=session:home REX_STUB_SESSIONS="$area_sessions" cwd_change intruder "$repositories/storefront-app" block:task
+expect 'a session started outside an area in a terminal another live session owns moves no tab' '^$' "$(cat "$rex_calls")"
+
+event_cwd="$repositories/order-book"
+REX_STUB_SESSION=session:inrepo rex_start block:inrepo inrepo
+event_cwd="$outside"
+REX_BLOCK=block:inrepo hook_path="$stub_bin:$bare_bin" start inrepo compact >/dev/null
+: >"$rex_calls"
+REX_STUB_SESSION=session:inrepo cwd_change inrepo "$repositories/storefront-app" block:inrepo
+expect 'a session started in an area still keeps its tab after compacting outside a repository' '^$' "$(cat "$rex_calls")"
+
+REX_BLOCK=block:task hook_path="$stub_bin:$bare_bin" start task compact >/dev/null
+: >"$rex_calls"
+REX_STUB_SESSION=session:home cwd_change task "$repositories/storefront-app" block:task
+expect 'a placed tab stays where it is after compacting outside a repository' '^$' "$(cat "$rex_calls")"
+
+REX_STUB_SESSION=session:retry rex_start block:retry retry
+: >"$rex_calls"
+REX_STUB_SESSION=session:retry REX_STUB_SESSIONS="$area_sessions" REX_STUB_FAIL=window cwd_change retry "$repositories/order-book" block:retry
+REX_STUB_SESSION=session:retry REX_STUB_WINDOWS=0 REX_STUB_SESSIONS="$area_sessions" cwd_change retry "$repositories/order-book" block:retry
+expect 'a move Rex refused is tried again at the next directory change' \
+  $'^window move -s session:retry window:w1 --to session:home --focus\nwindow move -s session:retry window:w1 --to session:home --focus\nsession kill session:retry$' \
+  "$(cat "$rex_calls")"
+
 event_cwd="$repositories/order-book"
 CLAUDE_PID="$PPID" REX_STUB_SESSION=session:fresh rex_start block:fresh child
 : >"$rex_calls"

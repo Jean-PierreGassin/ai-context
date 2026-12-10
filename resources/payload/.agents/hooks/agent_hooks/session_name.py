@@ -241,7 +241,8 @@ def on_start(hook_event: dict[str, Any]) -> None:
     directory = event.working_directory(hook_event)
 
     def remember(stored: dict[str, Any]) -> dict[str, Any]:
-        stored.update(transcript=transcript_path, area=area_for(directory))
+        stored.update(transcript=transcript_path, area=stored.get("placed_area") or area_for(directory))
+        stored.setdefault("start_area", stored["area"])
         return dict(stored)
 
     stored = store(session_id).update(remember)
@@ -349,12 +350,12 @@ def rename_rex(session_id: str, name: str) -> str:
     if not may_label_session(location, area):
         return " Renamed the Rex tab; the session label stays as it is." if renamed_tab else " Rex refused the tab label; carry on with the task."
 
-    home = area_session(area, rex_session)
+    closed = moved_tab(location, area_session(area, rex_session))
 
-    if home and renamed("window", "move", "-s", rex_session, rex_window, "--to", home, "--focus"):
+    if closed:
         moved = " Renamed the Rex tab and moved it" if renamed_tab else " Rex refused the tab label, but the tab moved"
 
-        return moved + " into the " + json.dumps(area) + " session and " + close_if_empty(location, rex_session) + "."
+        return moved + " into the " + json.dumps(area) + " session and " + closed + "."
 
     renamed_session = renamed("session", "rename", rex_session, area)
     outcomes = {
@@ -367,13 +368,14 @@ def rename_rex(session_id: str, name: str) -> str:
     return outcomes[(renamed_session, renamed_tab)]
 
 
-def claim_area(stored: dict[str, Any], area: str) -> bool:
-    if stored.get("area") != "":
-        return False
+def moved_tab(location: dict[str, Any], home: str) -> str:
+    rex_session = str(location.get("session_id") or "")
+    rex_window = str(location.get("window_id") or "")
 
-    stored["area"] = area
+    if not home or not rex_window or not renamed("window", "move", "-s", rex_session, rex_window, "--to", home, "--focus"):
+        return ""
 
-    return True
+    return close_if_empty(location, rex_session)
 
 
 def on_cwd_change(hook_event: dict[str, Any]) -> None:
@@ -383,23 +385,32 @@ def on_cwd_change(hook_event: dict[str, Any]) -> None:
         return
 
     area = area_for(str(hook_event.get("new_cwd") or ""))
+    stored = store(session_id).load()
 
-    if area and store(session_id).update(lambda stored: claim_area(stored, area)):
-        place_tab(area)
-
-
-def place_tab(area: str) -> None:
-    location = rex_location()
-    rex_session = str(location.get("session_id") or "")
-    rex_window = str(location.get("window_id") or "")
-
-    if not rex_session or not rex_window or rex_session_view(location).get("label") == area:
+    if not area or stored.get("start_area") != "" or stored.get("placed_area"):
         return
 
-    home = area_session(area, rex_session) or str(rex_json("new", area, "--shell=none", "--json", "--", "/usr/bin/true").get("session_id") or "")
+    if state.JsonStore(HOOK_NAME, "area-sessions").update(lambda _sessions: placed_tab(area)):
+        store(session_id).merge({"area": area, "placed_area": area})
 
-    if home and renamed("window", "move", "-s", rex_session, rex_window, "--to", home, "--focus"):
-        close_if_empty(location, rex_session)
+
+def placed_tab(area: str) -> bool:
+    location = rex_location()
+    rex_session = str(location.get("session_id") or "")
+
+    if not rex_session:
+        return False
+
+    if rex_session_view(location).get("label") == area:
+        return True
+
+    home = area_session(area, rex_session)
+
+    if not home:
+        created = rex_json("new", area, "--shell=none", "--json", "--", "/usr/bin/true")
+        home = str(created.get("session_id") or "")
+
+    return bool(moved_tab(location, home))
 
 
 def close_if_empty(location: dict[str, Any], rex_session: str) -> str:
