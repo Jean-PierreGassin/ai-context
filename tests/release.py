@@ -18,6 +18,7 @@ from unittest import mock
 sys.dont_write_bytecode = True
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
 SCRIPT = REPO_ROOT / "resources" / "payload" / ".agents" / "skills" / "watch-pr" / "scripts" / "release.py"
+AFTER_MERGE = SCRIPT.with_name("after-merge.py")
 RELEASE = types.ModuleType("release_script")
 sys.modules[RELEASE.__name__] = RELEASE
 exec(compile(SCRIPT.read_text(), str(SCRIPT), "exec"), RELEASE.__dict__)
@@ -406,6 +407,95 @@ class ReleaseTests(unittest.TestCase):
 
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("No CircleCI workflow reported on " + SHORT_SHA, result.stderr)
+
+    def test_a_repository_that_deploys_on_merge_has_nothing_to_release(self) -> None:
+        (self.config / "agents" / "release").write_text(SETTINGS + "example/app-service auto\n")
+
+        result = self.release("example/app-service", SHORT_SHA)
+
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("example/app-service deploys on merge, so there is nothing to release.", result.stderr)
+        self.assertEqual(self.calls("gh") + self.calls("circleci"), [])
+
+    def test_a_deploy_on_merge_line_with_options_is_refused(self) -> None:
+        (self.config / "agents" / "release").write_text("example/app auto approve=deploy\n")
+
+        result = self.release()
+
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("The line for example/app in " + str(self.config / "agents" / "release") + " takes no options with auto", result.stderr)
+        self.assertEqual(self.calls("gh") + self.calls("circleci"), [])
+
+
+class AfterMergeTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.root = pathlib.Path(tempfile.mkdtemp(prefix="ai-context-after-merge-test-"))
+        self.settings = self.root / "config" / "agents" / "release"
+        self.settings.parent.mkdir(parents=True)
+        self.settings.write_text(SETTINGS + "example/app-service AUTO  # merging to main deploys it\n")
+        self.bin = self.root / "bin"
+        self.bin.mkdir()
+
+        for name in ("gh", "circleci"):
+            (self.bin / name).write_text("#!/bin/sh\necho called >>\"$0.log\"\nexit 4\n")
+            (self.bin / name).chmod(0o755)
+
+    def tearDown(self) -> None:
+        shutil.rmtree(self.root, ignore_errors=True)
+
+    def after_merge(self, *arguments: str) -> subprocess.CompletedProcess[str]:
+        environment = {**os.environ, "PATH": str(self.bin) + os.pathsep + os.environ["PATH"], "HOME": str(self.root), "XDG_CONFIG_HOME": str(self.root / "config")}
+        result = subprocess.run(["python3", "-I", "-B", str(AFTER_MERGE), *arguments], capture_output=True, text=True, env=environment, timeout=60)
+        self.assertEqual(sorted(path.name for path in self.bin.glob("*.log")), [], "the next step reads only the settings")
+
+        return result
+
+    def test_a_circleci_repository_asks_the_release_question(self) -> None:
+        result = self.after_merge(REPOSITORY, SHA)
+
+        self.assertEqual((result.returncode, result.stdout, result.stderr), (0, "Release example/app at " + SHORT_SHA + " to production?\n", ""))
+
+    def test_a_repository_that_deploys_on_merge_asks_nothing(self) -> None:
+        result = self.after_merge("Example/App-Service", SHORT_SHA)
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, "Example/App-Service deploys on merge, so " + SHORT_SHA + " ships to production without a release step.\n")
+        self.assertNotIn("?", result.stdout)
+
+    def test_an_unlisted_repository_has_no_release_configured(self) -> None:
+        result = self.after_merge("example/unlisted", SHORT_SHA)
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, "No release is configured for example/unlisted in " + str(self.settings) + ".\n")
+
+    def test_a_missing_settings_file_configures_no_release(self) -> None:
+        self.settings.unlink()
+
+        result = self.after_merge(REPOSITORY, SHORT_SHA)
+
+        self.assertEqual((result.returncode, result.stdout), (0, "No release is configured for example/app in " + str(self.settings) + ".\n"))
+
+    def test_a_malformed_line_is_refused(self) -> None:
+        for line, refusal in (
+            ("example/app circleci\n", "needs exactly one approve=<job>"),
+            ("example/app\n", "needs exactly one approve=<job>"),
+            ("example/app auto approve=deploy\n", "takes no options with auto"),
+            ("example/app jenkins approve=deploy\n", "jenkins is not a supported provider"),
+        ):
+            with self.subTest(line=line):
+                self.settings.write_text(line)
+
+                result = self.after_merge(REPOSITORY, SHORT_SHA)
+
+                self.assertEqual((result.returncode, result.stdout), (1, ""))
+                self.assertIn("Refused: ", result.stderr)
+                self.assertIn(refusal, result.stderr)
+
+    def test_a_commit_that_is_not_hex_is_refused(self) -> None:
+        result = self.after_merge(REPOSITORY, "main")
+
+        self.assertEqual((result.returncode, result.stdout), (1, ""))
+        self.assertIn("main is not a commit SHA of 7 to 40 hex characters", result.stderr)
 
 
 if __name__ == "__main__":

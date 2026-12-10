@@ -22,7 +22,7 @@ export XDG_STATE_HOME="$temporary_root/state"
 export XDG_CACHE_HOME="$temporary_root/cache"
 
 mkdir -p "$XDG_CONFIG_HOME/agents" "$python_stub" "$failing_python" "$skill/scripts" "$project/scripts"
-printf '# owner/repo provider approve=<job> [never=<job>...]\nexample/app circleci approve=deploy never=deploy-staging\n' >"$XDG_CONFIG_HOME/agents/release"
+printf '# owner/repo provider approve=<job> [never=<job>...]\nexample/app circleci approve=deploy never=deploy-staging\nexample/service auto\nexample/broken circleci\n' >"$XDG_CONFIG_HOME/agents/release"
 printf '#!/bin/sh\necho python-started\n' >"$python_stub/python3"
 printf '#!/bin/sh\nexit 1\n' >"$failing_python/python3"
 chmod +x "$python_stub/python3" "$failing_python/python3"
@@ -148,9 +148,31 @@ expect 'the release script without a yes is denied' deny "$(decision "$script")"
 expect 'the denial gives the exact question to ask' \
   'Ask the user in your reply with exactly this sentence: Release example/app at 0123abc to production? (job deploy). Run the script only after they say yes in chat.' \
   "$(reason "$script")"
-expect_match 'a repository without a settings line is denied and the denial says the script refuses' \
-  'Release example/unlisted at 0123abc to production\?.*no line for example/unlisted in .*/agents/release, so the script will refuse' \
-  "$(reason "python3 $skill/scripts/release.py example/unlisted 0123abc")"
+settings_file="$(cd "$XDG_CONFIG_HOME/agents" && pwd)/release"
+readonly settings_file
+readonly unlisted="python3 $skill/scripts/release.py example/unlisted 0123abc"
+readonly on_merge="python3 $skill/scripts/release.py example/service 0123abc"
+readonly broken="python3 $skill/scripts/release.py example/broken 0123abc"
+expect 'a repository without a settings line is denied without the release question' \
+  "No release is configured for example/unlisted in $settings_file, so there is nothing to run or to ask the user. Say so in one line." \
+  "$(reason "$unlisted")"
+expect 'a repository that deploys on merge is denied without the release question' \
+  "example/service deploys on merge, per $settings_file, so there is nothing to run or to ask the user. Report that the merge ships automatically." \
+  "$(reason "$on_merge")"
+expect 'a release line without an approve job is denied without the release question' \
+  "The line for example/broken in $settings_file has no approve=<job>, so the script will refuse. Report that the line needs fixing; do not ask the user to release." \
+  "$(reason "$broken")"
+
+for repository in example/service example/unlisted example/broken; do
+  conversation "$(assistant "Merged. Release $repository at 0123abc to production?")" "$(human 'yes')" "$(in_flight "python3 $skill/scripts/release.py $repository 0123abc")"
+  expect "a yes never releases $repository" deny "$(decision "python3 $skill/scripts/release.py $repository 0123abc")"
+done
+
+for next_step in "python3 $skill/scripts/after-merge.py example/release-notes 0123abc" "python3 scripts/after-merge.py example/app 0123abc"; do
+  expect "the read-only next step is left alone: $next_step" none "$(decision "$next_step")"
+done
+
+conversation "$(human 'merge it')" "$(assistant 'Merged #12.')"
 rm "$transcript"
 expect 'a missing transcript is denied' deny "$(decision "$script")"
 

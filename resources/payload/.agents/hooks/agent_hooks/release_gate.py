@@ -21,6 +21,7 @@ CIRCLECI_OPTIONS_WITH_VALUES = {"-c", "--config"}
 READERS = {"git", "gh", "grep", "rg", "cat", "head", "tail", "less", "wc", "ls", "diff", "echo", "printf"}
 INTERPRETER = re.compile(r"^(?:python[\d.]*|uv|uvx|pipx|sh|bash|zsh|dash|node|perl|ruby)$")
 APPROVE = "approve"
+DEPLOYS_ON_MERGE = "auto"
 RERUN_SEGMENTS = {"rerun", "retry"}
 DENIAL = (
     "Release to production only with the watch-pr skill's scripts/release.py, after the user says yes in chat; "
@@ -139,7 +140,7 @@ def canonical(command_line: str, directory: str | None) -> tuple[str, str]:
     return (match["repository"], match["commit"]) if resolved.endswith(os.sep + os.path.join(SCRIPT_FOLDER, SCRIPT_NAME)) else ("", "")
 
 
-def release_line(repository: str) -> str:
+def release_line(repository: str) -> tuple[str, str] | None:
     lines = locations.config_lines("release")
 
     for line in lines:
@@ -147,20 +148,26 @@ def release_line(repository: str) -> str:
 
         if fields and fields[0].lower() == repository.lower():
             approve = [field.partition("=")[2] for field in fields[2:] if field.startswith("approve=")]
-            return approve[0] if approve else ""
+            return (fields[1].lower() if len(fields) > 1 else "", approve[0] if approve else "")
+
+    return None
+
+
+def nothing_to_release(repository: str, line: tuple[str, str] | None) -> str:
+    settings = str(locations.config_file("release"))
+
+    if line is None:
+        return "No release is configured for " + repository + " in " + settings + ", so there is nothing to run or to ask the user. Say so in one line."
+    if line[0] == DEPLOYS_ON_MERGE:
+        return repository + " deploys on merge, per " + settings + ", so there is nothing to run or to ask the user. Report that the merge ships automatically."
+    if not line[1]:
+        return "The line for " + repository + " in " + settings + " has no approve=<job>, so the script will refuse. Report that the line needs fixing; do not ask the user to release."
 
     return ""
 
 
-def ask_first(repository: str, commit: str) -> str:
-    job = release_line(repository)
-    sentence = "Ask the user in your reply with exactly this sentence: Release " + repository + " at " + commit + " to production?"
-
-    if not job:
-        missing = "no line for " + repository + " in " + str(locations.config_file("release")) + ", so the script will refuse."
-        return sentence + " Run the script only after they say yes in chat. There is " + missing
-
-    return sentence + " (job " + job + "). Run the script only after they say yes in chat."
+def ask_first(repository: str, commit: str, job: str) -> str:
+    return "Ask the user in your reply with exactly this sentence: Release " + repository + " at " + commit + " to production? (job " + job + "). Run the script only after they say yes in chat."
 
 
 def same_commit(first: str, second: str) -> bool:
@@ -214,10 +221,17 @@ def decide(command_line: str, directory: str | None, transcript: str, current_ca
             event.deny(EXACT_FORM)
         return
 
+    line = release_line(repository)
+    refusal = nothing_to_release(repository, line)
+
+    if refusal or line is None:
+        event.deny(refusal)
+        return
+
     approval = chat_approval.approval(transcript, asks_about(repository, commit), named_words(repository, commit))
 
     if not approval:
-        event.deny(ask_first(repository, commit))
+        event.deny(ask_first(repository, commit, line[1]))
     elif approval in used_approvals() or any(canonical(earlier, directory)[0] for earlier in chat_approval.commands_after(transcript, approval, current_call)):
         event.deny(USED)
     else:
