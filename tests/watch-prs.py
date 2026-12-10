@@ -183,11 +183,13 @@ def pull(
     decision: str | None = None,
     expected: list[str] | None = None,
     draft: bool = False,
+    author: str = "me",
 ) -> dict:
     rollup = None if checks is None else {"contexts": {"nodes": checks}}
     protection = {"requiredStatusCheckContexts": expected} if expected else None
     return {
         "number": number,
+        "author": person(author),
         "isDraft": draft,
         "baseRef": {"branchProtectionRule": protection, "rules": {"nodes": [{"parameters": {}}]}},
         "url": "https://github.com/example/app/pull/" + str(number),
@@ -374,10 +376,11 @@ class WatchPrsTests(unittest.TestCase):
 
         return [value.split("=", 1)[1] for call in calls for value in call if value.startswith("threadId=")]
 
-    def settled_pull(self, summary: str, thread_comments: list[dict], reviews: list[dict] | None = None, summary_updated: float = 60) -> dict:
+    def settled_pull(self, summary: str, thread_comments: list[dict], reviews: list[dict] | None = None, summary_updated: float = 60, author: str = "me") -> dict:
         first_review = review("R1", "coderabbitai", "COMMENTED", -600, head=REVIEWED_SHA, bot=True, body=ACTIONABLE_REVIEW, inline=1)
 
         return pull(
+            author=author,
             head=FIXED_SHA,
             checks=[check_run("lint")],
             expected=["lint"],
@@ -712,6 +715,7 @@ class WatchPrsTests(unittest.TestCase):
             "the head was not reviewed": self.settled_pull(reviewed_summary(BASE_SHA, REVIEWED_SHA), [opened]),
             "the thread was opened on the head": self.settled_pull(clean, [inline("RC1", "coderabbitai", -600, FIXED_SHA)]),
             "another bot reviewed the head": self.settled_pull(clean, [inline("RC1", "copilot-pull-request-reviewer", -600, REVIEWED_SHA)]),
+            "someone else authored the PR": self.settled_pull(clean, [opened], author="alice"),
         }
 
         for label, snapshot in cases.items():

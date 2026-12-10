@@ -111,7 +111,7 @@ query($owner: String!, $name: String!, $number: Int!) {
   viewer { login }
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
-      state isDraft mergeable headRefOid reviewDecision
+      state isDraft mergeable headRefOid reviewDecision author { login }
       baseRef {
         branchProtectionRule { requiredStatusCheckContexts }
         rules(first: 50) { nodes { parameters { ... on RequiredStatusChecksParameters { requiredStatusChecks { context } } } } }
@@ -249,6 +249,7 @@ class Snapshot:
     reviews: tuple[Note, ...]
     threads: tuple[Thread, ...]
     is_draft: bool = False
+    author: str = ""
 
     def is_other(self, note: Note) -> bool:
         return note.is_bot or note.author != self.viewer
@@ -493,6 +494,7 @@ def parse_snapshot(data: dict[str, Any], check_nodes: list[dict[str, Any]] | Non
         tuple(map(note, nodes(pull_request, "reviews"))),
         tuple(map(thread, thread_nodes)),
         bool(pull_request.get("isDraft")),
+        str((pull_request.get("author") or {}).get("login") or ""),
     )
 
 
@@ -576,6 +578,9 @@ def is_settled(thread: Thread, head: str, cleared: dict[str, float]) -> bool:
 
 
 def settled_threads(snapshot: Snapshot) -> list[Thread]:
+    if snapshot.author != snapshot.viewer:
+        return []
+
     flagged = {item.author for item in snapshot.reviews if item.is_bot and item.commit == snapshot.head and has_findings(item)}
     cleared = {item.author: item.updated for item in snapshot.comments if item.author not in flagged and is_clean_review(item, snapshot.head)}
 
