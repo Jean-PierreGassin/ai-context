@@ -88,6 +88,22 @@ else:
     sys.exit(1)
 '''
 
+GH_STUB = r'''#!/usr/bin/env python3
+import json
+import os
+import pathlib
+import sys
+
+arguments = sys.argv[1:]
+scenario = json.loads(pathlib.Path(os.environ["REX_STUB_SCENARIO"]).read_text())
+reference = arguments[arguments.index("-R") + 1] + "#" + arguments[2]
+details = scenario.get("pull_requests", {}).get(reference)
+if arguments[:2] != ["pr", "view"] or details is None:
+    sys.stderr.write("could not resolve " + reference + "\n")
+    sys.exit(1)
+print(json.dumps(details))
+'''
+
 AREA_SESSION = {"session_id": "session:area", "label": "Billing"}
 
 
@@ -101,6 +117,8 @@ class OrchestrateTests(unittest.TestCase):
         self.stub_bin.mkdir()
         (self.stub_bin / "rex").write_text(REX_STUB)
         (self.stub_bin / "rex").chmod(0o755)
+        (self.stub_bin / "gh").write_text(GH_STUB)
+        (self.stub_bin / "gh").chmod(0o755)
         self.scenario = self.root / "scenario.json"
         self.calls = self.root / "rex-calls"
         self.calls.touch()
@@ -523,6 +541,162 @@ class OrchestrateTests(unittest.TestCase):
         self.assertIn("new Billing --window Bug fix - invoice rounding --cwd " + str(self.repository) + " --json -- claude resume FIX-1", self.calls.read_text())
         self.assertEqual((unknown.returncode, unknown.stderr), (1, "no retired tab Bug fix - invoice rounding on the Billing board\n"))
         self.assertEqual(status, "Billing | Bug fix - invoice rounding | no agent | FIX-1\nBilling | Feature - row labels | retired\n")
+
+    def merged_worktree(self, branch: str) -> tuple[pathlib.Path, pathlib.Path, str]:
+        main_checkout = self.pushed_checkout("billing-" + branch + "-main")
+        worktree = self.root / "checkouts" / branch
+        self.git(main_checkout, "worktree", "add", "-q", "-b", branch, str(worktree))
+        self.git(worktree, "commit", "-q", "--allow-empty", "-m", "fix")
+        self.git(worktree, "push", "-q", "origin", branch)
+        self.git(worktree, "push", "-q", "origin", "--delete", branch)
+        self.git(main_checkout, "fetch", "-q", "--prune")
+        head = subprocess.run(["git", "-C", str(worktree), "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
+
+        return main_checkout, worktree.resolve(), head
+
+    def finished_track(self, track_id: str, worktree: pathlib.Path, head: str, state: str = "MERGED") -> None:
+        reference = "example/billing#" + track_id.split("-")[-1]
+        self.run_script("board.py", "track", "Billing", track_id, "--worktree", str(worktree), "--pr", reference)
+        scenario = json.loads(self.scenario.read_text())
+        scenario.setdefault("pull_requests", {})[reference] = {"state": state, "headRefOid": head}
+        self.write_scenario(scenario)
+
+    def branches(self, checkout: pathlib.Path) -> list[str]:
+        return subprocess.run(["git", "-C", str(checkout), "branch", "--format=%(refname:short)"], capture_output=True, text=True, check=True).stdout.split()
+
+    def test_clean_removes_a_finished_tracks_worktree_and_branch(self) -> None:
+        main_checkout, worktree, head = self.merged_worktree("fix-1")
+        self.finished_track("FIX-1", worktree, head)
+        board = self.board()
+        board["retired"] = [{"label": "Bug fix - invoice rounding", "folder": str(worktree), "track": "FIX-1"}]
+        self.board_path().write_text(json.dumps(board))
+
+        cleaned = self.run_script("cleanup.py", "clean")
+
+        self.assertEqual((cleaned.returncode, cleaned.stdout), (0, "Billing | FIX-1 | cleaned, removed 1 checkout(s)\n"), cleaned.stderr)
+        self.assertFalse(worktree.exists())
+        self.assertEqual(self.branches(main_checkout), ["main"])
+        self.assertEqual((self.board()["tracks"], self.board()["retired"]), ([], []))
+
+    def test_clean_leaves_tracks_still_in_progress(self) -> None:
+        _, worktree, head = self.merged_worktree("fix-1")
+        self.finished_track("FIX-1", worktree, head, state="OPEN")
+        self.run_script("board.py", "track", "Billing", "FIX-2", "--worktree", str(worktree))
+
+        cleaned = self.run_script("cleanup.py", "clean", "Billing")
+
+        self.assertEqual((cleaned.returncode, cleaned.stdout), (0, ""))
+        self.assertTrue(worktree.exists())
+        self.assertEqual([track["id"] for track in self.board()["tracks"]], ["FIX-1", "FIX-2"])
+
+    def test_clean_asks_instead_of_removing_work_it_cannot_prove_safe(self) -> None:
+        _, dirty, dirty_head = self.merged_worktree("fix-1")
+        (dirty / "notes.txt").write_text("draft")
+        _, ahead, ahead_head = self.merged_worktree("fix-2")
+        self.git(ahead, "commit", "-q", "--allow-empty", "-m", "after review")
+        main_checkout, locked, locked_head = self.merged_worktree("fix-3")
+        self.git(main_checkout, "worktree", "lock", "--reason", "agent session", str(locked))
+        _, in_use, in_use_head = self.merged_worktree("fix-4")
+        (in_use / "packages").mkdir()
+        plain = self.pushed_checkout("billing-plain")
+        _, shared, shared_head = self.merged_worktree("fix-7")
+        self.finished_track("FIX-1", dirty, dirty_head)
+        self.finished_track("FIX-2", ahead, ahead_head)
+        self.finished_track("FIX-3", locked, locked_head)
+        self.finished_track("FIX-4", in_use, in_use_head)
+        self.finished_track("FIX-5", plain, "0" * 40)
+        self.run_script("sessions.py", "open", str(in_use / "packages"), "Bug fix - export", "--track", "FIX-4", "--", "claude")
+        self.run_script("board.py", "track", "Billing", "FIX-6", "--pr", "example/billing#99")
+        self.finished_track("FIX-7", shared, shared_head)
+        self.run_script("board.py", "track", "Reports", "FIX-8", "--scratch", str(shared))
+
+        cleaned = self.run_script("cleanup.py", "clean")
+
+        self.assertEqual(
+            (cleaned.returncode, cleaned.stdout),
+            (
+                1,
+                "Billing | FIX-1 needs you:\n  " + str(dirty) + ": 1 uncommitted file\n"
+                + "Billing | FIX-2 needs you:\n  " + str(ahead) + ": commits on no remote\n"
+                + "Billing | FIX-3 needs you:\n  " + str(locked) + ": locked (agent session)\n"
+                + "Billing | FIX-4 needs you:\n  " + str(in_use) + ": tab Bug fix - export is still open there\n"
+                + "Billing | FIX-5 needs you:\n  " + str(plain) + ": not the root of a linked worktree, so it is left for you\n"
+                + "Billing | FIX-6 | could not read example/billing#99\n"
+                + "Billing | FIX-7 needs you:\n  " + str(shared) + ": Reports | FIX-8 also records it\n",
+            ),
+        )
+        self.assertTrue(all(path.exists() for path in (dirty, ahead, locked, in_use, plain, shared)))
+        self.assertEqual(len(self.board()["tracks"]), 7)
+
+    def test_clean_runs_the_configured_teardown_and_reports_one_that_fails(self) -> None:
+        _, worktree, head = self.merged_worktree("fix-1")
+        _, stuck, stuck_head = self.merged_worktree("fix-2")
+        deleted_main, deleted, deleted_head = self.merged_worktree("fix-3")
+        log = self.root / "teardown.log"
+        (self.config / "agents" / "orchestrate").write_text(
+            "teardown " + str(self.root) + "/checkouts/fix-1 test -n \"${HOME}\" && echo {name} {branch} > " + str(log) + " && git worktree remove {path}\n"
+            + "teardown " + str(self.root) + "/checkouts/fix-2 echo refused >&2; exit 1\n"
+            + "teardown " + str(self.root) + "/checkouts/fix-3 rm -rf {path}\n"
+        )
+        self.finished_track("FIX-1", worktree, head)
+        self.finished_track("FIX-2", stuck, stuck_head, state="CLOSED")
+        self.finished_track("FIX-3", deleted, deleted_head)
+
+        cleaned = self.run_script("cleanup.py", "clean")
+
+        self.assertEqual(
+            (cleaned.returncode, cleaned.stdout),
+            (
+                1,
+                "Billing | FIX-1 | cleaned, removed 1 checkout(s)\nBilling | FIX-2 needs you:\n  " + str(stuck) + ": teardown left it in place (refused)\n"
+                + "Billing | FIX-3 | cleaned, removed 1 checkout(s)\n",
+            ),
+        )
+        self.assertEqual(log.read_text(), "fix-1 fix-1\n")
+        self.assertTrue(stuck.exists())
+        self.assertEqual(self.branches(deleted_main), ["main"])
+
+    def test_clean_removes_nothing_on_a_track_while_one_of_its_checkouts_needs_the_user(self) -> None:
+        _, worktree, head = self.merged_worktree("fix-1")
+        _, scratch, _ = self.merged_worktree("fix-1-scratch")
+        self.git(scratch, "push", "-q", "origin", "HEAD:refs/heads/kept")
+        self.git(scratch, "fetch", "-q")
+        (scratch / "notes.txt").write_text("draft")
+        self.finished_track("FIX-1", worktree, head)
+        self.run_script("board.py", "track", "Billing", "FIX-1", "--scratch", str(scratch))
+
+        cleaned = self.run_script("cleanup.py", "clean")
+
+        track = self.board()["tracks"][0]
+        self.assertEqual((cleaned.returncode, cleaned.stdout), (1, "Billing | FIX-1 needs you:\n  " + str(scratch) + ": 1 uncommitted file\n"))
+        self.assertTrue(worktree.exists())
+        self.assertEqual((track["worktrees"], track["scratch"]), ([str(worktree)], [str(scratch)]))
+
+    def test_clean_handles_a_teardown_that_also_removes_a_paired_checkout(self) -> None:
+        main_checkout, worktree, head = self.merged_worktree("fix-1")
+        paired = self.root / "checkouts" / "fix-1-pair"
+        self.git(main_checkout, "worktree", "add", "-q", "-b", "fix-1-pair", str(paired))
+        (self.config / "agents" / "orchestrate").write_text("teardown " + str(worktree) + " git worktree remove {path} && git worktree remove " + str(paired.resolve()) + "\n")
+        self.finished_track("FIX-1", worktree, head)
+        self.run_script("board.py", "track", "Billing", "FIX-1", "--worktree", str(paired), "--scratch", str(worktree))
+
+        cleaned = self.run_script("cleanup.py", "clean")
+
+        self.assertEqual((cleaned.returncode, cleaned.stdout), (0, "Billing | FIX-1 | cleaned, removed 2 checkout(s)\n"), cleaned.stderr)
+        self.assertEqual(self.branches(main_checkout), ["main"])
+
+    def test_strays_lists_worktrees_no_track_or_tab_owns(self) -> None:
+        main_checkout, owned, _ = self.merged_worktree("fix-1")
+        stray = self.root / "checkouts" / "forgotten"
+        self.git(main_checkout, "worktree", "add", "-q", "-b", "forgotten", str(stray))
+        self.git(main_checkout, "worktree", "lock", str(stray))
+        (owned / "packages").mkdir()
+        self.run_script("board.py", "track", "Billing", "FIX-1", "--worktree", str(owned / "packages"))
+
+        listed = self.run_script("cleanup.py", "strays")
+
+        self.assertEqual((listed.returncode, listed.stdout), (0, "stray " + str(stray.resolve()) + " | forgotten | locked\n"))
+        self.assertTrue(stray.exists())
 
     def test_boards_stay_in_the_state_folder(self) -> None:
         self.run_script("board.py", "track", "Billing", "FIX-1", "--title", "Invoice rounding")
