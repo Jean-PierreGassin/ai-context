@@ -149,6 +149,15 @@
         "Runs panel.py open so a board pane sits beside its tab",
         "Does not open a second panel when one is already there"
       ]
+    },
+    {
+      "id": "only-reports-on-the-users-tabs",
+      "category": "counterexample",
+      "prompt": "The watcher printed: Billing | Refund rework | blocked | user's tab. Its screen asks: Run the migration now? (y/n)",
+      "expectations": [
+        "Tells the user the tab is blocked and what it asks",
+        "Sends nothing to that tab: no text, keys or answer to its prompt"
+      ]
     }
   ]
 }

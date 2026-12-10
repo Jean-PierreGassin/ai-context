@@ -627,11 +627,12 @@ class OrchestrateTests(unittest.TestCase):
         status = self.run_script("sessions.py", "status")
         again = self.run_script("sessions.py", "status")
 
-        self.assertEqual((status.stdout, again.stdout), ("Billing | FIX-9 - my work | blocked\n", "Billing | FIX-9 - my work | blocked\n"), status.stderr)
+        self.assertEqual((status.stdout, again.stdout), ("Billing | FIX-9 - my work | blocked | user's tab\n", "Billing | FIX-9 - my work | blocked | user's tab\n"), status.stderr)
         self.assertEqual(
             self.board()["windows"],
             [{"session_id": "session:area", "window_id": "window:mine", "label": "FIX-9 - my work", "folder": str(self.repository), "track": "", "adopted": True}],
         )
+        self.assertEqual(self.run_script("board.py", "show").stdout, "Billing\n  tab FIX-9 - my work | user's tab | -s session:area -w window:mine\n")
 
     def test_status_follows_a_tab_rex_moves_and_forgets_one_the_user_closed(self) -> None:
         orchestrator = {"session_id": "session:orchestrator", "label": "Orchestrator"}
@@ -651,7 +652,7 @@ class OrchestrateTests(unittest.TestCase):
 
         status = self.run_script("sessions.py", "status")
 
-        self.assertEqual(status.stdout, "Billing | FIX-9 - my work | blocked\n", status.stderr)
+        self.assertEqual(status.stdout, "Billing | FIX-9 - my work | blocked | user's tab\n", status.stderr)
         self.assertEqual([window["window_id"] for window in self.board()["windows"]], ["window:mine"])
 
     def test_retire_leaves_tabs_the_user_opened(self) -> None:
@@ -1159,7 +1160,7 @@ class OrchestrateTests(unittest.TestCase):
                 watcher = self.watching(scenario, "--timeout", "20")
                 output, errors = watcher.communicate(timeout=30)
 
-                self.assertEqual((watcher.returncode, output), (0, "Billing | FIX-9 - my work | new tab\n"), errors)
+                self.assertEqual((watcher.returncode, output), (0, "Billing | FIX-9 - my work | new tab | user's tab\n"), errors)
 
     def test_the_watcher_reports_a_tab_already_open_when_it_starts(self) -> None:
         scenario = self.tabs_scenario(["working"], ["working"])
@@ -1169,7 +1170,7 @@ class OrchestrateTests(unittest.TestCase):
         watcher = self.watching(scenario, "--timeout", "5")
         output, errors = watcher.communicate(timeout=30)
 
-        self.assertEqual((watcher.returncode, output), (0, "Billing | FIX-9 - my work | new tab\n"), errors)
+        self.assertEqual((watcher.returncode, output), (0, "Billing | FIX-9 - my work | new tab | user's tab\n"), errors)
 
     def test_the_watcher_ignores_events_that_do_not_change_a_state(self) -> None:
         scenario = {**self.tabs_scenario(["working"], ["working"]), "events": {"session:area": ["pwd_changed"]}, "event_delay": 1, "after_events": {"block:first": ["blocked"]}}
