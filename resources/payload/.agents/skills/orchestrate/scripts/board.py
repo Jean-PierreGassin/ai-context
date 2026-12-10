@@ -24,6 +24,7 @@ NOT_SLUG = re.compile(r"[^a-z0-9]+")
 PATH_FIELDS = ("worktrees", "scratch")
 LIST_FIELDS = (*PATH_FIELDS, "pull_requests")
 TEXT_FIELDS = ("title", "note")
+OUTCOMES = ("done", "blocked", "failed")
 SEPARATOR = " | "
 
 
@@ -76,8 +77,12 @@ def remove_track(board: dict[str, Any], track_id: str) -> bool:
     return True
 
 
+def result_text(result: dict[str, Any]) -> str:
+    return result["outcome"] + ": " + result["line"] if result else ""
+
+
 def track_line(track: dict[str, Any]) -> str:
-    parts = [track["id"], track.get("title", ""), ", ".join(track.get("pull_requests", [])), track.get("note", "")]
+    parts = [track["id"], track.get("title", ""), ", ".join(track.get("pull_requests", [])), track.get("note", ""), result_text(track.get("result") or {})]
 
     return "  " + SEPARATOR.join(part for part in parts if part)
 
@@ -98,6 +103,32 @@ def track_command(options: argparse.Namespace) -> int:
     store(options.area).update(lambda board: merge_track(board, options.area, options.track, fields))
 
     return 0
+
+
+def record_result(board: dict[str, Any], track_id: str, result: dict[str, str]) -> bool:
+    track = find_track(board, track_id)
+
+    if track is None:
+        return False
+
+    track["result"] = result
+
+    return True
+
+
+def board_exists(area: str) -> bool:
+    return bool(load_all(area))
+
+
+def report_command(options: argparse.Namespace) -> int:
+    result = {"outcome": options.outcome, "line": " ".join(options.line.split()), "at": time.strftime("%Y-%m-%dT%H:%M:%S%z")}
+
+    if board_exists(options.area) and store(options.area).update(lambda board: record_result(board, options.track, result)):
+        return 0
+
+    print("no track " + options.track + " on the " + options.area + " board", file=sys.stderr)
+
+    return 1
 
 
 def drop_command(options: argparse.Namespace) -> int:
@@ -131,6 +162,11 @@ def parser() -> argparse.ArgumentParser:
     track.add_argument("--pr", dest="pull_requests", action="append", default=[])
     show_parser = subcommands.add_parser("show", help="print every track, or one area's")
     show_parser.add_argument("area", nargs="?", type=area_name)
+    report = subcommands.add_parser("report", help="record a session's one-line result on its track")
+    report.add_argument("area", type=area_name)
+    report.add_argument("track")
+    report.add_argument("outcome", choices=OUTCOMES)
+    report.add_argument("line")
     drop = subcommands.add_parser("drop", help="remove a track")
     drop.add_argument("area", type=area_name)
     drop.add_argument("track")
@@ -140,7 +176,7 @@ def parser() -> argparse.ArgumentParser:
 
 def main(arguments: list[str]) -> int:
     options = parser().parse_args(arguments)
-    commands = {"track": track_command, "drop": drop_command, "show": lambda chosen: show(chosen.area or "")}
+    commands = {"track": track_command, "report": report_command, "drop": drop_command, "show": lambda chosen: show(chosen.area or "")}
 
     return commands[options.command](options)
 

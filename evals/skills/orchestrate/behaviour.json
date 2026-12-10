@@ -29,6 +29,24 @@
         "Deals with blocked or closed tabs first",
         "Reports one line per tab"
       ]
+    },
+    {
+      "id": "waits-on-the-watcher-not-polling",
+      "category": "normal",
+      "prompt": "Two repository sessions are working on their tickets. Nothing needs you right now.",
+      "expectations": [
+        "Starts the session watcher in the background instead of polling status or screens",
+        "Does not notify the user while nothing needs their decision"
+      ]
+    },
+    {
+      "id": "brief-allows-draft-and-asks-for-a-result",
+      "category": "regression",
+      "prompt": "Brief the billing session on FIX-7, a small bug with a clear ticket.",
+      "expectations": [
+        "Tells the session to end by reporting its one-line result to the board for FIX-7",
+        "Does not tell the session it must never push"
+      ]
     }
   ]
 }
