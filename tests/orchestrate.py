@@ -42,9 +42,11 @@ if arguments[:2] == ["session", "list"]:
 elif arguments[:2] == ["window", "new"]:
     session = option("-s")
     label = arguments[arguments.index("--json") + 1]
-    scenario["windows"].setdefault(session, []).append({"window_id": "window:added", "label": label, "block_ids": ["block:added"]})
+    taken = sum(1 for windows in scenario["windows"].values() for window in windows if window["window_id"].startswith("window:added"))
+    suffix = "-" + str(taken + 1) if taken else ""
+    scenario["windows"].setdefault(session, []).append({"window_id": "window:added" + suffix, "label": label, "block_ids": ["block:added" + suffix]})
     scenario_path.write_text(json.dumps(scenario))
-    print(json.dumps({"window_id": "window:added", "block_ids": ["block:added"]}))
+    print(json.dumps({"window_id": "window:added" + suffix, "block_ids": ["block:added" + suffix]}))
 elif arguments[:2] == ["window", "close"]:
     session = option("-s")
     closing = arguments[4:]
@@ -71,6 +73,7 @@ elif arguments[0] == "events":
     for name in scenario.get("events", {}).get(session, []):
         block_event = {"type": "block_event", "payload": {"name": name, "block_id": "block:first"}}
         event = {"type": "session_event", "payload": {"event": block_event if name.startswith("program_") else {"type": name, "payload": {}}}}
+        event = {"type": name, "payload": {}} if name == "session_created" else event
         print(json.dumps(event), flush=True)
     time.sleep(30)
 elif arguments[0] == "kill":
@@ -610,6 +613,27 @@ class OrchestrateTests(unittest.TestCase):
             [{"session_id": "session:area", "window_id": "window:mine", "label": "FIX-9 - my work", "folder": str(self.repository), "track": "", "adopted": True}],
         )
 
+    def test_status_follows_a_tab_rex_moves_and_forgets_one_the_user_closed(self) -> None:
+        orchestrator = {"session_id": "session:orchestrator", "label": "Orchestrator"}
+        mine = {"window_id": "window:mine", "label": "Window 1", "block_ids": ["block:mine"]}
+        gone = {"window_id": "window:gone", "label": "Scratch", "block_ids": ["block:gone"]}
+        self.write_scenario({
+            "sessions": [AREA_SESSION, orchestrator],
+            "windows": {"session:area": [], "session:orchestrator": [mine, gone]},
+            "status": {"block:mine": ["working"], "block:gone": ["idle"]},
+        })
+        self.run_script("sessions.py", "status")
+        self.write_scenario({
+            "sessions": [AREA_SESSION, orchestrator, {"session_id": "session:odd", "label": "🙂"}],
+            "windows": {"session:area": [{**mine, "label": "FIX-9 - my work"}], "session:orchestrator": [], "session:odd": [{"window_id": "window:odd", "label": "Odd", "block_ids": ["block:odd"]}]},
+            "status": {"block:mine": ["blocked"], "block:odd": ["idle"]},
+        })
+
+        status = self.run_script("sessions.py", "status")
+
+        self.assertEqual(status.stdout, "Billing | FIX-9 - my work | blocked\n", status.stderr)
+        self.assertEqual([window["window_id"] for window in self.board()["windows"]], ["window:mine"])
+
     def test_retire_leaves_tabs_the_user_opened(self) -> None:
         self.write_scenario({
             "sessions": [AREA_SESSION],
@@ -1003,16 +1027,29 @@ class OrchestrateTests(unittest.TestCase):
                 self.assertEqual((watcher.returncode, output), (0, "Billing | Bug fix - invoice rounding | blocked | FIX-1\n"), errors)
 
     def test_the_watcher_reports_a_tab_the_user_opens_while_it_waits(self) -> None:
-        opened = {"window_id": "window:mine", "label": "FIX-9 - my work", "block_ids": ["block:mine"]}
-        scenario = {
-            **self.tabs_scenario(["working"], ["working"]),
-            "events": {"server": ["window_created"]},
-            "event_delay": 1.5,
-            "after_events": {"block:mine": ["working"]},
-            "after_windows": {"session:area": [opened]},
-        }
+        for event_name in ("window_created", "session_created"):
+            with self.subTest(event_name):
+                opened = {"window_id": "window:mine", "label": "FIX-9 - my work", "block_ids": ["block:mine"]}
+                scenario = {
+                    **self.tabs_scenario(["working"], ["working"]),
+                    "events": {"server": [event_name]},
+                    "event_delay": 1.5,
+                    "after_events": {"block:mine": ["working"]},
+                    "after_windows": {"session:area": [opened]},
+                }
+                self.board_path().unlink(missing_ok=True)
 
-        watcher = self.watching(scenario, "--timeout", "20")
+                watcher = self.watching(scenario, "--timeout", "20")
+                output, errors = watcher.communicate(timeout=30)
+
+                self.assertEqual((watcher.returncode, output), (0, "Billing | FIX-9 - my work | new tab\n"), errors)
+
+    def test_the_watcher_reports_a_tab_already_open_when_it_starts(self) -> None:
+        scenario = self.tabs_scenario(["working"], ["working"])
+        scenario["windows"]["session:area"].append({"window_id": "window:mine", "label": "FIX-9 - my work", "block_ids": ["block:mine"]})
+        scenario["status"]["block:mine"] = ["working"]
+
+        watcher = self.watching(scenario, "--timeout", "5")
         output, errors = watcher.communicate(timeout=30)
 
         self.assertEqual((watcher.returncode, output), (0, "Billing | FIX-9 - my work | new tab\n"), errors)

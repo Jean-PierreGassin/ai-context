@@ -96,7 +96,8 @@ def take_changes(states: dict[str, dict[str, tuple[str, str]]] | None) -> list[s
 
 def wakes(line: str) -> bool:
     try:
-        event = json.loads(line).get("payload", {}).get("event", {})
+        parsed = json.loads(line)
+        event = parsed.get("payload", {}).get("event") or parsed
     except (json.JSONDecodeError, AttributeError):
         return False
 
