@@ -6,6 +6,7 @@ import pathlib
 import re
 import shutil
 import subprocess
+from collections import Counter
 from dataclasses import dataclass
 from typing import Any
 
@@ -324,8 +325,14 @@ def sentences(message: str) -> list[str]:
     return [sentence for sentence in SENTENCE_BREAK.split(message.lower()) if sentence]
 
 
-def is_accounted_for(message: str, running: RunningTask, details: dict[str, Any]) -> bool:
-    names = [running.task, running.label, *details.get("programs", [])]
+def shared_programs(current: Snapshot) -> set[str]:
+    counts = Counter(program for item in current.running for program in set(current.tasks[item.task].get("programs", [])))
+
+    return {program for program, count in counts.items() if count > 1}
+
+
+def is_accounted_for(message: str, running: RunningTask, details: dict[str, Any], shared: set[str]) -> bool:
+    names = [running.task, running.label, *(program for program in details.get("programs", []) if program not in shared)]
     named = re.compile(r"(?<![\w-])(?:" + "|".join(re.escape(name.lower()) for name in names if name) + r")(?![\w-])")
 
     return any(ACCOUNTED_FOR.search(sentence) and named.search(sentence) for sentence in sentences(message))
@@ -339,7 +346,8 @@ def report(hook_event: dict[str, Any], current: Snapshot) -> str:
         forget(hook_event, finished_tasks)
 
     message = str(hook_event.get("last_assistant_message") or "")
-    active = [item for item in current.running if not current.is_paused(item) and not is_accounted_for(message, item, current.tasks[item.task])]
+    shared = shared_programs(current)
+    active = [item for item in current.running if not current.is_paused(item) and not is_accounted_for(message, item, current.tasks[item.task], shared)]
     new_keys = set(ReportedOnce("verify-changes", event.session_name(hook_event)).keep_new(["background " + item.task for item in active]))
     found = [item for item in active if "background " + item.task in new_keys]
 
