@@ -50,6 +50,7 @@ from agent_hooks.tool_changes import FileChange
 NOTICES_VARIABLE = "VERIFY_CHANGES_NOTICES"
 REENTRY_VARIABLE = "AGENTS_LINTERS_ACTIVE"
 ROOT_KEY_LENGTH = 16
+KEPT_LINK_LABELS = 500
 STYLE_FINDINGS_SHOWN = 15
 TOOL_USE_MARKER = b'"type":"tool_use"'
 FINDING_LOCATION = re.compile(r"^- (.*?:\d+) ")
@@ -265,12 +266,18 @@ def claims_reports(config: Config, hook_event: dict[str, Any], message: str) -> 
 
 def response_rules_reports(settings: Settings, hook_event: dict[str, Any], message: str, has_edits: bool) -> list[str]:
     retry = response_retry(hook_event)
+    linked_store = JsonStore("verify-changes", event.session_name(hook_event) + "-linked")
+    linked_earlier = linked_store.load().get("labels", [])
+    labels = completion.linked_labels(message)
+
+    if labels:
+        linked_store.merge({"labels": sorted({*linked_earlier, *labels})[-KEPT_LINK_LABELS:]})
 
     if hook_event.get("stop_hook_active") and retry.load():
         retry.clear()
         return []
 
-    report = completion.response_rules_report(message, settings.response_rules, has_edits)
+    report = completion.response_rules_report(message, settings.response_rules, has_edits, linked_earlier)
 
     if not report:
         return []
