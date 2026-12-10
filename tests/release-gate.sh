@@ -217,10 +217,35 @@ for named in 'Release example/app #12 "Add the refund screen" at 0123abc to prod
 done
 
 for named in 'Release example/app-admin #12 "Add the refund screen" at 0123abc to production?' 'Release app-admin #12 "Add the refund screen" at 0123abc to production?' \
-  'Release other/app #12 "Add the refund screen" at 0123abc to production?' 'Release example at 0123abc to production?''Release example/app #12 "Add the refund screen" at 0999fff to production?' \
+  'Release other/app #12 "Add the refund screen" at 0123abc to production?' 'Release example at 0123abc to production?' \
+  'Release example/app #12 "Add the refund screen" at 0999fff to production?' 'Release app to production?' 'Release app "Add the refund screen" to production?' \
   'Release example/app #12 Add the refund screen at 0123abc to production?' 'Release example/app #12 "Add the refund screen" at 0123abc to production? Release example/app at 0123abc to production?'; do
   conversation "$(assistant "Merged. $named")" "$(human 'yes')" "$(in_flight "$script")"
   expect "a yes to another or malformed named question is denied: $named" deny "$(decision "$script")"
+done
+
+mkdir -p "$temporary_root/gh-stub"
+cat >"$temporary_root/gh-stub/gh" <<'EOF'
+#!/bin/sh
+printf '%s\n' "$*" >>"${0%/*}/calls.log"
+case "$2" in
+  repos/example/app/pulls/12) echo 0123abcdef0123456789abcdef0123456789abcd ;;
+  repos/example/app/pulls/14) echo 0999fffdef0123456789abcdef0123456789abcd ;;
+  repos/example/app/pulls/15) ;;
+  *) echo 'HTTP 404: Not Found' >&2; exit 1 ;;
+esac
+EOF
+chmod +x "$temporary_root/gh-stub/gh"
+
+for named in 'Release app #12 "Add the refund screen" to production?' 'Release example/app #12 to production?'; do
+  conversation "$(assistant "Merged. $named")" "$(human 'yes')" "$(in_flight "$script")"
+  expect "a yes to a question naming a PR merged at the commit allows: $named" allow "$(PATH="$temporary_root/gh-stub:$PATH" decision "$script")"
+done
+expect 'the PR is looked up with gh' 'api repos/example/app/pulls/12 --jq select(.merged_at) | .merge_commit_sha' "$(head -1 "$temporary_root/gh-stub/calls.log")"
+
+for named in 'Release app #14 "Another change" to production?' 'Release app #15 "Not merged yet" to production?' 'Release app #16 "Unknown" to production?'; do
+  conversation "$(assistant "Merged. $named")" "$(human 'yes')" "$(in_flight "$script")"
+  expect "a yes to a PR whose merge commit is not the commit is denied: $named" deny "$(PATH="$temporary_root/gh-stub:$PATH" decision "$script")"
 done
 tool=Monitor
 conversation "$(assistant 'Merged #12.')"

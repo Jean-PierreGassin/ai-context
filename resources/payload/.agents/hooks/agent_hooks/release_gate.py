@@ -5,13 +5,14 @@ import os
 import re
 from collections.abc import Callable, Iterator
 
-from agent_hooks import chat_approval, event, locations, shell
+from agent_hooks import chat_approval, event, gh, locations, shell
 
 SCRIPT_NAME = "release.py"
 SCRIPT_FOLDER = os.path.join("watch-pr", "scripts")
 SCRIPT = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__)))), "skills", SCRIPT_FOLDER, SCRIPT_NAME)
 CANONICAL = re.compile(r"python3 +(?P<path>[\w./~-]+) +(?P<repository>[\w.-]+/[\w.-]+) +(?P<commit>[0-9a-fA-F]{7,40})")
-QUESTION = re.compile(r"(?<!\S)Release (\S+)(?: (?:#\d+ )?\"[^\n]*\")? at ([0-9a-fA-F]{7,40}) to production\?(?!\S)")
+QUESTION = re.compile(r"(?<!\S)Release (\S+)(?: #(\d+))?(?: \"[^\n]*\")?(?: at ([0-9a-fA-F]{7,40}))? to production\?(?!\S)")
+MERGE_COMMIT = "select(.merged_at) | .merge_commit_sha"
 SUBSTITUTION = re.compile(r"`([^`]*)`|\$\(([^()]*)\)")
 GLOB_CHARACTERS = set("*?[")
 SHORT_SHA_LENGTH = 7
@@ -183,11 +184,20 @@ def asks_about(repository: str, commit: str) -> Callable[[str], bool]:
         if len(questions) != 1 or reply[questions[0].end() :].strip():
             return False
 
-        named = questions[0][1].lower()
+        named, pull, asked = questions[0].groups()
 
-        return named in (repository.lower(), repository.rpartition("/")[2].lower()) and same_commit(questions[0][2], commit)
+        if named.lower() not in (repository.lower(), repository.rpartition("/")[2].lower()):
+            return False
+        if asked:
+            return same_commit(asked, commit)
+
+        return bool(pull) and same_commit(merge_commit(repository, pull), commit)
 
     return check
+
+
+def merge_commit(repository: str, pull: str) -> str:
+    return (gh.output(["api", "repos/" + repository + "/pulls/" + pull, "--jq", MERGE_COMMIT]) or "").strip()
 
 
 def named_words(repository: str, commit: str) -> frozenset[str]:

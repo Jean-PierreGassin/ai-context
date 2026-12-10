@@ -492,7 +492,7 @@ sys.stdout.write(json.dumps(responses[endpoint]))
 
         result = self.after_merge(REPOSITORY, SHA)
 
-        self.assertEqual((result.returncode, result.stdout, result.stderr), (0, 'Release app #12 "Add the refund screen" at ' + SHORT_SHA + " to production?\n", ""))
+        self.assertEqual((result.returncode, result.stdout, result.stderr), (0, 'Release app #12 "Add the refund screen" to production?\n', ""))
 
     def test_a_repository_that_deploys_on_merge_asks_nothing_and_names_the_pull_request(self) -> None:
         self.serve(self.pulls("Example/App-Service", SHORT_SHA, {"number": 7, "title": "Retry failed webhooks", "merge_commit_sha": SHA, "merged_at": "2026-01-01T10:00:00Z"}))
@@ -515,7 +515,7 @@ sys.stdout.write(json.dumps(responses[endpoint]))
 
         result = self.after_merge(REPOSITORY, SHORT_SHA)
 
-        self.assertEqual(result.stdout, 'Release app #12 "Add the refund screen" at ' + SHORT_SHA + " to production?\n")
+        self.assertEqual(result.stdout, 'Release app #12 "Add the refund screen" to production?\n')
 
     def test_a_commit_without_a_pull_request_is_named_by_its_subject(self) -> None:
         self.serve({**self.pulls(REPOSITORY, SHORT_SHA), "repos/" + REPOSITORY + "/commits/" + SHORT_SHA: {"sha": SHA, "commit": {"message": "Hotfix the login redirect\n\nPushed directly."}}})
@@ -530,7 +530,7 @@ sys.stdout.write(json.dumps(responses[endpoint]))
 
         result = self.after_merge(REPOSITORY, SHORT_SHA)
 
-        self.assertEqual(result.stdout, 'Release app #186 "session-name: move a tab started outside…" at ' + SHORT_SHA + " to production?\n")
+        self.assertEqual(result.stdout, 'Release app #186 "session-name: move a tab started outside…" to production?\n')
 
     def test_a_deploy_on_merge_commit_that_cannot_be_named_is_named_by_its_sha(self) -> None:
         result = self.after_merge("example/app-service", SHORT_SHA)

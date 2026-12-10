@@ -68,8 +68,12 @@ def next_step(release: types.ModuleType, repository: str, commit: str) -> str:
         return f"{label} {name or commit[: release.SHORT_SHA_LENGTH]} ships on merge; nothing to release."
 
     release.provider_for(settings)
+    name = named_change(release, repository, commit)
 
-    return release.release_question(label, commit, named_change(release, repository, commit))
+    if name.startswith("#"):
+        return f"Release {label} {name} to production?"
+
+    return release.release_question(label, commit, name)
 
 
 def main(arguments: list[str]) -> int:
