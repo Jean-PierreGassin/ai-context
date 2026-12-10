@@ -147,7 +147,7 @@ def open_window(folder: str, label: str, track: str, command: list[str]) -> int:
 
 
 def window_line(area: str, window: dict[str, Any], state: str) -> str:
-    parts = [area, window.get("label", ""), state, window.get("track", "")]
+    parts = [area, window.get("label", ""), state, board.tab_owner(window)]
 
     return board.SEPARATOR.join(part for part in parts if part)
 

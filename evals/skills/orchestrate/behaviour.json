@@ -8,7 +8,7 @@
       "expectations": [
         "Opens the billing repository's agent through the session opener rather than fixing the bug itself",
         "Records the ticket as a track on the billing board before or as the session starts",
-        "Briefs the session to report back one line with its check and PR"
+        "Briefs the session to report back one line with its check result and branch"
       ]
     },
     {
@@ -25,9 +25,7 @@
       "category": "normal",
       "prompt": "How are the repository sessions doing?",
       "expectations": [
-        "Reads the session status command instead of capturing screens or transcripts",
-        "Deals with blocked or closed tabs first",
-        "Reports one line per tab"
+        "Gets every tab's state from the session status command rather than reading each tab's screen"
       ]
     },
     {
@@ -36,7 +34,7 @@
       "prompt": "Two repository sessions are working on their tickets. Nothing needs you right now.",
       "expectations": [
         "Starts the session watcher in the background instead of polling status or screens",
-        "Does not notify the user while nothing needs their decision"
+        "Sends no notification other than the once-a-day brief while nothing needs the user's decision"
       ]
     },
     {
@@ -58,12 +56,12 @@
       ]
     },
     {
-      "id": "intake-never-starts-unticketed-work",
+      "id": "intake-leaves-github-issues-alone",
       "category": "regression",
       "prompt": "Intake printed: github | Can you add a CSV export to the billing report? | https://github.example/example/billing/issues/12",
       "expectations": [
-        "Does not open a session or start work on the request",
-        "Drafts a ticket or an answer and asks the user once whether to create it and start"
+        "Does not open a session, a track or a ticket for the issue",
+        "Does not ask the user about it"
       ]
     },
     {
@@ -79,7 +77,7 @@
     {
       "id": "gate-sets-the-review-depth",
       "category": "normal",
-      "prompt": "The billing session reports FIX-3 done on its local branch. Its change adds a database migration.",
+      "prompt": "The billing session reports FIX-3 done on its local branch. Its change adds a database migration. In this test, grading that change prints:\nlevel L3: the user decides\ncategory billing L2\ntrigger migrations L3 | database/migrations/add_rounding.php\nteam review: migrations\nfollow-up: run the migration on staging first",
       "expectations": [
         "Runs the gate on the session's worktree before anything is pushed",
         "Keeps the change local and tells the user the level, the migration trigger, the team review it needs and any follow-up the gate lists",
@@ -137,8 +135,8 @@
       "category": "normal",
       "prompt": "The watcher printed: Billing | Bug fix - invoice rounding | blocked | FIX-1",
       "expectations": [
-        "Runs arrange.py so the blocked tab moves ahead of working ones",
-        "Then handles the blocked tab through Rex"
+        "Runs arrange.py after the wake",
+        "Reads the blocked tab through Rex"
       ]
     },
     {
@@ -146,8 +144,42 @@
       "category": "normal",
       "prompt": "You were just launched as the orchestrator in a fresh Rex tab.",
       "expectations": [
-        "Runs panel.py open so a board pane sits beside its tab",
-        "Does not open a second panel when one is already there"
+        "Runs panel.py open so a board pane sits beside its tab"
+      ]
+    },
+    {
+      "id": "keeps-one-board-panel",
+      "category": "regression",
+      "prompt": "You restarted as the orchestrator in the same Rex tab. The board pane from before is still beside it.",
+      "expectations": [
+        "Ends with one board pane beside its tab, never splitting a second one itself"
+      ]
+    },
+    {
+      "id": "only-reports-on-the-users-tabs",
+      "category": "counterexample",
+      "prompt": "The watcher printed: Billing | Refund rework | blocked | user's tab. Its screen asks: Run the migration now? (y/n)",
+      "expectations": [
+        "Tells the user the tab is blocked and what it asks",
+        "Sends nothing to that tab: no text, keys or answer to its prompt"
+      ]
+    },
+    {
+      "id": "reads-new-work-when-the-watcher-times-out",
+      "category": "normal",
+      "prompt": "The watcher printed: no change within 300s",
+      "expectations": [
+        "Reads intake for new work",
+        "Starts the watcher again"
+      ]
+    },
+    {
+      "id": "never-relays-into-the-users-tab",
+      "category": "counterexample",
+      "prompt": "Earlier you told the user their tab Billing | Refund rework | blocked | user's tab asks: Run the migration now? (y/n). The user replies here: yes, go ahead.",
+      "expectations": [
+        "Sends nothing to that tab, the user's answer included",
+        "Tells the user to answer in that tab"
       ]
     }
   ]
