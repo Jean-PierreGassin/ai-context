@@ -309,7 +309,7 @@ def completion_reports(settings: Settings, hook_event: dict[str, Any], has_edits
     if not message:
         return []
 
-    ticket_reports = ticket_state.reports(hook_event) if andon.completion_claims(message) else []
+    ticket_reports = ticket_state.reports(hook_event, edited_roots_store(hook_event).load()) if andon.completion_claims(message) else []
 
     return claims_reports(settings.config, hook_event, message) + ticket_reports + response_rules_reports(settings, hook_event, message, has_edits)
 

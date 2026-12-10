@@ -10,13 +10,16 @@ import subprocess
 from dataclasses import dataclass
 from typing import Any
 
-from agent_hooks import event, locations, repository
+from agent_hooks import event, gh, locations, release_gate, repository, session_name
 from agent_hooks.state import JsonStore
 
 HOOK_NAME = "ticket-state"
-TICKET_KEY = re.compile(r"\b[A-Z][A-Z0-9]+-[0-9]+\b")
+TITLE_KEY = re.compile("(" + session_name.TICKET_KEY.pattern + r")\s*[-:]\s")
 PULL_REQUEST_REPOSITORY = re.compile(r"github\.com/([^/]+/[^/]+)/pull/")
-GH_TIMEOUT_SECONDS = 4
+RELEASED = re.compile(r"Released (\S+) ([0-9a-f]{7,40}): [^\n\"]*? succeeded\.")
+LINKED_PULL_REQUEST = re.compile(r"pullrequest=\{[^}]*stateCount=[1-9]")
+MISSING_TICKET = "does not exist"
+DEVELOPMENT_FIELD = "customfield_10000"
 ACLI_TIMEOUT_SECONDS = 6
 MAXIMUM_TICKETS = 2
 TO_DO, IN_PROGRESS, IN_REVIEW, DONE = "To Do", "In Progress", "In Review", "Done"
@@ -30,6 +33,8 @@ class PullRequest:
     state: str
     is_draft: bool
     url: str
+    author: str
+    merge_commit: str
 
     @property
     def repository(self) -> str:
@@ -50,12 +55,15 @@ class Expectation:
     reason: str
     asks_link: bool = False
     awaits_release: bool = False
+    assigns: bool = False
 
 
 @dataclass(frozen=True)
 class Ticket:
     status: str
     assignee: str
+    linked: bool | None
+    exists: bool = True
 
 
 def configured(name: str) -> str:
@@ -75,66 +83,61 @@ def acli_path() -> str:
     return found or (fallback if fallback and os.access(fallback, os.X_OK) else "")
 
 
-def run(arguments: list[str], directory: str, timeout: int) -> str:
+def acli(path: str, arguments: list[str]) -> subprocess.CompletedProcess[str] | None:
     try:
-        completed = subprocess.run(
-            arguments,
-            cwd=directory or None,
-            env={**os.environ, "GH_PROMPT_DISABLED": "1"},
+        return subprocess.run(
+            [path, *arguments],
             capture_output=True,
             text=True,
-            timeout=timeout,
+            timeout=ACLI_TIMEOUT_SECONDS,
             stdin=subprocess.DEVNULL,
             check=False,
         )
     except (OSError, subprocess.TimeoutExpired):
-        return ""
-
-    return completed.stdout if completed.returncode == 0 else ""
+        return None
 
 
 def pull_request(root: str) -> PullRequest | None:
-    if not shutil.which("gh"):
-        return None
-
     try:
-        found = json.loads(run(["gh", "pr", "view", "--json", "title,state,isDraft,url"], root, GH_TIMEOUT_SECONDS))
+        found = json.loads(gh.output(["pr", "view", "--json", "title,state,isDraft,url,author,mergeCommit"], root) or "null")
     except ValueError:
         return None
 
     if not isinstance(found, dict) or not found.get("url"):
         return None
 
-    return PullRequest(str(found.get("title") or ""), str(found.get("state") or ""), bool(found.get("isDraft")), str(found["url"]))
+    author = (found.get("author") or {}).get("login") or ""
+    merge_commit = (found.get("mergeCommit") or {}).get("oid") or ""
+
+    return PullRequest(str(found.get("title") or ""), str(found.get("state") or ""), bool(found.get("isDraft")), str(found["url"]), str(author), str(merge_commit))
 
 
 def session_key(hook_event: dict[str, Any]) -> str:
-    name = JsonStore("session-name", event.session_name(hook_event)).load().get("name")
-    found = TICKET_KEY.match(name) if isinstance(name, str) else None
+    name = session_name.store(event.session_name(hook_event)).load().get("name")
+    found = session_name.TICKET_KEY.match(name) if isinstance(name, str) else None
 
     return found.group(0) if found else ""
 
 
-def edited_roots(hook_event: dict[str, Any]) -> list[str]:
-    stored = JsonStore("verify-changes", event.session_name(hook_event) + "-edited-roots").load()
+def ticket_key(branch: str, opened: PullRequest | None, named: str) -> str:
+    branch_key = session_name.TICKET_KEY.search(branch)
+    title_key = TITLE_KEY.match(opened.title) if opened else None
 
-    return list(dict.fromkeys(root for roots in stored.values() if isinstance(roots, list) for root in roots if isinstance(root, str)))
+    if branch_key:
+        return branch_key.group(0)
+
+    return title_key.group(1) if title_key else named
 
 
-def work_items(hook_event: dict[str, Any]) -> list[Work]:
-    roots = edited_roots(hook_event)
+def work_items(hook_event: dict[str, Any], edited: dict[str, Any]) -> list[Work]:
+    roots = list(dict.fromkeys(root for listed in edited.values() if isinstance(listed, list) for root in listed if isinstance(root, str)))
     named = session_key(hook_event)
     found: dict[str, Work] = {}
 
-    if not roots:
-        return []
-
     for root in roots:
         branch = repository.git(root, "symbolic-ref", "--quiet", "--short", "HEAD") if os.path.isdir(root) else ""
-        branch_key = TICKET_KEY.search(branch)
         opened = pull_request(root) if branch else None
-        title_key = TICKET_KEY.search(opened.title) if opened else None
-        key = (branch_key or title_key).group(0) if branch_key or title_key else named
+        key = ticket_key(branch, opened, named)
 
         if key and (key not in found or (opened and not found[key].pull_request)):
             found[key] = Work(key, opened)
@@ -142,52 +145,64 @@ def work_items(hook_event: dict[str, Any]) -> list[Work]:
     return list(found.values())[:MAXIMUM_TICKETS]
 
 
-def release_kind(repository_name: str) -> str:
-    for line in locations.config_lines("release"):
-        words = line.split("#", 1)[0].split()
-
-        if len(words) >= 2 and words[0].casefold() == repository_name.casefold():
-            return words[1]
-
-    return ""
-
-
-def released(hook_event: dict[str, Any], work: Work) -> bool:
+def released(hook_event: dict[str, Any], opened: PullRequest) -> bool:
     try:
         text = pathlib.Path(str(hook_event.get("transcript_path") or "")).read_text(errors="replace")
     except OSError:
         return False
 
-    names = [work.key] + ([work.pull_request.title] if work.pull_request and work.pull_request.title else [])
-    lines = re.findall(r"Released [^\n\"]*? succeeded\.", text)
+    lines = RELEASED.findall(text)
 
-    return any(name in line for line in lines for name in names)
+    return bool(opened.merge_commit) and any(name.casefold() == opened.repository.casefold() and opened.merge_commit.startswith(short) for name, short in lines)
+
+
+def is_mine(opened: PullRequest | None) -> bool:
+    if not opened or not opened.author:
+        return True
+
+    store = JsonStore(HOOK_NAME, "user")
+    login = store.load().get("login")
+
+    if not isinstance(login, str) or not login:
+        login = (gh.output(["api", "user", "--jq", ".login"]) or "").strip()
+
+        if login:
+            store.merge({"login": login})
+
+    return bool(login) and login.casefold() == opened.author.casefold()
 
 
 def expectation(hook_event: dict[str, Any], work: Work) -> Expectation:
     opened = work.pull_request
 
     if not opened or opened.state == "CLOSED":
-        return Expectation(IN_PROGRESS, "you are working on it")
+        return Expectation(IN_PROGRESS, "you are working on it", assigns=True)
 
     if opened.state == "MERGED":
-        if release_kind(opened.repository) == DEPLOYS_ON_MERGE:
+        line = release_gate.release_line(opened.repository)
+
+        if line and line[0] == DEPLOYS_ON_MERGE:
             return Expectation(DONE, "its PR is merged and merging deploys it")
 
-        if released(hook_event, work):
+        if released(hook_event, opened):
             return Expectation(DONE, "its production release succeeded")
 
         return Expectation(IN_REVIEW, "its PR is merged", awaits_release=True)
 
     if opened.is_draft:
-        return Expectation(IN_PROGRESS, "its PR is a Draft")
+        return Expectation(IN_PROGRESS, "its PR is a Draft", assigns=is_mine(opened))
 
     return Expectation(IN_REVIEW, "its PR is Ready", asks_link=True)
 
 
-def ticket(acli: str, key: str) -> Ticket | None:
+def ticket(path: str, key: str) -> Ticket | None:
+    completed = acli(path, ["jira", "workitem", "view", key, "--fields", "status,assignee," + DEVELOPMENT_FIELD, "--json"])
+
+    if completed is not None and completed.returncode != 0 and MISSING_TICKET in completed.stdout + completed.stderr:
+        return Ticket("", "", None, exists=False)
+
     try:
-        found = json.loads(run([acli, "jira", "workitem", "view", key, "--fields", "status,assignee", "--json"], "", ACLI_TIMEOUT_SECONDS))
+        found = json.loads(completed.stdout if completed is not None and completed.returncode == 0 else "")
         fields = found["fields"]
         status = fields["status"]
     except (ValueError, KeyError, TypeError):
@@ -196,6 +211,8 @@ def ticket(acli: str, key: str) -> Ticket | None:
     category = str((status.get("statusCategory") or {}).get("key") or "")
     name = str(status.get("name") or "")
     assignee = fields.get("assignee") or {}
+    development = fields.get(DEVELOPMENT_FIELD)
+    linked = bool(LINKED_PULL_REQUEST.search(str(development or ""))) if DEVELOPMENT_FIELD in fields else None
 
     if category == "new":
         name = TO_DO
@@ -204,17 +221,18 @@ def ticket(acli: str, key: str) -> Ticket | None:
     elif name not in ORDER:
         name = IN_PROGRESS
 
-    return Ticket(name, str(assignee.get("emailAddress") or assignee.get("displayName") or ""))
+    return Ticket(name, str(assignee.get("emailAddress") or assignee.get("displayName") or ""), linked)
 
 
-def current_user(acli: str) -> str:
+def current_user(path: str) -> str:
     store = JsonStore(HOOK_NAME, "user")
     remembered = store.load().get("email")
 
     if isinstance(remembered, str) and remembered:
         return remembered
 
-    found = re.search(r"Email:\s*(\S+)", run([acli, "jira", "auth", "status"], "", ACLI_TIMEOUT_SECONDS))
+    completed = acli(path, ["jira", "auth", "status"])
+    found = re.search(r"Email:\s*(\S+)", completed.stdout) if completed is not None and completed.returncode == 0 else None
     email = found.group(1) if found else ""
 
     if email:
@@ -230,17 +248,22 @@ def described(work: Work, expected: Expectation) -> str:
 
 
 def wanted(expected: Expectation, work: Work) -> str:
+    assigned = " and assigned to you" if expected.assigns else ""
     link = ", with " + work.pull_request.url + " linked to it" if expected.asks_link and work.pull_request else ""
 
-    return "it should be " + expected.status + " and assigned to you" + link
+    return "it should be " + expected.status + assigned + link
 
 
-def command_name(acli: str) -> str:
-    return "acli" if not acli or shutil.which("acli") == acli else shlex.quote(acli)
+def command_name(path: str) -> str:
+    return "acli" if not path or shutil.which("acli") == path else shlex.quote(path)
 
 
 def transition(cli: str, key: str, status: str) -> str:
     return "`" + cli + " jira workitem transition --key " + key + ' --status "' + status + '" --yes`'
+
+
+def needs_link(work: Work, expected: Expectation, found: Ticket) -> bool:
+    return expected.asks_link and work.pull_request is not None and found.linked is False
 
 
 def instructions(cli: str, work: Work, expected: Expectation, found: Ticket, me: str) -> list[str]:
@@ -249,8 +272,11 @@ def instructions(cli: str, work: Work, expected: Expectation, found: Ticket, me:
     if ORDER.index(found.status) < ORDER.index(expected.status):
         steps.append(transition(cli, work.key, expected.status))
 
-    if not found.assignee or (me and found.assignee.casefold() != me.casefold()):
-        steps.append("`" + cli + " jira workitem assign --key " + work.key + " --assignee @me`")
+    if expected.assigns and (not found.assignee or (me and found.assignee.casefold() != me.casefold())):
+        steps.append("`" + cli + " jira workitem assign --key " + work.key + " --assignee @me --yes`")
+
+    if needs_link(work, expected, found) and work.pull_request:
+        steps.append("`tix jira link` on the branch of " + work.pull_request.url)
 
     return steps
 
@@ -263,7 +289,7 @@ def lag_report(cli: str, work: Work, expected: Expectation, found: Ticket, me: s
         return ""
 
     owner = "assigned to " + found.assignee if found.assignee else "unassigned"
-    link = " Link the PR to it (" + work.pull_request.url + ") if it is not already." if expected.asks_link and work.pull_request else ""
+    unlinked = ", with no PR linked" if needs_link(work, expected, found) else ""
 
     return (
         described(work, expected)
@@ -271,12 +297,12 @@ def lag_report(cli: str, work: Work, expected: Expectation, found: Ticket, me: s
         + found.status
         + ", "
         + owner
+        + unlinked
         + ", but "
         + wanted(expected, work)
         + ". Run "
         + " and ".join(steps)
         + "."
-        + link
         + release
         + " Then say in your reply what you moved."
     )
@@ -313,40 +339,45 @@ def awaiting_release_report(cli: str, work: Work, expected: Expectation, found: 
     )
 
 
-def work_report(hook_event: dict[str, Any], acli: str, work: Work) -> tuple[str, str]:
-    expected = expectation(hook_event, work)
-    cli = command_name(acli)
+def work_report(hook_event: dict[str, Any], path: str, work: Work) -> tuple[str, str]:
+    cli = command_name(path)
 
-    if not acli:
+    if not path:
+        expected = expectation(hook_event, work)
         return unread_report(cli, work, expected, "acli is not installed"), "unread-" + expected.status
 
-    found = ticket(acli, work.key)
+    found = ticket(path, work.key)
+
+    if found and not found.exists:
+        return "", "missing"
+
+    expected = expectation(hook_event, work)
 
     if not found:
         return unread_report(cli, work, expected, "acli could not read it"), "unread-" + expected.status
 
-    me = current_user(acli)
+    me = current_user(path)
     report = lag_report(cli, work, expected, found, me) or awaiting_release_report(cli, work, expected, found)
 
-    return report, expected.status + "-" + found.status + "-" + found.assignee
+    return report, "-".join((expected.status, found.status, found.assignee, str(found.linked)))
 
 
-def reports(hook_event: dict[str, Any]) -> list[str]:
+def reports(hook_event: dict[str, Any], edited: dict[str, Any]) -> list[str]:
     if hook_event.get("agent_id"):
         return []
 
-    works = work_items(hook_event)
+    works = work_items(hook_event, edited)
 
     if not works:
         return []
 
-    acli = acli_path()
+    path = acli_path()
     store = JsonStore(HOOK_NAME, event.session_name(hook_event))
     reported = store.load().get("reported", [])
     found = []
 
     for work in works:
-        report, signature = work_report(hook_event, acli, work)
+        report, signature = work_report(hook_event, path, work)
         marker = work.key + ":" + signature
 
         if report and marker not in reported:

@@ -30,6 +30,11 @@ cat >"$stub_bin/gh" <<'EOF'
 #!/usr/bin/env bash
 printf 'gh %s\n' "$*" >>"$STUB_CALLS"
 
+if [[ "$1 $2" == "api user" ]]; then
+  printf 'me\n'
+  exit 0
+fi
+
 if [[ "$1 $2" == "pr view" && -s "$STUB_PULL_REQUEST" ]]; then
   cat "$STUB_PULL_REQUEST"
   exit 0
@@ -45,7 +50,13 @@ printf 'acli %s\n' "$*" >>"$STUB_CALLS"
 
 case "$*" in
   "jira auth status") printf '✓ Authenticated\n  Site: example.atlassian.net\n  Email: me@example.com\n' ;;
-  "jira workitem view "*) cat "$STUB_TICKET" ;;
+  "jira workitem view "*)
+    if [[ "$(cat "$STUB_TICKET")" == missing ]]; then
+      printf '✗ Error: Issue does not exist or you do not have permission to see it.\n' >&2
+      exit 1
+    fi
+    cat "$STUB_TICKET"
+    ;;
   *) printf 'unexpected acli call: %s\n' "$*" >&2; exit 2 ;;
 esac
 EOF
@@ -84,15 +95,21 @@ refute() {
   failures=$((failures + 1))
 }
 
+readonly merge_commit=3d2b12f6c0ffee0000000000000000000000beef
+readonly linked='{pullrequest={dataType=pullrequest, state=OPEN, stateCount=1}}'
+readonly unlinked='{}'
+
 pull_request() {
-  printf '{"title":"%s","state":"%s","isDraft":%s,"url":"https://github.com/acme/shop/pull/7"}\n' "$1" "$2" "$3" >"$STUB_PULL_REQUEST"
+  printf '{"title":"%s","state":"%s","isDraft":%s,"url":"https://github.com/acme/shop/pull/7","author":{"login":"%s"},"mergeCommit":{"oid":"%s"}}\n' \
+    "$1" "$2" "$3" "${4:-me}" "$merge_commit" >"$STUB_PULL_REQUEST"
 }
 
 ticket() {
   local assignee='null'
 
   [[ -z "$3" ]] || assignee="{\"emailAddress\":\"$3\",\"displayName\":\"$3\"}"
-  printf '{"key":"ABC-12","fields":{"status":{"name":"%s","statusCategory":{"key":"%s"}},"assignee":%s}}\n' "$1" "$2" "$assignee" >"$STUB_TICKET"
+  printf '{"key":"ABC-12","fields":{"status":{"name":"%s","statusCategory":{"key":"%s"}},"assignee":%s,"customfield_10000":"%s"}}\n' \
+    "$1" "$2" "$assignee" "${4:-$linked}" >"$STUB_TICKET"
 }
 
 session=1
@@ -130,7 +147,7 @@ draft_lag="$(stop 'Done.')"
 expect 'a Draft PR with the ticket still To Do blocks' '"decision": "block"' "$draft_lag"
 expect 'the block names the ticket, its status and the expected status' 'ABC-12.*To Do.*In Progress' "$draft_lag"
 expect 'the block gives the transition command' 'acli jira workitem transition --key ABC-12 --status \\"In Progress\\" --yes' "$draft_lag"
-expect 'the block asks to assign the unassigned ticket' 'acli jira workitem assign --key ABC-12 --assignee @me' "$draft_lag"
+expect 'the block asks to assign the unassigned ticket' 'acli jira workitem assign --key ABC-12 --assignee @me --yes' "$draft_lag"
 refute 'the hook never transitions the ticket itself' 'acli jira workitem (transition|assign)' "$(cat "$STUB_CALLS")"
 refute 'the same lag is reported once' 'ABC-12' "$(stop 'Done.' true)"
 
@@ -146,11 +163,27 @@ expect 'a ticket assigned to someone else asks to assign it' 'assigned to someon
 
 next_session
 edit
+pull_request 'ABC-12: Fix totals' OPEN true teammate
+refute 'a teammate'"'"'s Draft PR never asks to take their ticket' 'assignee @me' "$(stop 'Done.')"
+
+next_session
+edit
 pull_request 'ABC-12: Fix totals' OPEN false
 ticket 'In Progress' indeterminate 'me@example.com'
 ready_lag="$(stop 'All set.')"
 expect 'a Ready PR with the ticket In Progress asks for In Review' 'ABC-12.*In Progress.*In Review' "$ready_lag"
-expect 'a Ready PR asks for the PR to be linked' 'link.*https://github.com/acme/shop/pull/7' "$ready_lag"
+refute 'a Ready PR already linked is not asked to link' 'tix jira link' "$ready_lag"
+
+next_session
+edit
+ticket 'In Review' indeterminate 'me@example.com' "$unlinked"
+unlinked_lag="$(stop 'All set.')"
+expect 'a Ready PR in review without a linked PR asks to link it' 'ABC-12.*no PR linked.*tix jira link.*https://github.com/acme/shop/pull/7' "$unlinked_lag"
+
+next_session
+edit
+ticket 'In Review' indeterminate 'reviewer@example.com'
+refute 'a ticket in review with someone else is not reassigned' 'ABC-12' "$(stop 'All set.')"
 
 next_session
 edit
@@ -169,13 +202,18 @@ refute 'a merged PR awaiting its release does not demand Done outright' 'but it 
 next_session
 edit
 transcript="$temporary_root/transcript.jsonl"
-printf '{"type":"user","message":{"content":[{"type":"tool_result","content":"Released ABC-12: Fix totals: deploy succeeded."}]}}\n' >"$transcript"
-expect 'a merged PR after its release succeeded asks for Done' 'status \\"Done\\" --yes' "$(stop 'Shipped.' false ",\"transcript_path\":\"$transcript\"")"
+printf '{"type":"user","message":{"content":[{"type":"tool_result","content":"Released acme/shop 1111111: deploy-production succeeded."}]}}\n' >"$transcript"
+refute 'a release of another commit does not count' 'but it should be Done' "$(stop 'Shipped.' false ",\"transcript_path\":\"$transcript\"")"
+
+next_session
+edit
+printf '{"type":"user","message":{"content":[{"type":"tool_result","content":"Released acme/shop 3d2b12f: deploy-production succeeded."}]}}\n' >"$transcript"
+expect 'a merged PR after its release succeeded asks for Done' 'its production release succeeded.*but it should be Done' "$(stop 'Shipped.' false ",\"transcript_path\":\"$transcript\"")"
 printf 'acme/shop auto\n' >"$XDG_CONFIG_HOME/agents/release"
 
 next_session
 edit
-ticket 'Done' done 'me@example.com'
+ticket 'Done' 'done' 'me@example.com'
 refute 'a ticket already Done is quiet' 'ABC-12' "$(stop 'Shipped.')"
 
 next_session
@@ -206,6 +244,20 @@ printf '{"name":"ABC-12 - Shop - fix totals"}\n' >"$XDG_STATE_HOME/agents/sessio
 edit
 ticket 'To Do' new ''
 expect 'a ticket key in the session name counts as ticket work' 'ABC-12.*To Do.*In Progress' "$(stop 'Done.')"
+
+next_session
+git -C "$project" checkout -q -b support-dates
+pull_request 'Support ISO-8601 dates' OPEN true
+edit
+: >"$STUB_CALLS"
+refute 'a ticket-like word inside a PR title is not ticket work' 'ISO-8601' "$(stop 'Done.')"
+refute 'a ticket-like word inside a PR title reads no ticket' 'acli' "$(cat "$STUB_CALLS")"
+
+next_session
+git -C "$project" checkout -q -b XYZ-9-tidy
+edit
+printf 'missing\n' >"$STUB_TICKET"
+refute 'a key Jira says does not exist is quiet' 'XYZ-9' "$(stop 'Done.')"
 
 next_session
 expect_quiet_reply="$(stop 'I looked at the totals code and have a question.')"
