@@ -22,7 +22,7 @@ LOCKFILE_DEPENDENCIES = {
     "bun.lock": ("node_modules",),
     "bun.lockb": ("node_modules",),
 }
-PULL_REQUEST_FIELDS = "number,url,state,baseRefName,headRefName,headRefOid,isCrossRepository"
+PULL_REQUEST_FIELDS = "number,url,state,baseRefName,headRefName,headRefOid,isCrossRepository,author"
 PULL_REQUEST_URL = re.compile(r"^https?://(?P<host>[^/]+)/(?P<owner>[^/]+)/(?P<name>[^/]+)/pull/\d+")
 NOT_GITHUB_REMOTE = re.compile(r"none of the git remotes .* known GitHub host", re.IGNORECASE)
 STACK_LIST_LIMIT = 50
@@ -98,6 +98,7 @@ def summary(pull_request: dict) -> dict[str, object]:
         "base": pull_request["baseRefName"],
         "head": pull_request["headRefName"],
         "head_sha": pull_request.get("headRefOid", ""),
+        "author": (pull_request.get("author") or {}).get("login", ""),
     }
 
 
