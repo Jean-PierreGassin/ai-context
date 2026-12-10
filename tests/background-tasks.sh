@@ -222,6 +222,12 @@ launch "$transcript" bwatch "Watch the tests" "npm test -- --watch"
 keep_running bwatch
 expect 'a program another running command shares does not cover this one' '"decision": "block".*Watch the tests' "$(stop 'The npm dev server is still running in the background.')"
 
+launch "$transcript" bprwatcher "Watch PR 12" "python3 /home/someone/.agents/skills/watch-pr/scripts/watch-prs.py example/app#12 --until-green"
+keep_running bprwatcher
+launch "$transcript" breviewserver "Open the diff for review" "plannotator review"
+keep_running breviewserver
+expect 'the pull request watcher and a review server are left running' '^$' "$(stop)"
+
 launch "$transcript" blate "Serve the docs"
 keep_running blate
 expect 'the parent'"'"'s own command still blocks' '"decision": "block".*Serve the docs' "$(stop)"

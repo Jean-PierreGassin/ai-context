@@ -26,6 +26,7 @@ ACCOUNTED_FOR = re.compile(
     re.IGNORECASE,
 )
 SENTENCE_BREAK = re.compile(r"(?<=[.!?;])\s+|\n+")
+MEANT_TO_KEEP_RUNNING = re.compile(r"(?:^|[\s/])watch-prs\.py\b|(?:^|[\s/])plannotator\b")
 
 
 @dataclass(frozen=True)
@@ -114,6 +115,7 @@ def read_tool_uses(record: dict[str, Any], stored: dict[str, Any]) -> None:
         if name == "Bash" and tool_input.get("run_in_background"):
             stored["labels"][block.get("id", "")] = label(tool_input)
             stored.setdefault("programs", {})[block.get("id", "")] = programs(tool_input)
+            stored.setdefault("kept", {})[block.get("id", "")] = bool(MEANT_TO_KEEP_RUNNING.search(str(tool_input.get("command") or "")))
         elif name in STOPPING_TOOLS:
             mark_ended(stored, str(tool_input.get(STOPPING_TOOLS[name], "")), stopped=True)
 
@@ -129,11 +131,13 @@ def read_launch(record: dict[str, Any], stored: dict[str, Any], agent: str) -> N
     labels = [stored["labels"].pop(tool_use_id, "") for tool_use_id in tool_use_ids if tool_use_id]
     known_labels = [known_label for known_label in labels if known_label]
     launched_programs = [name for tool_use_id in tool_use_ids if tool_use_id for name in stored.setdefault("programs", {}).pop(tool_use_id, [])]
+    kept = [stored.setdefault("kept", {}).pop(tool_use_id, False) for tool_use_id in tool_use_ids if tool_use_id]
     stored["started"][result["backgroundTaskId"]] = {
         "path": result["backgroundOutputPath"],
         "label": known_labels[0] if known_labels else "",
         "agent": agent,
         "programs": launched_programs,
+        "keeps_running": any(kept),
     }
 
 
@@ -347,7 +351,11 @@ def report(hook_event: dict[str, Any], current: Snapshot) -> str:
 
     message = str(hook_event.get("last_assistant_message") or "")
     shared = shared_programs(current)
-    active = [item for item in current.running if not current.is_paused(item) and not is_accounted_for(message, item, current.tasks[item.task], shared)]
+    active = [
+        item
+        for item in current.running
+        if not current.is_paused(item) and not current.tasks[item.task].get("keeps_running") and not is_accounted_for(message, item, current.tasks[item.task], shared)
+    ]
     new_keys = set(ReportedOnce("verify-changes", event.session_name(hook_event)).keep_new(["background " + item.task for item in active]))
     found = [item for item in active if "background " + item.task in new_keys]
 
