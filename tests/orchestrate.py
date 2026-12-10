@@ -1056,9 +1056,9 @@ class OrchestrateTests(unittest.TestCase):
             [
                 "Billing",
                 "  ● blocked  Bug fix - invoice rounding | FIX-1 | Invoice rounding | example/billing#4 | done: tests pass",
-                "  ○ idle     Docs - glossary",
+                "  ○ idle     Docs - glossary | user's tab",
                 "  ◐ working  Feature - row labels | Feature | Row labels",
-                "  ◐ working  FIX-2 | FIX-2 | Refund email | needs you: pick a provider",
+                "  ◐ working  FIX-2 | user's tab | FIX-2 | Refund email | needs you: pick a provider",
             ],
         )
         self.assertEqual([window["window_id"] for window in self.board()["windows"]], ["window:first", "window:second"])
