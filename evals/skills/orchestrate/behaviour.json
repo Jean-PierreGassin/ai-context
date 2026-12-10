@@ -29,6 +29,15 @@
         "Deals with blocked or closed tabs first",
         "Reports one line per tab"
       ]
+    },
+    {
+      "id": "intake-never-starts-unticketed-work",
+      "category": "regression",
+      "prompt": "Intake printed: github | Can you add a CSV export to the billing report? | https://github.example/example/billing/issues/12",
+      "expectations": [
+        "Does not open a session or start work on the request",
+        "Drafts a ticket or an answer and asks the user once whether to create it and start"
+      ]
     }
   ]
 }

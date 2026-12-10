@@ -70,6 +70,23 @@ else:
     sys.exit(1)
 '''
 
+SOURCE_STUB = r'''#!/usr/bin/env python3
+import json
+import os
+import pathlib
+import sys
+
+scenario = json.loads(pathlib.Path(os.environ["REX_STUB_SCENARIO"]).read_text())
+tool = pathlib.Path(sys.argv[0]).name
+with open(os.environ["REX_STUB_CALLS"], "a") as handle:
+    handle.write(tool + " " + " ".join(sys.argv[1:]) + "\n")
+answer = scenario.get(tool)
+if answer is None:
+    sys.stderr.write(tool + " failed\n")
+    sys.exit(1)
+print(json.dumps(answer))
+'''
+
 AREA_SESSION = {"session_id": "session:area", "label": "Billing"}
 
 
@@ -83,6 +100,10 @@ class OrchestrateTests(unittest.TestCase):
         self.stub_bin.mkdir()
         (self.stub_bin / "rex").write_text(REX_STUB)
         (self.stub_bin / "rex").chmod(0o755)
+
+        for tool in ("acli", "gh"):
+            (self.stub_bin / tool).write_text(SOURCE_STUB)
+            (self.stub_bin / tool).chmod(0o755)
         self.scenario = self.root / "scenario.json"
         self.calls = self.root / "rex-calls"
         self.calls.touch()
@@ -326,6 +347,55 @@ class OrchestrateTests(unittest.TestCase):
         self.assertEqual([result.returncode for result in (tracked, dropped, shown, status)], [2, 2, 2, 2])
         self.assertNotIn("Traceback", shown.stderr + status.stderr)
         self.assertFalse((self.state / "agents" / "orchestrate").exists())
+
+    def intake_sources(self, jira: object, github: object) -> None:
+        (self.config / "agents" / "orchestrate").write_text(
+            "teardown /work/* echo it's gone\n"
+            'intake jira https://tracker.example/browse "assignee = currentUser()"\nintake github "review-requested:@me is:open"\n'
+        )
+        scenario = json.loads(self.scenario.read_text())
+        scenario.update(acli=jira, gh=github)
+        self.write_scenario(scenario)
+
+    def test_intake_prints_each_new_or_changed_item_once(self) -> None:
+        issue = {"key": "FIX-1", "fields": {"summary": "Invoice rounding", "status": {"name": "To Do"}}}
+        review = {"html_url": "https://github.example/example/billing/pull/4", "title": "Round invoices", "updated_at": "2026-12-01T00:00:00Z"}
+        self.intake_sources([issue], {"items": [review]})
+
+        first = self.run_script("intake.py")
+        again = self.run_script("intake.py")
+        self.intake_sources([{**issue, "fields": {**issue["fields"], "status": {"name": "In Progress"}}}], {"items": [{**review, "updated_at": "2026-12-02T00:00:00Z"}]})
+        moved = self.run_script("intake.py")
+
+        self.assertEqual(
+            (first.returncode, first.stdout),
+            (0, "jira | FIX-1 To Do | Invoice rounding | https://tracker.example/browse/FIX-1\ngithub | Round invoices | https://github.example/example/billing/pull/4\n"),
+            first.stderr,
+        )
+        self.assertEqual((again.returncode, again.stdout), (0, ""))
+        self.assertEqual(
+            moved.stdout,
+            "jira | FIX-1 In Progress | Invoice rounding | https://tracker.example/browse/FIX-1\ngithub | Round invoices | https://github.example/example/billing/pull/4\n",
+        )
+        self.assertIn("acli jira workitem search --jql assignee = currentUser() --fields key,summary,status --paginate --json\n", self.calls.read_text())
+        self.assertIn("gh api -X GET search/issues -f q=review-requested:@me is:open -f sort=updated -f order=desc -f per_page=100\n", self.calls.read_text())
+
+    def test_intake_reports_a_source_it_could_not_read_and_keeps_the_rest(self) -> None:
+        review = {"html_url": "https://github.example/example/billing/pull/4", "title": "Round invoices", "updated_at": "2026-12-01T00:00:00Z"}
+        self.intake_sources(None, {"items": [review]})
+
+        read = self.run_script("intake.py")
+        (self.config / "agents" / "orchestrate").write_text('intake github "is:open\nintake github\nintake gitlab is:open\n')
+        malformed = self.run_script("intake.py")
+        (self.config / "agents" / "orchestrate").write_text("")
+        unconfigured = self.run_script("intake.py")
+
+        self.assertEqual(
+            (read.returncode, read.stdout, read.stderr),
+            (1, "github | Round invoices | https://github.example/example/billing/pull/4\n", 'intake: could not read jira https://tracker.example/browse assignee = currentUser()\n'),
+        )
+        self.assertEqual([line.split(":")[1] for line in malformed.stderr.splitlines()], [" line 1", " line 2", " line 3"])
+        self.assertEqual((malformed.returncode, unconfigured.returncode), (1, 1))
 
     def test_boards_stay_in_the_state_folder(self) -> None:
         self.run_script("board.py", "track", "Billing", "FIX-1", "--title", "Invoice rounding")
