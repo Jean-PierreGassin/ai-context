@@ -61,13 +61,16 @@ def problem(name: str) -> str:
     if any("/" in part or SLUG.fullmatch(part) for part in parts[:-1]):
         return "the area or kind is a path or a lowercase-hyphen slug"
 
-    has_ticket = bool(TICKET_KEY.fullmatch(parts[0]))
-    area = parts[1] if has_ticket else parts[0]
-
-    if not CAPITAL.match(area):
+    if not CAPITAL.match(name_area(name)):
         return "the area must start with a capital letter"
 
-    return "" if has_ticket or parts[1] in KINDS else "the kind must be one of " + KIND_LIST
+    return "" if TICKET_KEY.fullmatch(parts[0]) or parts[1] in KINDS else "the kind must be one of " + KIND_LIST
+
+
+def name_area(name: str) -> str:
+    parts = name.split(SEPARATOR)
+
+    return parts[1] if TICKET_KEY.fullmatch(parts[0]) else parts[0]
 
 
 def tab_label(name: str) -> str:
@@ -112,6 +115,14 @@ def area_for(directory: str) -> str:
             return area
 
     return WORD_START.sub(lambda match: match.group(1) + match.group(2).upper(), os.path.basename(checkout))
+
+
+def is_area_label(label: Any, area: str) -> bool:
+    return isinstance(label, str) and label.casefold() == area.casefold()
+
+
+def listed_area(area: str) -> str:
+    return next((listed for listed, _ in listed_areas() if is_area_label(listed, area)), "")
 
 
 def stored_area(stored: dict[str, Any], directory: str) -> str:
@@ -168,7 +179,9 @@ def named_by_user(session_id: str, transcript_path: str) -> bool:
 def ask(session_id: str, area: str) -> str:
     script = str(pathlib.Path(__file__).resolve().parents[1] / "session-name.sh")
     command = " ".join(shlex.quote(word) for word in ("sh", script, "set", session_id, EXAMPLE))
-    area_hint = " The area for this repository is `" + area + "`." if area else ""
+    listed_names = ", ".join("`" + listed + "`" for listed, _ in listed_areas())
+    listed_hint = " Outside a repository, use one of these areas when the work belongs to one: " + listed_names + "." if listed_names else ""
+    area_hint = " The area for this repository is `" + area + "`." if area else listed_hint
 
     return (
         "Name this session once a request identifies the work (a greeting is not enough), before anything else that turn. "
@@ -351,6 +364,12 @@ def rename_rex(session_id: str, name: str) -> str:
 
     renamed_tab = renamed("window", "rename", rex_window, tab_label(name))
     area = store(session_id).update(lambda stored: stored_area(stored, os.getcwd()))
+    named_area = "" if area else listed_area(name_area(name))
+
+    if named_area and placed(session_id, named_area):
+        moved = " Renamed the Rex tab and moved it" if renamed_tab else " Rex refused the tab label, but the tab moved"
+
+        return moved + " into the " + json.dumps(named_area) + " session."
 
     if not may_label_session(location, area):
         return " Renamed the Rex tab; the session label stays as it is." if renamed_tab else " Rex refused the tab label; carry on with the task."
@@ -391,20 +410,28 @@ def on_cwd_change(hook_event: dict[str, Any]) -> None:
         return
 
     area = area_for(str(hook_event.get("new_cwd") or ""))
+
+    if area:
+        placed(session_id, area)
+
+
+def placed(session_id: str, area: str) -> bool:
     stored = store(session_id).load()
 
-    if not area or stored.get("start_area") != "" or stored.get("placed_area"):
-        return
+    if stored.get("start_area") != "" or stored.get("placed_area"):
+        return False
 
     lock_path = locations.state_directory(TAB_LOCK_NAME) / "lock"
     lock_path.parent.mkdir(parents=True, exist_ok=True)
 
     with open(lock_path, "w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        placed = placed_tab(area)
+        is_placed = placed_tab(area)
 
-    if placed:
+    if is_placed:
         store(session_id).merge({"area": area, "placed_area": area})
+
+    return is_placed
 
 
 def placed_tab(area: str) -> bool:
@@ -414,7 +441,7 @@ def placed_tab(area: str) -> bool:
     if not rex_session:
         return False
 
-    if rex_session_view(location).get("label") == area:
+    if is_area_label(rex_session_view(location).get("label"), area):
         return True
 
     home = area_session(area, rex_session)
@@ -437,7 +464,7 @@ def close_if_empty(location: dict[str, Any], rex_session: str) -> str:
 
 def area_session(area: str, current: str = "") -> str:
     sessions = rex_json("session", "list", "--json").get("sessions")
-    matching = [str(session.get("session_id")) for session in sessions or [] if isinstance(session, dict) and session.get("label") == area]
+    matching = [str(session.get("session_id")) for session in sessions or [] if isinstance(session, dict) and is_area_label(session.get("label"), area)]
 
     return max((session for session in matching if session != current), default="")
 
