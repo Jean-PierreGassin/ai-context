@@ -52,6 +52,8 @@ def check_handoffs_and_states() -> None:
         "Bug #42 is fixed.": ["is fixed"],
         "**Service:** all review findings are fixed, the latest in abc123.": ["are fixed"],
         "PR #12 is now ready for review.": ["is now ready"],
+        "I opened PR #12 and everything is done.": ["is done"],
+        "Everything is Done.": ["is Done"],
     }
     statuses = [
         "PR [app#12](https://example.com/org/app/pull/12) is now Ready for review.",

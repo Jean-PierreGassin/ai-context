@@ -269,10 +269,11 @@ def handoff_claims_report(config: Config, hook_event: dict[str, Any], claims: li
 def claims_reports(config: Config, hook_event: dict[str, Any], message: str) -> list[str]:
     claims = andon.completion_claims(message)
 
-    if not claims or hook_event.get("agent_id") or evidence.answers_question(transcript.read(str(hook_event.get("transcript_path") or ""))):
+    if not claims:
         return []
 
-    reports = [handoff_claims_report(config, hook_event, claims), evidence.report(hook_event, claims, message)]
+    needs_evidence = not hook_event.get("agent_id") and not evidence.answers_question(transcript.read(str(hook_event.get("transcript_path") or "")))
+    reports = [handoff_claims_report(config, hook_event, claims), evidence.report(hook_event, claims, message) if needs_evidence else ""]
 
     return [report for report in reports if report]
 

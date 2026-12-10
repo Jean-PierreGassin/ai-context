@@ -16,10 +16,12 @@ CONTRACTED_READY_CLAIM = re.compile(
     r"\b(?:it|this|that|everything)['’]s\s+(?:(?:all|now)\s+)?ready\s+" + HANDOFF_TARGET + r"(?=[^.!?\n]*(?:[.!\n]|$))",
     re.IGNORECASE,
 )
-CLAUSE_BOUNDARY = re.compile(r"[.!?;:\n]|\s[-–]\s|\*\*")
+CLAUSE_BOUNDARY = re.compile(r"[.!?;:\n]|\s[-–]\s|\*\*|\s(?:and|but|so|then)\s", re.IGNORECASE)
 LINK_TARGET = re.compile(r"\]\([^)\s]*\)|https?://\S+")
 LOWERCASE_READY = re.compile(r"\bready\b")
 STATE_NAME = re.compile(r"\s[A-Z][a-z]+\W*$")
+STATE_PLACE = re.compile(r"\s+(?:in|on)\s")
+STATE_HOLDER = re.compile(r"\b(?:tickets?|issues?|cards?|status|columns?|board)\b", re.IGNORECASE)
 ITEM_STATUS = re.compile(r"\b(?:PRs?|pull requests?|merge requests?|review threads?)\b|\bthreads? on\b", re.IGNORECASE)
 
 
@@ -46,8 +48,10 @@ def clause_before(text: str, start: int) -> str:
 
 
 def is_status_report(text: str, start: int, phrase: str) -> bool:
-    is_state_name = phrase[:1].islower() and bool(STATE_NAME.search(phrase))
-    is_item_status = bool(ITEM_STATUS.search(clause_before(text, start))) and not LOWERCASE_READY.search(phrase)
+    clause = clause_before(text, start)
+    names_a_place = bool(STATE_PLACE.match(text[start + len(phrase) :]) or STATE_HOLDER.search(clause))
+    is_state_name = phrase[:1].islower() and bool(STATE_NAME.search(phrase)) and names_a_place
+    is_item_status = bool(ITEM_STATUS.search(clause)) and not LOWERCASE_READY.search(phrase)
 
     return is_state_name or is_item_status
 

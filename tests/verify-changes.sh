@@ -145,6 +145,11 @@ expect 'a failing handoff exits non-zero' '^1$' "$(
 )"
 printf 'fixed\n' >"$project/src/bad.txt"
 expect 'a passing handoff says so' 'Handoff checks passed' "$(cd "$project" && sh "$hook" handoff)"
+printf 'edited again\n' >"$project/src/bad.txt"
+run_hook edit '{"session_id":"subagent-claim","agent_id":"helper","tool_input":{"file_path":"'"$project"'/src/bad.txt"}}' >/dev/null
+expect 'a subagent that claims finished work after an unchecked edit is still told to run the handoff' 'says the work is finished' \
+  "$(run_hook turn '{"session_id":"subagent-claim","agent_id":"helper","stop_hook_active":false,"last_assistant_message":"Done."}')"
+printf 'fixed\n' >"$project/src/bad.txt"
 
 rm "$XDG_CONFIG_HOME/agents/verify-changes"
 expect 'no settings file is silent' '^$' "$(run_hook edit "$(edit_event "$project/src/bad.txt")")"
