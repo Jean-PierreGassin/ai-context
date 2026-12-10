@@ -38,6 +38,17 @@ case "$GH_STUB_MODE" in
   slow) sleep 10 ;;
 esac
 
+if [[ "$1 $2 ${4:-}" == "pr view --json" && "${5:-}" == assignees ]]; then
+  printf '{"assignees":[%s]}\n' "${GH_STUB_ASSIGNEES:-}"
+  exit 0
+fi
+
+if [[ "$1 $2" == "pr edit" ]]; then
+  [[ "$GH_STUB_MODE" != edit-fails ]] || { printf 'GraphQL: Could not resolve to a User\n' >&2; exit 1; }
+  printf '%s\n' "$3"
+  exit 0
+fi
+
 if [[ "$1 $2" == "pr view" ]] && grep -Fxq "$3" "$GH_STUB_OPEN"; then
   printf '{"state":"OPEN","url":"https://example.com/pull/7"}\n'
   exit 0
@@ -151,10 +162,26 @@ expect 'a missing gh is silent' '^$' "$(
     | PATH="$bare_bin:/usr/bin:/bin" "$bare_bin/sh" "$hook"
 )"
 
-expect 'opening a pull request adds context' 'watch-pr' "$(
+open_pull_request() {
   jq -nc --arg cwd "$project" \
-    '{cwd: $cwd, tool_name: "Bash", tool_input: {command: "gh pr create --draft --fill"}, tool_response: {stdout: "https://example.com/pull/8\n", stderr: ""}}' \
-    | sh "$hook"
+    '{cwd: $cwd, tool_name: "Bash", tool_input: {command: "gh pr create --draft --fill"}, tool_response: {stdout: "Creating draft pull request\nhttps://example.com/pull/8\n", stderr: ""}}' \
+    | PATH="$stub_bin:$PATH" sh "$hook"
+}
+
+: >"$gh_calls"
+expect 'opening an unassigned pull request assigns you' 'assigned you.*watch-pr' "$(open_pull_request)"
+expect 'opening an unassigned pull request runs the assignment' 'pr edit https://example.com/pull/8 --add-assignee @me' "$(cat "$gh_calls")"
+
+: >"$gh_calls"
+expect 'opening an assigned pull request only adds watch context' '^[^@]*watch-pr[^@]*$' "$(GH_STUB_ASSIGNEES='{"login":"someone"}' open_pull_request)"
+expect 'opening an assigned pull request leaves its assignees alone' '^0$' "$(grep -c 'pr edit' "$gh_calls" || true)"
+
+expect 'a failed assignment asks you to assign the author' 'Assign the author.*--add-assignee @me.*watch-pr' "$(GH_STUB_MODE=edit-fails open_pull_request)"
+expect 'an unauthenticated gh asks you to assign the author' 'Assign the author' "$(GH_STUB_MODE=unauthenticated open_pull_request)"
+expect 'a failed pull request creation is silent' '^$' "$(
+  jq -nc --arg cwd "$project" \
+    '{cwd: $cwd, tool_name: "Bash", tool_input: {command: "gh pr create --fill"}, tool_response: {stdout: "", stderr: "a pull request already exists"}}' \
+    | PATH="$stub_bin:$PATH" sh "$hook"
 )"
 expect 'marking a pull request ready adds context' 'watch-pr' "$(
   jq -nc --arg cwd "$project" '{cwd: $cwd, tool_name: "Bash", tool_input: {command: "gh pr ready 8"}, tool_response: {stdout: "", stderr: ""}}' | sh "$hook"

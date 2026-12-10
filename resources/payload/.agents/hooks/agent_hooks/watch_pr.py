@@ -2,13 +2,15 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 from typing import Any
 
-from agent_hooks import event, repository, shell
+from agent_hooks import event, gh, repository, shell
 
 GH_TIMEOUT_SECONDS = 3
+PULL_REQUEST_URL = re.compile(r"https://\S+/pull/\d+")
 NO_BRANCH_PUSH_FLAGS = {"--tags", "--delete", "-d", "--dry-run", "-n", "--mirror", "--all", "--branches", "--prune"}
 WATCH = "Keep watching it for CI, conflicts and review feedback with the watch-pr skill until it is merged or closed."
 
@@ -112,11 +114,29 @@ def push_context(command: shell.SimpleCommand, working_directory: str) -> str:
     return ""
 
 
-def pull_request_context(command: shell.SimpleCommand, output: str) -> str:
-    action = command.words[1:3]
+def assignment(url: str, directory: str) -> str:
+    found = gh.output(["pr", "view", url, "--json", "assignees"], directory)
 
-    if action == ["pr", "create"] and "/pull/" in output:
-        return "You opened a pull request. " + WATCH
+    try:
+        assignees = json.loads(found)["assignees"] if found is not None else None
+    except (ValueError, KeyError, TypeError):
+        assignees = None
+
+    if assignees:
+        return ""
+
+    if assignees is not None and gh.output(["pr", "edit", url, "--add-assignee", "@me"], directory) is not None:
+        return "It had no assignee, so this hook assigned you. "
+
+    return "Assign the author: it may have no assignee and this hook could not check or set one, so run gh pr edit " + url + " --add-assignee @me. "
+
+
+def pull_request_context(command: shell.SimpleCommand, output: str, directory: str) -> str:
+    action = command.words[1:3]
+    created = PULL_REQUEST_URL.findall(output) if action == ["pr", "create"] else []
+
+    if created:
+        return "You opened a pull request. " + assignment(created[-1], directory) + WATCH
 
     if action == ["pr", "ready"] and "--undo" not in command.words:
         return "You marked the pull request ready for review. " + WATCH
@@ -133,7 +153,7 @@ def context(hook_event: dict[str, Any]) -> str:
         if simple_command.name == "git":
             found = push_context(simple_command, working_directory)
         elif simple_command.name == "gh":
-            found = pull_request_context(simple_command, output)
+            found = pull_request_context(simple_command, output, simple_command.directory or working_directory)
         else:
             found = ""
 
