@@ -58,7 +58,17 @@ def page(connection, offset):
     return {"nodes": items[offset:end], "pageInfo": {"hasNextPage": end < len(items), "endCursor": str(end)}}
 
 
-if arguments[:2] == ["api", "graphql"]:
+def resolved_threads():
+    calls = [json.loads(line) for line in log.read_text().splitlines()]
+    return {value.split("=", 1)[1] for call in calls for value in call if value.startswith("threadId=")}
+
+
+if arguments[:2] == ["api", "graphql"] and "resolveReviewThread" in field("query"):
+    if scenario.get("refuse_resolve"):
+        sys.stderr.write("GraphQL: Resource not accessible by integration (resolveReviewThread)\n")
+        sys.exit(1)
+    print(json.dumps({"data": {"resolveReviewThread": {"thread": {"id": field("threadId"), "isResolved": True}}}}))
+elif arguments[:2] == ["api", "graphql"]:
     owner, name, number, query, after = field("owner"), field("name"), field("number"), field("query"), field("after")
     phases = scenario["prs"][owner + "/" + name + "#" + number]
     phase = min(posts(owner, name, number), len(phases) - 1)
@@ -72,6 +82,8 @@ if arguments[:2] == ["api", "graphql"]:
     commit = snapshot["commits"]["nodes"][0]["commit"]
     if commit.get("statusCheckRollup"):
         commit["statusCheckRollup"]["contexts"] = page(commit["statusCheckRollup"]["contexts"], int(after or 0) if "contexts(" in query else 0)
+    for item in snapshot["reviewThreads"]["nodes"]:
+        item["isResolved"] = item["isResolved"] or item["id"] in resolved_threads()
     snapshot["reviewThreads"] = page(snapshot["reviewThreads"], int(after or 0) if "reviewThreads(" in query else 0)
     print(json.dumps({"data": {"viewer": {"login": scenario.get("viewer", "me")}, "repository": {"pullRequest": snapshot}}}))
 elif arguments[:2] == ["pr", "comment"]:
@@ -145,7 +157,11 @@ def review(identifier: str, login: str, state: str, offset: float, head: str = "
 
 
 def thread(identifier: str, comments: list[dict], resolved: bool = False, path: str = "src/app.py") -> dict:
-    return {"id": identifier, "isResolved": resolved, "path": path, "comments": {"nodes": comments}}
+    return {"id": identifier, "isResolved": resolved, "path": path, "comments": {"totalCount": len(comments), "nodes": comments}}
+
+
+def inline(identifier: str, login: str, offset: float, opened_on: str, bot: bool = True, body: str = "Keep rows with a null date.", updated: float | None = None) -> dict:
+    return {**comment(identifier, login, offset, body, bot, updated), "commit": {"oid": opened_on}}
 
 
 def pull(
@@ -233,6 +249,21 @@ SOURCERY_LIMIT = "Sorry @someone, you've used your 10,000 reviewed lines for thi
 VERCEL_PREVIEW = "[vc]: #c29tZS1kYXRh:eyJwcm9qZWN0cyI6W119\nThe latest updates on your projects. Learn more about [Vercel for GitHub](https://example.com/vercel)."
 VERCEL_AUTHORIZE = "@someone is attempting to deploy a commit to the **Example** Team on [Vercel](https://example.com/vercel).\n\nA member of the Team first needs to [authorize it](https://example.com/authorize)."
 CODECOV_REPORT ="## [Codecov](https://example.com/codecov) Report\n:x: Patch coverage is 42.00% with 7 lines in your changes missing coverage."
+BASE_SHA = "0" * 40
+REVIEWED_SHA = "1" * 40
+FIXED_SHA = "2" * 40
+NO_ACTIONABLE = "No actionable comments were generated in the recent review."
+
+
+def reviewed_summary(start: str, end: str, status: str = NO_ACTIONABLE) -> str:
+    return (
+        "<!-- coderabbit-ai-generated:v1 -->\n\n<!-- This is an auto-generated comment: summarize by coderabbit.ai -->\n"
+        "<!-- recent_review_status_start -->\n\n" + status + "\n\n<!-- recent_review_status_end -->\n"
+        "<!-- walkthrough_start -->\n\n## Walkthrough\n\nThe deploy config retries the broker check.\n\n<!-- walkthrough_end -->\n"
+        "<!-- recent_review_start -->\n<details>\n<dl>\n<dd>\n<br>\n\n"
+        "Reviewing files that changed from the base of the PR and between " + start + " and " + end + ".\n\n"
+        "</dd>\n</dl>\n</details>\n<!-- recent_review_end -->"
+    )
 
 
 class FakeClock:
@@ -285,9 +316,26 @@ class WatchPrsTests(unittest.TestCase):
     def tearDown(self) -> None:
         shutil.rmtree(self.tmp, ignore_errors=True)
 
-    def given(self, prs: dict[str, list], viewer: str = "me", fail: str = "", refuse_comment: bool = False, stall_comments: int = 0, page_size: int = 100) -> None:
+    def given(
+        self,
+        prs: dict[str, list],
+        viewer: str = "me",
+        fail: str = "",
+        refuse_comment: bool = False,
+        stall_comments: int = 0,
+        page_size: int = 100,
+        refuse_resolve: bool = False,
+    ) -> None:
         phases = {key: value if isinstance(value[0], list) else [value] for key, value in prs.items()}
-        scenario = {"prs": phases, "viewer": viewer, "fail": fail, "refuse_comment": refuse_comment, "stall_comments": stall_comments, "page_size": page_size}
+        scenario = {
+            "prs": phases,
+            "viewer": viewer,
+            "fail": fail,
+            "refuse_comment": refuse_comment,
+            "stall_comments": stall_comments,
+            "page_size": page_size,
+            "refuse_resolve": refuse_resolve,
+        }
         self.scenario.write_text(json.dumps(scenario))
         for counter in self.counters.iterdir():
             counter.unlink()
@@ -309,6 +357,21 @@ class WatchPrsTests(unittest.TestCase):
 
     def logged_calls(self) -> list[list[str]]:
         return [json.loads(line) for line in self.log.read_text().splitlines()]
+
+    def resolutions(self) -> list[str]:
+        return [value.split("=", 1)[1] for call in self.logged_calls() for value in call if value.startswith("threadId=")]
+
+    def settled_pull(self, summary: str, thread_comments: list[dict], reviews: list[dict] | None = None, summary_updated: float = 60) -> dict:
+        first_review = review("R1", "coderabbitai", "COMMENTED", -600, head=REVIEWED_SHA, bot=True, body=ACTIONABLE_REVIEW, inline=1)
+
+        return pull(
+            head=FIXED_SHA,
+            checks=[check_run("lint")],
+            expected=["lint"],
+            comments=[comment("C0", "coderabbitai", -900, summary, bot=True, updated=summary_updated)],
+            reviews=[first_review, *(reviews or [])],
+            threads=[thread("T1", thread_comments, path="config/deploy.php")],
+        )
 
     def assert_only_triggers_posted(self) -> None:
         for call in self.logged_calls():
@@ -604,6 +667,95 @@ class WatchPrsTests(unittest.TestCase):
         self.given({"example/app#12": [pull(checks=[check_run("lint", required=True), optional_running])]})
         status, lines, _ = self.watch("example/app#12", "--until-green")
         self.assertEqual((status, lines), (0, ["example/app#12: green: checks passed and reviews settled"]))
+
+    def test_a_bot_thread_settled_by_a_clean_review_of_the_head_is_resolved_and_green(self) -> None:
+        opened = [inline("RC1", "coderabbitai", -600, REVIEWED_SHA)]
+        before = self.settled_pull(reviewed_summary(BASE_SHA, REVIEWED_SHA, "Actionable comments posted: 1"), opened, summary_updated=-600)
+        after = self.settled_pull(reviewed_summary(REVIEWED_SHA, FIXED_SHA), opened)
+        self.given({"example/app#12": [before, after]})
+        status, lines, _ = self.watch("example/app#12", "--until-green")
+        self.assertEqual(
+            (status, lines),
+            (
+                0,
+                [
+                    "example/app#12: resolved coderabbitai's thread on config/deploy.php: it reviewed 2222222 with no actionable comments https://github.com/example/app/pull/12#RC1",
+                    "example/app#12: green: checks passed and reviews settled",
+                ],
+            ),
+        )
+        self.assertEqual(self.resolutions(), ["T1"])
+        self.assertEqual(self.watch("example/app#12", "--until-green", "--timeout", "5m")[:2], (3, []))
+        self.assertEqual(self.resolutions(), ["T1"])
+
+    def test_a_bot_thread_stays_open_without_every_settling_signal(self) -> None:
+        clean = reviewed_summary(REVIEWED_SHA, FIXED_SHA)
+        opened = inline("RC1", "coderabbitai", -600, REVIEWED_SHA)
+        head_findings = review("R2", "coderabbitai", "COMMENTED", -120, head=FIXED_SHA, bot=True, body=ACTIONABLE_REVIEW, inline=1)
+        cases = {
+            "a person replied": self.settled_pull(clean, [opened, inline("RC2", "alice", -300, REVIEWED_SHA, bot=False)]),
+            "the review of the head has findings": self.settled_pull(clean, [opened], [head_findings]),
+            "the summary of the head has findings": self.settled_pull(reviewed_summary(REVIEWED_SHA, FIXED_SHA, "Actionable comments posted: 1"), [opened]),
+            "the head was not reviewed": self.settled_pull(reviewed_summary(BASE_SHA, REVIEWED_SHA), [opened]),
+            "the thread was opened on the head": self.settled_pull(clean, [inline("RC1", "coderabbitai", -600, FIXED_SHA)]),
+            "another bot reviewed the head": self.settled_pull(clean, [inline("RC1", "copilot-pull-request-reviewer", -600, REVIEWED_SHA)]),
+        }
+
+        for label, snapshot in cases.items():
+            with self.subTest(label):
+                self.log.write_text("")
+                self.given({"example/app#12": [snapshot]})
+                status, lines, _ = self.watch("example/app#12", "--until-green", "--reset", "--timeout", "5m")
+                self.assertEqual((status, lines), (3, []))
+                self.assertEqual(self.resolutions(), [])
+
+    def test_a_bot_edit_in_a_thread_it_settled_is_not_an_event(self) -> None:
+        before = self.settled_pull(reviewed_summary(BASE_SHA, REVIEWED_SHA), [inline("RC1", "coderabbitai", -600, REVIEWED_SHA)], summary_updated=-600)
+        addressed = inline("RC1", "coderabbitai", -600, REVIEWED_SHA, body="Keep rows with a null date.\n\nAddressed in commit 2222222.", updated=30)
+        self.given({"example/app#12": [before, self.settled_pull(reviewed_summary(REVIEWED_SHA, FIXED_SHA), [addressed])]})
+        status, lines, _ = self.watch("example/app#12", "--until-green")
+        self.assertEqual((status, lines[-1]), (0, "example/app#12: green: checks passed and reviews settled"))
+        self.assertEqual(len(lines), 2, lines)
+
+    def test_a_refused_resolve_exits_2_without_green(self) -> None:
+        opened = [inline("RC1", "coderabbitai", -600, REVIEWED_SHA)]
+        self.given({"example/app#12": [self.settled_pull(reviewed_summary(REVIEWED_SHA, FIXED_SHA), opened)]}, refuse_resolve=True)
+        status, lines, err = self.watch("example/app#12", "--until-green")
+        self.assertEqual((status, lines), (2, []))
+        self.assertIn("watch-prs: GraphQL: Resource not accessible by integration (resolveReviewThread)", err)
+
+    def test_an_edited_bot_comment_is_an_event_once(self) -> None:
+        report = comment("C1", "codecov", -600, CODECOV_REPORT, bot=True)
+        summary = comment("C2", "coderabbitai", -600, SUMMARY, bot=True)
+        finding = inline("RC1", "coderabbitai", -600, "aaa")
+        start = pull(comments=[report, summary], threads=[thread("T1", [finding])])
+        later = pull(
+            comments=[
+                comment("C1", "codecov", -600, CODECOV_REPORT.replace("42.00", "40.00"), bot=True, updated=60),
+                comment("C2", "coderabbitai", -600, SUMMARY + "\n\n" + OLD_ACTIONABLE_REVIEW, bot=True, updated=60),
+            ],
+            threads=[thread("T1", [inline("RC1", "coderabbitai", -600, "aaa", body="Keep rows with a null date and time.", updated=60)])],
+        )
+        self.given({"example/app#12": [start, later]})
+        status, lines, _ = self.watch("example/app#12")
+        self.assertEqual(status, 0)
+        self.assertEqual(
+            sorted(lines),
+            [
+                "example/app#12: comment by codecov https://github.com/example/app/pull/12#C1",
+                "example/app#12: comment by coderabbitai https://github.com/example/app/pull/12#C2",
+                "example/app#12: review comment by coderabbitai on src/app.py https://github.com/example/app/pull/12#RC1",
+            ],
+        )
+        self.assertEqual(self.watch("example/app#12", "--timeout", "5m")[:2], (3, []))
+
+    def test_an_old_edit_is_not_new_to_a_baseline_saved_before_edits_counted(self) -> None:
+        self.given({"example/app#12": [pull(comments=[comment("C1", "codecov", -7200, CODECOV_REPORT, bot=True, updated=-3600)])]})
+        self.assertEqual(self.watch("example/app#12", "--timeout", "5m")[0], 3)
+        path = self.module.baseline_path(self.module.Pull("github.com", "example", "app", 12), "session-a")
+        saved = json.loads(path.read_text())
+        path.write_text(json.dumps({**saved, "comments": ["C1"]}))
+        self.assertEqual(self.watch("example/app#12", "--timeout", "5m")[:2], (3, []))
 
     def test_a_cancelled_required_check_is_an_event(self) -> None:
         checks = [check_run("lint", required=True, conclusion="CANCELLED"), check_run("tests", required=True), check_run("docs", conclusion="CANCELLED")]

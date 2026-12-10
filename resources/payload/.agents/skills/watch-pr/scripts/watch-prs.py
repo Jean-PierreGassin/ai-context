@@ -92,6 +92,8 @@ DEFAULT_NOISE = (
 )
 REVIEWER_FINDINGS = re.compile(r"^#+\s*Actionable comments\b|Actionable comments posted:\s*[1-9]", re.IGNORECASE | re.MULTILINE)
 REVIEW_FINDINGS = re.compile(r"Failed pre-merge checks", re.IGNORECASE)
+REVIEWED_RANGE = re.compile(r"Reviewing files that changed from the base of the PR and between [0-9a-f]{40} and (?P<head>[0-9a-f]{40})\.")
+NO_ACTIONABLE = re.compile(r"<!-- recent_review_status_start -->\s*No actionable comments were generated in the recent review\.\s*<!-- recent_review_status_end -->")
 MENTION = re.compile(r"@(?P<login>[\w-]+)")
 BOT_SUFFIX = "[bot]"
 PAGE_INFO = "pageInfo { hasNextPage endCursor }"
@@ -100,7 +102,8 @@ CHECK_FIELDS = """
         ... on CheckRun { databaseId name status conclusion detailsUrl isRequired(pullRequestNumber: $number) }
         ... on StatusContext { context state description targetUrl createdAt isRequired(pullRequestNumber: $number) }
 """
-THREAD_FIELDS = "id isResolved path comments(last: 50) { nodes { id author { __typename login } createdAt url } }"
+THREAD_FIELDS = "id isResolved path comments(last: 50) { totalCount nodes { id author { __typename login } createdAt updatedAt url commit: originalCommit { oid } } }"
+RESOLVE_THREAD = "mutation($threadId: ID!) { resolveReviewThread(input: {threadId: $threadId}) { thread { id isResolved } } }"
 QUERY = (
     """
 query($owner: String!, $name: String!, $number: Int!) {
@@ -214,6 +217,14 @@ class Note:
     commit: str = ""
     inline: int = 0
 
+    @property
+    def revision(self) -> str:
+        return f"{self.identifier}@{self.updated:.0f}" if self.is_bot and self.updated > self.created else self.identifier
+
+    @property
+    def changed(self) -> float:
+        return self.updated if self.is_bot else self.created
+
 
 @dataclasses.dataclass(frozen=True)
 class Thread:
@@ -221,6 +232,7 @@ class Thread:
     resolved: bool
     path: str
     comments: tuple[Note, ...]
+    total: int = 0
 
 
 @dataclasses.dataclass(frozen=True)
@@ -257,7 +269,7 @@ class Baseline:
     ended: str = ""
 
     def is_new(self, item: Note, seen: set[str]) -> bool:
-        return item.identifier not in seen and item.created >= self.taken_at - CLOCK_SKEW_SECONDS
+        return item.revision not in seen and item.changed >= self.taken_at - CLOCK_SKEW_SECONDS
 
 
 @dataclasses.dataclass
@@ -457,7 +469,10 @@ def expected_checks(pull_request: dict[str, Any]) -> tuple[str, ...]:
 
 
 def thread(node: dict[str, Any]) -> Thread:
-    return Thread(str(node.get("id")), bool(node.get("isResolved")), str(node.get("path") or ""), tuple(map(note, nodes(node, "comments"))))
+    comments = tuple(map(note, nodes(node, "comments")))
+    total = int((node.get("comments") or {}).get("totalCount") or 0)
+
+    return Thread(str(node.get("id")), bool(node.get("isResolved")), str(node.get("path") or ""), comments, total)
 
 
 def parse_snapshot(data: dict[str, Any], check_nodes: list[dict[str, Any]] | None = None, thread_nodes: list[dict[str, Any]] | None = None) -> Snapshot:
@@ -480,10 +495,14 @@ def parse_snapshot(data: dict[str, Any], check_nodes: list[dict[str, Any]] | Non
     )
 
 
+def host_arguments(pull: Pull) -> list[str]:
+    return ["--hostname", pull.host] if pull.host != DEFAULT_HOST else []
+
+
 def graphql(pull: Pull, clock: Clock, query: str, after: str = "") -> dict[str, Any]:
     arguments = ["api", "graphql", "-f", "query=" + query, "-f", "owner=" + pull.owner, "-f", "name=" + pull.name, "-F", f"number={pull.number}"]
     arguments += ["-f", "after=" + after] if after else []
-    arguments += ["--hostname", pull.host] if pull.host != DEFAULT_HOST else []
+    arguments += host_arguments(pull)
 
     try:
         data = json.loads(run_gh(arguments, clock))
@@ -524,13 +543,42 @@ def rate_limit_wait(body: str) -> float | None:
     return float(sum(float(amount) * DURATION_UNITS[unit.lower()] for amount, unit in parts)) if parts else None
 
 
-def is_noise(item: Note, patterns: list[re.Pattern[str]]) -> bool:
+def has_findings(item: Note) -> bool:
     findings = REVIEWER_FINDINGS.search(item.body) or (item.state and REVIEW_FINDINGS.search(item.body))
 
-    if not item.is_bot or item.inline or item.state == CHANGES_REQUESTED or findings:
+    return bool(item.inline or item.state == CHANGES_REQUESTED or findings)
+
+
+def is_noise(item: Note, patterns: list[re.Pattern[str]]) -> bool:
+    if not item.is_bot or has_findings(item):
         return False
 
     return not item.body.strip() or any(pattern.search(item.body) for pattern in patterns)
+
+
+def is_clean_review(item: Note, head: str) -> bool:
+    reviewed = {match["head"] for match in REVIEWED_RANGE.finditer(item.body)}
+
+    return item.is_bot and reviewed == {head} and bool(NO_ACTIONABLE.search(item.body)) and not has_findings(item)
+
+
+def is_settled(thread: Thread, head: str, cleared: dict[str, float]) -> bool:
+    if thread.resolved or not thread.comments or len(thread.comments) != thread.total:
+        return False
+
+    opener = thread.comments[0]
+    by_one_bot = all(item.is_bot and item.author == opener.author for item in thread.comments)
+    before_head = all(item.commit and item.commit != head for item in thread.comments)
+    reviewed_after = opener.author in cleared and cleared[opener.author] >= max(item.updated for item in thread.comments)
+
+    return by_one_bot and before_head and reviewed_after
+
+
+def settled_threads(snapshot: Snapshot) -> list[Thread]:
+    flagged = {item.author for item in snapshot.reviews if item.is_bot and item.commit == snapshot.head and has_findings(item)}
+    cleared = {item.author: item.updated for item in snapshot.comments if item.author not in flagged and is_clean_review(item, snapshot.head)}
+
+    return [thread for thread in snapshot.threads if is_settled(thread, snapshot.head, cleared)]
 
 
 def workflow_of(name: str) -> str:
@@ -566,10 +614,10 @@ def observe(snapshot: Snapshot, previous: Baseline | None, now: float) -> Baseli
         snapshot.head,
         conflict_head(snapshot, previous),
         {item.seen for item in snapshot.checks},
-        {item.identifier for item in snapshot.comments},
-        {item.identifier for item in snapshot.reviews},
+        {item.revision for item in snapshot.comments},
+        {item.revision for item in snapshot.reviews},
         {thread.identifier: thread.resolved for thread in snapshot.threads},
-        {item.identifier for thread in snapshot.threads for item in thread.comments},
+        {item.revision for thread in snapshot.threads for item in thread.comments},
         snapshot.head,
         registered_at,
         previous.green_head if previous else "",
@@ -868,16 +916,36 @@ class Reviewer:
         return [], None
 
 
-def poll_events(options: argparse.Namespace, reviewer: Reviewer | None, polls: dict[Pull, Poll]) -> tuple[list[str], list[float]]:
+def resolve_thread(pull: Pull, identifier: str, clock: Clock) -> None:
+    run_gh(["api", "graphql", "-f", "query=" + RESOLVE_THREAD, "-f", "threadId=" + identifier, *host_arguments(pull)], clock)
+
+
+def resolve_settled_threads(pull: Pull, poll: Poll, clock: Clock) -> None:
+    settled = settled_threads(poll.snapshot)
+    head = poll.snapshot.head[:SHORT_SHA_LENGTH]
+
+    for item in settled:
+        resolve_thread(pull, item.identifier, clock)
+        opener = item.comments[0]
+        say(pull, f"resolved {opener.author}'s thread on {item.path}: it reviewed {head} with no actionable comments {opener.url}")
+
+    remaining = tuple(item for item in poll.snapshot.threads if item not in settled)
+    poll.snapshot = dataclasses.replace(poll.snapshot, threads=remaining)
+
+
+def poll_events(options: argparse.Namespace, reviewer: Reviewer | None, polls: dict[Pull, Poll], clock: Clock) -> tuple[list[str], list[float]]:
     lines: list[str] = []
     wake: list[float] = []
 
     for pull, poll in polls.items():
+        if poll.snapshot.state == OPEN:
+            resolve_settled_threads(pull, poll, clock)
+
         if reviewer and poll.snapshot.state == OPEN:
             found, due = reviewer.step(pull, poll.snapshot)
             lines += [f"{pull.label}: {text}" for text in found]
             wake += [] if due is None else [due]
-            poll.absorbed = {item.identifier for item in reviewer.notices(poll.snapshot)}
+            poll.absorbed = {item.revision for item in reviewer.notices(poll.snapshot)}
 
         lines += [f"{pull.label}: {text}" for text in pull_events(options, poll)]
 
@@ -925,7 +993,7 @@ def watch(options: argparse.Namespace, clock: Clock) -> int:
 
     while True:
         polls = take_polls(options, baselines, clock)
-        lines, wake = poll_events(options, reviewer, polls)
+        lines, wake = poll_events(options, reviewer, polls, clock)
         upcoming = {pull: poll.upcoming for pull, poll in polls.items()}
         baselines.update(upcoming)
 
