@@ -2,10 +2,13 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
+import subprocess
 from typing import Any
 
-from agent_hooks import event, gh, repository, shell
+from agent_hooks import event, repository, shell
 
+GH_TIMEOUT_SECONDS = 3
 NO_BRANCH_PUSH_FLAGS = {"--tags", "--delete", "-d", "--dry-run", "-n", "--mirror", "--all", "--branches", "--prune"}
 WATCH = "Keep watching it for CI, conflicts and review feedback with the watch-pr skill until it is merged or closed."
 
@@ -22,7 +25,7 @@ def is_pushed(directory: str, remote: str, source: str, branch: str) -> bool:
 
 
 def refspec_branch(directory: str, remote: str, refspec: str) -> str:
-    source, destination = shell.split_refspec(refspec)
+    source, _, destination = refspec.removeprefix("+").partition(":")
 
     if not source:
         return ""
@@ -40,11 +43,10 @@ def refspec_branch(directory: str, remote: str, refspec: str) -> str:
 
 
 def upstream_branch(directory: str) -> str:
-    push_target = repository.git(directory, "rev-parse", "--symbolic-full-name", "@{push}")
-    remote_prefix, _, branch = push_target.removeprefix("refs/remotes/").partition("/")
+    _, branch = repository.push_destination(directory)
     head = repository.git(directory, "rev-parse", "--verify", "--quiet", "HEAD")
 
-    if not remote_prefix or not branch or not head:
+    if not branch or not head:
         return ""
 
     return branch if head == repository.git(directory, "rev-parse", "--verify", "--quiet", "@{push}") else ""
@@ -65,9 +67,22 @@ def pushed_branches(directory: str, push_arguments: list[str]) -> list[str]:
 
 
 def open_pull_request(directory: str, branch: str) -> str:
+    if not shutil.which("gh"):
+        return ""
+
     try:
-        pull_request = json.loads(gh.output(["pr", "view", branch, "--json", "state,url"], directory) or "{}")
-    except ValueError:
+        completed = subprocess.run(
+            ["gh", "pr", "view", branch, "--json", "state,url"],
+            cwd=directory,
+            env={**os.environ, "GH_PROMPT_DISABLED": "1"},
+            capture_output=True,
+            text=True,
+            timeout=GH_TIMEOUT_SECONDS,
+            stdin=subprocess.DEVNULL,
+            check=False,
+        )
+        pull_request = json.loads(completed.stdout) if completed.returncode == 0 else {}
+    except (OSError, subprocess.TimeoutExpired, ValueError):
         return ""
 
     is_open = isinstance(pull_request, dict) and pull_request.get("state") == "OPEN"
@@ -76,14 +91,12 @@ def open_pull_request(directory: str, branch: str) -> str:
 
 
 def push_context(command: shell.SimpleCommand, working_directory: str) -> str:
-    global_options, subcommand, push_arguments = shell.git_invocation(shell.without_redirects(command.words))
+    global_options, subcommand, push_arguments = shell.git_invocation(shell.without_redirects(command))
 
     if subcommand != "push":
         return ""
 
-    base = command.directory or working_directory
-    git_directory = global_options.value("-C")
-    directory = shell.resolve(base, git_directory, command.variables) if git_directory else base
+    directory = shell.git_directory(command.directory or working_directory, global_options, command.variables)
 
     if not directory or not os.path.isdir(directory):
         return ""
@@ -112,12 +125,11 @@ def pull_request_context(command: shell.SimpleCommand, output: str) -> str:
 
 
 def context(hook_event: dict[str, Any]) -> str:
-    command = str(hook_event.get("tool_input", {}).get("command", ""))
     response = hook_event.get("tool_response")
     output = str(response.get("stdout", "")) + str(response.get("stderr", "")) if isinstance(response, dict) else str(response or "")
-    working_directory = str(hook_event.get("cwd") or os.getcwd())
+    working_directory = event.working_directory(hook_event)
 
-    for simple_command in shell.commands(command, working_directory):
+    for simple_command in shell.nested_commands(event.command(hook_event), working_directory):
         if simple_command.name == "git":
             found = push_context(simple_command, working_directory)
         elif simple_command.name == "gh":

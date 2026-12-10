@@ -42,8 +42,8 @@ place_listed_public_repo_guards() {
   local list repository
   list="$(guarded_repositories_file)"
   [[ -f "$list" ]] || return 0
-  while IFS= read -r repository; do
+  while IFS= read -r repository <&3; do
     case "$repository" in '' | '#'*) continue ;; esac
-    place_public_repo_guard "$repository"
-  done <"$list"
+    place_public_repo_guard "$repository" </dev/null
+  done 3<"$list"
 }

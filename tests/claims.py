@@ -24,6 +24,8 @@ def check_ready() -> None:
         "The PR is ready to merge.": ["is ready"],
         "Ready for review.": ["Ready for review."],
         "Done and verified.": ["Done and verified."],
+        "I checked it before, and the migration is done.": ["is done"],
+        "Once you asked, I fixed it. The migration is done.": ["is done"],
     }
     statuses = [
         "The worktree is ready.",
@@ -32,6 +34,12 @@ def check_ready() -> None:
         "Your branch is ready. Next I write the test.",
         "Is it ready for review?",
         "Run `echo it's ready for review` to see it.",
+        'That stop-hook flag was about my wording ("Once either is done"), not unfinished work.',
+        "Once either is done, I'll approve the hold.",
+        "When the migration is done, the reset can run.",
+        "If the backfill is complete by then, I'll merge it.",
+        "I'll report back after the deploy is finished.",
+        "Wait until the suite is done before pushing.",
     ]
 
     for message, expected in claims.items():

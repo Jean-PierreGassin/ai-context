@@ -3,15 +3,18 @@
 from __future__ import annotations
 
 import http.server
+import importlib.util
 import json
 import os
 import pathlib
 import shutil
 import subprocess
+import sys
 import tempfile
 import threading
 import unittest
 
+sys.dont_write_bytecode = True
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
 SKILLS_ROOT = REPO_ROOT / "resources" / "payload" / ".agents" / "skills"
@@ -36,6 +39,26 @@ class SkillScriptsTests(unittest.TestCase):
 
     def tearDown(self) -> None:
         shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def test_prove_tests_recognises_test_paths_by_segment(self) -> None:
+        script = SKILLS_ROOT / "verify" / "scripts" / "prove-tests.py"
+        specification = importlib.util.spec_from_file_location("prove_tests", script)
+        prove_tests = importlib.util.module_from_spec(specification)
+        specification.loader.exec_module(prove_tests)
+        test_paths = [
+            "tests/test_app.py",
+            "packages/api/__tests__/client.js",
+            "spec/models/user_spec.rb",
+            "src/Feature/PricingTest.php",
+            "web/cart.spec.tsx",
+            "web/cart.test.mjs",
+            "lib/parse.test.cjs",
+            "cmd/run_test.go",
+        ]
+        other_paths = ["latest/app.py", "contest/entry.py", "src/attestation.py", "docs/testing.md", "web/spectrum.ts"]
+
+        self.assertEqual([path for path in test_paths if not prove_tests.is_test_path(path)], [])
+        self.assertEqual([path for path in other_paths if prove_tests.is_test_path(path)], [])
 
     def test_prove_tests_passes_when_trunk_fails_and_restores_files(self) -> None:
         repo = self.tmp / "repo-prove"
@@ -166,6 +189,86 @@ class SkillScriptsTests(unittest.TestCase):
         )
         self.assertEqual(bad.returncode, 1)
 
+    def write_claude_stub(self) -> pathlib.Path:
+        stub_bin = self.tmp / "bin"
+        stub_bin.mkdir()
+        claude = stub_bin / "claude"
+        context = json.dumps({"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": "Open notes.txt with Read first"}})
+        events = [
+            {"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "Bash", "input": {"command": "cat notes.txt"}}]}},
+            {"type": "user", "message": {"content": [{"type": "tool_result", "content": "first line"}]}},
+            {"type": "system", "subtype": "hook_response", "hook_name": "PostToolUse:Bash", "outcome": "success", "output": context, "stderr": ""},
+            {"type": "system", "subtype": "hook_response", "hook_name": "Stop", "outcome": "success", "output": '{"systemMessage": "Checks passed"}', "stderr": "quiet hook"},
+            {"type": "system", "subtype": "hook_response", "hook_name": "SessionStart:startup", "outcome": "error", "output": "", "stderr": "node missing"},
+            {"type": "system", "subtype": "thinking_tokens", "estimated_tokens": 50},
+        ]
+        claude.write_text(
+            "#!/usr/bin/env python3\n"
+            "import json, os, sys, time\n"
+            "state = os.environ['XDG_STATE_HOME']\n"
+            f"json.dump({{'path': os.environ['PATH'], 'state': state, 'state_exists': os.path.isdir(state), 'cwd': os.getcwd(), 'arguments': sys.argv[1:]}}, open({str(self.tmp / 'record.json')!r}, 'w'))\n"
+            "time.sleep(float(os.environ.get('STUB_SLEEP', '0')))\n"
+            f"print('\\n'.join(json.dumps(event) for event in {events!r}))\n"
+            "sys.exit(int(os.environ.get('STUB_EXIT', '0')))\n"
+        )
+        claude.chmod(0o755)
+        (self.tmp / "settings.json").write_text("{}\n")
+
+        return stub_bin
+
+    def run_verify_hook(self, path: str, *options: str, env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
+        script = SKILLS_ROOT / "verify" / "scripts" / "verify-hook.py"
+        command = [sys.executable, str(script), "--settings", str(self.tmp / "settings.json"), *options, "--", "Show notes.txt"]
+
+        return run(command, cwd=self.tmp, env={"PATH": path, **(env or {})})
+
+    def test_verify_hook_keeps_the_caller_path_and_isolates_state(self) -> None:
+        tools_bin = self.tmp / "tools"
+        tools_bin.mkdir()
+        caller_path = os.pathsep.join([str(self.write_claude_stub()), str(tools_bin), os.environ["PATH"]])
+        caller_state = self.tmp / "caller-state"
+
+        passed = self.run_verify_hook(caller_path, "--expect-output", "first line", env={"XDG_STATE_HOME": str(caller_state)})
+
+        self.assertEqual(passed.returncode, 0, passed.stdout + passed.stderr)
+        received = json.loads((self.tmp / "record.json").read_text())
+        self.assertEqual(received["path"], caller_path)
+        self.assertTrue(received["state_exists"])
+        self.assertNotEqual(received["state"], str(caller_state))
+        self.assertFalse(os.path.exists(received["state"]))
+        self.assertFalse(os.path.exists(received["cwd"]))
+        self.assertEqual(received["arguments"][-1], "Show notes.txt")
+        self.assertIn("--include-hook-events", received["arguments"])
+        self.assertFalse(caller_state.exists())
+
+    def test_verify_hook_shows_hook_context_and_failures(self) -> None:
+        path = os.pathsep.join([str(self.write_claude_stub()), os.environ["PATH"]])
+
+        shown = self.run_verify_hook(path, "--expect-output", "Open notes.txt with Read first")
+
+        self.assertEqual(shown.returncode, 0, shown.stdout + shown.stderr)
+        self.assertIn("cat notes.txt", shown.stdout)
+        self.assertIn("PostToolUse:Bash context: Open notes.txt with Read first", shown.stdout)
+        self.assertIn("Stop message: Checks passed", shown.stdout)
+        self.assertIn("SessionStart:startup error: node missing", shown.stdout)
+        self.assertNotIn("quiet hook", shown.stdout)
+        self.assertNotIn("thinking_tokens", shown.stdout)
+        self.assertEqual(self.run_verify_hook(path, "--expect-output", "permissionDecision").returncode, 1)
+
+    def test_verify_hook_reports_claude_failures(self) -> None:
+        path = os.pathsep.join([str(self.write_claude_stub()), os.environ["PATH"]])
+        failed = self.run_verify_hook(path, env={"STUB_EXIT": "3"})
+        slow = self.run_verify_hook(path, "--timeout", "1", env={"STUB_SLEEP": "5"})
+        absent = self.run_verify_hook(str(self.tmp / "empty"))
+
+        self.assertEqual(failed.returncode, 1)
+        self.assertIn("claude exited with 3", failed.stderr)
+        self.assertEqual(slow.returncode, 1)
+        self.assertIn("did not finish within 1 seconds", slow.stderr)
+        self.assertEqual(absent.returncode, 1)
+        self.assertIn("claude is not on PATH", absent.stderr)
+        self.assertNotIn("Traceback", failed.stderr + slow.stderr + absent.stderr)
+
     def test_diff_and_pr_context(self) -> None:
         repo = self.tmp / "repo-pr"
         repo.mkdir()
@@ -179,8 +282,13 @@ class SkillScriptsTests(unittest.TestCase):
         (repo / "a.txt").write_text("two\n")
         subprocess.run(["git", "commit", "-am", "update a"], cwd=repo, check=True, capture_output=True)
 
+        stub_bin = self.tmp / "stub-bin"
+        stub_bin.mkdir()
+        (stub_bin / "gh").write_text("#!/bin/sh\necho '[]'\n")
+        (stub_bin / "gh").chmod(0o755)
+        hermetic = {"PATH": f"{stub_bin}{os.pathsep}{os.environ['PATH']}", "XDG_STATE_HOME": str(self.tmp / "state")}
         diff_script = SKILLS_ROOT / "review-code" / "scripts" / "diff-context.py"
-        diff_res = run(["python3", str(diff_script), "main"], cwd=repo)
+        diff_res = run(["python3", str(diff_script), "main"], cwd=repo, env=hermetic)
         self.assertEqual(diff_res.returncode, 0, diff_res.stderr)
         self.assertIn("Range: main...HEAD", diff_res.stdout)
         self.assertIn("update a", diff_res.stdout)

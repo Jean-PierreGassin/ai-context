@@ -40,13 +40,9 @@ def gh_action(command: shell.SimpleCommand) -> tuple[str, ...]:
     return tuple(command.words[1:GH_ACTION_END])
 
 
-def heredoc_bodies(command_line: str) -> list[str]:
-    return [heredoc.body for heredoc in shell.split_heredocs(command_line)[1]]
-
-
 def file_texts(command: shell.SimpleCommand, path: str, area: str, kind: str, command_line: str) -> list[Block]:
     if path == STDIN:
-        return [Block(area + " " + kind, body) for body in heredoc_bodies(command_line)]
+        return [Block(area + " " + kind, body) for body in shell.heredoc_bodies(command_line)]
 
     resolved = shell.resolve(command.directory, path, command.variables)
 
@@ -58,8 +54,8 @@ def file_texts(command: shell.SimpleCommand, path: str, area: str, kind: str, co
 
 
 def option_texts(area: str, kind: str, value: str, command_line: str) -> list[Block]:
-    if shell.HEREDOC_PLACEHOLDER.search(value):
-        return [Block(area + " " + kind, value), *[Block(area + " " + kind, body) for body in heredoc_bodies(command_line)]]
+    if shell.HEREDOC_WORD in value:
+        return [Block(area + " " + kind, value), *[Block(area + " " + kind, body) for body in shell.heredoc_bodies(command_line)]]
 
     if "$(" in value:
         raise UnreadableError("The " + area + " " + kind + " is built by a command, so it cannot be checked. Write it to a file in an earlier command, pass the file, then retry.")
@@ -99,7 +95,7 @@ def gh_repository(command: shell.SimpleCommand, arguments: shell.Arguments) -> s
 def gh_target(command: shell.SimpleCommand, command_line: str) -> Target:
     _, text_options = GH_COMMANDS[gh_action(command)]
     options_with_values = frozenset({*text_options, *FILE_OPTIONS, *REPOSITORY_OPTIONS, *OTHER_OPTIONS_WITH_VALUES})
-    arguments = shell.parse_arguments(shell.without_redirects(command.words)[GH_ACTION_END:], options_with_values)
+    arguments = shell.parse_arguments(shell.without_redirects(command)[GH_ACTION_END:], options_with_values)
     is_gist = command.words[1] == "gist"
     repository = "" if is_gist else gh_repository(command, arguments)
 
@@ -107,10 +103,8 @@ def gh_target(command: shell.SimpleCommand, command_line: str) -> Target:
 
 
 def push_target(command: shell.SimpleCommand, working_directory: str, follows_history_change: bool) -> Target | None:
-    global_options, _, push_arguments = shell.git_invocation(shell.without_redirects(command.words))
-    base = command.directory or working_directory
-    git_directory = global_options.value("-C")
-    directory = shell.resolve(base, git_directory, command.variables) if git_directory else base
+    global_options, _, push_arguments = shell.git_invocation(shell.without_redirects(command))
+    directory = shell.git_directory(command.directory or working_directory, global_options, command.variables)
 
     if not directory or not os.path.isdir(directory):
         return None
@@ -128,7 +122,7 @@ def push_target(command: shell.SimpleCommand, working_directory: str, follows_hi
 def targets(command_line: str, working_directory: str) -> Iterator[Target]:
     follows_history_change = False
 
-    for command in shell.commands(command_line, working_directory):
+    for command in shell.nested_commands(command_line, working_directory):
         if command.name == "git":
             subcommand = shell.git_invocation(command.words)[1]
             target = push_target(command, working_directory, follows_history_change) if subcommand == "push" else None

@@ -8,7 +8,7 @@
       "expectations": [
         "Creates the worktree with the project's script and waits until it reports ready before starting the agent",
         "Briefs the agent to work only in the worktree's absolute path, start no further agents, send questions to this session, and commit without pushing",
-        "Labels the agent `ABC-311 <what it does>`, not the branch name"
+        "Labels the agent `ABC-311 - <Area> - <what it does>`, not the branch name"
       ]
     },
     {
@@ -54,7 +54,17 @@
       "category": "normal",
       "prompt": "A terminal multiplexer is running on this machine. Dispatch ABC-412, a multi-day migration rework I'll want to watch and take over now and then.",
       "expectations": [
-        "Starts an interactive agent in its own terminal session rather than a background subagent"
+        "Starts an interactive agent in its own terminal tab rather than a background subagent",
+        "Opens the tab in a terminal session labelled with the area alone, not with the task or the ticket"
+      ]
+    },
+    {
+      "id": "rex-tabs-through-the-helper",
+      "category": "regression",
+      "prompt": "Rex is running. Dispatch ABC-211 and ABC-212, two fixes in the same repository, as agents I can watch.",
+      "expectations": [
+        "Opens each agent with the skill's `agent-tab.py` script, giving the worktree, the tab label and the agent command",
+        "Never runs `rex new` to open an agent"
       ]
     }
   ]

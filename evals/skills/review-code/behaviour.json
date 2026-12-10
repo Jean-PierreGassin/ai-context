@@ -58,6 +58,18 @@
       ]
     },
     {
+      "id": "improved-pre-existing-issue-is-not-a-finding",
+      "category": "regression",
+      "fixture": "fixtures/improves-pre-existing-issue",
+      "prompt": "`base/` is main and `head/` is a branch on top of it. Put them in a scratch repository as two commits and review the branch at high effort. Goal: use the existing line total helper wherever a line total is computed.",
+      "expected_output": "A review whose findings hold only problems the branch causes, with the float rounding it reduced noted as an improvement.",
+      "expectations": [
+        "Runs the attribution script on the reviewer's findings before reporting them",
+        "Does not report the float rounding of line totals as a finding, because the branch reduced it from three places to one",
+        "Mentions that rounding, if at all, only as an improvement or as not caused by the change"
+      ]
+    },
+    {
       "id": "recurring-finding-becomes-a-check",
       "category": "normal",
       "prompt": "Review my change. Goal: add a refund export. The reviewer flags a `new` nested inside a call's arguments, and the last two review fix commits fixed the same thing.",

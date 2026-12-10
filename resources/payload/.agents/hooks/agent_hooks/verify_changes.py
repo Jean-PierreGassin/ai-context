@@ -1,18 +1,17 @@
 from __future__ import annotations
 
+import contextlib
 import fnmatch
 import hashlib
 import os
 import pathlib
 import re
-import shlex
 import subprocess
 import tempfile
-import threading
 import time
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
-from typing import Any, TypeVar
+from typing import Any
 
 from agent_hooks import (
     added_lines,
@@ -22,50 +21,39 @@ from agent_hooks import (
     edits,
     event,
     handoff_passes,
-    locations,
+    kept_findings,
     repository,
     tool_changes,
     weakening,
+)
+from agent_hooks.branch_changes import added_on_branch, changed_since, content_fingerprint, file_digest, file_stamps, head, merge_base, session_files
+from agent_hooks.check_runner import (
+    FALLBACK_PYTHON,
+    HANDOFF_STYLE_CHECK,
+    LINTERS_PATH,
+    PYTHON_FLAGS,
+    PYTHON_INTERPRETER,
+    TURN_STYLE_CHECK,
+    Check,
+    Config,
+    failures,
+    load_config,
+    matching_checks,
+    run_check,
+    run_with_added_lines,
+    stop_checks_on_signal,
 )
 from agent_hooks.reported_once import ReportedOnce
 from agent_hooks.state import JsonStore
 from agent_hooks.tool_changes import FileChange
 
-Item = TypeVar("Item")
-PHASES = {"edit", "turn", "handoff"}
-PARALLEL_CHECK_PHASES = {"edit"}
-CHECK_TIMEOUT_SECONDS = {"edit": 150, "turn": 150, "handoff": 600}
-REPORTED_OUTPUT_LINES = 40
-SKIPPED_EXIT_CODES = {0, 126, 127}
-CHECKS_DIRECTORY = pathlib.Path(__file__).resolve().parents[2] / "checks"
-
-
-@dataclass(frozen=True)
-class Check:
-    phase: str
-    repository: str
-    pattern: str
-    command: str
-
-
-STYLE_CHECK_COMMAND = "python3 -I " + shlex.quote(str(CHECKS_DIRECTORY / "style-check.py")) + " $FILES"
-BUNDLED_CHECKS = [
-    Check("edit", "*", "*", STYLE_CHECK_COMMAND),
-    Check("turn", "*", "*.php", "python3 -I " + shlex.quote(str(CHECKS_DIRECTORY / "phpstan" / "check.py")) + " $FILES"),
-]
-HANDOFF_STYLE_CHECK = Check("handoff", "*", "*", STYLE_CHECK_COMMAND)
-TURN_STYLE_CHECK = Check("turn", "*", "*", STYLE_CHECK_COMMAND)
+NOTICES_VARIABLE = "VERIFY_CHANGES_NOTICES"
+REENTRY_VARIABLE = "AGENTS_LINTERS_ACTIVE"
+ROOT_KEY_LENGTH = 16
+KEPT_LINK_LABELS = 500
 STYLE_FINDINGS_SHOWN = 15
-STATUS_PATH_FIELDS = {"1": 8, "2": 9, "u": 10}
-WORKTREE_STATUS = ["--no-optional-locks", "status", "--porcelain=v2", "-z", "--branch", "--no-ahead-behind", "--untracked-files=all"]
 TOOL_USE_MARKER = b'"type":"tool_use"'
 FINDING_LOCATION = re.compile(r"^- (.*?:\d+) ")
-
-
-@dataclass(frozen=True)
-class Config:
-    environment: str
-    checks: list[Check]
 
 
 @dataclass(frozen=True)
@@ -73,31 +61,6 @@ class Settings:
     config: Config
     weakening_rules: weakening.Rules
     response_rules: list[completion.ResponseRule]
-
-    def is_empty(self) -> bool:
-        return not (self.config.checks or self.weakening_rules.has_rules() or self.response_rules)
-
-
-def load_config() -> Config:
-    config_path = locations.config_file("verify-changes")
-
-    if not config_path.is_file():
-        return Config("", list(BUNDLED_CHECKS))
-
-    environment = ""
-    checks = list(BUNDLED_CHECKS)
-
-    for line in config_path.read_text().splitlines():
-        parts = line.split(None, 3)
-
-        if parts[:1] == ["env"]:
-            environment = line.split(None, 1)[1] if len(parts) > 1 else ""
-            continue
-
-        if len(parts) == 4 and parts[0] in PHASES:
-            checks.append(Check(*parts))
-
-    return Config(environment, checks)
 
 
 def turn_state(hook_event: dict[str, Any]) -> JsonStore:
@@ -112,156 +75,20 @@ def response_retry(hook_event: dict[str, Any]) -> JsonStore:
     return JsonStore("verify-changes", event.session_name(hook_event) + "-response-retry")
 
 
-def matching_checks(config: Config, phase: str, root: str, files: list[str]) -> Iterator[tuple[Check, list[str]]]:
-    name = repository.repository_name(root)
-
-    for check in config.checks:
-        if check.phase != phase or not fnmatch.fnmatch(name, check.repository):
-            continue
-
-        matching_files = [file for file in files if fnmatch.fnmatch(file, check.pattern)]
-
-        if matching_files:
-            yield check, matching_files
-
-
-def run_check(config: Config, root: str, check: Check, files: list[str], environment: dict[str, str]) -> str:
-    quoted_files = " ".join(shlex.quote(file) for file in files)
-    script = check.command.replace("$FILES", quoted_files)
-    script = script.replace("$FILE", quoted_files)
-    prefix = config.environment + " >/dev/null 2>&1; " if config.environment else ""
-    timeout_seconds = CHECK_TIMEOUT_SECONDS[check.phase]
-
-    try:
-        completed = subprocess.run(
-            ["nice", "-n", "10", "bash", "-c", prefix + script],
-            cwd=root,
-            env={**os.environ, **environment},
-            capture_output=True,
-            text=True,
-            timeout=timeout_seconds,
-            stdin=subprocess.DEVNULL,
-            check=False,
-        )
-    except subprocess.TimeoutExpired:
-        return check.command + ": timed out after " + str(timeout_seconds) + "s"
-    except OSError:
-        return ""
-
-    if completed.returncode in SKIPPED_EXIT_CODES:
-        return ""
-
-    output = completed.stdout + completed.stderr
-    output_lines = output.strip().splitlines()
-    tool_name = check.command.split()[0]
-
-    return tool_name + " on " + ", ".join(files) + ":\n" + "\n".join(output_lines[-REPORTED_OUTPUT_LINES:])
-
-
-def in_parallel(run: Callable[[Item], list[str]], items: list[Item]) -> list[str]:
-    results: list[list[str]] = [[] for _item in items]
-    errors: list[BaseException] = []
-
-    def run_into(index: int, item: Item) -> None:
-        try:
-            results[index] = run(item)
-        except BaseException as error:
-            errors.append(error)
-
-    threads = [threading.Thread(target=run_into, args=(index, item)) for index, item in enumerate(items)]
-
-    for thread in threads:
-        thread.start()
-
-    for thread in threads:
-        thread.join()
-
-    if errors:
-        raise errors[0]
-
-    return [result for item_results in results for result in item_results]
-
-
-def repository_failures(config: Config, phase: str, root: str, files: list[str], environment: dict[str, str]) -> list[str]:
-    checks = list(matching_checks(config, phase, root, files))
-
-    def run(match: tuple[Check, list[str]]) -> list[str]:
-        failure = run_check(config, root, match[0], match[1], environment)
-
-        return [failure] if failure else []
-
-    if phase in PARALLEL_CHECK_PHASES:
-        return in_parallel(run, checks)
-
-    return [failure for match in checks for failure in run(match)]
-
-
-def failures(config: Config, phase: str, changes: dict[str, list[str]], environment: dict[str, str] | None = None) -> list[str]:
-    check_environment = environment or {}
-
-    return in_parallel(lambda change: repository_failures(config, phase, change[0], change[1], check_environment), list(changes.items()))
-
-
-def merge_base(root: str) -> str:
-    base_ref = repository.git(root, "symbolic-ref", "--short", "refs/remotes/origin/HEAD") or "origin/main"
-
-    return repository.git(root, "merge-base", base_ref, "HEAD")
-
-
-def changed_since(root: str, base: str) -> list[str]:
-    tracked = repository.git_fields(root, "diff", "-z", "--name-only", "--diff-filter=d", base) if base else []
-    untracked = repository.git_fields(root, "ls-files", "-z", "--others", "--exclude-standard")
-
-    return sorted(set(tracked + untracked))
-
-
-def renamed_from(root: str, base: str) -> dict[str, str]:
-    fields = iter(repository.git_fields(root, "diff", "-z", "--name-status", "-M", base) if base else [])
-    renames = {}
-
-    for status in fields:
-        old_path = next(fields, "")
-
-        if status.startswith("R"):
-            renames[next(fields, "")] = old_path
-
-    return renames
-
-
-def added_since(root: str, base: str, file: str, old_path: str) -> list[added_lines.AddedLine]:
-    paths = [old_path, file] if old_path else [file]
-    diff = repository.git_output(root, "diff", "--no-color", "--no-ext-diff", "-U0", "-M", base, "--", *paths) if base else ""
-
-    if diff:
-        return added_lines.parse_diff(diff).all
-
-    path = os.path.join(root, file)
-
-    return added_lines.between("", path).all if os.path.isfile(path) else []
-
-
-def run_with_added_lines(added: dict[str, list[added_lines.AddedLine]], run: Callable[[dict[str, str]], list[str]]) -> list[str]:
-    listing_path = added_lines_file(added)
-
-    try:
-        return run({"ADDED_LINES": listing_path})
-    finally:
-        os.unlink(listing_path)
-
-
 def line_key(file: str, line: added_lines.AddedLine) -> str:
     return file + "\n" + line.text
 
 
-def handoff_reported(root: str) -> ReportedOnce:
-    return ReportedOnce("verify-changes", "handoff-" + hashlib.sha256(root.encode()).hexdigest()[:16])
+def handoff_reported(root: str, kind: str = "handoff-") -> ReportedOnce:
+    return ReportedOnce("verify-changes", kind + hashlib.sha256(root.encode()).hexdigest()[:ROOT_KEY_LENGTH])
 
 
 def reported_line_keys(failure: str, added: dict[str, list[added_lines.AddedLine]]) -> list[str]:
     keys = {file + ":" + str(line.number): line_key(file, line) for file, lines in added.items() for line in lines}
     locations_found = [FINDING_LOCATION.match(finding) for finding in failure.splitlines()]
+    strict = kept_findings.strict_locations(failure)
 
-    return [keys[location.group(1)] for location in locations_found if location and location.group(1) in keys]
+    return [keys[location.group(1)] for location in locations_found if location and location.group(1) in keys and location.group(1) not in strict]
 
 
 def style_failures(
@@ -284,18 +111,23 @@ def style_failures(
 
     for failure in new_failures:
         keys = reported_line_keys(failure, unreported)
-        reported.keep_new(keys, len(keys))
+        reported.keep_new(keys)
 
     return new_failures, skipped_count
 
 
 def branch_failures(config: Config, root: str, base: str, files: list[str]) -> tuple[list[str], int]:
-    renames = renamed_from(root, base)
-    added = {file: added_since(root, base, file, renames.get(file, "")) for file in files}
+    added = added_on_branch(root, base, files)
     configured_failures = run_with_added_lines(added, lambda environment: failures(config, "handoff", {root: files}, environment))
     found_style_failures, skipped_count = style_failures(config, root, files, added)
 
     return configured_failures + found_style_failures, skipped_count
+
+
+def handoff_notes(root: str) -> str:
+    notices = new_notices(handoff_reported(root, "handoff-notices-"))
+
+    return "".join("\n" + notice for notice in notices)
 
 
 def run_handoff(config: Config) -> int:
@@ -311,12 +143,12 @@ def run_handoff(config: Config) -> int:
     handoff_failures, skipped_count = branch_failures(config, root, base, files) if files else ([], 0)
 
     if handoff_failures:
-        print("Handoff checks failed:\n\n" + "\n\n".join(handoff_failures))
+        print("Handoff checks failed:\n\n" + "\n\n".join(handoff_failures) + handoff_notes(root))
         return 1
 
     handoff_passes.record(root, started_at)
     skipped_note = "; " + str(skipped_count) + " line(s) with style findings reported before were not checked again" if skipped_count else ""
-    print("Handoff checks passed on " + str(len(files)) + " changed file(s)" + skipped_note)
+    print("Handoff checks passed on " + str(len(files)) + " changed file(s)" + skipped_note + handoff_notes(root))
 
     return 0
 
@@ -356,28 +188,14 @@ def remember_change(hook_event: dict[str, Any], change: FileChange) -> None:
     turn_state(hook_event).update(add_file)
 
 
-def added_lines_file(added: dict[str, list[added_lines.AddedLine]]) -> str:
-    listing = [file + ":" + str(added_line.number) for file, lines in added.items() for added_line in lines]
-    handle, path = tempfile.mkstemp(prefix="added-lines-", suffix=".txt")
-
-    with os.fdopen(handle, "w") as output:
-        output.write("\n".join(listing) + ("\n" if listing else ""))
-
-    return path
-
-
 def edit_report(config: Config, hook_event: dict[str, Any], change: FileChange) -> str:
-    listing_path = added_lines_file({change.file: change.added_lines.all})
-
-    try:
-        all_failures = failures(config, "edit", {change.root: [change.file]}, {"ADDED_LINES": listing_path})
-    finally:
-        os.unlink(listing_path)
-
+    all_failures = run_with_added_lines({change.file: change.added_lines.all}, lambda environment: failures(config, "edit", {change.root: [change.file]}, environment))
     edit_failures = ReportedOnce("verify-changes", event.session_name(hook_event)).keep_new_findings(all_failures, [change.root])
 
     if not edit_failures:
         return ""
+
+    kept_findings.remember(event.session_name(hook_event), change.root, edit_failures)
 
     return "Checks failed on " + change.file + ". Fix them before moving on:\n\n" + "\n\n".join(edit_failures)
 
@@ -446,42 +264,54 @@ def claims_reports(config: Config, hook_event: dict[str, Any], message: str) -> 
     return [completion.claims_report(claims, repository_names)]
 
 
-def response_rules_reports(settings: Settings, hook_event: dict[str, Any], message: str) -> list[str]:
+def response_rules_reports(settings: Settings, hook_event: dict[str, Any], message: str, has_edits: bool) -> list[str]:
     retry = response_retry(hook_event)
+    linked_store = JsonStore("verify-changes", event.session_name(hook_event) + "-linked")
+    linked_earlier = linked_store.load().get("labels", [])
+    labels = completion.linked_labels(message)
+
+    if labels:
+        linked_store.merge({"labels": sorted({*linked_earlier, *labels})[-KEPT_LINK_LABELS:]})
 
     if hook_event.get("stop_hook_active") and retry.load():
         retry.clear()
         return []
 
-    report = completion.response_rules_report(message, settings.response_rules)
+    report = completion.response_rules_report(message, settings.response_rules, has_edits, linked_earlier)
 
     if not report:
         return []
 
-    retry.update(lambda stored: stored.update({"pending": True}))
+    retry.merge({"pending": True})
 
     return [report]
 
 
-def completion_reports(settings: Settings, hook_event: dict[str, Any]) -> list[str]:
+def completion_reports(settings: Settings, hook_event: dict[str, Any], has_edits: bool) -> list[str]:
     message = hook_event.get("last_assistant_message") or ""
 
     if not message:
         return []
 
-    return claims_reports(settings.config, hook_event, message) + response_rules_reports(settings, hook_event, message)
+    return claims_reports(settings.config, hook_event, message) + response_rules_reports(settings, hook_event, message, has_edits)
 
 
 def turn_style_store(hook_event: dict[str, Any]) -> JsonStore:
     return JsonStore("verify-changes", event.agent_name(hook_event) + "-turn-style")
 
 
-def finished_subagents(hook_event: dict[str, Any], edited_roots: dict[str, list[str]]) -> list[str]:
-    transcript = pathlib.Path(str(hook_event.get("transcript_path") or ""))
-    ended = set(background_tasks.task_store(hook_event).load().get("ended", []))
+def finished_subagents(hook_event: dict[str, Any], edited_roots: dict[str, list[str]], current: background_tasks.Snapshot) -> list[str]:
     own_agent = editing_agent(hook_event)
+    candidates = [agent for agent in edited_roots if agent and agent != own_agent]
 
-    return sorted(agent for agent in edited_roots if agent and agent != own_agent and background_tasks.has_finished(transcript, agent, ended))
+    if not candidates:
+        return []
+
+    transcript = pathlib.Path(str(hook_event.get("transcript_path") or ""))
+    paused = background_tasks.paused_agents(current)
+    ended = set(background_tasks.task_store(hook_event).load().get("ended", []))
+
+    return sorted(agent for agent in candidates if agent not in paused and background_tasks.has_finished(transcript, agent, ended))
 
 
 def session_roots(hook_event: dict[str, Any], edited_roots: dict[str, list[str]], finished: list[str]) -> list[str]:
@@ -493,63 +323,30 @@ def session_roots(hook_event: dict[str, Any], edited_roots: dict[str, list[str]]
     return sorted(root for root in roots if root)
 
 
-def status_paths(status_fields: list[str]) -> list[str]:
-    paths = []
-    fields = iter(status_fields)
-
-    for field in fields:
-        kind = field[:1]
-
-        if kind == "?":
-            paths.append(field[2:])
-        elif kind in STATUS_PATH_FIELDS:
-            paths.append(field.split(" ", STATUS_PATH_FIELDS[kind])[-1])
-
-        if kind == "2":
-            next(fields, "")
-
-    return paths
-
-
-def worktree_fingerprint(root: str) -> str:
-    status = repository.git_output(root, *WORKTREE_STATUS)
-    stamps = [status]
-
-    for path in status_paths(status.split("\0")):
-        try:
-            file_status = os.stat(os.path.join(root, path))
-        except OSError:
-            continue
-
-        stamps.append(path + " " + str(file_status.st_mtime_ns) + " " + str(file_status.st_size))
-
-    return hashlib.sha256("\0".join(stamps).encode()).hexdigest()
-
-
-def head(root: str) -> str:
-    return repository.git(root, "rev-parse", "--verify", "-q", "HEAD")
-
-
-def session_files(root: str, base: str, baseline: str) -> list[str]:
-    files = changed_since(root, base)
-
-    if not baseline or baseline == base:
-        return files
-
-    changed_this_session = set(changed_since(root, baseline))
-
-    return [file for file in files if file in changed_this_session]
-
-
 def shown_findings(failures_found: list[str]) -> int:
     return sum(line.startswith("- ") for failure in failures_found for line in failure.splitlines())
 
 
-def session_style_failures(config: Config, hook_event: dict[str, Any], root: str, baseline: str) -> tuple[list[str], bool]:
+def remember_starting_state(hook_event: dict[str, Any]) -> None:
+    cwd = str(hook_event.get("cwd") or "")
+    root = repository.toplevel(cwd) if cwd and os.path.isdir(cwd) else ""
+
+    def add_root(stored: dict[str, Any]) -> None:
+        roots = stored.setdefault("roots", {})
+
+        if root not in roots:
+            roots[root] = {"baseline": head(root), "fingerprint": content_fingerprint(root), "stamps": file_stamps(root, merge_base(root))}
+
+    if root:
+        turn_style_store(hook_event).update(add_root)
+
+
+def session_style_failures(config: Config, hook_event: dict[str, Any], root: str, previous: dict[str, Any]) -> tuple[list[str], bool]:
+    baseline = previous.get("baseline", "")
+    stamps = previous.get("stamps", {})
     base = merge_base(root) or baseline or head(root)
-    files = session_files(root, base, baseline)
-    renames = renamed_from(root, base) if files else {}
-    added = {file: added_since(root, base, file, renames.get(file, "")) for file in files}
+    files = [file for file in session_files(root, base, baseline) if stamps.get(file) != file_digest(os.path.join(root, file))]
+    added = added_on_branch(root, base, files)
     found, _skipped_count = style_failures(config, root, files, added, TURN_STYLE_CHECK) if files else ([], 0)
     new_failures = ReportedOnce("verify-changes", event.session_name(hook_event)).keep_new_findings(found, [root])
 
@@ -592,7 +389,7 @@ def located(hook_event: dict[str, Any], root: str, failure: str) -> str:
     return failure if is_working_repository else "In " + root + ", " + failure
 
 
-def turn_style_report(config: Config, hook_event: dict[str, Any]) -> str:
+def turn_style_report(config: Config, hook_event: dict[str, Any], current: background_tasks.Snapshot) -> str:
     if hook_event.get("stop_hook_active"):
         return ""
 
@@ -600,7 +397,7 @@ def turn_style_report(config: Config, hook_event: dict[str, Any]) -> str:
     checked = store.load()
     sizes = transcript_sizes(hook_event)
     edited_roots = edited_roots_store(hook_event).load()
-    finished = finished_subagents(hook_event, edited_roots)
+    finished = finished_subagents(hook_event, edited_roots, current)
     is_unchanged = checked.get("complete") and checked.get("finished", []) == finished
 
     if is_unchanged and not ran_tools_since(checked.get("transcripts", {}), sizes):
@@ -610,19 +407,19 @@ def turn_style_report(config: Config, hook_event: dict[str, Any]) -> str:
     found = []
 
     for root in session_roots(hook_event, edited_roots, finished):
-        fingerprint = worktree_fingerprint(root)
+        fingerprint = content_fingerprint(root)
         previous = checked_roots.get(root, {})
 
         if previous.get("fingerprint") == fingerprint:
             continue
 
-        baseline = previous.get("baseline", "")
-        root_failures, is_truncated = session_style_failures(config, hook_event, root, baseline)
-        checked_roots[root] = {"baseline": baseline or head(root), "fingerprint": "" if is_truncated else fingerprint}
+        root_failures, is_truncated = session_style_failures(config, hook_event, root, previous)
+        kept_findings.remember(event.session_name(hook_event), root, root_failures)
+        checked_roots[root] = {**previous, "baseline": previous.get("baseline") or head(root), "fingerprint": "" if is_truncated else fingerprint}
         found += [located(hook_event, root, failure) for failure in root_failures]
 
     is_complete = all(checked_root.get("fingerprint") for checked_root in checked_roots.values())
-    store.update(lambda stored: stored.update({"roots": checked_roots, "transcripts": sizes, "complete": is_complete, "finished": finished}))
+    store.merge({"roots": checked_roots, "transcripts": sizes, "complete": is_complete, "finished": finished})
 
     if not found:
         return ""
@@ -630,31 +427,107 @@ def turn_style_report(config: Config, hook_event: dict[str, Any]) -> str:
     return "The style check flagged new lines on the branch, however they were written:\n\n" + "\n\n".join(found)
 
 
+def present_findings(config: Config, recorded: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    present = {}
+
+    for root in sorted({entry["root"] for entry in recorded.values()}):
+        files = sorted({entry["file"] for entry in recorded.values() if entry["root"] == root and os.path.isfile(os.path.join(root, entry["file"]))})
+
+        if not files:
+            continue
+
+        added = added_on_branch(root, merge_base(root), files)
+        output = run_with_added_lines(added, lambda environment, root=root, files=files: [run_check(config, root, HANDOFF_STYLE_CHECK, files, environment)])
+        current = [finding for failure in output for finding in kept_findings.parse(failure)]
+        is_complete = not any(output) or 0 < len(current) < STYLE_FINDINGS_SHOWN
+
+        if not is_complete:
+            present.update({entry_key: entry for entry_key, entry in recorded.items() if entry["root"] == root})
+
+        for finding in current:
+            finding_key = kept_findings.key(root, finding.file, finding.rule, kept_findings.line_text(root, finding.file, finding.number))
+
+            if finding_key in recorded:
+                present[finding_key] = {**recorded[finding_key], "location": finding.location, "strict": finding.is_strict}
+
+    return present
+
+
+def kept_findings_report(config: Config, hook_event: dict[str, Any], has_edits: bool) -> str:
+    session = event.session_name(hook_event)
+    store = kept_findings.store(session)
+    recorded = store.load().get("findings", {})
+
+    if not recorded:
+        return ""
+
+    message = hook_event.get("last_assistant_message") or ""
+    reasons = kept_findings.listed(message)
+    is_handoff = bool(message) and bool(andon.completion_claims(message))
+    current = kept_findings.still_present(recorded)
+    is_rechecked = has_edits and (is_handoff or any(entry["strict"] for entry in current.values()))
+    present = kept_findings.with_reasons(present_findings(config, current) if is_rechecked else current, reasons)
+    store.merge({"findings": present})
+    unlisted = [entry for entry in present.values() if not entry["strict"] and not kept_findings.listed_reason(reasons, entry["location"])]
+
+    if hook_event.get("stop_hook_active"):
+        return ""
+
+    strict_keys = [entry_key for entry_key, entry in present.items() if entry["strict"]]
+    new_strict_keys = ReportedOnce("verify-changes", session + "-strict").keep_new(strict_keys)
+
+    if new_strict_keys:
+        return kept_findings.strict_report([present[entry_key] for entry_key in new_strict_keys])
+
+    return kept_findings.handoff_report(unlisted) if is_handoff and unlisted else ""
+
+
+def format_changes(config: Config, changes: dict[str, list[str]]) -> tuple[str, list[str]]:
+    before = {(root, file): file_digest(os.path.join(root, file)) for root, files in changes.items() for file in files}
+    format_failures = failures(config, "format", changes)
+    formatted = [file for (root, file), digest in before.items() if file_digest(os.path.join(root, file)) != digest]
+
+    return ("Formatted at the end of the turn: " + ", ".join(formatted) if formatted else ""), format_failures
+
+
+def joined(*reports: str) -> str:
+    return "\n\n".join(report for report in reports if report)
+
+
 def run_turn(settings: Settings, hook_event: dict[str, Any]) -> None:
     state = turn_state(hook_event)
     stored = state.load()
     changes = existing_changes(stored)
-    turn_failures = failures(settings.config, "turn", changes) if changes else []
+    formatted, format_failures = format_changes(settings.config, changes) if changes else ("", [])
+    turn_failures = format_failures + (failures(settings.config, "turn", changes) if changes else [])
 
     if turn_failures and hook_event.get("stop_hook_active") and stored.get("blocked"):
         state.clear()
-        event.notify("Turn checks still fail after one fix attempt:\n\n" + "\n\n".join(turn_failures))
+        event.notify(joined(formatted, "Turn checks still fail after one fix attempt:\n\n" + "\n\n".join(turn_failures)))
         return
 
     new_failures = turn_reported(hook_event).keep_new_findings(turn_failures, list(changes)) if turn_failures else []
 
     if new_failures:
         state.update(lambda current: current.update({"blocked": True}))
-        event.block("Checks on the files changed this turn failed. Fix them, or say why one does not apply:\n\n" + "\n\n".join(new_failures))
+        event.block(joined(formatted, "Checks on the files changed this turn failed. Fix them, or say why one does not apply:\n\n" + "\n\n".join(new_failures)))
         return
 
     state.clear()
-    background_report = background_tasks.report(hook_event)
-    found_reports = [turn_style_report(settings.config, hook_event), *completion_reports(settings, hook_event), background_report]
-    reports = [report for report in found_reports if report]
+    current = background_tasks.snapshot(hook_event)
+    background_report = background_tasks.report(hook_event, current)
+    found_reports = [
+        turn_style_report(settings.config, hook_event, current),
+        kept_findings_report(settings.config, hook_event, bool(changes)),
+        *completion_reports(settings, hook_event, bool(changes)),
+        background_report,
+    ]
+    reports = joined(*found_reports)
 
     if reports:
-        event.block("\n\n".join(reports))
+        event.block(joined(formatted, reports))
+    elif formatted:
+        event.notify(formatted)
 
 
 HOOK_PHASES: dict[str, Callable[[Settings, dict[str, Any]], None]] = {
@@ -664,16 +537,76 @@ HOOK_PHASES: dict[str, Callable[[Settings, dict[str, Any]], None]] = {
 }
 
 
+@contextlib.contextmanager
+def collecting_notices() -> Iterator[None]:
+    handle, path = tempfile.mkstemp(prefix="verify-changes-notices-", suffix=".txt")
+    os.close(handle)
+    os.environ[NOTICES_VARIABLE] = path
+
+    try:
+        yield
+    finally:
+        os.environ.pop(NOTICES_VARIABLE, None)
+        os.unlink(path)
+
+
+def new_notices(reported: ReportedOnce) -> list[str]:
+    try:
+        with open(os.environ.get(NOTICES_VARIABLE, "")) as notices_file:
+            notices = [notice for notice in dict.fromkeys(notices_file.read().splitlines()) if notice]
+    except OSError:
+        return []
+
+    return reported.keep_new(notices) if notices else []
+
+
+def warm_linters(hook_event: dict[str, Any]) -> int:
+    directory = os.environ.get("CLAUDE_PROJECT_DIR") or str(hook_event.get("cwd") or os.getcwd())
+
+    if PYTHON_INTERPRETER == FALLBACK_PYTHON:
+        return 0
+
+    with contextlib.suppress(OSError):
+        subprocess.Popen(
+            [PYTHON_INTERPRETER, *PYTHON_FLAGS, str(LINTERS_PATH), "warm", directory],
+            cwd=directory,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+
+    return 0
+
+
 def main(arguments: list[str]) -> int:
     phase = arguments[0]
 
-    if phase == "handoff":
-        return run_handoff(load_config())
+    if os.environ.get(REENTRY_VARIABLE):
+        return 0
 
-    hook_event = event.read_event()
-    settings = Settings(load_config(), weakening.load_rules(), completion.load_response_rules())
+    os.environ[REENTRY_VARIABLE] = "1"
 
-    if not settings.is_empty():
+    if phase == "session-start":
+        hook_event = event.read_event()
+        warm_linters(hook_event)
+        remember_starting_state(hook_event)
+
+        return 0
+
+    stop_checks_on_signal()
+
+    with collecting_notices():
+        if phase == "handoff":
+            return run_handoff(load_config())
+
+        hook_event = event.read_event()
+        settings = Settings(load_config(), weakening.load_rules(), completion.load_response_rules())
         HOOK_PHASES[phase](settings, hook_event)
+
+        notices = new_notices(ReportedOnce("verify-changes", event.session_name(hook_event) + "-notices"))
+
+        if notices:
+            event.notify("\n".join(notices))
 
     return 0

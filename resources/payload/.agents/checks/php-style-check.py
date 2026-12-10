@@ -1,10 +1,13 @@
 from __future__ import annotations
 
-import os
+import importlib
 import re
-import subprocess
 import sys
 from collections import defaultdict
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+check_support = importlib.import_module("check_support")
 
 ANNOTATION = r"@(param|var|return|phpstan|psalm|template|extends|implements|use|mixin|property|method|throws)\b"
 LINE_COMMENT = re.compile(r"^\s*(//|#(?!\[)|/\*(?!\*))")
@@ -15,8 +18,39 @@ HEREDOC = re.compile(r"<<<\s*(['\"]?)(\w+)\1[ \t]*\n.*?\n[ \t]*\2\b", re.DOTALL)
 CHAINED_LINKS = re.compile(r"->\w+\((?:[^()]|\([^()]*\))*\)->")
 PROPERTY_THEN_CALL = re.compile(r"(?:\$\w+|\))(?:\??->\w+){2,}\s*\(")
 NEW_AFTER_COMMA = re.compile(r",\s*new\s")
-NEW_IN_ARGUMENTS = re.compile(r"\(\s*new\s")
-SOLE_SIMPLE_NEW = re.compile(r"\(\s*new\s+[\w\\]+\(\s*[\w$:>'\".-]*\s*\)\s*\)")
+NEW_KEYWORD = re.compile(r"\bnew\s")
+SOLE_SIMPLE_NEW = re.compile(r"\(\s*new\s+[\w\\]+(?:\(\s*[\w$:>'\".-]*\s*\))?\s*\)")
+TOKEN_BEFORE_PAREN = re.compile(r"([\w\\]+|[)\]])\s*$")
+NON_CALL_KEYWORDS = {
+    "and",
+    "array",
+    "case",
+    "catch",
+    "clone",
+    "echo",
+    "else",
+    "elseif",
+    "fn",
+    "for",
+    "foreach",
+    "function",
+    "if",
+    "include",
+    "instanceof",
+    "list",
+    "match",
+    "new",
+    "or",
+    "print",
+    "require",
+    "return",
+    "switch",
+    "throw",
+    "use",
+    "while",
+    "xor",
+    "yield",
+}
 CONTROL_BLOCK = re.compile(r"^\s*(if|foreach|for|while|switch|try|do)\b\s*[({]")
 STRING_LITERAL = re.compile(r"\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*'")
 MAXIMUM_LINE_LENGTH = 120
@@ -63,23 +97,6 @@ BOOLEAN_DECLARATION = re.compile(r"\bbool\s+\$(\w+)")
 BOOLEAN_NAME = re.compile(r"(is|has|can|should|was|will)([A-Z0-9_]|$)")
 
 
-def added_line_numbers() -> dict[str, set[int]]:
-    numbers: dict[str, set[int]] = defaultdict(set)
-    listing_path = os.environ.get("ADDED_LINES", "")
-
-    if not listing_path:
-        return numbers
-
-    with open(listing_path) as listing:
-        for entry in listing.read().splitlines():
-            path, _, number = entry.rpartition(":")
-
-            if path and number.isdigit():
-                numbers[path].add(int(number))
-
-    return numbers
-
-
 def top_level_commas(text: str) -> int:
     depth = 0
     commas = 0
@@ -93,23 +110,53 @@ def top_level_commas(text: str) -> int:
 
 def has_argument_after_open_paren(text: str) -> bool:
     plain_text = STRING_LITERAL.sub('""', text)
+    open_positions = open_parens_before(plain_text, len(plain_text))
+
+    return bool(open_positions) and plain_text[open_positions[-1] + 1 :].strip() not in ("", ",")
+
+
+def open_parens_before(text: str, end: int) -> list[int]:
     open_positions: list[int] = []
 
-    for position, character in enumerate(plain_text):
+    for position, character in enumerate(text[:end]):
         if character == "(":
             open_positions.append(position)
 
         if character == ")" and open_positions:
             open_positions.pop()
 
-    return bool(open_positions) and plain_text[open_positions[-1] + 1 :].strip() not in ("", ",")
+    return open_positions
+
+
+def is_call_paren(text: str, position: int) -> bool:
+    token = TOKEN_BEFORE_PAREN.search(text[:position])
+
+    if not token:
+        return False
+
+    word = token.group(1)
+
+    return word in (")", "]") or (word.lower() not in NON_CALL_KEYWORDS and not word[0].isdigit())
+
+
+def is_nested_new(text: str, position: int) -> bool:
+    open_positions = open_parens_before(text, position)
+    calls = [index for index in open_positions if is_call_paren(text, index)]
+
+    if not calls:
+        return False
+
+    is_direct_argument = calls[-1] == open_positions[-1]
+
+    return not (is_direct_argument and SOLE_SIMPLE_NEW.match(text[calls[-1] :]))
 
 
 def nested_new_finding(line: str) -> str:
     if NEW_AFTER_COMMA.search(line):
         return "new inside a multi-argument list (hoist it)"
 
-    nested = [match for match in NEW_IN_ARGUMENTS.finditer(line) if not SOLE_SIMPLE_NEW.match(line[match.start() :])]
+    plain_line = STRING_LITERAL.sub('""', line)
+    nested = [match for match in NEW_KEYWORD.finditer(plain_line) if is_nested_new(plain_line, match.start())]
 
     return "new inside an argument list (hoist it unless it is the sole, simple argument)" if nested else ""
 
@@ -161,14 +208,12 @@ def string_body_line_numbers(source: str) -> set[int]:
     numbers = set()
 
     def mark(start: int, end: int) -> None:
-        first = source.count("\n", 0, start) + 1
-        last = source.count("\n", 0, end) + 1
-        numbers.update(range(first + 1, last + 1))
+        numbers.update(range(line_number_at(source, start) + 1, line_number_at(source, end) + 1))
 
     def blank_heredoc(match: re.Match[str]) -> str:
         mark(match.start(), match.end())
 
-        return re.sub(r"[^\n]", " ", match.group(0))
+        return check_support.blank(match)
 
     without_heredocs = HEREDOC.sub(blank_heredoc, source)
 
@@ -229,7 +274,7 @@ def single_line_calls(pattern: re.Pattern[str], code: str) -> list[tuple[str, st
     calls = []
 
     for call in pattern.finditer(code):
-        closing = matching_parenthesis(code, call.end() - 1)
+        closing = matching_close(code, call.end() - 1, "(", ")")
 
         if closing != -1:
             calls.append((call.group(1), code[call.end() : closing]))
@@ -276,10 +321,7 @@ def expression_findings(line: str, path: str) -> list[str]:
 
 
 def code_only(source: str) -> str:
-    def blank(match: re.Match[str]) -> str:
-        return re.sub(r"[^\n]", " ", match.group(0))
-
-    return COMMENT_OR_STRING.sub(blank, source)
+    return COMMENT_OR_STRING.sub(check_support.blank, source)
 
 
 def function_bodies(code: str) -> list[tuple[int, int, int]]:
@@ -289,7 +331,7 @@ def function_bodies(code: str) -> list[tuple[int, int, int]]:
         opening = code.find("{", declaration.end())
         semicolon = code.find(";", declaration.end())
         is_bodiless = semicolon != -1 and (opening == -1 or semicolon < opening)
-        closing = -1 if is_bodiless or opening == -1 else matching_brace(code, opening)
+        closing = -1 if is_bodiless or opening == -1 else matching_close(code, opening, "{", "}")
 
         if closing != -1:
             bodies.append((declaration.start(), opening, closing))
@@ -297,16 +339,7 @@ def function_bodies(code: str) -> list[tuple[int, int, int]]:
     return bodies
 
 
-def matching_brace(code: str, opening: int) -> int:
-    depth = 0
-
-    for position in range(opening, len(code)):
-        depth += (code[position] == "{") - (code[position] == "}")
-
-        if depth == 0:
-            return position
-
-    return -1
+matching_close = check_support.matching_close
 
 
 def innermost_body(bodies: list[tuple[int, int, int]], position: int) -> tuple[int, int, int]:
@@ -331,8 +364,7 @@ def return_count_findings(path: str, source: str, numbers: set[int]) -> list[str
         touched = any(body[0] <= offset <= body[2] for offset in added_offsets)
 
         if body[0] != -1 and touched and count > MAXIMUM_RETURNS:
-            line_number = source.count("\n", 0, body[0]) + 1
-            findings.append(f"{path}:{line_number} function with {count} returns, more than {MAXIMUM_RETURNS}")
+            findings.append(f"{path}:{line_number_at(source, body[0])} function with {count} returns, more than {MAXIMUM_RETURNS}")
 
     return findings
 
@@ -354,23 +386,10 @@ def pest_scaffold_findings(path: str, lines: list[str], numbers: set[int]) -> li
     ]
 
 
-def is_tracked(path: str) -> bool:
-    directory, name = os.path.split(os.path.abspath(path))
-
-    try:
-        listing = subprocess.run(["git", "-C", directory, "ls-files", "--error-unmatch", "--", name], capture_output=True, check=False)
-    except OSError:
-        return True
-
-    return listing.returncode == 0
-
-
 def strict_types_findings(path: str, source: str, lines: list[str], numbers: set[int]) -> list[str]:
-    is_whole_file_added = bool(lines) and all(number in numbers for number, line in enumerate(lines, start=1) if line.strip())
-    is_new_file = is_whole_file_added and not is_tracked(path)
     needs_declaration = source.startswith("<?php") and not path.endswith(".blade.php") and not STRICT_TYPES.search(source)
 
-    return [f"{path}:1 new file without declare(strict_types=1)"] if is_new_file and needs_declaration else []
+    return [f"{path}:1 new file without declare(strict_types=1)"] if needs_declaration and check_support.is_new_file(path, lines, numbers) else []
 
 
 def signature_spans(code: str, name_pattern: str = r"\w+") -> list[tuple[str, int, int]]:
@@ -381,24 +400,12 @@ def signature_spans(code: str, name_pattern: str = r"\w+") -> list[tuple[str, in
             continue
 
         opening = declaration.end() - 1
-        closing = matching_parenthesis(code, opening)
+        closing = matching_close(code, opening, "(", ")")
 
         if closing != -1:
             spans.append((declaration.group(1), opening, closing))
 
     return spans
-
-
-def matching_parenthesis(code: str, opening: int) -> int:
-    depth = 0
-
-    for position in range(opening, len(code)):
-        depth += (code[position] == "(") - (code[position] == ")")
-
-        if depth == 0:
-            return position
-
-    return -1
 
 
 def throwable_parameter_findings(path: str, source: str, code: str, numbers: set[int]) -> list[str]:
@@ -433,7 +440,9 @@ def action_findings(path: str, source: str, code: str, numbers: set[int]) -> lis
             findings.append(f"{path}:{first} {injected} Actions injected (more than {MAXIMUM_INJECTED_ACTIONS}, move the orchestration to the caller)")
 
     for declaration, opening, closing in function_bodies(code):
-        if not NAMED_FUNCTION.match(code, declaration) or NAMED_FUNCTION.match(code, declaration).group(1) != "execute":
+        function = NAMED_FUNCTION.match(code, declaration)
+
+        if not function or function.group(1) != "execute":
             continue
 
         for call in LOG_CALL.finditer(code, opening, closing):
@@ -502,13 +511,9 @@ def file_findings(path: str, numbers: set[int]) -> list[str]:
 
 
 def main() -> int:
-    numbers = added_line_numbers()
-    findings = [finding for path in sys.argv[1:] for finding in file_findings(path, numbers.get(path, set()))]
+    numbers = check_support.added_line_numbers()
 
-    if findings:
-        print("Fix each, or keep it and say why the rule does not apply:\n- " + "\n- ".join(findings[:15]))
-
-    return 1 if findings else 0
+    return check_support.report([finding for path in sys.argv[1:] for finding in file_findings(path, numbers.get(path, set()))])
 
 
 if __name__ == "__main__":

@@ -42,7 +42,7 @@ run_check() {
   mkdir -p "$(dirname -- "$file")"
   printf '%b' "$content" >"$file"
   awk -v path="$file" '{ print path ":" NR }' "$file" >"$temporary_root/added"
-  ADDED_LINES="$temporary_root/added" python3 -I "$check" "$@" "$file" || true
+  ADDED_LINES="$temporary_root/added" python3 -I -B "$check" "$@" "$file" || true
 }
 
 run_check_lines() {
@@ -56,7 +56,7 @@ run_check_lines() {
     printf '%s:%s\n' "$file" "$number" >>"$temporary_root/added"
   done
 
-  ADDED_LINES="$temporary_root/added" python3 -I "$check" "$file" || true
+  ADDED_LINES="$temporary_root/added" python3 -I -B "$check" "$file" || true
 }
 
 output="$(run_check guard.ts 'export function total(items: number[]): number {\n  if (items.length === 0) return 0;\n\n  if (items.length === 1) {\n    return items[0];\n  }\n\n  return items.reduce((sum, item) => sum + item, 0);\n}\n')"
@@ -138,7 +138,7 @@ expect_absent 'a new script with strict mode is silent' 'strict.bash' "$output"
 output="$(run_check_lines old.sh '#!/usr/bin/env bash\necho "start"\necho "more"\n' '3')"
 expect_absent 'an existing script is left alone' 'old.sh' "$output"
 
-output="$(ADDED_LINES=/dev/null python3 -I "$check" "$temporary_root/gone.ts" 2>&1 || true)"
+output="$(ADDED_LINES=/dev/null python3 -I -B "$check" "$temporary_root/gone.ts" 2>&1 || true)"
 expect_absent 'a deleted file does not crash' 'Traceback' "$output"
 
 if ((failures > 0)); then

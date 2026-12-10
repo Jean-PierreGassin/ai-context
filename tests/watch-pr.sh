@@ -19,6 +19,7 @@ export GH_STUB_OPEN="$temporary_root/open-branches"
 export GH_STUB_MODE=normal
 export GH_STUB_CALLS="$gh_calls"
 export GIT_CONFIG_GLOBAL="$temporary_root/gitconfig"
+export XDG_STATE_HOME="$temporary_root/state"
 export GIT_AUTHOR_NAME=Test GIT_AUTHOR_EMAIL=test@example.com GIT_COMMITTER_NAME=Test GIT_COMMITTER_EMAIL=test@example.com
 
 mkdir -p "$stub_bin" "$bare_bin"
@@ -72,9 +73,9 @@ expect() {
 }
 
 run() {
-  local command="$1" cwd="${2:-$project}" output
+  local command="$1" cwd="${2:-$project}" executed="${3:-$1}" output
 
-  output="$(cd "$cwd" && bash -c "$command" 2>&1 || true)"
+  output="$(cd "$cwd" && bash -c "$executed" 2>&1 || true)"
   jq -nc --arg cwd "$cwd" --arg command "$command" --arg output "$output" \
     '{session_id: "test", cwd: $cwd, hook_event_name: "PostToolUse", tool_name: "Bash", tool_input: {command: $command}, tool_response: {stdout: $output, stderr: "", interrupted: false}}' \
     | PATH="$stub_bin:$PATH" sh "$hook"
@@ -97,6 +98,8 @@ expect 'a push after cd adds context' 'watch-pr' "$(run "cd $project && git push
 
 commit 'elsewhere work'
 expect 'a push with -C adds context' 'watch-pr' "$(run "git -C $project push" "$temporary_root")"
+commit 'more elsewhere work'
+expect 'repeated git -C options resolve in turn' 'watch-pr' "$(run "git -C $project -C . push" "$temporary_root")"
 
 commit 'wrapped work'
 expect 'a push under timeout adds context' 'watch-pr' "$(run 'timeout 60 git push')"
@@ -159,6 +162,15 @@ expect 'marking a pull request ready adds context' 'watch-pr' "$(
 expect 'other commands are silent' '^$' "$(
   jq -nc --arg cwd "$project" '{cwd: $cwd, tool_name: "Bash", tool_input: {command: "gh pr view 8 && git status"}, tool_response: {stdout: "", stderr: ""}}' | sh "$hook"
 )"
+
+commit 'xargs work'
+expect 'a push through xargs -I adds context' 'watch-pr' "$(run 'echo once | xargs -I {} git push')"
+commit 'sudo work'
+expect 'a push through sudo -u adds context' 'watch-pr' "$(run 'sudo -u builder git push' "$project" 'git push')"
+commit 'env work'
+expect 'a push through env -u adds context' 'watch-pr' "$(run 'env -u LANG git push')"
+commit 'command work'
+expect 'a push through command adds context' 'watch-pr' "$(run 'command git push')"
 
 if ((failures > 0)); then
   exit 1

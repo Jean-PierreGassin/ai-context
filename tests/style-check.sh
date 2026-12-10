@@ -10,6 +10,10 @@ readonly temporary_root
 trap 'rm -rf "$temporary_root"' EXIT
 
 readonly check="$repository_root/resources/payload/.agents/checks/style-check.py"
+export XDG_CACHE_HOME="$temporary_root/cache"
+export AGENTS_LINTERS=off
+export XDG_CONFIG_HOME="$temporary_root/config"
+mkdir -p "$XDG_CONFIG_HOME/agents"
 
 failures=0
 
@@ -44,12 +48,18 @@ for file in Order.php guard.ts notes.md; do
 done >"$temporary_root/added"
 
 status=0
-output="$(ADDED_LINES="$temporary_root/added" python3 -I "$check" "$temporary_root/Order.php" "$temporary_root/guard.ts" "$temporary_root/notes.md")" || status=$?
+output="$(ADDED_LINES="$temporary_root/added" python3 -I -B "$check" "$temporary_root/Order.php" "$temporary_root/guard.ts" "$temporary_root/notes.md")" || status=$?
 
 expect 'a php change gets the php rules' 'Order.php:5 forceFill' "$output"
 expect 'a script change gets the script rules' 'guard.ts:1 if without braces' "$output"
 expect_absent 'a file type without rules is skipped' 'notes.md' "$output"
 expect 'findings share one header' '^Fix each, or keep it' "$output"
+
+printf 'strict forceFill\n' >"$XDG_CONFIG_HOME/agents/style-check"
+output="$(ADDED_LINES="$temporary_root/added" python3 -I -B "$check" "$temporary_root/Order.php" "$temporary_root/guard.ts")" || true
+expect 'a finding of a strict rule has no keep option' $'cannot be kept:\n- [^\n]*Order.php:5 forceFill' "$output"
+expect 'other findings can still be kept' $'^Fix each, or keep it[^\n]*\n- [^\n]*guard.ts:1 if without braces' "$output"
+rm "$XDG_CONFIG_HOME/agents/style-check"
 
 if ((status != 1)); then
   printf 'FAIL findings exit 1: got %s\n' "$status" >&2
@@ -57,7 +67,7 @@ if ((status != 1)); then
 fi
 
 status=0
-output="$(ADDED_LINES="$temporary_root/added" python3 -I "$check" "$temporary_root/notes.md")" || status=$?
+output="$(ADDED_LINES="$temporary_root/added" python3 -I -B "$check" "$temporary_root/notes.md")" || status=$?
 expect_absent 'no findings print nothing' '.' "$output"
 
 if ((status != 0)); then
@@ -76,7 +86,7 @@ for file in src/utils/dates.ts app/Services/Billing.php services/billing/invoice
 done >"$temporary_root/added"
 printf '%s:2\n' "$temporary_root/src/helpers/old.ts" >>"$temporary_root/added"
 
-output="$(ADDED_LINES="$temporary_root/added" python3 -I "$check" "$temporary_root/src/utils/dates.ts" "$temporary_root/app/Services/Billing.php" "$temporary_root/services/billing/invoice.ts" "$temporary_root/src/helpers/old.ts" || true)"
+output="$(ADDED_LINES="$temporary_root/added" python3 -I -B "$check" "$temporary_root/src/utils/dates.ts" "$temporary_root/app/Services/Billing.php" "$temporary_root/services/billing/invoice.ts" "$temporary_root/src/helpers/old.ts" || true)"
 expect 'a new file in a utils folder is flagged' 'utils/dates.ts:1 new file in a utils/services/common/helpers folder' "$output"
 expect 'a new file in a Services folder is flagged' 'Services/Billing.php:1 new file in a utils/services/common/helpers folder' "$output"
 expect_absent 'a services folder above the parent is silent' 'invoice.ts' "$output"
@@ -128,7 +138,7 @@ for file in flagged.rs clean.rs flagged.go clean.go generated.go data.json; do
   awk -v path="$temporary_root/code/$file" '{ print path ":" NR }' "$temporary_root/code/$file"
 done >"$temporary_root/added"
 
-output="$(ADDED_LINES="$temporary_root/added" python3 -I "$check" "$temporary_root"/code/* || true)"
+output="$(ADDED_LINES="$temporary_root/added" python3 -I -B "$check" "$temporary_root"/code/* || true)"
 expect 'a comment in Rust is flagged' 'flagged.rs:2 comment' "$output"
 expect 'a doc comment in Rust is flagged' 'flagged.rs:6 comment' "$output"
 expect 'a trailing comment in Go is flagged' 'flagged.go:4 comment' "$output"
@@ -140,8 +150,16 @@ expect_absent 'Rust and Go get no script-only rules' 'ternary|braces' "$output"
 
 printf 'package main\n\nfunc pick(ready bool) int {\n\tif ready {\n\t\treturn 1\n\t} else {\n\t\treturn 0\n\t}\n}\n' >"$temporary_root/code/pick.go"
 awk -v path="$temporary_root/code/pick.go" '{ print path ":" NR }' "$temporary_root/code/pick.go" >"$temporary_root/added"
-output="$(ADDED_LINES="$temporary_root/added" python3 -I "$check" "$temporary_root/code/pick.go" || true)"
+output="$(ADDED_LINES="$temporary_root/added" python3 -I -B "$check" "$temporary_root/code/pick.go" || true)"
 expect 'the structure rules run on every code file' 'pick.go:6 else after an early exit' "$output"
+
+printf 'if (ready) return;\n' >"$temporary_root/guard.ts"
+printf '%s:1\n' "$temporary_root/guard.ts" >"$temporary_root/added"
+older_python='import runpy, sys; sys.version_info = (3, 9, 6); sys.argv = sys.argv[1:]; runpy.run_path(sys.argv[0], run_name="__main__")'
+output="$(ADDED_LINES="$temporary_root/added" python3 -I -B -c "$older_python" "$check" "$temporary_root/guard.ts" 2>&1 || true)"
+expect 'a Python older than 3.11 still runs the regex rules' 'guard.ts:1 if without braces' "$output"
+expect 'a Python older than 3.11 says the linters were skipped' 'linters need Python 3.11 or newer' "$output"
+expect_absent 'a Python older than 3.11 does not crash' 'Traceback' "$output"
 
 if ((failures > 0)); then
   exit 1

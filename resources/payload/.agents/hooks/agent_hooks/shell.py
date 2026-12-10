@@ -5,50 +5,43 @@ import re
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 
-HEREDOC = re.compile(
-    r"<<(?P<dash>-)?[ \t]*(?P<escape>\\?)(?P<quote>['\"]?)(?P<delimiter>[^\s'\"<>|&;()]+)(?P=quote)(?P<rest>[^\n]*)\n"
-    r"(?P<body>.*?)\n(?(dash)\t*)(?P=delimiter)[ \t]*(?=\n|$)",
-    re.DOTALL,
-)
-HEREDOC_PLACEHOLDER = re.compile(r"__heredoc_(\d+)__")
+HEREDOC = re.compile(r"<<(-)?[ \t]*\\?(['\"]?)(\w+)\2([^\n]*)\n(.*?)\n(?(1)\t*)\3[ \t]*(?=\n|$)", re.DOTALL)
+HEREDOC_REST_GROUP = 4
+HEREDOC_BODY_GROUP = 5
+HEREDOC_WORD = "__heredoc__"
 VARIABLE = re.compile(r"\$\{?(\w+)\}?")
 ASSIGNMENT = re.compile(r"\w+=")
-COMMAND_SEPARATORS = {";", "&", "&&", "||", "|", "\n"}
 SUBSHELL_OPENERS = {"(", "$("}
 REDIRECTS = {"<", ">", ">>", "<<<", ">&", "<&", ">|"}
+RECURSIVE_FLAGS = {"-r", "-R", "--recursive"}
+WRAPPERS = {"command", "env", "time", "exec", "nohup", "sudo", "xargs", "timeout", "nice", "stdbuf", "caffeinate"}
 WRAPPER_OPTIONS_WITH_VALUES = {
-    "command": set(),
-    "env": {"-u", "--unset", "-C", "--chdir", "-S", "--split-string"},
-    "exec": {"-a"},
+    "xargs": {
+        "-I", "-J", "-L", "-n", "-P", "-s", "-E", "-d", "-a", "-R", "-S",
+        "--max-args", "--max-lines", "--max-procs", "--max-chars", "--delimiter", "--arg-file", "--process-slot-var",
+    },
+    "stdbuf": {"-i", "-o", "-e"},
+    "caffeinate": {"-t", "-w"},
+    "sudo": {"-u", "-g", "-C", "-D", "--chdir", "-h", "-p", "-R", "-r", "-T", "-t", "-U"},
+    "env": {"-u", "-C", "--chdir", "-P"},
+    "timeout": {"-s", "-k", "--signal", "--kill-after"},
     "nice": {"-n", "--adjustment"},
-    "nohup": set(),
-    "stdbuf": {"-i", "-o", "-e", "--input", "--output", "--error"},
-    "sudo": {"-u", "--user", "-g", "--group", "-D", "--chdir", "-h", "--host", "-p", "--prompt", "-r", "--role", "-t", "--type", "-U", "--other-user", "-C", "--close-from", "-T", "--command-timeout"},
-    "time": set(),
-    "timeout": {"-s", "--signal", "-k", "--kill-after"},
-    "xargs": {"-I", "-L", "-n", "-P", "-d", "-E", "-s", "-a"},
 }
-WRAPPER_OPERAND_COUNTS = {"timeout": 1}
+WRAPPER_OPERANDS = {"timeout": 1}
 DIRECTORY_OPTIONS = {"env": {"-C", "--chdir"}, "sudo": {"-D", "--chdir"}}
-COMMAND_PREFIXES = {"then", "do", "else", "elif", "if", "while", "until", "{", "!", *WRAPPER_OPTIONS_WITH_VALUES}
-DECLARATIONS = {"export", "local", "declare"}
-SHELLS = {"bash", "sh", "zsh", "dash", "ksh"}
+SHELLS = {"sh", "bash", "zsh", "dash"}
 SHELL_OPTIONS_WITH_VALUES = {"-o", "+o", "-O", "+O", "--rcfile", "--init-file"}
-GIT_OPTIONS_WITH_VALUES = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env"}
+SHELL_LETTERS_WITH_VALUES = {"o", "O"}
 PUSH_OPTIONS_WITH_VALUES = frozenset({"--repo", "--receive-pack", "--exec", "-o", "--push-option"})
+COMMAND_PREFIXES = {"then", "do", "else", "elif", "if", "while", "until", "{", "!", *WRAPPERS}
+DECLARATIONS = {"export", "local", "declare"}
+GIT_OPTIONS_WITH_VALUES = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env"}
 
 
 @dataclass(frozen=True)
 class Word:
     text: str
     quoted: bool
-    expands: bool = False
-
-
-@dataclass(frozen=True)
-class Heredoc:
-    body: str
-    expands: bool
 
 
 @dataclass(frozen=True)
@@ -59,19 +52,10 @@ class SimpleCommand:
     quoted: list[bool]
     assignments: list[str]
     variables: dict[str, str]
-    follows_pipe: bool
-    expanding: list[bool] = field(default_factory=list)
-    wrappers: list[str] = field(default_factory=list)
 
     @property
     def name(self) -> str:
-        return self.words[0].lower()
-
-    def line(self) -> str:
-        program = expand(self.program, self.variables) or self.program
-        arguments = ['""' if is_quoted else word for word, is_quoted in zip(self.words[1:], self.quoted[1:])]
-
-        return " ".join([*self.assignments, program, *arguments])
+        return self.words[0]
 
 
 @dataclass(frozen=True)
@@ -86,48 +70,52 @@ class Arguments:
         return found[-1] if found else ""
 
 
-@dataclass(frozen=True)
-class Prefixes:
-    assignments: list[str]
-    directory: str | None
-    wrappers: list[str]
+def without_heredocs(command: str) -> str:
+    previous = None
+
+    while previous != command:
+        previous = command
+        command = HEREDOC.sub(lambda heredoc: " " + HEREDOC_WORD + " " + heredoc.group(HEREDOC_REST_GROUP), command)
+
+    return command
 
 
-def split_heredocs(command: str) -> tuple[str, list[Heredoc]]:
-    heredocs: list[Heredoc] = []
+def heredoc_bodies(command: str) -> list[str]:
+    bodies: list[str] = []
 
-    def placeholder(heredoc: re.Match[str]) -> str:
-        body = heredoc.group("body")
-        is_literal = bool(heredoc.group("escape") or heredoc.group("quote"))
-        heredocs.append(Heredoc(body, not is_literal and any(character in body for character in "$`")))
+    def replaced(heredoc: re.Match[str]) -> str:
+        bodies.append(heredoc.group(HEREDOC_BODY_GROUP))
 
-        return " __heredoc_" + str(len(heredocs) - 1) + "__ " + heredoc.group("rest")
+        return " " + HEREDOC_WORD + " " + heredoc.group(HEREDOC_REST_GROUP)
 
     previous = None
 
     while previous != command:
         previous = command
-        command = HEREDOC.sub(placeholder, command)
+        command = HEREDOC.sub(replaced, command)
 
-    return command, heredocs
+    return bodies
 
 
-def quoted_text(command: str, start: int, has_escapes: bool) -> tuple[str, int, bool]:
+def split_refspec(refspec: str) -> tuple[str, str]:
+    source, _, destination = refspec.removeprefix("+").partition(":")
+
+    return source, destination
+
+
+def quoted_text(command: str, start: int, has_escapes: bool) -> tuple[str, int]:
     quote = command[start]
     text = []
     index = start + 1
-    expands = False
 
     while index < len(command) and command[index] != quote:
         if command[index] == "\\" and has_escapes and index + 1 < len(command):
             index += 1
-        elif quote == '"' and command[index] in "$`":
-            expands = True
 
         text.append(command[index])
         index += 1
 
-    return "".join(text), index + 1, expands
+    return "".join(text), index + 1
 
 
 def operator_at(command: str, index: int) -> str:
@@ -141,16 +129,15 @@ def operator_at(command: str, index: int) -> str:
 def tokens(command: str) -> Iterator[Word | str]:
     characters: list[str] = []
     is_quoted = False
-    expands = False
     index = 0
 
     def word() -> Iterator[Word]:
-        nonlocal characters, is_quoted, expands
+        nonlocal characters, is_quoted
 
         if characters or is_quoted:
-            yield Word("".join(characters), is_quoted, expands)
+            yield Word("".join(characters), is_quoted)
 
-        characters, is_quoted, expands = [], False, False
+        characters, is_quoted = [], False
 
     while index < len(command):
         character = command[index]
@@ -163,10 +150,9 @@ def tokens(command: str) -> Iterator[Word | str]:
             index += 2
         elif character in "'\"" or command.startswith("$'", index):
             is_ansi_c = character == "$"
-            text, index, quoted_expands = quoted_text(command, index + is_ansi_c, character == '"' or is_ansi_c)
+            text, index = quoted_text(command, index + is_ansi_c, character == '"' or is_ansi_c)
             characters.append(text)
             is_quoted = True
-            expands = expands or quoted_expands
         elif character == "#" and not characters and not is_quoted:
             index = command.find("\n", index) if "\n" in command[index:] else len(command)
         elif character in " \t\r":
@@ -177,13 +163,11 @@ def tokens(command: str) -> Iterator[Word | str]:
             yield operator
             index += len(operator)
         elif operator:
-            expands = expands or operator == "$("
             yield from word()
             yield operator
             index += len(operator)
         else:
             characters.append(character)
-            expands = expands or character in "$`"
             index += 1
 
     yield from word()
@@ -242,31 +226,8 @@ def remember_assignment(word: str, following_word: str, variables: dict[str, str
     variables[name] = expanded
 
 
-def without_wrapper_options(wrapper: str, words: list[Word], variables: dict[str, str], directory: str | None) -> str | None:
-    options_with_values = WRAPPER_OPTIONS_WITH_VALUES[wrapper]
-
-    while words and words[0].text.startswith("-") and words[0].text != "-":
-        option = words.pop(0).text
-
-        if option == "--":
-            break
-
-        name, separator, value = option.partition("=")
-
-        if name in options_with_values and not separator and words:
-            value = words.pop(0).text
-
-        if name in DIRECTORY_OPTIONS.get(wrapper, set()):
-            directory = resolve(directory, value, variables)
-
-    del words[: WRAPPER_OPERAND_COUNTS.get(wrapper, 0)]
-
-    return directory
-
-
-def without_prefixes(words: list[Word], variables: dict[str, str], directory: str | None) -> Prefixes:
+def without_prefixes(words: list[Word], variables: dict[str, str], directory: str | None) -> tuple[list[str], str | None]:
     assignments = []
-    wrappers = []
 
     while words and (words[0].text in COMMAND_PREFIXES or words[0].text in DECLARATIONS or ASSIGNMENT.match(words[0].text)):
         prefix = words.pop(0)
@@ -275,72 +236,59 @@ def without_prefixes(words: list[Word], variables: dict[str, str], directory: st
             assignments.append(prefix.text)
             remember_assignment(prefix.text, words[0].text if words else "", variables)
 
-        if prefix.text in WRAPPER_OPTIONS_WITH_VALUES:
-            wrappers.append(prefix.text)
+        if prefix.text in WRAPPERS:
             directory = without_wrapper_options(prefix.text, words, variables, directory)
 
-    return Prefixes(assignments, directory, wrappers)
+    return assignments, directory
 
 
-def shell_string(words: list[str]) -> str | None:
-    if os.path.basename(words[0]).lower() == "eval":
-        return " ".join(words[1:])
+def without_wrapper_options(wrapper: str, words: list[Word], variables: dict[str, str], directory: str | None) -> str | None:
+    while words and words[0].text.startswith("-"):
+        option = words.pop(0).text
 
-    if os.path.basename(words[0]).lower() not in SHELLS:
-        return None
+        if option not in WRAPPER_OPTIONS_WITH_VALUES.get(wrapper, ()) or not words:
+            continue
 
-    remaining = words[1:]
-    runs_string = False
+        value = words.pop(0).text
 
-    while remaining and remaining[0][:1] in "-+" and remaining[0] not in ("-", "--"):
-        option = remaining.pop(0)
+        if option in DIRECTORY_OPTIONS.get(wrapper, ()):
+            directory = resolve(directory, value, variables)
 
-        if option in SHELL_OPTIONS_WITH_VALUES and remaining:
-            remaining.pop(0)
-        elif not option.startswith("--") and "c" in option[1:]:
-            runs_string = True
+    del words[: WRAPPER_OPERANDS.get(wrapper, 0)]
 
-    return remaining[0] if runs_string and remaining else None
+    return directory
 
 
-def commands(command: str, directory: str | None = None, inherited: dict[str, str] | None = None) -> Iterator[SimpleCommand]:
-    variables = dict(os.environ if inherited is None else inherited)
+def commands(command: str, directory: str | None = None) -> Iterator[SimpleCommand]:
+    variables = dict(os.environ)
     location = Location(directory, None)
     saved_locations: list[tuple[str | None, str | None]] = []
     words: list[Word] = []
-    follows_pipe = False
 
     def finish() -> Iterator[SimpleCommand]:
-        prefixes = without_prefixes(words, variables, location.directory)
+        assignments, command_directory = without_prefixes(words, variables, location.directory)
         texts = [word.text for word in words]
-        inner = shell_string(texts) if texts else None
 
         if texts and texts[0] in ("cd", "pushd", "popd"):
             location.change(texts, variables)
-        elif inner is not None:
-            yield from commands(inner, prefixes.directory, variables)
         elif texts:
             yield SimpleCommand(
-                prefixes.directory,
+                command_directory,
                 texts[0],
-                [os.path.basename(texts[0]), *texts[1:]],
+                [os.path.basename(texts[0]).lower(), *texts[1:]],
                 [word.quoted for word in words],
-                prefixes.assignments,
+                assignments,
                 dict(variables),
-                follows_pipe,
-                [word.expands for word in words],
-                prefixes.wrappers,
             )
 
         words.clear()
 
-    for token in tokens(split_heredocs(command)[0]):
+    for token in tokens(without_heredocs(command)):
         if isinstance(token, Word) or token in REDIRECTS:
             words.append(token if isinstance(token, Word) else Word(token, False))
             continue
 
         yield from finish()
-        follows_pipe = token == "|"
 
         if token in SUBSHELL_OPENERS:
             saved_locations.append((location.directory, location.previous))
@@ -350,11 +298,64 @@ def commands(command: str, directory: str | None = None, inherited: dict[str, st
     yield from finish()
 
 
+def inline_script(command: SimpleCommand) -> str:
+    if command.name == "eval":
+        return " ".join(command.words[1:])
+
+    if command.name not in SHELLS:
+        return ""
+
+    remaining = command.words[1:]
+    runs_script = False
+
+    while remaining and remaining[0][:1] in ("-", "+") and remaining[0] not in ("-", "--"):
+        option = remaining.pop(0)
+        letters = "" if option.startswith("--") else option[1:]
+        runs_script = runs_script or (option.startswith("-") and "c" in letters)
+
+        if option in SHELL_OPTIONS_WITH_VALUES or SHELL_LETTERS_WITH_VALUES & set(letters):
+            del remaining[:1]
+
+    if remaining[:1] == ["--"]:
+        del remaining[:1]
+
+    return remaining[0] if runs_script and remaining else ""
+
+
+def nested_commands(command: str, directory: str | None = None) -> Iterator[SimpleCommand]:
+    for simple_command in commands(command, directory):
+        yield simple_command
+
+        script = inline_script(simple_command)
+
+        if script:
+            yield from nested_commands(script, simple_command.directory)
+
+
+def redirect_positions(command: SimpleCommand) -> list[int]:
+    positions: list[int] = []
+
+    for index, (word, is_quoted) in enumerate(zip(command.words, command.quoted)):
+        if word in REDIRECTS and not is_quoted and (not positions or positions[-1] != index - 1):
+            positions.append(index)
+
+    return positions
+
+
+def redirects(command: SimpleCommand) -> list[tuple[str, str]]:
+    return [(command.words[index], command.words[index + 1] if index + 1 < len(command.words) else "") for index in redirect_positions(command)]
+
+
+def without_redirects(command: SimpleCommand) -> list[str]:
+    skipped = {position + offset for position in redirect_positions(command) for offset in (0, 1)}
+
+    return [word for index, word in enumerate(command.words) if index not in skipped]
+
+
 def parse_arguments(
     arguments: list[str],
     options_with_values: frozenset[str] = frozenset(),
     attached_options: frozenset[str] = frozenset(),
-    digit_options: frozenset[str] = frozenset(),
     first_operand_ends_options: bool = False,
 ) -> Arguments:
     flags: set[str] = set()
@@ -378,7 +379,7 @@ def parse_arguments(
             if separator or (name in options_with_values and remaining):
                 values.setdefault(name, []).append(value if separator else remaining.pop(0))
         else:
-            short_options(argument[1:], remaining, flags, values, options_with_values, attached_options, digit_options)
+            short_options(argument[1:], remaining, flags, values, options_with_values, attached_options)
 
     return Arguments(flags, values, operands)
 
@@ -390,19 +391,11 @@ def short_options(
     values: dict[str, list[str]],
     options_with_values: frozenset[str],
     attached_options: frozenset[str],
-    digit_options: frozenset[str],
 ) -> None:
-    position = 0
-
-    while position < len(letters):
-        option = "-" + letters[position]
+    for position, letter in enumerate(letters):
+        option = "-" + letter
         rest = letters[position + 1 :]
         flags.add(option)
-
-        if option in digit_options:
-            digits = len(rest) - len(rest.lstrip("0123456789"))
-            position += 1 + digits
-            continue
 
         if option in attached_options or (option in options_with_values and rest):
             values.setdefault(option, []).append(rest)
@@ -412,8 +405,6 @@ def short_options(
             values.setdefault(option, []).append(remaining.pop(0))
             return
 
-        position += 1
-
 
 def git_invocation(words: list[str]) -> tuple[Arguments, str, list[str]]:
     global_options = parse_arguments(words[1:], frozenset(GIT_OPTIONS_WITH_VALUES), first_operand_ends_options=True)
@@ -422,20 +413,8 @@ def git_invocation(words: list[str]) -> tuple[Arguments, str, list[str]]:
     return global_options, subcommand, global_options.operands[1:]
 
 
-def without_redirects(words: list[str]) -> list[str]:
-    kept: list[str] = []
-    skips_next = False
+def git_directory(directory: str | None, global_options: Arguments, variables: dict[str, str]) -> str | None:
+    for named_directory in global_options.values.get("-C", []):
+        directory = resolve(directory, named_directory, variables)
 
-    for word in words:
-        if not skips_next and word not in REDIRECTS:
-            kept.append(word)
-
-        skips_next = word in REDIRECTS and not skips_next
-
-    return kept
-
-
-def split_refspec(refspec: str) -> tuple[str, str]:
-    source, _, destination = refspec.removeprefix("+").partition(":")
-
-    return source, destination
+    return directory

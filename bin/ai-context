@@ -30,6 +30,10 @@ Usage:
   ai-context doctor [--project | --global]
   ai-context history [--project | --global]
   ai-context rollback [snapshot] [--project | --global]
+  ai-context linters add <language> [--sample file] -- <linter> [arguments]
+  ai-context linters hooks [directory]
+  ai-context linters warm [directory]
+  ai-context hooks status
   ai-context guard enable <path>
   ai-context help [command]
 
@@ -86,6 +90,38 @@ shows a selector. A non-interactive terminal restores the latest snapshot.
 Rollback saves the current state first, so another rollback can undo the action.
 EOF
       ;;
+    linters)
+      cat <<'EOF'
+Usage: ai-context linters add <language> [--sample file] -- <linter> [arguments] [{files}]
+       ai-context linters add shell
+       ai-context linters hooks [directory]
+       ai-context linters warm [directory]
+
+add runs the linter on the project's files in that language, or the --sample
+files, and writes ${XDG_CONFIG_HOME:-~/.config}/agents/linters/<language>.toml
+only when its output reads as SARIF or as path:line: message lines ending in a
+rule id, with a finding on those files. Otherwise nothing is written. The style
+check uses the entry from the next run. Map the linter's rule ids under [rules]
+to report them in the style check's wording.
+
+hooks lists the project's commit hook runners and the registered linters each
+one runs.
+
+warm runs the linters marked warm, such as PHPStan, on the branch's changed
+files to fill the caches the turn check uses. The session-start hook runs it in
+the background.
+EOF
+      ;;
+    hooks)
+      cat <<'EOF'
+Usage: ai-context hooks status
+
+Summarise the hook run log: runs per hook in the last day and week, crashes,
+runs that did not finish, blocks, findings, and median and 95th percentile
+durations. Hooks configured in the global and current project Claude settings
+that have not run in the last week are listed.
+EOF
+      ;;
     guard)
       cat <<'EOF'
 Usage: ai-context guard enable <path>
@@ -129,6 +165,22 @@ case "$command_name" in
   -h | --help)
     usage
     exit 0
+    ;;
+  linters)
+    linters_python=
+    for candidate in python3 python3.{30..11}; do
+      if command -v "$candidate" >/dev/null 2>&1 && "$candidate" -c 'import sys; sys.exit(sys.version_info < (3, 11))' 2>/dev/null; then
+        linters_python="$candidate"
+        break
+      fi
+    done
+    [[ -n "$linters_python" ]] || fail 'the linters need Python 3.11 or newer on PATH'
+    exec "$linters_python" -I -X pycache_prefix="${XDG_CACHE_HOME:-$HOME/.cache}/agent-hooks" "$repository_root/resources/payload/.agents/linters/linters.py" "$@"
+    ;;
+  hooks)
+    [[ $# -eq 1 && "$1" == status ]] || fail 'usage: ai-context hooks status'
+    exec python3 -I -X pycache_prefix="${XDG_CACHE_HOME:-$HOME/.cache}/agent-hooks" "$repository_root/scripts/hook_status.py" \
+      --settings "$HOME/.claude/settings.json" --settings "$caller_dir/.claude/settings.json"
     ;;
   guard)
     [[ "${1:-}" != help && "${1:-}" != -h && "${1:-}" != --help ]] || {

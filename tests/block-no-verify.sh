@@ -5,6 +5,10 @@ unset CDPATH
 repository_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 readonly repository_root
 readonly hook="$repository_root/resources/payload/.agents/hooks/block-no-verify.sh"
+temporary_root="$(mktemp -d "${TMPDIR:-/tmp}/ai-context-block-no-verify-test.XXXXXX")"
+readonly temporary_root
+trap 'rm -rf "$temporary_root"' EXIT
+export XDG_STATE_HOME="$temporary_root/state"
 
 failures=0
 
@@ -49,6 +53,10 @@ expect 'a flag inside sh -c after a wrapper is denied' '"deny"' "$(check "timeou
 expect 'a flag inside eval is denied' '"deny"' "$(check "eval 'git commit --no-verify -m x'")"
 expect 'an upper-case program name is denied' '"deny"' "$(check 'GIT commit --no-verify -m x')"
 expect 'a script run by bash is allowed' '^$' "$(check 'bash ./scripts/no-verify-check.sh')"
+expect 'a commit through xargs -I is denied' '"deny"' "$(check 'echo x | xargs -I {} git commit --no-verify -m {}')"
+expect 'a commit through sudo -u is denied' '"deny"' "$(check 'sudo -u builder git commit --no-verify -m x')"
+expect 'a commit through env -u is denied' '"deny"' "$(check 'env -u LANG git commit -n -m x')"
+expect 'a push through command is denied' '"deny"' "$(check 'command git push --no-verify')"
 
 if ((failures > 0)); then
   exit 1

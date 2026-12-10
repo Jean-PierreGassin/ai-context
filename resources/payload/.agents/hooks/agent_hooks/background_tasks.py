@@ -13,9 +13,11 @@ from agent_hooks import event
 from agent_hooks.reported_once import ReportedOnce
 from agent_hooks.state import JsonStore
 
-MARKERS = (b'"run_in_background":true', b'"backgroundTaskId"', b"<task-notification>", b'"name":"TaskStop"', b'"name":"KillShell"', b'"status":"completed"')
+MARKERS = (b'"run_in_background":true', b'"backgroundTaskId"', b"<task-notification>", b'"name":"TaskStop"', b'"name":"KillShell"', b'"agentId"')
 NOTIFIED_TASK = re.compile(r"\A<task-notification>\s*<task-id>([\w-]+)</task-id>")
+NOTIFIED_STATUS = re.compile(r"<status>(\w+)</status>")
 STOPPING_TOOLS = {"TaskStop": "task_id", "KillShell": "shell_id"}
+STOPPED_STATUSES = {"failed", "killed", "stopped"}
 LSOF_TIMEOUT_SECONDS = 5
 LABEL_LENGTH = 80
 
@@ -26,6 +28,19 @@ class RunningTask:
     label: str
     processes: list[str]
     ports: list[str]
+
+
+@dataclass(frozen=True)
+class Snapshot:
+    tasks: dict[str, dict[str, str]]
+    stopped: set[str]
+    running: list[RunningTask]
+
+    def owner(self, item: RunningTask) -> str:
+        return self.tasks[item.task].get("agent", "")
+
+    def is_paused(self, item: RunningTask) -> bool:
+        return self.owner(item) not in {"", *self.stopped}
 
 
 def subagents_directory(transcript: pathlib.Path) -> pathlib.Path:
@@ -70,6 +85,13 @@ def label(tool_input: dict[str, Any]) -> str:
     return first_line[:LABEL_LENGTH]
 
 
+def mark_ended(stored: dict[str, Any], task: str, stopped: bool) -> None:
+    stored["ended"].append(task)
+
+    if stopped and task not in stored["stopped"]:
+        stored["stopped"].append(task)
+
+
 def read_tool_uses(record: dict[str, Any], stored: dict[str, Any]) -> None:
     content = record.get("message", {}).get("content")
 
@@ -82,7 +104,7 @@ def read_tool_uses(record: dict[str, Any], stored: dict[str, Any]) -> None:
         if name == "Bash" and tool_input.get("run_in_background"):
             stored["labels"][block.get("id", "")] = label(tool_input)
         elif name in STOPPING_TOOLS:
-            stored["ended"].append(str(tool_input.get(STOPPING_TOOLS[name], "")))
+            mark_ended(stored, str(tool_input.get(STOPPING_TOOLS[name], "")), stopped=True)
 
 
 def read_launch(record: dict[str, Any], stored: dict[str, Any], agent: str) -> None:
@@ -103,14 +125,15 @@ def read_notification(record: dict[str, Any], stored: dict[str, Any]) -> None:
     notified = NOTIFIED_TASK.match(content) if isinstance(content, str) else None
 
     if notified:
-        stored["ended"].append(notified.group(1))
+        status = NOTIFIED_STATUS.search(content)
+        mark_ended(stored, notified.group(1), stopped=bool(status) and status.group(1) in STOPPED_STATUSES)
 
 
 def read_returned_agent(record: dict[str, Any], stored: dict[str, Any]) -> None:
     result = record.get("toolUseResult")
 
-    if isinstance(result, dict) and result.get("agentId") and result.get("status") == "completed":
-        stored["ended"].append(str(result["agentId"]))
+    if isinstance(result, dict) and result.get("agentId") and result.get("status") in {"completed", *STOPPED_STATUSES}:
+        mark_ended(stored, str(result["agentId"]), stopped=result["status"] in STOPPED_STATUSES)
 
 
 def read_record(line: bytes, stored: dict[str, Any], agent: str) -> None:
@@ -140,16 +163,17 @@ def has_finished(transcript: pathlib.Path, agent: str, ended: set[str]) -> bool:
     return isinstance(metadata, dict) and metadata.get("finished") is True
 
 
-def open_tasks(hook_event: dict[str, Any]) -> dict[str, dict[str, str]]:
+def open_tasks(hook_event: dict[str, Any]) -> tuple[dict[str, dict[str, str]], set[str]]:
     transcript = pathlib.Path(str(hook_event.get("transcript_path") or ""))
 
     if not transcript.is_file():
-        return {}
+        return {}, set()
 
-    def scan(stored: dict[str, Any]) -> dict[str, dict[str, str]]:
+    def scan(stored: dict[str, Any]) -> tuple[dict[str, dict[str, str]], set[str]]:
         offsets = stored.setdefault("offsets", {})
         stored.setdefault("labels", {})
         stored.setdefault("started", {})
+        stored.setdefault("stopped", [])
         ended = set(stored.get("ended", []))
         stored["ended"] = []
 
@@ -163,7 +187,7 @@ def open_tasks(hook_event: dict[str, Any]) -> dict[str, dict[str, str]]:
         stored["started"] = {task: details for task, details in stored["started"].items() if task not in ended}
         stored["ended"] = sorted(ended)
 
-        return {task: details for task, details in stored["started"].items() if has_finished(transcript, details.get("agent", ""), ended)}
+        return dict(stored["started"]), set(stored["stopped"])
 
     return task_store(hook_event).update(scan)
 
@@ -252,6 +276,16 @@ def running_tasks(tasks: dict[str, dict[str, str]]) -> list[RunningTask]:
     ]
 
 
+def snapshot(hook_event: dict[str, Any]) -> Snapshot:
+    tasks, stopped = open_tasks(hook_event)
+
+    return Snapshot(tasks, stopped, running_tasks(tasks))
+
+
+def paused_agents(current: Snapshot) -> set[str]:
+    return {current.owner(item) for item in current.running if current.is_paused(item)}
+
+
 def describe(running: RunningTask) -> str:
     listening = ", listening on " + ", ".join(running.ports) if running.ports else ""
     name = running.label + " (task " + running.task + ")" if running.label else "task " + running.task
@@ -259,25 +293,22 @@ def describe(running: RunningTask) -> str:
     return "- " + name + ": " + ", ".join(running.processes) + listening
 
 
-def report(hook_event: dict[str, Any]) -> str:
-    reported = ReportedOnce("verify-changes", event.session_name(hook_event))
-    tasks = open_tasks(hook_event)
-    unreported_keys = set(reported.unreported(["background " + task for task in tasks]))
-    candidates = {task: details for task, details in tasks.items() if "background " + task in unreported_keys}
-    running = running_tasks(candidates) if candidates else []
-    running_ids = {item.task for item in running}
-    finished_tasks = [task for task in candidates if task not in running_ids]
+def report(hook_event: dict[str, Any], current: Snapshot) -> str:
+    running_ids = {item.task for item in current.running}
+    finished_tasks = [task for task in current.tasks if task not in running_ids]
 
     if finished_tasks:
         forget(hook_event, finished_tasks)
 
-    if not running:
-        return ""
+    active = [item for item in current.running if not current.is_paused(item)]
+    new_keys = set(ReportedOnce("verify-changes", event.session_name(hook_event)).keep_new(["background " + item.task for item in active]))
+    found = [item for item in active if "background " + item.task in new_keys]
 
-    reported.keep_new(["background " + item.task for item in running], len(running))
+    if not found:
+        return ""
 
     return (
         "These background commands you started are still running:\n"
-        + "\n".join(describe(item) for item in running)
+        + "\n".join(describe(item) for item in found)
         + "\nStop each one before you finish, or say in one line why it keeps running."
     )

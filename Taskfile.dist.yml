@@ -82,29 +82,21 @@ tasks:
     cmds:
       - ./bin/ai-context --task-run --caller-dir '{{.CALLER_DIR}}' rollback --help
 
+  hooks:status:
+    desc: Summarise hook runs
+    cmds:
+      - ./bin/ai-context --task-run --caller-dir '{{.CALLER_DIR}}' hooks status
+
   test:
     desc: Run the regression suite
     cmds:
-      - ./tests/install.sh
-      - python3 ./tests/merge_toml.py
-      - ./tests/cli.sh
-      - ./tests/evals.sh
-      - python3 ./tests/skill-scripts.py
-      - bash ./tests/config.sh
-      - bash ./tests/retired-managed-files.sh
-      - bash ./tests/verify-changes.sh
-      - bash ./tests/block-no-verify.sh
-      - bash ./tests/public-repo-guard.sh
-      - bash ./tests/public-repo-pre-push.sh
-      - bash ./tests/watch-pr.sh
-      - bash ./tests/background-tasks.sh
-      - bash ./tests/weakening.sh
-      - bash ./tests/php-style-check.sh
-      - bash ./tests/script-style-check.sh
-      - bash ./tests/structure-style-check.sh
-      - bash ./tests/style-check.sh
-      - bash ./tests/phpstan-check.sh
-      - bash ./tests/completion.sh
-      - bash ./tests/statusline.sh
-      - python3 ./tests/claims.py
-      - ./tests/shell.sh
+      - |
+        failed=""
+        for test_file in tests/*.sh tests/*.py; do
+          case "$test_file" in
+            *.py) runner=python3 ;;
+            *) runner=bash ;;
+          esac
+          "$runner" "$test_file" || failed="$failed $test_file"
+        done
+        [ -z "$failed" ] || { echo "Failed:$failed" >&2; exit 1; }

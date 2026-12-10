@@ -39,7 +39,7 @@ check_all() {
   local file="$temporary_root/$1"
 
   awk -v path="$file" '{ print path ":" NR }' "$file" >"$temporary_root/added"
-  ADDED_LINES="$temporary_root/added" python3 -I "$check" "$file" || true
+  ADDED_LINES="$temporary_root/added" python3 -I -B "$check" "$file" || true
 }
 
 check_lines() {
@@ -51,7 +51,7 @@ check_lines() {
     printf '%s:%s\n' "$file" "$number" >>"$temporary_root/added"
   done
 
-  ADDED_LINES="$temporary_root/added" python3 -I "$check" "$file" || true
+  ADDED_LINES="$temporary_root/added" python3 -I -B "$check" "$file" || true
 }
 
 long_body() {
@@ -371,7 +371,7 @@ check_relative() {
   (
     cd "$temporary_root"
     awk -v path="$file" '{ print path ":" NR }' "$file" >added-relative
-    ADDED_LINES=added-relative python3 -I "$check" "$file" || true
+    ADDED_LINES=added-relative python3 -I -B "$check" "$file" || true
   )
 }
 

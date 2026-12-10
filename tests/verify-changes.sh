@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# shellcheck disable=SC2016 # check commands hold literal $FILES and replies hold literal Markdown backticks
 set -euo pipefail
 
 unset CDPATH
@@ -6,12 +7,24 @@ repository_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 readonly repository_root
 temporary_root="$(mktemp -d "${TMPDIR:-/tmp}/ai-context-verify-test.XXXXXX")"
 readonly temporary_root
-trap 'rm -rf "$temporary_root"' EXIT
+background_pid=
+
+cleanup() {
+  if [[ -n "$background_pid" ]]; then
+    kill "$background_pid" 2>/dev/null || true
+  fi
+
+  rm -rf "$temporary_root"
+}
+
+trap cleanup EXIT
 
 readonly hook="$repository_root/resources/payload/.agents/hooks/verify-changes.sh"
 readonly project="$temporary_root/project"
 export XDG_CONFIG_HOME="$temporary_root/config"
 export XDG_STATE_HOME="$temporary_root/state"
+export XDG_CACHE_HOME="$temporary_root/cache"
+export AGENTS_LINTERS=off
 
 mkdir -p "$XDG_CONFIG_HOME/agents" "$project/src"
 git -C "$project" init -q
@@ -81,11 +94,25 @@ run_hook edit "$(edit_event "$project/src/good.txt")" >/dev/null
 expect 'a turn check with changing output blocks once' '"decision": "block"' "$(run_hook turn '{"session_id":"test"}')"
 expect 'a turn check with changing output stops blocking after one retry' '"systemMessage"' "$(run_hook turn '{"session_id":"test","stop_hook_active":true}')"
 
+readonly meeting="$temporary_root/meeting"
+mkdir -p "$meeting"
+cat >"$XDG_CONFIG_HOME/agents/verify-changes" <<EOF
+turn * src/*.txt touch $meeting/first; for wait in \$(seq 50); do [ -f $meeting/second ] && exit 0; sleep 0.1; done; echo first waited alone; false
+turn * src/*.txt touch $meeting/second; for wait in \$(seq 50); do [ -f $meeting/first ] && exit 0; sleep 0.1; done; echo second waited alone; false
+EOF
+run_hook edit "$(edit_event "$project/src/good.txt")" >/dev/null
+expect 'a repository'"'"'s turn checks run side by side' '^$' "$(run_hook turn '{"session_id":"test"}')"
+
 cat >"$XDG_CONFIG_HOME/agents/verify-changes" <<'EOF'
 env export VERIFY_MARKER="loaded from env"
 edit * README.md printf 'marker=%s' "$VERIFY_MARKER"; false
 EOF
 expect 'the env line is applied to checks' 'marker=loaded from env' "$(run_hook edit '{"session_id":"env","tool_input":{"file_path":"'"$project"'/README.md"}}')"
+
+cat >"$XDG_CONFIG_HOME/agents/verify-changes" <<'EOF'
+edit * README.md printf 'phase=%s' "$VERIFY_CHANGES_PHASE"; false
+EOF
+expect 'checks are told which phase runs them' 'phase=edit' "$(run_hook edit '{"session_id":"phase","tool_input":{"file_path":"'"$project"'/README.md"}}')"
 
 cat >"$XDG_CONFIG_HOME/agents/verify-changes" <<'EOF'
 edit * README.md cat "$ADDED_LINES"; false
@@ -214,22 +241,22 @@ rm "$XDG_CONFIG_HOME/agents/verify-changes" "$project/src/moved.txt" "$project/s
 timed_out_check() {
   local phase="$1"
 
-  python3 -I - "$repository_root/resources/payload/.agents/hooks" "$phase" <<'EOF'
+  python3 -I -B - "$repository_root/resources/payload/.agents/hooks" "$phase" <<'EOF'
 import subprocess
 import sys
 
 sys.path.insert(0, sys.argv[1])
 
-from agent_hooks import verify_changes
+from agent_hooks import check_runner
 
 
-def time_out(command, **options):
-    raise subprocess.TimeoutExpired(command, options["timeout"])
+def time_out(command, timeout, **options):
+    raise subprocess.TimeoutExpired(command, timeout)
 
 
-verify_changes.subprocess.run = time_out
-check = verify_changes.Check(sys.argv[2], "*", "*", "slow-check")
-print(verify_changes.run_check(verify_changes.Config("", []), ".", check, ["file.txt"], {}))
+check_runner.run_grouped = time_out
+check = check_runner.Check(sys.argv[2], "*", "*", "slow-check")
+print(check_runner.run_check(check_runner.Config("", []), ".", check, ["file.txt"], {}))
 EOF
 }
 
@@ -327,9 +354,24 @@ expect 'a retried stop does not block on style findings again' '^$' "$(run_hook 
 expect 'the next turn shows the rest of a long list' '"decision": "block".*many.ts:17 if without braces' "$(gated_turn)"
 
 printf 'if (elsewhere) return;\n' >"$shell_project/elsewhere.ts"
-expect 'a turn names an edited repository outside the working directory' '"decision": "block".*In [^"]*shell-project, python3 on[^"]*elsewhere.ts:1 if without braces' "$(run_hook turn '{"session_id":"shell","cwd":"'"$temporary_root"'"}')"
+expect 'a turn names an edited repository outside the working directory' '"decision": "block".*In [^"]*shell-project, style-check\.py on[^"]*elsewhere.ts:1 if without braces' "$(run_hook turn '{"session_id":"shell","cwd":"'"$temporary_root"'"}')"
 
 expect 'a turn outside any repository the session touched is silent' '^$' "$(run_hook turn '{"session_id":"elsewhere","cwd":"'"$temporary_root"'"}')"
+
+seeded_event='{"session_id":"seeded","cwd":"'"$shell_project"'"}'
+printf 'if (before) return;\n' >"$shell_project/before.ts"
+run_hook session-start "$seeded_event"
+expect 'a session leaves work already on the branch when it starts alone' '^$' "$(run_hook turn "$seeded_event")"
+printf 'if (seeded) return;\n' >"$shell_project/seeded.ts"
+seeded_output="$(run_hook turn "$seeded_event")"
+expect 'a session checks lines it wrote after it started' '"decision": "block".*seeded.ts:1 if without braces' "$seeded_output"
+expect 'a session leaves files changed before it started alone' '^0$' "$(printf '%s' "$seeded_output" | grep -c 'before.ts' || true)"
+
+resumed_event='{"session_id":"resumed","cwd":"'"$shell_project"'"}'
+run_hook session-start "$resumed_event"
+printf 'if (resumed) return;\n' >"$shell_project/resumed.ts"
+run_hook session-start "$resumed_event"
+expect 'a resumed session still checks lines it wrote before the resume' '"decision": "block".*resumed.ts:1 if without braces' "$(run_hook turn "$resumed_event")"
 
 readonly helper_project="$temporary_root/helper-project"
 readonly family_transcript="$temporary_root/family.jsonl"
@@ -350,7 +392,126 @@ run_hook edit '{"session_id":"family","agent_id":"helper","agent_type":"general-
 printf 'if (helper) return;\n' >"$helper_project/late.ts"
 expect 'a running subagent'"'"'s repository is left to it at the parent'"'"'s turn' '^$' "$(family_turn)"
 printf '{"agentType":"general-purpose","finished":true}' >"${helper_transcript%.jsonl}.meta.json"
-expect 'a finished subagent'"'"'s repository is checked at the parent'"'"'s turn' '"decision": "block".*In [^"]*helper-project, python3 on[^"]*late.ts:1 if without braces' "$(family_turn)"
+expect 'a finished subagent'"'"'s repository is checked at the parent'"'"'s turn' '"decision": "block".*In [^"]*helper-project, style-check\.py on[^"]*late.ts:1 if without braces' "$(family_turn)"
+
+readonly pauser_project="$temporary_root/pauser-project"
+readonly pauser_transcript="$temporary_root/family/subagents/agent-pauser.jsonl"
+readonly pauser_output="$temporary_root/pauser.output"
+
+git init -q -b main "$pauser_project"
+printf 'export const ready = true;\n' >"$pauser_project/clean.ts"
+git -C "$pauser_project" add -A
+git -C "$pauser_project" -c user.name=test -c user.email=test@example.com -c commit.gpgsign=false commit -q -m base
+printf '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"toolu_pauser","name":"Edit","input":{}}]}}\n' >"$pauser_transcript"
+jq -nc '{type: "assistant", message: {content: [{type: "tool_use", id: "toolu_serve", name: "Bash", input: {command: "npm run dev", description: "Serve the app", run_in_background: true}}]}}' >>"$pauser_transcript"
+jq -nc --arg output "$pauser_output" '{type: "user", message: {content: [{tool_use_id: "toolu_serve", type: "tool_result", content: "running"}]}, toolUseResult: {backgroundTaskId: "bpauser", backgroundOutputPath: $output}}' >>"$pauser_transcript"
+sleep 60 >"$pauser_output" 2>&1 &
+background_pid=$!
+run_hook edit '{"session_id":"family","agent_id":"pauser","agent_type":"general-purpose","tool_name":"Edit","tool_input":{"file_path":"'"$pauser_project"'/clean.ts"}}' >/dev/null
+printf 'if (pauser) return;\n' >"$pauser_project/late.ts"
+printf '{"agentType":"general-purpose","finished":true}' >"${pauser_transcript%.jsonl}.meta.json"
+jq -nc '{type: "user", message: {content: "<task-notification>\n<task-id>pauser</task-id>\n<status>completed</status>\n</task-notification>"}}' >>"$family_transcript"
+expect 'a paused subagent'"'"'s repository is left to it at the parent'"'"'s turn' '^$' "$(family_turn)"
+jq -nc '{type: "assistant", message: {content: [{type: "tool_use", id: "toolu_stop", name: "TaskStop", input: {task_id: "pauser"}}]}}' >>"$family_transcript"
+expect 'a stopped subagent'"'"'s repository is checked at the parent'"'"'s turn' '"decision": "block".*In [^"]*pauser-project, style-check\.py on[^"]*late.ts:1 if without braces' "$(family_turn)"
+
+cat >"$XDG_CONFIG_HOME/agents/verify-changes" <<'EOF'
+format * src/*.txt perl -pi -e 's/messy/tidy/' $FILES
+turn * src/*.txt ! grep -l messy $FILES
+EOF
+printf 'messy\n' >"$project/src/format.txt"
+run_hook edit '{"session_id":"format","tool_input":{"file_path":"'"$project"'/src/format.txt"}}' >/dev/null
+format_output="$(run_hook turn '{"session_id":"format"}')"
+expect 'a formatter fixes a changed file at the turn instead of blocking' '^\{"systemMessage": "Formatted at the end of the turn: src/format.txt"\}$' "$format_output"
+expect 'the formatter rewrote the file' '^tidy$' "$(cat "$project/src/format.txt")"
+run_hook edit '{"session_id":"format","tool_input":{"file_path":"'"$project"'/src/format.txt"}}' >/dev/null
+expect 'a formatter that changes nothing is silent' '^$' "$(run_hook turn '{"session_id":"format"}')"
+printf 'messy\n' >"$project/src/format.txt"
+printf 'broken\n' >"$project/src/flagged.txt"
+printf 'turn * src/flagged.txt ! grep -l broken $FILES\n' >>"$XDG_CONFIG_HOME/agents/verify-changes"
+run_hook edit '{"session_id":"format","tool_input":{"file_path":"'"$project"'/src/format.txt"}}' >/dev/null
+run_hook edit '{"session_id":"format","tool_input":{"file_path":"'"$project"'/src/flagged.txt"}}' >/dev/null
+expect 'a blocked turn still says what the formatter changed' '"decision": "block".*Formatted at the end of the turn: src/format.txt.*flagged.txt' "$(run_hook turn '{"session_id":"format"}')"
+
+readonly kept_project="$temporary_root/kept-project"
+readonly kept_state="$XDG_STATE_HOME/agents/verify-changes/kept-kept-findings.json"
+
+kept_edit() {
+  local file="$1" content="$2" event
+  event='{"session_id":"kept","tool_name":"Edit","tool_use_id":"'"$RANDOM"'","cwd":"'"$kept_project"'","tool_input":{"file_path":"'"$kept_project/$file"'"}}'
+  run_hook before-tool "$event"
+  printf '%b' "$content" >"$kept_project/$file"
+  run_hook edit "$event"
+}
+
+kept_turn() {
+  local message="$1" active="${2:-false}"
+  run_hook turn '{"session_id":"kept","cwd":"'"$kept_project"'","stop_hook_active":'"$active"',"last_assistant_message":"'"$message"'"}'
+}
+
+: >"$XDG_CONFIG_HOME/agents/verify-changes"
+git init -q -b main "$kept_project"
+printf 'export const ready = true;\n' >"$kept_project/kept.ts"
+git -C "$kept_project" add -A
+git -C "$kept_project" -c user.name=test -c user.email=test@example.com -c commit.gpgsign=false commit -q -m base
+git -C "$kept_project" update-ref refs/remotes/origin/main HEAD
+git -C "$kept_project" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main
+
+expect 'a keepable finding says how to keep it' '"decision": "block".*Kept findings heading.*kept.ts:2 comment' "$(kept_edit kept.ts 'export const ready = true;\n// the vendor rounds down\n')"
+expect 'a reply that does not hand off is not asked for kept findings' '^$' "$(kept_turn 'I added the rounding note.')"
+expect 'a handoff reply that leaves a finding unlisted blocks' '"decision": "block".*Kept findings.*kept.ts:2 comment' "$(kept_turn 'Done.')"
+expect 'a listed location that only shares a file name suffix does not count' '"decision": "block".*kept.ts:2 comment' "$(kept_turn 'Done.\n\nKept findings:\n- `ept.ts:2`: the vendor contract needs the note')"
+expect 'a handoff reply that lists the kept finding passes' '^$' "$(kept_turn 'Done.\n\n**Kept findings**\n- `kept.ts:2` comment: the vendor contract needs the note')"
+expect 'the kept finding is recorded with its rule and reason' '"location": "kept.ts:2".*"rule": "comment.*"reason": "comment: the vendor contract needs the note"' "$(cat "$kept_state")"
+expect 'a later handoff reply must list it again' '"decision": "block".*kept.ts:2 comment.*the vendor contract needs the note' "$(kept_turn 'All set.')"
+kept_edit kept.ts 'export const ready = true;\n' >/dev/null
+expect 'a fixed finding is no longer asked for' '^$' "$(kept_turn 'Done.')"
+kept_edit kept.ts 'export const ready = true;\n// the vendor rounds up\n' >/dev/null
+expect 'a new finding listed as kept passes' '^$' "$(kept_turn 'Done.\n\nKept findings:\n- `kept.ts:2` comment: the vendor contract needs the note')"
+printf 'export const ready = true;\n' >"$kept_project/kept.ts"
+expect 'a recorded finding whose line is gone never blocks' '^$' "$(kept_turn 'All set.')"
+kept_edit kept.ts 'export const ready = true;\n' >/dev/null
+
+printf 'strict if without braces\n' >"$XDG_CONFIG_HOME/agents/style-check"
+expect 'a strict finding offers no keep option' '"decision": "block".*cannot be kept.*guard.ts:1 if without braces' "$(kept_edit guard.ts 'if (ready) return;\n')"
+expect 'a strict finding blocks even when listed as kept' '"decision": "block".*cannot be kept.*guard.ts:1' "$(kept_turn 'I left it.\n\nKept findings:\n- guard.ts:1: early return reads better')"
+expect 'a strict finding does not block the retried stop' '^$' "$(kept_turn 'I left it.' true)"
+expect 'a strict finding blocks once, not every later turn' '^$' "$(kept_turn 'Still there.')"
+(cd "$kept_project" && sh "$hook" handoff >/dev/null || true)
+expect 'a strict finding fails every handoff' 'Handoff checks failed.*guard.ts:1' "$(cd "$kept_project" && sh "$hook" handoff || true)"
+kept_edit guard.ts 'if (ready) {\n    return;\n}\n' >/dev/null
+expect 'a fixed strict finding is silent' '^$' "$(kept_turn 'Fixed it.')"
+kept_edit zz.ts 'if (late) return;\n' >/dev/null
+kept_edit aa.ts "$(for number in $(seq 1 16); do printf '// note %s\\n' "$number"; done)export const noted = true;\n" >/dev/null
+expect 'a strict finding past the capped findings list still blocks' '"decision": "block".*cannot be kept.*zz.ts:1' "$(kept_turn 'Still there.')"
+rm "$XDG_CONFIG_HOME/agents/style-check"
+
+mkdir -p "$temporary_root/pythons"
+printf '#!/bin/sh\n' >"$temporary_root/pythons/python3.12"
+chmod +x "$temporary_root/pythons/python3.12"
+pick_python='import sys; sys.path.insert(0, sys.argv[1]); sys.version_info = (3, 9, 6); from agent_hooks import check_runner; print(check_runner.linters_python())'
+hooks_directory="$repository_root/resources/payload/.agents/hooks"
+expect 'an older python3 hands the linters to a newer python3.N on PATH' "^$temporary_root/pythons/python3.12$" "$(PATH="$temporary_root/pythons" "$(command -v python3)" -I -B -c "$pick_python" "$hooks_directory")"
+expect 'with no newer Python the style check still runs on python3' '^python3$' "$(PATH="$temporary_root" "$(command -v python3)" -I -B -c "$pick_python" "$hooks_directory")"
+expect 'a new enough python3 keeps its own interpreter' '^/' "$(python3 -I -B -c 'import sys; sys.path.insert(0, sys.argv[1]); from agent_hooks import check_runner; print(check_runner.linters_python())' "$hooks_directory")"
+
+check_label='
+import subprocess, sys
+sys.path.insert(0, sys.argv[1])
+from agent_hooks import check_runner
+check_runner.run_grouped = lambda command, timeout, **options: subprocess.CompletedProcess(command, 1, "- a.txt:1 finding\n", "")
+command = sys.argv[2] or check_runner.STYLE_CHECK_COMMAND
+check = check_runner.Check("turn", "*", "*", command)
+print(check_runner.run_check(check_runner.Config("", []), ".", check, sys.argv[3:], {}).splitlines()[0])
+'
+expect 'the style check is named by its script, with a short file list' '^style-check\.py on a\.txt, b\.txt, c\.txt and 2 more:$' "$(python3 -I -B -c "$check_label" "$hooks_directory" '' a.txt b.txt c.txt d.txt e.txt)"
+expect 'a configured check is named by the tool it runs' '^pint on a\.php:$' "$(python3 -I -B -c "$check_label" "$hooks_directory" 'files=$(printf "%s\n" $FILES | grep -v x); [ -z "$files" ] || ./vendor/bin/pint $files' a.php)"
+expect 'a bare command is named by its first word' '^eslint on a\.ts, b\.ts:$' "$(python3 -I -B -c "$check_label" "$hooks_directory" 'eslint $FILES' a.ts b.ts)"
+expect 'a redirect target is not the tool' '^eslint on a\.ts:$' "$(python3 -I -B -c "$check_label" "$hooks_directory" 'eslint $FILES 2>/dev/null' a.ts)"
+expect 'an interpreter is named by what it runs' '^artisan on a\.php:$' "$(python3 -I -B -c "$check_label" "$hooks_directory" 'php artisan test tests/Feature' a.php)"
+expect 'interpreter options and environment are skipped' '^pest on a\.php:$' "$(python3 -I -B -c "$check_label" "$hooks_directory" 'CACHE_DRIVER=memcached php -d memory_limit=2G ./vendor/bin/pest --compact $FILES' a.php)"
+expect 'a script under a variable path is named by its file' '^check\.py on a\.php:$' "$(python3 -I -B -c "$check_label" "$hooks_directory" 'python3 -I "$HOME/.config/agents/phpstan/check.py" $files' a.php)"
+expect 'a trailing false is not the tool' '^date on a\.txt:$' "$(python3 -I -B -c "$check_label" "$hooks_directory" 'date +%N; false' a.txt)"
 
 if ((failures > 0)); then
   exit 1

@@ -1,0 +1,36 @@
+[git-hooks]
+git_path = "hooks"
+files = ["*"]
+excluded = ["*.sample"]
+unless_git_config = "core.hooksPath"
+
+[core-hooks-path]
+git_config = "core.hooksPath"
+files = ["*"]
+
+[husky]
+files = [".husky/*"]
+package_key = "husky"
+
+[lint-staged]
+files = [".lintstagedrc", ".lintstagedrc.*", "lint-staged.config.*"]
+package_key = "lint-staged"
+
+[simple-git-hooks]
+files = [".simple-git-hooks.*", "simple-git-hooks.*"]
+package_key = "simple-git-hooks"
+
+[lefthook]
+files = ["lefthook.yml", "lefthook.yaml", ".lefthook.yml", ".lefthook.yaml", "lefthook-local.yml", ".lefthook-local.yml"]
+
+[pre-commit]
+files = [".pre-commit-config.yaml", ".pre-commit-config.yml"]
+
+[captainhook]
+files = ["captainhook.json"]
+
+[grumphp]
+files = ["grumphp.yml", "grumphp.yaml", "grumphp.yml.dist", "grumphp.dist.yml"]
+
+[overcommit]
+files = [".overcommit.yml"]

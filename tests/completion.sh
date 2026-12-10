@@ -14,6 +14,8 @@ readonly project="$temporary_root/my-app"
 readonly docs="$temporary_root/docs-site"
 export XDG_CONFIG_HOME="$temporary_root/config"
 export XDG_STATE_HOME="$temporary_root/state"
+export XDG_CACHE_HOME="$temporary_root/cache"
+export AGENTS_LINTERS=off
 
 mkdir -p "$XDG_CONFIG_HOME/agents" "$project/src" "$docs"
 git -C "$project" init -q
@@ -100,6 +102,24 @@ expect 'a broken response rule blocks' '"decision": "block".*em-dash' "$(stop 'T
 expect 'a rule broken only inside code is silent' '^$' "$(stop 'Run `printf \"a — b\"` to see it.')"
 expect 'a rule broken only inside a quote is silent' '^$' "$(stop '> you wrote: fix it — now\n\nFixed.')"
 expect 'a corrected reply is not checked again' '^$' "$(stop 'Still has one — here.' true)"
+
+cat >"$XDG_CONFIG_HOME/agents/response-rules" <<'EOF'
+unlinked-reference (?<![\w/\[&-])(?:[A-Z][A-Z0-9]{1,9}-\d+|#\d+)\b(?!\]\()
+EOF
+expect 'an unlinked reference blocks' '"decision": "block".*unlinked-reference' "$(stop 'AB-12 is done.')"
+expect 'a reference linked in the same reply may be repeated bare' '^$' "$(stop '[AB-12](https://tracker.example/AB-12) is done. AB-12 needs no migration.')"
+expect 'a reference linked in an earlier reply stays linked' '^$' "$(stop 'AB-12 also covers the importer.')"
+expect 'a link label holding more than the reference counts' '^$' "$(stop '[the #45 fix](https://example.com/pull/45) shipped. #45 is merged.')"
+expect 'another reference still has to be linked' '"decision": "block".*unlinked-reference' "$(stop 'AB-13 is next.')"
+
+cat >"$XDG_CONFIG_HOME/agents/response-rules" <<'EOF'
+after-edits permission-question Want me to [^?]*\?\s*\Z
+EOF
+expect 'an after-edits rule is silent on a turn without edits' '^$' "$(stop 'The parser reads dates. Want me to add times?')"
+printf 'clean again\n' >"$project/src/app.txt"
+edit "$project/src/app.txt"
+expect 'an after-edits rule blocks a turn that edited files' '"decision": "block".*permission-question' "$(stop 'I changed the parser. Want me to commit it?')"
+expect 'an after-edits rule passes a reply that breaks nothing' '^$' "$(stop 'I changed the parser and committed it.')"
 
 if ((failures > 0)); then
   exit 1

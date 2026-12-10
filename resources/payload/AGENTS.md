@@ -31,13 +31,13 @@
 - Open a file with the file-reading tool, not the shell, before editing it. Read large saved tool output by searching it or by line ranges, never whole.
 - Before human review or a PR, run formatting, lint, static analysis, and change-scoped tests. Leave the full suite to CI unless I ask for it locally.
 - Inside a terminal multiplexer with an installed skill, run anything that keeps running (dev servers, including one started only to reproduce or verify, watchers, log tails, long test suites) in its own labelled pane in your session without taking focus, carrying your `PATH`, and read it back from there instead of backgrounding it in the shell tool. Keep commands that exit on their own in the shell tool, and before reporting, stop every process you started and close the panes you opened.
-- Leave each change as a clean diff and commit it without waiting for my approval. Don't ask me to review the diff: I judge the work by its verification. Offer a Plannotator review (`review-in-plannotator`) only when I ask for one. Push only after I approve the push itself.
+- Leave each change as a clean diff and commit it without waiting for my approval. Don't ask me to review the diff: I judge the work by its verification. Offer a Plannotator review (`review-in-plannotator`) only when I ask for one. Once those checks pass, push your own branch without asking. Ask before pushing to trunk, force-pushing, merging or releasing.
 
 ## Tickets and PRs
 
 - When the work has a ticket, assign it to me and move it to In Progress before writing code.
-- Once I approve the push, open the PR as Draft without asking again, unless I asked for Ready. Tell me the title, target branch, state, and link once it is open.
-- Leave automated reviews (such as CodeRabbit) off a Draft until I have reviewed it and say to request them. Marking a Draft Ready is my call.
+- Once you push, open the PR as Draft without asking, unless I asked for Ready. Tell me the title, target branch, state, and link once it is open.
+- Request automated reviews (such as CodeRabbit) as soon as a PR opens, Draft or Ready. Marking a Draft Ready is my call.
 - When a ticket's PR goes Ready (I mark it Ready, or it opened Ready at my request), move the ticket to In Review and link the PR. A Draft leaves the ticket In Progress.
-- Never post a PR comment, ticket comment, review, or message without my explicit approval of that exact text.
+- Never post a PR comment, ticket comment, review, or message without my explicit approval of that exact text. A fixed bot command that only triggers a review, such as `@coderabbitai review`, is not a comment that needs it.
 - Ask before reading a secret, such as from a vault or password manager.

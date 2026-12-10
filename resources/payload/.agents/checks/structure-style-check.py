@@ -1,15 +1,18 @@
 from __future__ import annotations
 
-import importlib.util
+import bisect
+import importlib
 import re
 import sys
 from pathlib import Path
 from types import ModuleType
 
 CHECKS_DIRECTORY = Path(__file__).resolve().parent
+sys.dont_write_bytecode = sys.dont_write_bytecode or not sys.pycache_prefix
+sys.path.insert(0, str(CHECKS_DIRECTORY))
+check_support = importlib.import_module("check_support")
 MAXIMUM_CONTROL_DEPTH = 3
 MAXIMUM_FUNCTION_LINES = 50
-MAXIMUM_REPORTED_FINDINGS = 15
 EXCERPT_LENGTH = 100
 TAB_WIDTH = 4
 SMALL_LITERALS = {"0", "1", "2"}
@@ -91,16 +94,7 @@ class Block:
         self.is_flagged_deep = False
 
 
-def load_check(name: str) -> ModuleType:
-    specification = importlib.util.spec_from_file_location(name.replace("-", "_"), CHECKS_DIRECTORY / f"{name}.py")
-    module = importlib.util.module_from_spec(specification)
-    specification.loader.exec_module(module)
-
-    return module
-
-
-def blank(match: re.Match[str]) -> str:
-    return re.sub(r"[^\n]", " ", match.group(0))
+blank = check_support.blank
 
 
 def vue_script_only(source: str) -> str:
@@ -108,11 +102,11 @@ def vue_script_only(source: str) -> str:
     position = 0
 
     for script in VUE_SCRIPT.finditer(source):
-        kept.append(re.sub(r"[^\n]", " ", source[position : script.start(2)]))
+        kept.append(check_support.blanked(source[position : script.start(2)]))
         kept.append(script.group(2))
         position = script.end(2)
 
-    kept.append(re.sub(r"[^\n]", " ", source[position:]))
+    kept.append(check_support.blanked(source[position:]))
 
     return "".join(kept)
 
@@ -133,17 +127,7 @@ def code_view(path: str, source: str, script_check: ModuleType, php_check: Modul
 
 
 def line_number_at(line_starts: list[int], offset: int) -> int:
-    low, high = 0, len(line_starts) - 1
-
-    while low < high:
-        middle = (low + high + 1) // 2
-
-        if line_starts[middle] <= offset:
-            low = middle
-        else:
-            high = middle - 1
-
-    return low + 1
+    return bisect.bisect_right(line_starts, offset)
 
 
 def statement_start(raw: str) -> int:
@@ -475,8 +459,8 @@ def file_findings(path: str, numbers: set[int]) -> list[str]:
     except OSError:
         return []
 
-    script_check = load_check("script-style-check")
-    php_check = load_check("php-style-check")
+    script_check = check_support.load_check("script-style-check")
+    php_check = check_support.load_check("php-style-check")
 
     if path.endswith(script_check.OTHER_CODE_FILES) and script_check.is_generated(path, source.splitlines()):
         return []
@@ -496,14 +480,9 @@ def file_findings(path: str, numbers: set[int]) -> list[str]:
 
 
 def main() -> int:
-    php_check = load_check("php-style-check")
-    numbers = php_check.added_line_numbers()
-    findings = [finding for path in sys.argv[1:] for finding in file_findings(path, numbers.get(path, set()))]
+    numbers = check_support.added_line_numbers()
 
-    if findings:
-        print("Fix each, or keep it and say why the rule does not apply:\n- " + "\n- ".join(findings[:MAXIMUM_REPORTED_FINDINGS]))
-
-    return 1 if findings else 0
+    return check_support.report([finding for path in sys.argv[1:] for finding in file_findings(path, numbers.get(path, set()))])
 
 
 if __name__ == "__main__":

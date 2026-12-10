@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2154 # set by the sourcing script: is_dry_run, force_install, is_interactive, target_root, temporary_root
 
+payload_files() {
+  find "$1" -name __pycache__ -prune -o -type f ! -name '*.pyc' -print0 | sort -z
+}
+
 ensure_directory() {
   [[ "$is_dry_run" == true ]] || mkdir -p "$1"
 }
@@ -16,6 +20,27 @@ reject_unsafe_target() {
     return 0
   fi
   return 1
+}
+
+reject_symlinked_parent() {
+  local target_path="$1" stop_at="$2" described_path="$3" parent_path
+  parent_path="$(dirname "$target_path")"
+  while [[ "$parent_path" != "$stop_at" && "$parent_path" != / ]]; do
+    if [[ -L "$parent_path" ]]; then
+      record_failure "refused symlinked parent for $described_path"
+      return 0
+    fi
+    parent_path="$(dirname "$parent_path")"
+  done
+  return 1
+}
+
+remove_empty_parents() {
+  local parent_path="$1" stop_at="$2"
+  while [[ "$parent_path" != "$stop_at" ]]; do
+    rmdir "$parent_path" 2>/dev/null || break
+    parent_path="$(dirname "$parent_path")"
+  done
 }
 
 atomic_copy() {

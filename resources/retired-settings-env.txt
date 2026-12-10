@@ -1,0 +1,3 @@
+# Name<TAB>shipped value for environment settings removed from the payload.
+# A setting still holding the shipped value is removed on install; a changed value is preserved.
+CLAUDE_CODE_EXPERIMENTAL_CODE_MODE	1
