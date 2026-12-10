@@ -1,12 +1,13 @@
 from __future__ import annotations
 
+import contextlib
 import io
 import json
 import os
 import pathlib
 import sys
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import asdict, dataclass
 from typing import Any
 
@@ -18,6 +19,7 @@ STALE_AFTER_SECONDS = 60 * 60
 ABANDONED_AFTER_SECONDS = 24 * 60 * 60
 MILLISECONDS_PER_SECOND = 1000
 CONTEXT_EVENTS = {"PreToolUse", "PostToolUse"}
+STAGE_MILLISECONDS: dict[str, int] = {}
 
 
 @dataclass(frozen=True)
@@ -74,7 +76,20 @@ def record(run: Run, outcome: str, error: str = "") -> None:
     duration = time.time() - run.started
     entry = {"time": timestamp(run.started), "hook": run.hook, "session": run.session, "repository": run.repository, "duration_ms": round(duration * MILLISECONDS_PER_SECOND), "outcome": outcome}
 
+    if STAGE_MILLISECONDS:
+        entry["stages"] = dict(STAGE_MILLISECONDS)
+
     append({**entry, "error": error} if error else entry)
+
+
+@contextlib.contextmanager
+def timed(stage: str) -> Iterator[None]:
+    started = time.time()
+
+    try:
+        yield
+    finally:
+        STAGE_MILLISECONDS[stage] = STAGE_MILLISECONDS.get(stage, 0) + round((time.time() - started) * MILLISECONDS_PER_SECOND)
 
 
 def marker_path(pid: int) -> pathlib.Path:

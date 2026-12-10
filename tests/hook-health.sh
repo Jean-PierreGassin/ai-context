@@ -242,6 +242,7 @@ plant_marker delta delta-check delta 0
 stop_output="$(jq -nc --arg cwd "$project" '{session_id: "delta", cwd: $cwd, stop_hook_active: false}' | sh "$hooks/verify-changes.sh" turn)"
 expect 'a notice on Stop reaches the user' '"systemMessage": ".*The delta-check check that started' "$stop_output"
 expect 'a notice on Stop gives the model no extra turn' '^0$' "$(grep -c additionalContext <<<"$stop_output" || true)"
+expect 'a turn run logs how long each stage took' '"hook":"verify-changes turn".*"stages":\{"configured checks":[0-9]+,"background":[0-9]+,"style":[0-9]+,"completion":[0-9]+\}' "$(grep -F '"hook":"verify-changes turn"' "$log" | tail -n 1)"
 
 if ((failures > 0)); then
   exit 1
