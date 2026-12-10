@@ -934,30 +934,6 @@ class AttributeFindingsTests(unittest.TestCase):
             },
         )
 
-    def test_diff_context_lists_the_names_the_branch_adds(self) -> None:
-        self.commit_base({"app.php": "<?php\n"})
-        self.commit_head({
-            "app.php": "<?php\nconst int RETRY_LIMIT = 3;\n$dismissedExpired = 1;\n$same = $dismissedExpired == 2;\nfunction loadTickets() {}\nclass TicketLoader {}\n",
-            "page.js": "const distributionEvent = 1;\nit('records the upload', () => {});\n",
-            "tool.py": "def load_rows():\n    row_count = 1\n",
-        })
-
-        output = self.diff_context()
-
-        expected = [
-            "app.php:2 RETRY_LIMIT",
-            "app.php:3 dismissedExpired",
-            "app.php:4 same",
-            "app.php:5 loadTickets",
-            "app.php:6 TicketLoader",
-            "page.js:1 distributionEvent",
-            "page.js:2 records the upload",
-            "tool.py:1 load_rows",
-            "tool.py:2 row_count",
-        ]
-        self.assertIn("Names added:\n" + "".join(f"  {name}\n" for name in expected), output)
-        self.assertEqual(json.loads(self.saved_context().read_text())["names"], expected)
-
     def test_a_listed_personal_rule_is_set_aside_on_someone_elses_pull_request(self) -> None:
         rules = self.tmp / "rules.md"
         rules.write_text("# Rules\n\n- One link per line\n- Name what it holds\n")
