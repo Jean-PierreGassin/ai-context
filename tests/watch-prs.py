@@ -184,14 +184,20 @@ def pull(
     expected: list[str] | None = None,
     draft: bool = False,
     author: str = "me",
+    base_checks: bool | None = None,
 ) -> dict:
     rollup = None if checks is None else {"contexts": {"nodes": checks}}
     protection = {"requiredStatusCheckContexts": expected} if expected else None
+    base = {"branchProtectionRule": protection, "rules": {"nodes": [{"parameters": {}}]}}
+
+    if base_checks is not None:
+        base["target"] = {"statusCheckRollup": {"state": "SUCCESS"} if base_checks else None}
+
     return {
         "number": number,
         "author": person(author),
         "isDraft": draft,
-        "baseRef": {"branchProtectionRule": protection, "rules": {"nodes": [{"parameters": {}}]}},
+        "baseRef": base,
         "url": "https://github.com/example/app/pull/" + str(number),
         "state": state,
         "mergeable": mergeable,
@@ -822,6 +828,19 @@ class WatchPrsTests(unittest.TestCase):
         self.given({"example/app#12": [pull(checks=[check_run("lint")])]})
         self.assertEqual(self.watch("example/app#12", "--timeout", "5m")[0], 3)
 
+    def test_until_green_without_ci_needs_only_settled_reviews(self) -> None:
+        self.given({"example/app#12": [draft(base_checks=False)]})
+        status, lines, _ = self.watch("example/app#12", "--until-green", "--timeout", "5m")
+        self.assertEqual((status, lines), (0, ["example/app#12: green: checks passed and reviews settled; still a Draft, so ask the user whether to mark it Ready"]))
+        self.given({"example/app#12": [pull(head="bbb", base_checks=False, decision="CHANGES_REQUESTED")]})
+        self.assertEqual(self.watch("example/app#12", "--until-green", "--timeout", "5m")[0], 3)
+
+    def test_until_green_waits_for_checks_when_the_base_branch_has_them(self) -> None:
+        self.given({"example/app#12": [pull(base_checks=True)]})
+        self.assertEqual(self.watch("example/app#12", "--until-green", "--timeout", "5m")[0], 3)
+        self.given({"example/app#12": [pull(head="bbb", base_checks=False, expected=["lint"])]})
+        self.assertEqual(self.watch("example/app#12", "--until-green", "--timeout", "5m")[0], 3)
+
     def test_ignored_checks_never_block_or_count(self) -> None:
         (self.config / "agents" / "watch-pr").write_text("# approval jobs\n*hold*\n")
         checks = [check_run("lint"), status_context("ci/example: approve-release", "PENDING"), check_run("flaky-e2e", conclusion="FAILURE"), status_context("ci/example: hold-prod", "PENDING")]
@@ -902,6 +921,14 @@ class WatchPrsTests(unittest.TestCase):
         status, _, _ = self.watch("example/app#12", "--request-review", "--timeout", "5m")
         self.assertEqual(status, 3)
         self.assertEqual(self.posts(), [])
+
+    def test_request_review_skips_a_repository_marked_unreviewed(self) -> None:
+        (self.config / "agents" / "watch-pr").write_text("unreviewed Example/App\n")
+        self.given({"example/app#12": [draft(checks=[check_run("lint")])], "example/other#13": [draft(number=13)]})
+        status, lines, _ = self.watch("example/app#12", "example/other#13", "--request-review", "--until-green", "--timeout", "5m")
+        self.assertEqual(status, 0)
+        self.assertIn("example/app#12: green: checks passed and reviews settled; still a Draft, so ask the user whether to mark it Ready", lines)
+        self.assertEqual([command for _, command in self.posts()], [["gh", "pr", "comment", "13", "-R", "example/other", "--body", TRIGGER]])
 
     def test_request_review_posts_the_first_configured_trigger(self) -> None:
         (self.config / "agents" / "review-triggers").write_text("# bots\n/review\n@coderabbitai review\n")

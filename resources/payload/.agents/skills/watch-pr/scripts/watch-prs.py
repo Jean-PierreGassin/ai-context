@@ -51,6 +51,7 @@ DEFAULT_HOST = "github.com"
 DEFAULT_STATE_KEY = "default"
 STATE_KEY_VARIABLES = ("CLAUDE_CODE_SESSION_ID", "CLAUDE_SESSION_ID")
 NOISE_PREFIX = "noise "
+UNREVIEWED_PREFIX = "unreviewed "
 OPEN = "OPEN"
 CONFLICTING = "CONFLICTING"
 MERGEABLE = "MERGEABLE"
@@ -115,6 +116,7 @@ query($owner: String!, $name: String!, $number: Int!) {
       baseRef {
         branchProtectionRule { requiredStatusCheckContexts }
         rules(first: 50) { nodes { parameters { ... on RequiredStatusChecksParameters { requiredStatusChecks { context } } } } }
+        target { ... on Commit { statusCheckRollup { state } } }
       }
       commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100) { """
     + PAGE_INFO
@@ -250,9 +252,14 @@ class Snapshot:
     threads: tuple[Thread, ...]
     is_draft: bool = False
     author: str = ""
+    base_has_checks: bool = True
 
     def is_other(self, note: Note) -> bool:
         return note.is_bot or note.author != self.viewer
+
+    @property
+    def without_ci(self) -> bool:
+        return not (self.checks or self.expected or self.base_has_checks)
 
 
 @dataclasses.dataclass
@@ -363,7 +370,8 @@ def parse_options(arguments: list[str]) -> argparse.Namespace:
     except (ValueError, re.error) as error:
         parser.error(str(error))
 
-    options.ignore = [*(line for line in configured if not line.startswith(NOISE_PREFIX)), *options.ignore_check]
+    options.unreviewed = {line.removeprefix(UNREVIEWED_PREFIX).strip().lower() for line in configured if line.startswith(UNREVIEWED_PREFIX)}
+    options.ignore = [*(line for line in configured if not line.startswith((NOISE_PREFIX, UNREVIEWED_PREFIX))), *options.ignore_check]
 
     if options.interval < MINIMUM_INTERVAL_SECONDS:
         parser.error(f"--interval must be at least {MINIMUM_INTERVAL_SECONDS}s")
@@ -495,7 +503,14 @@ def parse_snapshot(data: dict[str, Any], check_nodes: list[dict[str, Any]] | Non
         tuple(map(thread, thread_nodes)),
         bool(pull_request.get("isDraft")),
         str((pull_request.get("author") or {}).get("login") or ""),
+        base_has_checks(pull_request),
     )
+
+
+def base_has_checks(pull_request: dict[str, Any]) -> bool:
+    base = pull_request.get("baseRef") or {}
+
+    return "target" not in base or bool((base.get("target") or {}).get("statusCheckRollup"))
 
 
 def host_arguments(pull: Pull) -> list[str]:
@@ -642,6 +657,9 @@ def reviews_settled(snapshot: Snapshot) -> bool:
 
 
 def checks_registered(snapshot: Snapshot, upcoming: Baseline, now: float, interval: float) -> bool:
+    if snapshot.without_ci:
+        return True
+
     if snapshot.expected:
         return set(snapshot.expected) <= {item.name for item in snapshot.checks}
 
@@ -652,7 +670,7 @@ def is_green(snapshot: Snapshot, considered: list[Check], holds: set[str]) -> bo
     required = [item for item in considered if item.required] or considered
     passing = all(item.passed or (item.pending and (item.awaits_approval or item.name in holds)) for item in required)
 
-    return bool(required) and passing and reviews_settled(snapshot)
+    return (bool(required) or snapshot.without_ci) and passing and reviews_settled(snapshot)
 
 
 def state_events(baseline: Baseline, snapshot: Snapshot) -> list[str]:
@@ -969,7 +987,9 @@ def poll_events(options: argparse.Namespace, reviewer: Reviewer | None, polls: d
         if poll.snapshot.state == OPEN:
             resolve_settled_threads(pull, poll, clock)
 
-        if reviewer and poll.snapshot.state == OPEN and poll.snapshot.is_draft:
+        reviewed = f"{pull.owner}/{pull.name}".lower() not in options.unreviewed
+
+        if reviewer and reviewed and poll.snapshot.state == OPEN and poll.snapshot.is_draft:
             found, due = reviewer.step(pull, poll.snapshot)
             lines += [f"{pull.label}: {text}" for text in found]
             wake += [] if due is None else [due]
