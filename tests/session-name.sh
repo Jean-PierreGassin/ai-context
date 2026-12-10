@@ -598,12 +598,14 @@ expect 'outside a repository a name whose area is not listed names only the tab'
 rm "$areas_file"
 
 mkdir -p "$outside/tools/hooks"
-printf 'Storefront: %s/storefront-* # the shop front and its basket\nTooling: %s/tools\n' "$repositories" "$outside" >"$areas_file"
+printf 'Storefront: %s/storefront-* # the shop front, not %s/order-*\nTooling: %s/tools\n' "$repositories" "$repositories" "$outside" >"$areas_file"
 # shellcheck disable=SC2016 # the backticks delimit Markdown code in the ask, not command substitution
 expect 'outside a repository the ask describes each listed area that has a description' \
-  'use one of these areas when the work belongs to one: `Storefront` [(]the shop front and its basket[)], `Tooling`[.]' "$(prompt described-outside-ask)"
+  'use one of these areas when the work belongs to one: `Storefront` [(]the shop front, not [^)]*/order-[*][)], `Tooling`[.]' "$(prompt described-outside-ask)"
 event_cwd="$repositories/storefront-app"
-expect 'a description after # is not read as a glob' 'area for this folder is .Storefront.[.]' "$(prompt described-repository-ask)"
+expect 'a repository matching a glob before the description gets that area' 'area for this folder is .Storefront.[.]' "$(prompt described-repository-ask)"
+event_cwd="$repositories/order-book"
+expect 'a path in a description is not read as a glob' 'area for this folder is .Order-Book.[.]' "$(prompt description-path-ask)"
 event_cwd="$outside/tools/hooks"
 expect 'a folder outside any repository, inside a listed folder, gets that area' 'area for this folder is .Tooling.[.]' "$(prompt listed-folder-ask)"
 saved_label session:tools calm-reef 1
@@ -615,6 +617,12 @@ expect 'a session started in a listed folder outside any repository is labelled 
 event_cwd="$outside"
 expect 'a folder outside any repository that no glob lists still gets no area' \
   'one of these areas' "$(prompt unlisted-folder-ask)"
+tooling_sessions='{"sessions":[{"session_id":"session:tooling-home","label":"Tooling"}]}'
+REX_STUB_SESSION=session:wanderer rex_start block:wanderer wanderer
+: >"$rex_calls"
+REX_STUB_SESSION=session:wanderer REX_STUB_WINDOWS=0 REX_STUB_SESSIONS="$tooling_sessions" cwd_change wanderer "$outside/tools/hooks" block:wanderer
+expect 'an agent that enters a listed folder outside any repository moves its tab into that area session' \
+  $'^window move -s session:wanderer window:w1 --to session:tooling-home --focus\nsession kill session:wanderer$' "$(cat "$rex_calls")"
 rm "$areas_file"
 
 if ((failures > 0)); then

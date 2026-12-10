@@ -129,7 +129,13 @@ def area_for(directory: str) -> str:
 
     folder = pathlib.Path(os.path.realpath(directory))
 
-    return next((area for area in map(matching_area, map(str, (folder, *folder.parents))) if area), "")
+    for enclosing in (folder, *folder.parents):
+        area = matching_area(str(enclosing))
+
+        if area:
+            return area
+
+    return ""
 
 
 def is_area_label(label: Any, area: str) -> bool:

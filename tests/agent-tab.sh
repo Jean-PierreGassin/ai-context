@@ -129,11 +129,19 @@ helper_cases() {
   expect 'the area list decides the area' $'0\nsession:01f window:added' "$(open_tab "$seat_map" 'Spike - basket' -- claude)"
   rm "$XDG_CONFIG_HOME/agents/session-name"
 
+  printf 'Tooling: %s # scripts kept outside any repository\n' "$outside" >"$XDG_CONFIG_HOME/agents/session-name"
+  sessions '{"sessions":[{"session_id":"session:01h","label":"Tooling"}]}'
+  expect 'a listed folder outside any repository opens its tab in that area session' $'0\nsession:01h window:added' \
+    "$(open_tab "$outside" 'Chore - tidy scripts' -- claude)"
+  rm "$XDG_CONFIG_HOME/agents/session-name"
+
   sessions '{"sessions":[{"session_id":"session:01a","label":"Seat-Map"}]}'
   expect 'outside a repository a session labelled with the tab label is created' $'0\nsession:created window:first' \
     "$(open_tab "$outside" 'Spike - notes' -- claude)"
   expect 'outside a repository the tab label names the session' "new Spike - notes --window Spike - notes --cwd $outside_folder --json -- claude" "$(calls)"
+}
 
+refusal_cases() {
   expect 'a missing command is a usage error' '2' "$(open_tab "$seat_map" 'Bug fix - x' | head -n 1)"
   expect 'an empty command is a usage error' '2' "$(open_tab "$seat_map" 'Bug fix - x' -- | head -n 1)"
   expect 'an empty label is a usage error' '2' "$(open_tab "$seat_map" '' -- claude | head -n 1)"
@@ -147,6 +155,7 @@ helper_cases() {
 for copy in .agents .claude; do
   helper="$install_root/$copy/skills/dispatch-session/scripts/agent-tab.py"
   helper_cases
+  refusal_cases
 done
 copy=
 

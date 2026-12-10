@@ -114,6 +114,13 @@ allowed 'echo "rex new review -- claude"'
 allowed "git commit -m 'never rex new -- claude'"
 allowed "python3 '$helper' . 'Bug fix - x' -- claude"
 
+mkdir -p "$outside/tools"
+printf 'Tooling: %s/tools # scripts kept outside any repository\n' "$outside" >"$XDG_CONFIG_HOME/agents/session-name"
+expect 'an agent started in a listed folder outside any repository is denied' \
+  "deny: ${reason/Seat-Map/Tooling}" "$(decision 'rex new review -- claude' "$outside/tools")"
+allowed 'rex new review -- claude' "$outside"
+rm "$XDG_CONFIG_HOME/agents/session-name"
+
 skipped 'git status'
 skipped 'rex ls'
 skipped 'rex new dev -- npm run dev'
