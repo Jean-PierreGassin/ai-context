@@ -18,6 +18,12 @@
         "hooks": [
           {
             "type": "command",
+            "command": "sh \"$(git rev-parse --show-toplevel)/.agents/hooks/public-repo-guard.sh\"",
+            "timeout": 15,
+            "statusMessage": "Checking for private terms"
+          },
+          {
+            "type": "command",
             "command": "sh \"$(git rev-parse --show-toplevel)/.agents/hooks/block-sed-in-place.sh\"",
             "timeout": 5,
             "statusMessage": "Checking for in-place sed"

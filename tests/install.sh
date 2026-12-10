@@ -96,6 +96,8 @@ install_stub_tools() {
   chmod +x "$fixture_root/bin/task"
   export PATH="$fixture_root/bin:$PATH"
   export XDG_STATE_HOME="$state_home"
+  export XDG_CONFIG_HOME="$fixture_root/config"
+  export XDG_CACHE_HOME="$fixture_root/cache"
   mkdir -p "$fixture_root/user-home"
   HOME="$fixture_root/user-home"
   export HOME
@@ -143,6 +145,12 @@ assert_every_skill_resource_installed() {
   done < <(find "$payload_root/.agents/skills" -type f -print0)
 }
 
+assert_public_repo_guard_registered() {
+  # shellcheck disable=SC2016 # $matcher is a jq variable, not a shell expansion
+  assert_jq '[.hooks.PreToolUse[] | .matcher as $matcher | .hooks[] | select(.command | test("public-repo-guard[.]sh")) | $matcher] == ["Bash|Monitor|PowerShell"]' \
+    "$project_root/.claude/settings.json"
+}
+
 test_project_install() {
   scope=project
   caller_dir="$project_root"
@@ -175,6 +183,7 @@ test_project_install() {
   assert_jq '[.hooks.PreToolUse[] | select(.matcher == "Bash|Monitor|PowerShell") | .hooks[].command | select(test("merge-gate[.]sh"))] | length == 1' \
     "$project_root/.claude/settings.json"
   [[ -f "$project_root/.agents/hooks/merge-gate.sh" && -f "$project_root/.agents/hooks/agent_hooks/merge_gate.py" ]]
+  assert_public_repo_guard_registered
   assert_jq '[.hooks.PreToolUse[] | {matcher, hook: .hooks[]} | select(.hook.command | test("release-gate[.]sh")) | [.matcher, .hook.onFailure]] == [["Bash|Monitor|PowerShell", "block"]]' \
     "$project_root/.claude/settings.json"
   [[ -f "$project_root/.agents/hooks/release-gate.sh" && -f "$project_root/.agents/hooks/agent_hooks/release_gate.py" ]]
@@ -186,9 +195,9 @@ test_project_install() {
   assert_toml 'data["marketplaces"]["team"]["source"] == "private"' "$project_root/.codex/config.toml"
   assert_toml 'data["approval_policy"] == "never"' "$project_root/.codex/config.toml"
   assert_toml 'data["tui"]["custom"] is True and data["tui"]["status_line_use_colors"] is True' "$project_root/.codex/config.toml"
-  jq -e '[.hooks[][]?.hooks[].command | select(contains("$(git rev-parse --show-toplevel)/.agents/hooks/"))] | length == 6' \
+  jq -e '[.hooks[][]?.hooks[].command | select(contains("$(git rev-parse --show-toplevel)/.agents/hooks/"))] | length == 7' \
     "$project_root/.codex/hooks.json" >/dev/null
-  jq -e '[.hooks.PreToolUse[] | select(.matcher == "^Bash$") | .hooks[].command] | any(contains("keep-cwd.sh")) and any(contains("broad-delete.sh"))' \
+  jq -e '[.hooks.PreToolUse[] | select(.matcher == "^Bash$") | .hooks[].command] | any(contains("keep-cwd.sh")) and any(contains("broad-delete.sh")) and any(contains("public-repo-guard.sh"))' \
     "$project_root/.codex/hooks.json" >/dev/null
 }
 
@@ -536,7 +545,7 @@ test_global_install() {
   assert_jq "[.hooks[][].hooks[].command | select(contains(\".agents/hooks/\"))] | length == $payload_hook_count" \
     "$global_root/.claude/settings.json"
   assert_toml 'data["marketplaces"]["personal"]["source"] == "local"' "$global_root/.codex/config.toml"
-  jq -e '[.hooks[][]?.hooks[].command | select(contains("$HOME/.agents/hooks/"))] | length == 6' \
+  jq -e '[.hooks[][]?.hooks[].command | select(contains("$HOME/.agents/hooks/"))] | length == 7' \
     "$global_root/.codex/hooks.json" >/dev/null
   jq -e '[.hooks[][]?.hooks[].command | select(contains(".codex/hooks/"))] | length == 0' \
     "$global_root/.codex/hooks.json" >/dev/null

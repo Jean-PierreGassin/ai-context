@@ -15,6 +15,7 @@ HOOK_MODULES = {
     "keep-cwd": "agent_hooks.keep_cwd",
     "merge-gate": "agent_hooks.merge_gate",
     "missing-module": "agent_hooks.missing_module",
+    "public-repo-guard": "agent_hooks.public_repo_guard",
     "release-gate": "agent_hooks.release_gate",
     "review-trigger": "agent_hooks.review_trigger",
     "session-name": "agent_hooks.session_name",

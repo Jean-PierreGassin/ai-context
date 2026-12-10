@@ -101,6 +101,15 @@ expect 'a push with -C adds context' 'watch-pr' "$(run "git -C $project push" "$
 commit 'more elsewhere work'
 expect 'repeated git -C options resolve in turn' 'watch-pr' "$(run "git -C $project -C . push" "$temporary_root")"
 
+commit 'wrapped work'
+expect 'a push under timeout adds context' 'watch-pr' "$(run 'timeout 60 git push')"
+
+commit 'shell work'
+expect 'a push inside bash -c adds context' 'watch-pr' "$(run "bash -c 'git push'")"
+
+commit 'env work'
+expect 'a push under env -C adds context' 'watch-pr' "$(run "env -C $project git push" "$temporary_root")"
+
 git -C "$project" switch -q -c lonely
 commit 'lonely work'
 expect 'a push to a branch without a pull request is silent' '^$' "$(run 'git push -u origin lonely')"

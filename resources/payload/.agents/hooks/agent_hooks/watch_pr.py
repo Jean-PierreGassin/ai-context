@@ -129,7 +129,7 @@ def context(hook_event: dict[str, Any]) -> str:
     output = str(response.get("stdout", "")) + str(response.get("stderr", "")) if isinstance(response, dict) else str(response or "")
     working_directory = event.working_directory(hook_event)
 
-    for simple_command in shell.commands(event.command(hook_event), working_directory):
+    for simple_command in shell.nested_commands(event.command(hook_event), working_directory):
         if simple_command.name == "git":
             found = push_context(simple_command, working_directory)
         elif simple_command.name == "gh":
