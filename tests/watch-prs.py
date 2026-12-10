@@ -202,6 +202,10 @@ def pull(
     }
 
 
+def draft(**fields) -> dict:
+    return pull(draft=True, **fields)
+
+
 def hold_on_parent_workflow(required: bool = False) -> list[dict]:
     return [
         check_run("lint", required=required),
@@ -602,9 +606,9 @@ class WatchPrsTests(unittest.TestCase):
         with mock.patch.object(self.module, "fetch", failing_after_one):
             self.assertEqual(self.watch("example/app#12")[0], 2)
         self.assertEqual(self.watch("example/app#12")[:2], (0, ["example/app#12: comment by alice https://github.com/example/app/pull/12#C1"]))
-        self.given({"example/app#13": [[pull(number=13)], [pull(number=13), pull(number=13, comments=[comment("C2", "alice", 600)])]]}, refuse_comment=True)
+        self.given({"example/app#13": [[draft(number=13)], [draft(number=13), draft(number=13, comments=[comment("C2", "alice", 600)])]]}, refuse_comment=True)
         self.assertEqual(self.watch("example/app#13", "--request-review")[0], 2)
-        self.given({"example/app#13": [pull(number=13, comments=[comment("C2", "alice", 600)])]})
+        self.given({"example/app#13": [draft(number=13, comments=[comment("C2", "alice", 600)])]})
         self.assertEqual(self.watch("example/app#13")[:2], (0, ["example/app#13: comment by alice https://github.com/example/app/pull/12#C2"]))
 
     def test_events_print_before_saving_and_a_failed_save_is_a_warning(self) -> None:
@@ -831,39 +835,45 @@ class WatchPrsTests(unittest.TestCase):
         status, lines, _ = self.watch("example/app#12", "example/app#13")
         self.assertEqual((status, lines), (0, ["example/app#13: check failed: lint (failure) https://ci.example/lint"]))
 
+    def test_request_review_leaves_a_ready_pr_to_the_reviewer(self) -> None:
+        limited = comment("C0", "coderabbitai", 30, CURRENT_RATE_LIMIT, bot=True)
+        self.given({"example/app#12": [pull(), pull(comments=[limited])]})
+        status, lines, _ = self.watch("example/app#12", "--request-review", "--timeout", "1h")
+        self.assertEqual((status, lines, self.posts()), (3, [], []))
+
     def test_request_review_posts_the_trigger_once_per_head(self) -> None:
-        self.given({"example/app#12": [pull(head="aaa")]})
+        self.given({"example/app#12": [draft(head="aaa")]})
         first = self.watch("example/app#12", "--request-review", "--timeout", "5m")
         second = self.watch("example/app#12", "--request-review", "--timeout", "5m")
         self.assertEqual((first[0], second[0]), (3, 3))
         self.assertEqual(first[1], ["example/app#12: requested a review with @coderabbitai review on aaa"])
         self.assertEqual(second[1], [])
         self.assertEqual([command for _, command in self.posts()], [["gh", "pr", "comment", "12", "-R", "example/app", "--body", TRIGGER]])
-        self.given({"example/app#12": [pull(head="bbb")]})
+        self.given({"example/app#12": [draft(head="bbb")]})
         self.watch("example/app#12", "--request-review", "--timeout", "5m")
         self.assertEqual(len(self.posts()), 2)
         self.assert_only_triggers_posted()
 
     def test_a_refused_trigger_exits_2_and_is_tried_again_next_run(self) -> None:
-        self.given({"example/app#12": [pull()]}, refuse_comment=True)
+        self.given({"example/app#12": [draft()]}, refuse_comment=True)
         status, lines, err = self.watch("example/app#12", "--request-review", "--timeout", "5m")
         self.assertEqual((status, lines), (2, []))
         self.assertIn("watch-prs: HTTP 403", err)
         self.assertEqual(len(self.posts()), 1)
-        self.given({"example/app#12": [pull()]})
+        self.given({"example/app#12": [draft()]})
         self.watch("example/app#12", "--request-review", "--timeout", "5m")
         self.assertEqual(len(self.posts()), 2)
 
     def test_a_stalled_trigger_that_landed_is_kept(self) -> None:
         landed = comment("C9", "me", 1, TRIGGER)
-        self.given({"example/app#12": [[pull()], [pull(comments=[landed])]]}, stall_comments=1)
+        self.given({"example/app#12": [[draft()], [draft(comments=[landed])]]}, stall_comments=1)
         with mock.patch.object(self.module, "GH_TIMEOUT_SECONDS", 0.3):
             status, lines, _ = self.watch("example/app#12", "--request-review", "--timeout", "5m")
         self.assertEqual((status, lines), (3, ["example/app#12: requested a review with @coderabbitai review on aaa"]))
         self.assertEqual(len(self.posts()), 1)
 
     def test_a_stalled_trigger_that_did_not_land_is_retried_once(self) -> None:
-        self.given({"example/app#12": [pull()]}, stall_comments=1)
+        self.given({"example/app#12": [draft()]}, stall_comments=1)
         with mock.patch.object(self.module, "GH_TIMEOUT_SECONDS", 0.3):
             status, lines, _ = self.watch("example/app#12", "--request-review", "--timeout", "5m")
         self.assertEqual((status, lines), (3, ["example/app#12: requested a review with @coderabbitai review on aaa"]))
@@ -873,25 +883,25 @@ class WatchPrsTests(unittest.TestCase):
         self.assert_only_triggers_posted()
 
     def test_a_trigger_stalling_twice_exits_2_and_releases_its_claim(self) -> None:
-        self.given({"example/app#12": [pull()]}, stall_comments=2)
+        self.given({"example/app#12": [draft()]}, stall_comments=2)
         with mock.patch.object(self.module, "GH_TIMEOUT_SECONDS", 0.3):
             status, _, err = self.watch("example/app#12", "--request-review", "--timeout", "5m")
         self.assertEqual(status, 2)
         self.assertIn("watch-prs: gh pr comment did not answer within 0.3s", err)
         self.assertEqual(len(self.posts()), 2)
-        self.given({"example/app#12": [pull()]})
+        self.given({"example/app#12": [draft()]})
         self.watch("example/app#12", "--request-review", "--timeout", "5m")
         self.assertEqual(len(self.posts()), 3)
 
     def test_request_review_skips_a_head_the_reviewer_already_reviewed(self) -> None:
-        self.given({"example/app#12": [pull(reviews=[review("R0", "coderabbitai", "COMMENTED", -60, bot=True)])]})
+        self.given({"example/app#12": [draft(reviews=[review("R0", "coderabbitai", "COMMENTED", -60, bot=True)])]})
         status, _, _ = self.watch("example/app#12", "--request-review", "--timeout", "5m")
         self.assertEqual(status, 3)
         self.assertEqual(self.posts(), [])
 
     def test_request_review_posts_the_first_configured_trigger(self) -> None:
         (self.config / "agents" / "review-triggers").write_text("# bots\n/review\n@coderabbitai review\n")
-        self.given({"example/app#12": [pull()]})
+        self.given({"example/app#12": [draft()]})
         self.watch("example/app#12", "--request-review", "--timeout", "5m")
         self.assertEqual([command[-1] for _, command in self.posts()], ["/review"])
 
@@ -926,25 +936,25 @@ class WatchPrsTests(unittest.TestCase):
         about = SUMMARY.replace("keeps rows with a null date", "adds a login rate limit: after five failures the page says please wait 15 minutes")
         before = comment("C0", "coderabbitai", -3600, SUMMARY, bot=True)
         edited = comment("C0", "coderabbitai", -3600, about, bot=True, updated=30)
-        self.given({"example/app#12": [[pull(comments=[before])], [pull(comments=[edited])]]})
+        self.given({"example/app#12": [[draft(comments=[before])], [draft(comments=[edited])]]})
         status, _, _ = self.watch("example/app#12", "--request-review", "--timeout", "1h")
         self.assertEqual((status, len(self.posts())), (3, 1))
 
     def test_a_failed_landing_check_releases_the_claim_with_a_warning(self) -> None:
-        self.given({"example/app#12": [pull()]}, stall_comments=1)
+        self.given({"example/app#12": [draft()]}, stall_comments=1)
         with mock.patch.object(self.module, "GH_TIMEOUT_SECONDS", 0.3), mock.patch.object(self.module.Reviewer, "landed", side_effect=self.module.WatchError("gh api graphql failed")):
             status, _, err = self.watch("example/app#12", "--request-review", "--timeout", "5m")
         self.assertEqual(status, 2)
         self.assertEqual(err.count("warning"), 1, err)
-        self.given({"example/app#12": [pull()]})
+        self.given({"example/app#12": [draft()]})
         self.watch("example/app#12", "--request-review", "--timeout", "5m")
         self.assertEqual(len(self.posts()), 2)
 
     def test_a_rate_limit_edited_into_an_old_comment_reposts_once_after_the_wait(self) -> None:
         summary = comment("C0", "coderabbitai", -3600, SUMMARY, bot=True)
         limited = comment("C0", "coderabbitai", -3600, CURRENT_RATE_LIMIT, bot=True, updated=30)
-        reviewed = pull(comments=[limited], reviews=[review("R1", "coderabbitai", "COMMENTED", 700, bot=True, body=ACTIONABLE_REVIEW, inline=1)])
-        self.given({"example/app#12": [[pull(comments=[summary])], [pull(comments=[limited])], [reviewed]]})
+        reviewed = draft(comments=[limited], reviews=[review("R1", "coderabbitai", "COMMENTED", 700, bot=True, body=ACTIONABLE_REVIEW, inline=1)])
+        self.given({"example/app#12": [[draft(comments=[summary])], [draft(comments=[limited])], [reviewed]]})
         status, lines, _ = self.watch("example/app#12", "--request-review", "--timeout", "1h")
         self.assertEqual(status, 0)
         posts = self.posts()
@@ -964,7 +974,7 @@ class WatchPrsTests(unittest.TestCase):
     def test_a_new_rate_limit_comment_is_absorbed_and_survives_a_restart(self) -> None:
         notice = comment("C1", "coderabbitai", 20, OLD_RATE_LIMIT, bot=True)
         reply = comment("C2", "alice", 40)
-        self.given({"example/app#12": [[pull()], [pull(comments=[notice]), pull(comments=[notice, reply])], [pull(comments=[notice, reply])]]})
+        self.given({"example/app#12": [[draft()], [draft(comments=[notice]), draft(comments=[notice, reply])], [draft(comments=[notice, reply])]]})
         status, lines, _ = self.watch("example/app#12", "--request-review")
         self.assertEqual(status, 0)
         self.assertEqual(len(lines), 3, lines)
@@ -983,7 +993,7 @@ class WatchPrsTests(unittest.TestCase):
     def test_a_second_rate_limit_is_reported_without_posting_again(self) -> None:
         limited = comment("C0", "coderabbitai", 30, CURRENT_RATE_LIMIT, bot=True)
         limited_again = comment("C0", "coderabbitai", 30, CURRENT_RATE_LIMIT, bot=True, updated=1200)
-        self.given({"example/app#12": [[pull()], [pull(comments=[limited])], [pull(comments=[limited]), pull(comments=[limited_again])]]})
+        self.given({"example/app#12": [[draft()], [draft(comments=[limited])], [draft(comments=[limited]), draft(comments=[limited_again])]]})
         status, lines, _ = self.watch("example/app#12", "--request-review", "--timeout", "1h")
         self.assertEqual(status, 0)
         self.assertEqual(lines[-1], "example/app#12: the reviewer is still rate limited after the review was requested again; not requesting again")
@@ -994,7 +1004,7 @@ class WatchPrsTests(unittest.TestCase):
 
     def test_a_rate_limit_longer_than_the_timeout_never_reposts(self) -> None:
         limited = comment("C0", "coderabbitai", 30, CURRENT_RATE_LIMIT, bot=True)
-        self.given({"example/app#12": [[pull()], [pull(comments=[limited])]]})
+        self.given({"example/app#12": [[draft()], [draft(comments=[limited])]]})
         status, _, _ = self.watch("example/app#12", "--request-review", "--timeout", "5m")
         self.assertEqual(status, 3)
         self.assertEqual(len(self.posts()), 1)

@@ -960,7 +960,7 @@ def poll_events(options: argparse.Namespace, reviewer: Reviewer | None, polls: d
         if poll.snapshot.state == OPEN:
             resolve_settled_threads(pull, poll, clock)
 
-        if reviewer and poll.snapshot.state == OPEN:
+        if reviewer and poll.snapshot.state == OPEN and poll.snapshot.is_draft:
             found, due = reviewer.step(pull, poll.snapshot)
             lines += [f"{pull.label}: {text}" for text in found]
             wake += [] if due is None else [due]
