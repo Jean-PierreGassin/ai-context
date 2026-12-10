@@ -319,27 +319,39 @@ def named_files(gaps: list[Gap], kind: str, working_root: str) -> str:
 
 def missing_report(claims: list[str], gaps: list[Gap], working_root: str) -> str:
     quoted_claims = ", ".join('"' + claim + '"' for claim in claims)
-    parts = []
+    questions = []
+    citations = []
 
     if any(gap.kind == "ui" for gap in gaps):
-        parts.append("nothing after the last edit to " + named_files(gaps, "ui", working_root) + " looked at it: take a screenshot of the page it changes")
-
-    if any(gap.kind == "behaviour" for gap in gaps):
-        parts.append(
-            "nothing after the last edit to "
-            + named_files(gaps, "behaviour", working_root)
-            + " ran it on real input: call its endpoint, run its command or query its data (tests and linters alone do not count)"
+        citations.append("the screenshot's path")
+        questions.append(
+            "For " + named_files(gaps, "ui", working_root) + ": did you open the page it changes from its worktree and take a screenshot as proof?"
         )
 
-    return "You said it works (" + quoted_claims + "), but " + "; and ".join(parts) + ". Then cite what you saw in your reply."
+    if any(gap.kind == "behaviour" for gap in gaps):
+        citations.append("the command and what it returned")
+        questions.append(
+            "For "
+            + named_files(gaps, "behaviour", working_root)
+            + ": did you run it against real data, by calling its endpoint, running its command or querying the database?"
+            " Tests and linters alone do not count."
+        )
+
+    return (
+        "You said it works (" + quoted_claims + "), but nothing after your last edit proves it. "
+        + " ".join(questions)
+        + " Do that, then cite what you saw in your reply: "
+        + ", and ".join(citations)
+        + "."
+    )
 
 
 def cite_report(claims: list[str]) -> str:
     quoted_claims = ", ".join('"' + claim + '"' for claim in claims)
 
     return (
-        "You said it works (" + quoted_claims + ") without showing the evidence. "
-        "Cite it in your reply: the screenshot's path, or the command you ran and what it returned."
+        "You said it works (" + quoted_claims + ") without showing the proof. "
+        "Cite it in your reply: the screenshot's path, or the real-data command you ran and what it returned."
     )
 
 
