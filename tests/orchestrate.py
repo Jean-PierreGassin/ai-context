@@ -348,6 +348,83 @@ class OrchestrateTests(unittest.TestCase):
     def git(self, directory: pathlib.Path, *arguments: str) -> None:
         subprocess.run(["git", "-C", str(directory), "-c", "user.name=Test", "-c", "user.email=test@example.com", *arguments], check=True, capture_output=True)
 
+    def gated_change(self, files: dict[str, str]) -> pathlib.Path:
+        checkout = self.root / "checkouts" / "billing-gate"
+        subprocess.run(["git", "init", "-q", "-b", "main", str(checkout)], check=True)
+        self.git(checkout, "remote", "add", "origin", "git@github.com:Example/Billing.git")
+        self.git(checkout, "commit", "-q", "--allow-empty", "-m", "start")
+        self.git(checkout, "update-ref", "refs/remotes/origin/main", "HEAD")
+        self.git(checkout, "switch", "-q", "-c", "fix-1")
+
+        for name, text in files.items():
+            (checkout / name).parent.mkdir(parents=True, exist_ok=True)
+            (checkout / name).write_text(text)
+
+        self.git(checkout, "add", "-A")
+        self.git(checkout, "commit", "-q", "-m", "fix")
+
+        return checkout
+
+    def gate_rules(self, text: str) -> None:
+        (self.config / "agents" / "orchestrate").write_text(text)
+
+    def test_the_gate_rates_a_change_by_its_category_and_hard_triggers(self) -> None:
+        self.gate_rules(
+            "# levels\n"
+            "category invoices L1 example/billing app/Invoices/*\n"
+            "category billing L2 example/*\n"
+            "trigger migrations L3 path database/migrations/* -- don't ship before the migration runs, see #12\n"
+            "trigger money L2 line \\b(fee|currency)\\b\n"
+            "trigger accents L1 path app/caf*\n"
+        )
+        checkout = self.gated_change(
+            {"app/Invoices/Round.php": "return round($fee);\n$fee = 1;\n", "database/migrations/add_total.php": "up\n", "app/caf\u00e9.php": "x\n"}
+        )
+
+        gated = self.run_script("gate.py", str(checkout))
+
+        self.assertEqual(
+            (gated.returncode, gated.stdout),
+            (
+                0,
+                "level L3: the user decides\n"
+                "category invoices L1\n"
+                "trigger migrations L3 | database/migrations/add_total.php\n"
+                "trigger money L2 | app/Invoices/Round.php: return round($fee); (+1)\n"
+                "trigger accents L1 | app/caf\u00e9.php\n"
+                "team review: migrations, money, accents\n"
+                "follow-up: don't ship before the migration runs, see #12\n",
+            ),
+            gated.stderr,
+        )
+
+    def test_the_gate_reads_an_unmatched_change_as_needing_the_diff_read(self) -> None:
+        self.gate_rules("# levels\ncategory invoices L0 example/billing app/Invoices/*\ncategory reports L0 example/reports\nteardown /work/* echo it's gone\n")
+        checkout = self.gated_change({"README.md": "notes\n"})
+
+        gated = self.run_script("gate.py", str(checkout))
+
+        self.assertEqual(gated.stdout, "level L2: the user reads the diff\ncategory none matched, so L2\n")
+
+    def test_the_gate_diffs_against_the_base_it_is_given(self) -> None:
+        self.gate_rules("trigger migrations L3 path database/migrations/*\n")
+        checkout = self.gated_change({"database/migrations/add_total.php": "up\n"})
+        self.git(checkout, "commit", "-q", "--allow-empty", "-m", "after")
+
+        gated = self.run_script("gate.py", str(checkout), "--base", "HEAD~1")
+
+        self.assertEqual(gated.stdout, "level L2: the user reads the diff\ncategory none matched, so L2\n")
+
+    def test_the_gate_refuses_rules_it_cannot_read_and_a_folder_it_cannot_diff(self) -> None:
+        self.gate_rules("category invoices L7 example/billing\ntrigger money L2 line (\ntrigger secrets L3 path .env extra\ntrgger money L3 line fee\n")
+        checkout = self.gated_change({"README.md": "notes\n"})
+        bad_rules = self.run_script("gate.py", str(checkout))
+        self.gate_rules("")
+        no_trunk = self.run_script("gate.py", str(self.repository))
+
+        self.assertEqual(bad_rules.returncode, 1)
+        self.assertEqual([line.split(":")[0] for line in bad_rules.stderr.splitlines()[1:]], ["line 1", "line 2", "line 3", "line 4"])
+        self.assertEqual((no_trunk.returncode, no_trunk.stderr), (1, "gate: could not diff " + str(self.repository) + " against a trunk branch\n"))
     def pushed_checkout(self, name: str) -> pathlib.Path:
         remote = self.root / "remotes" / (name + ".git")
         checkout = self.root / "checkouts" / name
