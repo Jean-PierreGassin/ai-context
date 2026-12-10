@@ -22,7 +22,7 @@ export XDG_STATE_HOME="$temporary_root/state"
 export XDG_CACHE_HOME="$temporary_root/cache"
 
 mkdir -p "$XDG_CONFIG_HOME/agents" "$python_stub" "$failing_python" "$skill/scripts" "$project/scripts"
-printf '# owner/repo provider approve=<job> [never=<job>...]\nexample/app circleci approve=deploy never=deploy-staging\nexample/service auto\nexample/broken circleci\n' >"$XDG_CONFIG_HOME/agents/release"
+printf '# owner/repo provider approve=<job> [never=<job>...]\nexample/app circleci approve=deploy never=deploy-staging\nexample/service auto\nexample/ui tag\nexample/broken circleci\n' >"$XDG_CONFIG_HOME/agents/release"
 printf '#!/bin/sh\necho python-started\n' >"$python_stub/python3"
 printf '#!/bin/sh\nexit 1\n' >"$failing_python/python3"
 chmod +x "$python_stub/python3" "$failing_python/python3"
@@ -153,17 +153,21 @@ readonly settings_file
 readonly unlisted="python3 $skill/scripts/release.py example/unlisted 0123abc"
 readonly on_merge="python3 $skill/scripts/release.py example/service 0123abc"
 readonly broken="python3 $skill/scripts/release.py example/broken 0123abc"
+readonly tagged="python3 $skill/scripts/release.py example/ui 0123abc"
 expect 'a repository without a settings line is denied without the release question' \
   "No release is configured for example/unlisted in $settings_file, so there is nothing to run or to ask the user. Say so in one line." \
   "$(reason "$unlisted")"
 expect 'a repository that deploys on merge is denied without the release question' \
   "example/service deploys on merge, per $settings_file, so there is nothing to run or to ask the user. Report that the merge ships automatically." \
   "$(reason "$on_merge")"
+expect 'a repository released by tag is denied without the release question' \
+  "example/ui releases with a version tag, per $settings_file, so there is nothing to run or to ask the user. Report that the merge ships with the next version tag." \
+  "$(reason "$tagged")"
 expect 'a release line without an approve job is denied without the release question' \
   "The line for example/broken in $settings_file has no approve=<job>, so the script will refuse. Report that the line needs fixing; do not ask the user to release." \
   "$(reason "$broken")"
 
-for repository in example/service example/unlisted example/broken; do
+for repository in example/service example/ui example/unlisted example/broken; do
   conversation "$(assistant "Merged. Release $repository at 0123abc to production?")" "$(human 'yes')" "$(in_flight "python3 $skill/scripts/release.py $repository 0123abc")"
   expect "a yes never releases $repository" deny "$(decision "python3 $skill/scripts/release.py $repository 0123abc")"
 done

@@ -427,6 +427,15 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(self.calls("gh") + self.calls("circleci"), [])
 
 
+    def test_a_repository_released_by_tag_has_nothing_to_release(self) -> None:
+        (self.config / "agents" / "release").write_text(SETTINGS + "example/ui tag\n")
+
+        result = self.release("example/ui", SHORT_SHA)
+
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("example/ui releases with a version tag, so there is nothing to release.", result.stderr)
+        self.assertEqual(self.calls("gh") + self.calls("circleci"), [])
+
 class AfterMergeTests(unittest.TestCase):
     GH_STUB = """#!/usr/bin/env python3
 import json
@@ -550,6 +559,14 @@ sys.stdout.write(json.dumps(responses[endpoint]))
         self.assertIn("Could not name the change at " + SHORT_SHA + ": gh api repos/example/app/commits/" + SHORT_SHA, result.stderr)
         self.assertIn("HTTP 404", result.stderr)
 
+    def test_a_repository_released_by_tag_asks_nothing_and_names_the_pull_request(self) -> None:
+        self.settings.write_text("example/ui Tag  # publishes on a version tag\n")
+        self.serve(self.pulls("example/ui", SHORT_SHA, {"number": 9, "title": "Add the date picker", "merge_commit_sha": SHA, "merged_at": "2026-01-01T10:00:00Z"}))
+
+        result = self.after_merge("example/ui", SHORT_SHA)
+
+        self.assertEqual((result.returncode, result.stdout, result.stderr), (0, 'ui #9 "Add the date picker" is merged; it ships with the next version tag.\n', ""))
+
     def test_an_unlisted_repository_has_no_release_configured(self) -> None:
         result = self.after_merge("example/unlisted", SHORT_SHA)
 
@@ -569,6 +586,7 @@ sys.stdout.write(json.dumps(responses[endpoint]))
             ("example/app circleci\n", "needs exactly one approve=<job>"),
             ("example/app\n", "needs exactly one approve=<job>"),
             ("example/app auto approve=deploy\n", "takes no options with auto"),
+            ("example/app tag approve=deploy\n", "takes no options with tag"),
             ("example/app jenkins approve=deploy\n", "jenkins is not a supported provider"),
         ):
             with self.subTest(line=line):

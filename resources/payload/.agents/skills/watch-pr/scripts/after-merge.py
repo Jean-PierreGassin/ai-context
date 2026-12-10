@@ -9,6 +9,7 @@ import sys
 import types
 
 RELEASE_SCRIPT = pathlib.Path(__file__).resolve().with_name("release.py")
+SHIPS_WITHOUT_A_RELEASE = {"auto": "ships on merge; nothing to release.", "tag": "is merged; it ships with the next version tag."}
 
 
 def load_release() -> types.ModuleType:
@@ -56,9 +57,9 @@ def next_step(release: types.ModuleType, repository: str, commit: str) -> str:
     if settings is None:
         return f"No release configured for {label}."
 
-    if settings.provider == release.DEPLOYS_ON_MERGE:
+    if settings.provider in SHIPS_WITHOUT_A_RELEASE:
         name = named_change(release, repository, commit)
-        return f"{label} {name or commit[: release.SHORT_SHA_LENGTH]} ships on merge; nothing to release."
+        return f"{label} {name or commit[: release.SHORT_SHA_LENGTH]} {SHIPS_WITHOUT_A_RELEASE[settings.provider]}"
 
     release.provider_for(settings)
     name = named_change(release, repository, commit)
