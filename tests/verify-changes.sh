@@ -149,7 +149,7 @@ printf 'edited again\n' >"$project/src/bad.txt"
 run_hook edit '{"session_id":"subagent-claim","agent_id":"helper","tool_input":{"file_path":"'"$project"'/src/bad.txt"}}' >/dev/null
 subagent_claim="$(run_hook turn '{"session_id":"subagent-claim","agent_id":"helper","stop_hook_active":false,"last_assistant_message":"Done."}')"
 expect 'a subagent that claims finished work after an unchecked edit is still told to run the handoff' 'says the work is finished.*handoff' "$subagent_claim"
-expect 'a subagent is not asked for real-data or screenshot proof' '^0$' "$(printf '%s' "$subagent_claim" | grep -ci 'screenshot\|real data' || true)"
+expect 'a subagent is not asked for real-data or screenshot proof' '^0$' "$(printf '%s' "$subagent_claim" | grep -ciE 'screenshot|real data' || true)"
 run_hook edit '{"session_id":"main-claim","tool_input":{"file_path":"'"$project"'/src/bad.txt"}}' >/dev/null
 main_claim="$(run_hook turn '{"session_id":"main-claim","stop_hook_active":false,"last_assistant_message":"Done."}')"
 expect 'a finished claim asks whether it ran against real data' 'says the work is finished.*real data' "$main_claim"

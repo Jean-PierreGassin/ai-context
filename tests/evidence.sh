@@ -305,6 +305,15 @@ edit "$project/src/components/Cart.vue" "$transcripts/delegated/subagents/agent-
 tool mcp__browser__take_screenshot '{}' 'image' "$transcripts/delegated/subagents/agent-helper.jsonl"
 expect 'a subagent'"'"'s visual check counts for the parent' '^$' "$(stop 'Done: the helper took a screenshot of the cart.')"
 
+printf 'handoff * app/*.py ! grep -l broken $FILES\n' >"$XDG_CONFIG_HOME/agents/verify-changes"
+start handoff-and-gap
+printf 'total = 42\n' >"$project/app/order.py"
+edit "$project/app/order.py"
+jq -nc --arg session "$session" --arg path "$project/app/order.py" '{session_id: $session, tool_input: {file_path: $path}}' | sh "$hook" edit >/dev/null
+handoff_and_gap="$(stop 'Fixed.')"
+expect 'a handoff report next to an evidence gap names the file' 'handoff.*app/order.py.*real data' "$handoff_and_gap"
+expect 'a handoff report next to an evidence gap does not ask the general questions again' '^0$' "$(printf '%s' "$handoff_and_gap" | grep -c 'Passing tests do not prove' || true)"
+
 cat >"$XDG_CONFIG_HOME/agents/verify-changes" <<'EOF'
 evidence ui *.screen
 evidence data-command \bshopctl\b
