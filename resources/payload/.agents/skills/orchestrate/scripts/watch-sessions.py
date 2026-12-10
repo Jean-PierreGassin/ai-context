@@ -22,7 +22,8 @@ sessions = importlib.import_module("sessions")
 
 QUIET_STATES = frozenset({"working", sessions.RUNNING, sessions.UNKNOWN})
 WAKING_EVENTS = frozenset({"program_status_changed", "program_status_removed", "child_exited", "process_changed"})
-WAKING_SESSION_EVENTS = frozenset({"window_closed", "block_closed"})
+WAKING_SESSION_EVENTS = frozenset({"window_closed", "block_closed", "window_created", "session_created"})
+NEW_TAB = "new tab"
 TIMED_OUT_STATUS = 3
 DEFAULT_TIMEOUT_SECONDS = 1800
 RECHECK_SECONDS = 2.0
@@ -95,7 +96,8 @@ def take_changes(states: dict[str, dict[str, tuple[str, str]]] | None) -> list[s
 
 def wakes(line: str) -> bool:
     try:
-        event = json.loads(line).get("payload", {}).get("event", {})
+        parsed = json.loads(line)
+        event = parsed.get("payload", {}).get("event") or parsed
     except (json.JSONDecodeError, AttributeError):
         return False
 
@@ -108,8 +110,8 @@ def wakes(line: str) -> bool:
 def event_streams(session_ids: set[str], selector: selectors.BaseSelector) -> list[subprocess.Popen[bytes]]:
     streams = []
 
-    for session in sorted(session_ids):
-        stream = subprocess.Popen(["rex", "events", "-s", session, "--json"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL)
+    for scope in [[], *(["-s", session] for session in sorted(session_ids))]:
+        stream = subprocess.Popen(["rex", "events", *scope, "--json"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL)
         selector.register(stream.stdout, selectors.EVENT_READ, data=bytearray())
         streams.append(stream)
 
@@ -141,9 +143,20 @@ def woken(selector: selectors.BaseSelector, wait_seconds: float) -> bool:
     return any(wakes(line) for key, _ in ready for line in complete_lines(key, selector))
 
 
+def reported_new_tabs() -> bool:
+    adopted = sessions.adopt_open_tabs()
+    print(*(sessions.window_line(area, window, NEW_TAB) for area, window in adopted), sep="\n", end="\n" if adopted else "", flush=True)
+
+    return bool(adopted)
+
+
 def watch(timeout_seconds: float) -> int:
     selector = selectors.DefaultSelector()
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(TIMED_OUT_STATUS))
+
+    if reported_new_tabs():
+        return 0
+
     windows = [window for stored in board.load_all() for window in stored.get("windows", [])]
     streams = event_streams({window["session_id"] for window in windows}, selector)
     deadline = time.monotonic() + timeout_seconds
@@ -155,7 +168,7 @@ def watch(timeout_seconds: float) -> int:
             next_reconcile = time.monotonic() + RECONCILE_SECONDS if due else next_reconcile
             lines = take_changes(tab_states() if due else None)
 
-            if lines:
+            if lines or (due and reported_new_tabs()):
                 return 0
 
             next_reconcile = time.monotonic() if woken(selector, min(RECHECK_SECONDS, max(deadline - time.monotonic(), 0))) else next_reconcile
