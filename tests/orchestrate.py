@@ -45,6 +45,24 @@ elif arguments[:2] == ["window", "new"]:
     scenario["windows"].setdefault(session, []).append({"window_id": "window:added", "label": label, "block_ids": ["block:added"]})
     scenario_path.write_text(json.dumps(scenario))
     print(json.dumps({"window_id": "window:added", "block_ids": ["block:added"]}))
+elif arguments[:2] == ["window", "close"]:
+    session = option("-s")
+    closing = arguments[4:]
+    if set(closing) & set(scenario.get("refuse_close", [])):
+        sys.stderr.write("rex refused to close\n")
+        sys.exit(1)
+    scenario["windows"][session] = [window for window in scenario["windows"][session] if window["window_id"] not in closing]
+    scenario_path.write_text(json.dumps(scenario))
+elif arguments[0] == "new":
+    label = arguments[arguments.index("--window") + 1]
+    scenario["sessions"].append({"session_id": "session:created", "label": arguments[1]})
+    scenario["windows"]["session:created"] = [{"window_id": "window:first", "label": label, "block_ids": ["block:first-new"]}]
+    scenario_path.write_text(json.dumps(scenario))
+    print(json.dumps({"session_id": "session:created", "initial_windows": [{"window_id": "window:first", "block_ids": ["block:first-new"]}]}))
+elif arguments[0] == "kill":
+    scenario["sessions"] = [listed for listed in scenario["sessions"] if listed["session_id"] != arguments[1]]
+    scenario["windows"].pop(arguments[1], None)
+    scenario_path.write_text(json.dumps(scenario))
 elif arguments[:2] == ["window", "ls"]:
     session = option("-s")
     if session not in scenario["windows"]:
@@ -396,6 +414,184 @@ class OrchestrateTests(unittest.TestCase):
         )
         self.assertEqual([line.split(":")[1] for line in malformed.stderr.splitlines()], [" line 1", " line 2", " line 3"])
         self.assertEqual((malformed.returncode, unconfigured.returncode), (1, 1))
+    def git(self, directory: pathlib.Path, *arguments: str) -> None:
+        subprocess.run(["git", "-C", str(directory), "-c", "user.name=Test", "-c", "user.email=test@example.com", *arguments], check=True, capture_output=True)
+
+    def pushed_checkout(self, name: str) -> pathlib.Path:
+        remote = self.root / "remotes" / (name + ".git")
+        checkout = self.root / "checkouts" / name
+        subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(remote)], check=True)
+        subprocess.run(["git", "clone", "-q", str(remote), str(checkout)], check=True, capture_output=True)
+        self.git(checkout, "commit", "-q", "--allow-empty", "-m", "start")
+        self.git(checkout, "push", "-q", "origin", "main")
+
+        return checkout.resolve()
+
+    def idle_tabs_with_worktree(self, worktree: pathlib.Path) -> dict:
+        self.open_tabs()
+        self.run_script("board.py", "track", "Billing", "FIX-1", "--worktree", str(worktree), "--pr", "example/billing#4")
+        windows = {
+            "session:area": [
+                {"window_id": "window:first", "label": "Bug fix - invoice rounding", "block_ids": ["block:first"]},
+                {"window_id": "window:second", "label": "Feature - row labels", "block_ids": ["block:second"]},
+            ]
+        }
+        scenario = {"sessions": [AREA_SESSION], "windows": windows, "status": {"block:first": ["idle"], "block:second": []}}
+        self.write_scenario(scenario)
+        self.calls.write_text("")
+
+        return scenario
+
+    def test_retire_closes_idle_tabs_and_keeps_their_tracks(self) -> None:
+        self.idle_tabs_with_worktree(self.pushed_checkout("billing-fix"))
+
+        retired = self.run_script("sessions.py", "retire", "billing")
+        status = self.run_script("sessions.py", "status", "Billing")
+
+        self.assertEqual((retired.returncode, retired.stdout), (0, "retired Billing: closed 2 tabs\nwatch example/billing#4\n"), retired.stderr)
+        self.assertIn("window close -s session:area window:first\n", self.calls.read_text())
+        self.assertIn("window close -s session:area window:second\n", self.calls.read_text())
+        self.assertIn("kill session:area\n", self.calls.read_text())
+        self.assertEqual(status.stdout, "Billing | Bug fix - invoice rounding | retired | FIX-1\nBilling | Feature - row labels | retired\n")
+        self.assertEqual([track["id"] for track in self.board()["tracks"]], ["FIX-1"])
+
+    def test_retire_keeps_a_session_that_still_has_other_tabs(self) -> None:
+        scenario = self.idle_tabs_with_worktree(self.pushed_checkout("billing-fix"))
+        scenario["windows"]["session:area"].append({"window_id": "window:own", "label": "Notes", "block_ids": ["block:own"]})
+        self.write_scenario(scenario)
+
+        retired = self.run_script("sessions.py", "retire", "Billing")
+
+        self.assertEqual(retired.returncode, 0, retired.stderr)
+        self.assertNotIn("kill", self.calls.read_text())
+        self.assertEqual([window["window_id"] for window in json.loads(self.scenario.read_text())["windows"]["session:area"]], ["window:own"])
+
+    def test_retire_refuses_while_an_agent_is_busy_or_unreadable(self) -> None:
+        scenario = self.idle_tabs_with_worktree(self.pushed_checkout("billing-fix"))
+
+        split = {"session:area": [{**scenario["windows"]["session:area"][0], "block_ids": ["block:first", "block:split"]}, scenario["windows"]["session:area"][1]]}
+        cases = (
+            ({"block:first": ["working"]}, {}, scenario["windows"], "working"),
+            ({"block:first": ["idle", "blocked"]}, {}, scenario["windows"], "blocked"),
+            ({"block:first": ["error"]}, {}, scenario["windows"], "error"),
+            ({"block:first": ["idle"], "block:split": ["working"]}, {}, split, "working"),
+            ({"block:first": ["idle"], "block:split": []}, {"block:split": "npm"}, split, "running"),
+        )
+
+        for states, foreground, windows, shown in cases:
+            self.write_scenario({**scenario, "windows": windows, "status": {**states, "block:second": []}, "foreground": foreground})
+
+            refused = self.run_script("sessions.py", "retire", "Billing")
+
+            self.assertEqual((refused.returncode, refused.stdout), (1, "Billing stays open:\n  Bug fix - invoice rounding: " + shown + "\n"), shown)
+
+        self.write_scenario({**scenario, "fail": True})
+        unreadable = self.run_script("sessions.py", "retire", "Billing")
+
+        self.assertEqual(unreadable.stdout, "Billing stays open:\n  Bug fix - invoice rounding: unknown\n  Feature - row labels: unknown\n")
+        self.assertNotIn("window close", self.calls.read_text())
+        self.assertEqual(len(self.board()["windows"]), 2)
+
+    def test_retire_refuses_work_that_exists_only_here(self) -> None:
+        dirty = self.pushed_checkout("billing-dirty")
+        (dirty / "notes.txt").write_text("draft")
+        (dirty / "plan.txt").write_text("draft")
+        unpushed = self.pushed_checkout("billing-unpushed")
+        self.git(unpushed, "commit", "-q", "--allow-empty", "-m", "local only")
+        no_remote = self.root / "checkouts" / "billing-local"
+        subprocess.run(["git", "init", "-q", "-b", "main", str(no_remote)], check=True)
+        self.git(no_remote, "commit", "-q", "--allow-empty", "-m", "local only")
+        scratch = self.pushed_checkout("billing-scratch")
+        (scratch / "draft" / "deep").mkdir(parents=True)
+        (scratch / "draft" / "deep" / "notes.txt").write_text("draft")
+        tab_worktree = self.root / "checkouts" / "billing-tab"
+        self.git(self.pushed_checkout("billing-main"), "worktree", "add", "-q", "-b", "tab-work", str(tab_worktree))
+        self.git(tab_worktree, "commit", "-q", "--allow-empty", "-m", "local only")
+        self.idle_tabs_with_worktree(dirty)
+        self.run_script(
+            "board.py",
+            "track",
+            "Billing",
+            "FIX-2",
+            "--worktree",
+            str(unpushed),
+            "--worktree",
+            str(no_remote.resolve()),
+            "--worktree",
+            str(self.root / "gone"),
+            "--scratch",
+            str(scratch),
+        )
+        board = self.board()
+        board["windows"][1]["folder"] = str(tab_worktree.resolve())
+        self.board_path().write_text(json.dumps(board))
+
+        refused = self.run_script("sessions.py", "retire", "Billing")
+
+        self.assertEqual(
+            (refused.returncode, refused.stdout),
+            (
+                1,
+                "Billing stays open:\n"
+                + "  " + str(dirty) + ": 2 uncommitted files\n"
+                + "  " + str(unpushed) + ": commits on no remote\n"
+                + "  " + str(no_remote.resolve()) + ": commits on no remote\n"
+                + "  " + str(scratch) + ": 1 uncommitted file\n"
+                + "  " + str(tab_worktree.resolve()) + ": commits on no remote\n",
+            ),
+        )
+        self.assertNotIn("window close", self.calls.read_text())
+
+    def test_retire_keeps_a_tab_rex_could_not_close_and_retires_the_rest(self) -> None:
+        scenario = self.idle_tabs_with_worktree(self.pushed_checkout("billing-fix"))
+        self.write_scenario({**scenario, "refuse_close": ["window:first"]})
+
+        retired = self.run_script("sessions.py", "retire", "Billing")
+        status = self.run_script("sessions.py", "status", "Billing")
+
+        self.assertEqual(
+            (retired.returncode, retired.stdout),
+            (1, "retired Billing: closed 1 tab\nwatch example/billing#4\nBilling kept open:\n  Bug fix - invoice rounding: rex could not close it\n"),
+        )
+        self.assertNotIn("kill", self.calls.read_text())
+        self.assertEqual(status.stdout, "Billing | Bug fix - invoice rounding | idle | FIX-1\nBilling | Feature - row labels | retired\n")
+
+    def test_retire_and_reopen_need_a_known_area(self) -> None:
+        self.idle_tabs_with_worktree(self.pushed_checkout("billing-fix"))
+
+        empty = self.run_script("sessions.py", "retire", "")
+        dashes = self.run_script("sessions.py", "reopen", " - ", "Bug fix - invoice rounding", "--", "claude")
+        unknown = self.run_script("sessions.py", "retire", "Reports")
+
+        self.assertEqual((empty.returncode, dashes.returncode), (2, 2))
+        self.assertEqual((unknown.returncode, unknown.stderr), (1, "no board for Reports\n"))
+        self.assertEqual(self.calls.read_text(), "")
+        self.assertEqual(len(self.board()["windows"]), 2)
+
+    def test_a_failed_reopen_keeps_the_tab_retired(self) -> None:
+        self.idle_tabs_with_worktree(self.pushed_checkout("billing-fix"))
+        self.run_script("sessions.py", "retire", "Billing")
+        board = self.board()
+        board["retired"][0]["folder"] = str(self.root / "moved")
+        self.board_path().write_text(json.dumps(board))
+
+        reopened = self.run_script("sessions.py", "reopen", "Billing", "Bug fix - invoice rounding", "--", "claude")
+
+        self.assertEqual(reopened.returncode, 2)
+        self.assertEqual(sorted(window["label"] for window in self.board()["retired"]), ["Bug fix - invoice rounding", "Feature - row labels"])
+
+    def test_reopen_starts_a_retired_tab_again_with_a_new_command(self) -> None:
+        self.idle_tabs_with_worktree(self.pushed_checkout("billing-fix"))
+        self.run_script("sessions.py", "retire", "Billing")
+
+        reopened = self.run_script("sessions.py", "reopen", "Billing", "Bug fix - invoice rounding", "--", "claude", "resume FIX-1")
+        unknown = self.run_script("sessions.py", "reopen", "Billing", "Bug fix - invoice rounding", "--", "claude")
+        status = self.status_with({**json.loads(self.scenario.read_text()), "status": {"block:first-new": []}})
+
+        self.assertEqual((reopened.returncode, reopened.stdout), (0, "Billing session:created window:first\n"), reopened.stderr)
+        self.assertIn("new Billing --window Bug fix - invoice rounding --cwd " + str(self.repository) + " --json -- claude resume FIX-1", self.calls.read_text())
+        self.assertEqual((unknown.returncode, unknown.stderr), (1, "no retired tab Bug fix - invoice rounding on the Billing board\n"))
+        self.assertEqual(status, "Billing | Bug fix - invoice rounding | no agent | FIX-1\nBilling | Feature - row labels | retired\n")
 
     def test_boards_stay_in_the_state_folder(self) -> None:
         self.run_script("board.py", "track", "Billing", "FIX-1", "--title", "Invoice rounding")
