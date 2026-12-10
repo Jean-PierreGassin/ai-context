@@ -123,7 +123,7 @@ edit "$project/app/Order.php"
 run 'php artisan test --filter=OrderTest' 'Tests: 4 passed'
 run 'php vendor/bin/phpstan analyse app/Order.php'
 behaviour_missing="$(stop 'Fixed.')"
-expect 'a behaviour change with only tests and linters blocks' '"decision": "block".*app/Order.php.*real input' "$behaviour_missing"
+expect 'a behaviour change with only tests and linters blocks' '"decision": "block".*app/Order.php.*real data' "$behaviour_missing"
 expect 'the block does not ask for a screenshot of a behaviour change' '^0$' "$(printf '%s' "$behaviour_missing" | grep -c screenshot || true)"
 
 start behaviour-http
