@@ -71,9 +71,21 @@ def unreported_state(session: str, block: str) -> str:
     return NO_AGENT if foreground.get("name") in SHELLS else RUNNING
 
 
-def block_state(session: str, block: str) -> str:
-    answer = session_name.rex_json("block", "call", "-s", session, "-b", block, "program_status")
+def status_answer(session: str, block: str) -> dict[str, Any]:
+    return session_name.rex_json("block", "call", "-s", session, "-b", block, "program_status")
 
+
+def latest_at(answers: list[dict[str, Any]], state: str = "") -> str:
+    records = [record for answer in answers for record in answer.get("records") or [] if isinstance(record, dict)]
+
+    return max((str(record.get("updated_at") or "") for record in records if not state or record.get("state") == state), default="")
+
+
+def block_state(session: str, block: str) -> str:
+    return answered_state(session, block, status_answer(session, block))
+
+
+def answered_state(session: str, block: str, answer: dict[str, Any]) -> str:
     if "records" not in answer:
         return UNKNOWN
 
