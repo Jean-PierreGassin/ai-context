@@ -1046,22 +1046,28 @@ class OrchestrateTests(unittest.TestCase):
         self.run_script("board.py", "report", "Billing", "FIX-1", "done", "tests pass")
         self.run_script("board.py", "track", "Billing", "FIX-2", "--title", "Refund email", "--note", "needs you: pick a provider")
         self.run_script("board.py", "track", "Billing", "Feature", "--title", "Row labels")
+        self.run_script("board.py", "track", "Billing", "FIX-3", "--title", "Card fees", "--note", "queued: waiting for a slot")
+        stored = self.board()
+        stored["windows"].append({"session_id": "session:area", "window_id": "window:gone", "label": "Closed by the user", "folder": "", "track": "", "adopted": True})
+        self.board_path().write_text(json.dumps(stored))
 
         frame = self.run_script("panel.py", "--once")
 
         self.assertEqual(frame.returncode, 0, frame.stderr)
-        self.assertTrue(frame.stdout.startswith("Board | 1 need you | 2 working | 1 done | "), frame.stdout)
+        self.assertTrue(frame.stdout.startswith("Board  ● 1 need you  ◐ 2 working  ✓ 1 done  "), frame.stdout)
         self.assertEqual(
             frame.stdout.splitlines()[1:],
             [
-                "Billing",
-                "  ● blocked  Bug fix - invoice rounding | FIX-1 | Invoice rounding | example/billing#4 | done: tests pass",
-                "  ○ idle     Docs - glossary | user's tab",
-                "  ◐ working  Feature - row labels | Feature | Row labels",
-                "  ◐ working  FIX-2 | user's tab | FIX-2 | Refund email | needs you: pick a provider",
+                "",
+                'STATE      AREA     TAB                         OWNER  TICKET   PR         NEXT',
+                '● blocked  Billing  Bug fix - invoice rounding  agent  FIX-1    billing#4  done: tests pass',
+                '○ idle     Billing  Docs - glossary             you',
+                '◐ working  Billing  Feature - row labels        agent  Feature',
+                '◐ working  Billing  FIX-2                       you    FIX-2               needs you: pick a provider',
+                '– no tab   Billing  Card fees                          FIX-3               queued: waiting for a slot',
             ],
         )
-        self.assertEqual([window["window_id"] for window in self.board()["windows"]], ["window:first", "window:second"])
+        self.assertEqual([window["window_id"] for window in self.board()["windows"]], ["window:first", "window:second", "window:gone"])
 
     def test_the_panel_fits_its_pane_and_stops_cleanly(self) -> None:
         self.open_tabs()
@@ -1077,6 +1083,19 @@ class OrchestrateTests(unittest.TestCase):
         self.assertEqual(max(len(line) for line in frame.stdout.splitlines()), 20, frame.stdout)
         self.assertEqual((drawing.returncode, errors), (0, ""))
 
+    def test_the_panel_colours_its_frame_on_a_terminal(self) -> None:
+        self.open_tabs()
+        self.write_scenario(self.tabs_scenario(["blocked"], ["working"]))
+        reader, writer = os.openpty()
+
+        drawing = subprocess.Popen([sys.executable, str(self.scripts / "panel.py"), "--once"], env={**self.environment, "COLUMNS": "100"}, stdout=writer, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL, text=True)
+        os.close(writer)
+        frame = self.read_terminal(reader)
+        _, errors = drawing.communicate(timeout=10)
+
+        self.assertEqual(drawing.returncode, 0, errors)
+        self.assertIn("\033[31m● blocked\033[0m", frame)
+
     def test_the_panel_opens_once_beside_the_orchestrator(self) -> None:
         self.write_scenario({
             "sessions": [{"session_id": "session:orchestrator", "label": "Orchestrator"}],
@@ -1090,8 +1109,9 @@ class OrchestrateTests(unittest.TestCase):
         again = self.run_script("panel.py", "open")
 
         self.assertEqual((opened.returncode, again.returncode), (0, 0), opened.stderr)
-        self.assertEqual(self.calls.read_text().count("split "), 1)
+        self.assertEqual(sum(1 for call in self.calls.read_text().splitlines() if call.startswith("split ")), 1)
         self.assertIn("--focus=false", self.calls.read_text())
+        self.assertIn("--split below", self.calls.read_text())
 
     def test_report_records_a_sessions_result_on_its_track(self) -> None:
         self.run_script("board.py", "track", "Billing", "FIX-1", "--title", "Invoice rounding")
@@ -1106,6 +1126,19 @@ class OrchestrateTests(unittest.TestCase):
         self.assertEqual((unknown.returncode, unknown.stderr), (1, "no track FIX-9 on the Billing board\n"))
         self.assertEqual((unnamed.returncode, invalid.returncode), (1, 2))
         self.assertFalse((self.state / "agents" / "orchestrate" / "boards" / "reports").exists())
+
+    def read_terminal(self, reader: int) -> str:
+        output = b""
+
+        try:
+            while chunk := os.read(reader, 65536):
+                output += chunk
+        except OSError:
+            pass
+
+        os.close(reader)
+
+        return output.decode()
 
     def watching(self, scenario: dict, *arguments: str) -> subprocess.Popen[str]:
         self.open_tabs()

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import datetime
 import importlib
+import os
 import pathlib
 import re
 import shutil
@@ -20,30 +21,33 @@ sessions = importlib.import_module("sessions")
 session_name = sessions.session_name
 
 PANEL_LABEL = "Orchestrator board"
-PANEL_RATIO_PERCENT = "35"
+PANEL_RATIO_PERCENT = "30"
 REFRESH_SECONDS = 5.0
 NO_TAB = "no tab"
-STATE_WIDTH = 8
 CLEAR_SCREEN = "\033[H\033[2J"
 RESET = "\033[0m"
 BOLD = "\033[1m"
+DIM = "\033[2m"
+RED = "\033[31m"
 STYLES = {
-    "blocked": ("●", "\033[31m"),
-    "error": ("✖", "\033[31m"),
+    "blocked": ("●", RED),
+    "error": ("✖", RED),
     "done": ("✓", "\033[32m"),
     "idle": ("○", "\033[33m"),
     "working": ("◐", "\033[34m"),
     sessions.RUNNING: ("◐", "\033[36m"),
 }
-QUIET_STYLE = ("–", "\033[2m")
+QUIET_STYLE = ("–", DIM)
 ROW_ORDER = ("blocked", "error", "done", "idle", "working", sessions.RUNNING, sessions.UNKNOWN, sessions.NO_AGENT, sessions.CLOSED, sessions.RETIRED, NO_TAB)
-COUNTED = (("need you", ("blocked", "error")), ("working", ("working", sessions.RUNNING)), ("done", ("done", "idle")))
+COUNTED = (("need you", "blocked", ("blocked", "error")), ("working", "working", ("working", sessions.RUNNING)), ("done", "done", ("done", "idle")))
+COLUMNS = ("STATE", "AREA", "TAB", "OWNER", "TICKET", "PR", "NEXT")
+SHRINKABLE = ("TAB", "NEXT", "AREA", "PR")
+SHRINK_LIMIT = 8
+GAP = "  "
+ELLIPSIS = "…"
+NEEDS_YOU = "needs you"
 USAGE = "usage: panel.py [--once] | panel.py open"
 USAGE_STATUS = 2
-
-
-def track_detail(track: dict[str, Any]) -> str:
-    return board.track_line(track).strip()
 
 
 def tab_track(window: dict[str, Any], tracks: dict[str, dict[str, Any]]) -> str:
@@ -63,39 +67,112 @@ def unrecorded_tabs(boards: list[dict[str, Any]]) -> dict[str, list[dict[str, An
     return found
 
 
-def area_rows(stored: dict[str, Any]) -> list[tuple[str, str]]:
+def unrecorded_tabs(boards: list[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
+    live = sessions.live_tabs() or {}
+    recorded = {window["window_id"] for stored in boards for window in stored.get("windows", [])} | {sessions.own_window_id()}
+    found: dict[str, list[dict[str, Any]]] = {}
+
+    for area, tab in (sessions.new_tab(window_id, live_tab) for window_id, live_tab in live.items() if window_id not in recorded):
+        found.setdefault(board.area_slug(area), []).append(tab) if area else None
+
+    return found
+
+
+def track_cells(track: dict[str, Any] | None) -> dict[str, str]:
+    if not track:
+        return {}
+
+    pull_requests = ", ".join(re.sub(r"^[^/]+/", "", pull_request) for pull_request in track.get("pull_requests", []))
+
+    return {"TICKET": track["id"], "PR": pull_requests, "NEXT": track.get("note") or board.result_text(track.get("result") or {})}
+
+
+def area_rows(stored: dict[str, Any]) -> list[dict[str, str]]:
+    area = stored.get("area", "")
     tracks = {track["id"]: track for track in stored.get("tracks", [])}
-    tabs = [(sessions.tab_state(panes), window, tab_track(window, tracks)) for window, panes in sessions.windows_with_panes(stored.get("windows", []))]
-    tabs += [(sessions.RETIRED, window, tab_track(window, tracks)) for window in stored.get("retired", [])]
-    shown_tracks = {track_id for _, _, track_id in tabs}
-    rows = [(state, board.SEPARATOR.join(part for part in (window.get("label", ""), board.USER_TAB if window.get("adopted") else "", track_detail(tracks[track_id]) if track_id in tracks else track_id) if part)) for state, window, track_id in tabs]
-    rows += [(NO_TAB, track_detail(track)) for track_id, track in tracks.items() if track_id not in shown_tracks]
+    tabs = [(state, window) for window, panes in sessions.windows_with_panes(stored.get("windows", [])) for state in [sessions.tab_state(panes)] if not (state == sessions.CLOSED and window.get("adopted"))]
+    tabs += [(sessions.RETIRED, window) for window in stored.get("retired", [])]
+    rows = [{"state": state, "AREA": area, "TAB": window.get("label", ""), "OWNER": "you" if window.get("adopted") else "agent", **track_cells(tracks.get(tab_track(window, tracks)))} for state, window in tabs]
+    shown_tracks = {row.get("TICKET") for row in rows}
+    rows += [{"state": NO_TAB, "AREA": area, "TAB": track.get("title", ""), **track_cells(track)} for track_id, track in tracks.items() if track_id not in shown_tracks]
 
-    return sorted(rows, key=lambda row: ROW_ORDER.index(row[0]) if row[0] in ROW_ORDER else len(ROW_ORDER))
+    return rows
 
 
-def row_line(state: str, text: str, width: int, colour: bool) -> str:
-    symbol, style = STYLES.get(state, QUIET_STYLE)
-    plain = "  " + symbol + " " + state.ljust(STATE_WIDTH) + " " + text
-    shown = plain[:width]
+def state_cell(state: str) -> str:
+    return STYLES.get(state, QUIET_STYLE)[0] + " " + state
 
-    return style + shown[:2 + len(symbol) + 1 + STATE_WIDTH] + RESET + shown[2 + len(symbol) + 1 + STATE_WIDTH :] if colour else shown
+
+def fit(text: str, width: int) -> str:
+    return text if len(text) <= width else text[: max(width - 1, 0)] + ELLIPSIS
+
+
+def column_widths(table: list[dict[str, str]], columns: list[str], width: int) -> dict[str, int]:
+    widths = {column: max(len(row.get(column, "")) for row in table) for column in columns}
+
+    while sum(widths.values()) + len(GAP) * (len(columns) - 1) > width:
+        shrinking = max((column for column in SHRINKABLE if widths.get(column, 0) > SHRINK_LIMIT), key=lambda column: widths[column], default="")
+
+        if not shrinking:
+            break
+
+        widths[shrinking] -= 1
+
+    return widths
+
+
+def cell_style(column: str, row: dict[str, str]) -> str:
+    if column == "STATE":
+        return STYLES.get(row["state"], QUIET_STYLE)[1]
+
+    if column == "NEXT" and row.get("NEXT", "").startswith(NEEDS_YOU):
+        return BOLD + RED
+
+    return DIM if column == "OWNER" else ""
+
+
+def padded(cells: list[str], widths: list[int]) -> list[str]:
+    return [cell.ljust(column_width) for cell, column_width in zip(cells[:-1], widths)] + cells[-1:]
+
+
+def row_line(row: dict[str, str], columns: list[str], widths: dict[str, int], width: int, colour: bool) -> str:
+    cells = [fit(row.get(column, ""), widths[column]) for column in columns]
+    plain = GAP.join(padded(cells, [widths[column] for column in columns])).rstrip()
+
+    if not colour or len(plain) > width:
+        return plain[:width]
+
+    painted = [cell_style(column, row) + cell + RESET if cell and cell_style(column, row) else cell for column, cell in zip(columns, cells)]
+    padding = [" " * (widths[column] - len(cell)) for column, cell in zip(columns, cells)]
+
+    return GAP.join(padded([text + space for text, space in zip(painted, padding)], [0] * len(columns))).rstrip()
+
+
+def table_lines(rows: list[dict[str, str]], width: int, colour: bool) -> list[str]:
+    titles = {column: column for column in COLUMNS}
+    table = [titles, *({**row, "STATE": state_cell(row["state"])} for row in rows)]
+    columns = [column for column in COLUMNS if any(row.get(column) for row in table[1:])]
+    widths = column_widths(table, columns, width)
+    title = GAP.join(padded([fit(column, widths[column]) for column in columns], [widths[column] for column in columns])).rstrip()[:width]
+
+    return [DIM + title + RESET if colour else title, *(row_line(row, columns, widths, width, colour) for row in table[1:])]
+
+
+def header_line(rows: list[dict[str, str]], width: int, colour: bool) -> str:
+    counts = [(STYLES[style][0] + " " + str(sum(1 for row in rows if row["state"] in counted)) + " " + name, STYLES[style][1]) for name, style, counted in COUNTED]
+    parts = [("Board", BOLD), *counts, (datetime.datetime.now().strftime("%H:%M"), DIM)]
+    plain = GAP.join(text for text, _ in parts)
+
+    return GAP.join(style + text + RESET for text, style in parts) if colour and len(plain) <= width else plain[:width]
 
 
 def frame(width: int, colour: bool) -> list[str]:
     boards = board.load_all()
     unrecorded = unrecorded_tabs(boards)
-    areas = [(stored.get("area", ""), area_rows({**stored, "windows": [*stored.get("windows", []), *unrecorded.get(board.area_slug(stored.get("area", "")), [])]})) for stored in boards]
-    states = [state for _, rows in areas for state, _ in rows]
-    counts = [str(sum(1 for state in states if state in counted)) + " " + name for name, counted in COUNTED]
-    header = board.SEPARATOR.join(["Board", *counts, datetime.datetime.now().strftime("%H:%M")])
-    lines = [(BOLD + header[:width] + RESET) if colour else header[:width]]
+    rows = [row for stored in boards for row in area_rows({**stored, "windows": [*stored.get("windows", []), *unrecorded.get(board.area_slug(stored.get("area", "")), [])]})]
+    rows.sort(key=lambda row: ROW_ORDER.index(row["state"]) if row["state"] in ROW_ORDER else len(ROW_ORDER))
 
-    for area, rows in areas:
-        lines.append((BOLD + area[:width] + RESET) if colour else area[:width])
-        lines += [row_line(state, text, width, colour) for state, text in rows]
-
-    return lines
+    return [header_line(rows, width, colour), "", *(table_lines(rows, width, colour) if rows else ["Nothing on the boards yet"[:width]])]
 
 
 def pane_width() -> int:
@@ -131,7 +208,8 @@ def open_panel() -> int:
     if panel_open(session, window):
         return 0
 
-    command = ["split", "-s", session, "-w", window, "--focus=false", "--ratio", PANEL_RATIO_PERCENT, "--label", PANEL_LABEL, "--", sys.executable, str(SCRIPT_PATH)]
+    anchor = ["-b", os.environ["REX_BLOCK"]] if os.environ.get("REX_BLOCK") else []
+    command = ["split", "-s", session, "-w", window, *anchor, "--split", "below", "--focus=false", "--ratio", PANEL_RATIO_PERCENT, "--label", PANEL_LABEL, "--", sys.executable, str(SCRIPT_PATH)]
     opened = session_name.run_rex(*command)
 
     if opened is None or opened.returncode != 0:
