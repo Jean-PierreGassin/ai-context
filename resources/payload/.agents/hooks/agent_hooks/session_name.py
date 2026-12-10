@@ -13,6 +13,7 @@ import sqlite3
 import subprocess
 import sys
 import urllib.parse
+from collections.abc import Iterator
 from typing import Any
 
 from agent_hooks import event, locations, repository, state
@@ -390,7 +391,7 @@ def placed_reply(area: str, renamed_tab: bool, outcome: str) -> str:
     replies = {
         LABELLED_IN_PLACE: tab + " labelled its session " + json.dumps(area) + ".",
         GATHERED: tab + " brought the " + json.dumps(area) + " session's tabs into this one, now labelled " + json.dumps(area) + ".",
-        GATHER_LEFT_OPEN: tab + " brought tabs from the " + json.dumps(area) + " session into this one, but left the " + json.dumps(area) + " session open.",
+        GATHER_LEFT_OPEN: tab + " brought tabs from the " + json.dumps(area) + " session into this one and left the " + json.dumps(area) + " session open.",
     }
 
     return replies.get(outcome) or moved_reply(area, renamed_tab, outcome)
@@ -408,8 +409,9 @@ def area_label_reply(location: dict[str, Any], area: str, renamed_tab: bool) -> 
     if not may_label_session(location, area):
         return " Renamed the Rex tab; the session label stays as it is." if renamed_tab else " Rex refused the tab label; carry on with the task."
 
-    home = area_session(area, rex_session)
-    closed = kept_in_place(location, home, area) if home and is_alone(location) else moved_tab(location, home)
+    with tab_lock():
+        home = area_session(area, rex_session)
+        closed = kept_in_place(location, home, area) if home and is_alone(location) else moved_tab(location, home)
 
     if closed:
         return placed_reply(area, renamed_tab, closed)
@@ -453,17 +455,23 @@ def placed(session_id: str, area: str) -> str:
     if stored.get("start_area") != "" or stored.get("placed_area"):
         return ""
 
-    lock_path = locations.state_directory(TAB_LOCK_NAME) / "lock"
-    lock_path.parent.mkdir(parents=True, exist_ok=True)
-
-    with open(lock_path, "w") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+    with tab_lock():
         outcome = placed_tab(area)
 
     if outcome:
         store(session_id).merge({"area": area, "placed_area": area})
 
     return outcome
+
+
+@contextlib.contextmanager
+def tab_lock() -> Iterator[None]:
+    lock_path = locations.state_directory(TAB_LOCK_NAME) / "lock"
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+
+    with open(lock_path, "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
 
 
 def placed_tab(area: str) -> str:
@@ -497,14 +505,13 @@ def is_alone(location: dict[str, Any]) -> bool:
 
 
 def kept_in_place(location: dict[str, Any], home: str, area: str) -> str:
-    """Make a lone tab's own session the area session, so the tab the user is watching never moves or loses focus."""
     rex_session = str(location.get("session_id") or "")
     rex_window = str(location.get("window_id") or "")
 
     if home:
-        for window in window_ids(rex_json("session", "inspect", home, "--json")):
+        for index, window in enumerate(window_ids(rex_json("session", "inspect", home, "--json"))):
             if not renamed("window", "move", "-s", home, window, "--to", rex_session, "--before", rex_window):
-                return GATHER_LEFT_OPEN
+                return GATHER_LEFT_OPEN if index else ""
 
         left = rex_json("session", "inspect", home, "--json")
 

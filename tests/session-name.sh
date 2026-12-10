@@ -57,8 +57,6 @@ if [ "$1 $2" = "session list" ]; then
   exit 0
 fi
 if [ "$1 $2" = "session inspect" ]; then
-  # The agent's session holds its tab window:w1 plus REX_STUB_WINDOWS others until w1 moves out;
-  # any other session holds REX_STUB_HOME_WINDOWS tabs window:h1... until they move out.
   inspected="$3"
   moved_out=0
   while read -r call; do
@@ -369,6 +367,18 @@ REX_STUB_SESSION=session:refused rex_start block:refused refused
 : >"$rex_calls"
 REX_STUB_SESSION=session:refused REX_STUB_SESSIONS="$area_sessions" REX_STUB_FAIL=window rex_name block:refused refused 'Order book - Chore - raising the limit' >/dev/null
 expect 'when Rex refuses the move the session is labelled with the area' $'\nsession rename session:refused Order-Book$' "$(cat "$rex_calls")"
+
+saved_label session:refused-alone calm-reef 1
+REX_STUB_SESSION=session:refused-alone REX_STUB_WINDOWS=0 rex_start block:refused-alone refused-alone
+: >"$rex_calls"
+refused_alone_output="$(REX_STUB_SESSION=session:refused-alone REX_STUB_WINDOWS=0 REX_STUB_SESSIONS="$area_sessions" REX_STUB_FAIL=window \
+  rex_name block:refused-alone refused-alone 'Order book - Chore - raising the limit')"
+expect 'when Rex refuses to bring the area tabs to a lone tab its session is labelled with the area' \
+  $'\nwindow move -s session:home window:h1 --to session:refused-alone --before window:w1\nsession rename session:refused-alone Order-Book$' "$(cat "$rex_calls")"
+if [[ "$refused_alone_output" == *brought* ]]; then
+  printf 'FAIL a refused gather claims tabs were brought in: %s\n' "$refused_alone_output" >&2
+  failures=$((failures + 1))
+fi
 
 for kept in 'Website' 'Demo · Website' 'website work' 'rex-orchestra-design' 'launch-test' 'calm-reef'; do
   saved_label "session:kept-$kept" "$kept" 0
