@@ -187,7 +187,7 @@ test_project_install() {
   assert_jq '[.hooks.PreToolUse[] | {matcher, hook: .hooks[]} | select(.hook.command | test("release-gate[.]sh")) | [.matcher, .hook.onFailure]] == [["Bash|Monitor|PowerShell", "block"]]' \
     "$project_root/.claude/settings.json"
   [[ -f "$project_root/.agents/hooks/release-gate.sh" && -f "$project_root/.agents/hooks/agent_hooks/release_gate.py" ]]
-  [[ -f "$project_root/.agents/skills/watch-pr/scripts/release.py" ]]
+  [[ -f "$project_root/.agents/skills/watch-pr/scripts/release.py" && -f "$project_root/.agents/skills/watch-pr/scripts/after-merge.py" ]]
   assert_jq '.permissions.deny | index("Edit(.env)") != null' "$project_root/.claude/settings.json"
   assert_posting_gates "$project_root/.claude/settings.json"
   assert_payload_adds_only_posting_gates

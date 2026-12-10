@@ -167,6 +167,7 @@ for repository in example/service example/unlisted example/broken; do
   conversation "$(assistant "Merged. Release $repository at 0123abc to production?")" "$(human 'yes')" "$(in_flight "python3 $skill/scripts/release.py $repository 0123abc")"
   expect "a yes never releases $repository" deny "$(decision "python3 $skill/scripts/release.py $repository 0123abc")"
 done
+expect 'a yes denied for a repository with nothing to release is not spent' absent "$([[ -e "$XDG_STATE_HOME/agents/release-gate/used" ]] && echo present || echo absent)"
 
 for next_step in "python3 $skill/scripts/after-merge.py example/release-notes 0123abc" "python3 scripts/after-merge.py example/app 0123abc"; do
   expect "the read-only next step is left alone: $next_step" none "$(decision "$next_step")"
