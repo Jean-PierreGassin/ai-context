@@ -193,6 +193,20 @@ class OrchestrateTests(unittest.TestCase):
         board["windows"][1].update(window_id="window:second")
         self.board_path().write_text(json.dumps(board))
 
+    def test_show_gives_each_open_tab_its_rex_address(self) -> None:
+        self.open_tabs()
+        board = self.board()
+        board["retired"] = [{"label": "Old spike", "folder": str(self.repository), "track": ""}]
+        self.board_path().write_text(json.dumps(board))
+
+        shown = self.run_script("board.py", "show", "Billing")
+
+        session = board["windows"][0]["session_id"]
+        self.assertEqual(
+            shown.stdout,
+            "Billing\n  tab Bug fix - invoice rounding | FIX-1 | -s " + session + " -w window:first\n  tab Feature - row labels | -s " + session + " -w window:second\n",
+        )
+
     def status_with(self, scenario: dict) -> str:
         self.write_scenario(scenario)
 
@@ -262,7 +276,7 @@ class OrchestrateTests(unittest.TestCase):
         shown = self.run_script("board.py", "show", "BILLING ")
         status = self.run_script("sessions.py", "status", "Billing")
 
-        self.assertEqual(shown.stdout, "billing\n  FIX-1 | Invoice rounding\n")
+        self.assertEqual(shown.stdout.splitlines()[:2], ["billing", "  FIX-1 | Invoice rounding"])
         self.assertEqual(status.stdout, "billing | Bug fix - invoice rounding | idle | FIX-1\n")
 
     def test_drop_removes_a_track_and_refuses_an_unknown_one(self) -> None:

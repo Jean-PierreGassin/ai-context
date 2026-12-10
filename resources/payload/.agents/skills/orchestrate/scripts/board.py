@@ -87,12 +87,21 @@ def track_line(track: dict[str, Any]) -> str:
     return "  " + SEPARATOR.join(part for part in parts if part)
 
 
+def tab_line(window: dict[str, Any]) -> str:
+    parts = ["tab " + window.get("label", ""), window.get("track", ""), "-s " + window["session_id"] + " -w " + window["window_id"]]
+
+    return "  " + SEPARATOR.join(part for part in parts if part)
+
+
 def show(area: str) -> int:
     for board in load_all(area):
         print(board.get("area", ""))
 
         for track in board.get("tracks", []):
             print(track_line(track))
+
+        for window in board.get("windows", []):
+            print(tab_line(window))
 
     return 0
 
