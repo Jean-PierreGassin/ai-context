@@ -345,6 +345,43 @@ class OrchestrateTests(unittest.TestCase):
         self.assertNotIn("Traceback", shown.stderr + status.stderr)
         self.assertFalse((self.state / "agents" / "orchestrate").exists())
 
+    def test_the_brief_sorts_every_track_by_what_it_needs(self) -> None:
+        self.open_tabs()
+        self.run_script("sessions.py", "open", str(self.repository), "Bug fix - rounding follow-up", "--track", "FIX-6", "--", "claude")
+
+        for track_id in ("FIX-2", "FIX-3", "FIX-4", "FIX-5", "FIX-6", "FIX-7"):
+            self.run_script("board.py", "track", "Billing", track_id, "--title", "Invoice <rounding>")
+
+        board = self.board()
+        board["windows"][1]["track"] = "FIX-6"
+        board["windows"][2].update(window_id="window:third", track="FIX-3")
+        board["windows"].append({**board["windows"][2], "window_id": "window:fourth", "track": "FIX-6"})
+        tracks = {track["id"]: track for track in board["tracks"]}
+        tracks["FIX-2"]["result"] = {"outcome": "failed", "line": "tests fail on CI"}
+        tracks["FIX-3"]["result"] = {"outcome": "done", "line": "tests pass, PR example/billing#3"}
+        tracks["FIX-4"]["updated_at"] = "2026-01-01T09:00:00+0000"
+        self.board_path().write_text(json.dumps(board))
+        windows = [
+            {"window_id": "window:first", "label": "Bug fix - invoice rounding", "block_ids": ["block:first"]},
+            {"window_id": "window:second", "label": "Feature - row labels", "block_ids": ["block:second"]},
+            {"window_id": "window:fourth", "label": "Bug fix - rounding follow-up", "block_ids": ["block:fourth"]},
+        ]
+        status = {"block:first": ["blocked"], "block:second": ["blocked"], "block:fourth": ["working"]}
+        self.write_scenario({"sessions": [AREA_SESSION], "windows": {"session:area": windows}, "status": status})
+
+        briefed = self.run_script("brief.py", "--once-a-day", "--stale-hours", "1")
+        again = self.run_script("brief.py", "--once-a-day")
+
+        path, summary = briefed.stdout.splitlines()
+        written = pathlib.Path(path).read_text()
+        self.assertEqual((briefed.returncode, summary), (0, "3 waiting on you, 1 stale, 2 in flight, 1 done"), briefed.stderr)
+        self.assertTrue(pathlib.Path(path).is_relative_to(self.state))
+        self.assertIn("<li>Billing | FIX-2 | Invoice &lt;rounding&gt; | tests fail on CI</li>", written)
+        self.assertIn("<li>Billing | FIX-6 | Invoice &lt;rounding&gt; | blocked</li>", written)
+        self.assertIn("<li>Billing | Bug fix - invoice rounding | blocked | FIX-1</li>", written)
+        self.assertIn("<h2>Stale (1)</h2><ul><li>Billing | FIX-4 | Invoice &lt;rounding&gt;</li></ul>", written)
+        self.assertIn("<h2>Done (1)</h2><ul><li>Billing | FIX-3 | Invoice &lt;rounding&gt; | closed | tests pass, PR example/billing#3</li></ul>", written)
+        self.assertEqual((again.returncode, again.stdout), (3, path + "\n"))
     def git(self, directory: pathlib.Path, *arguments: str) -> None:
         subprocess.run(["git", "-C", str(directory), "-c", "user.name=Test", "-c", "user.email=test@example.com", *arguments], check=True, capture_output=True)
 
