@@ -53,7 +53,7 @@ To update: `git -C "$HOME/.local/share/ai-context" pull --ff-only && ai-context 
 | `session-name` | Names each session `<Area> - <Kind> - <what it does>` and its Rex tab |
 | `shell-reads` | Explains why an edit after a shell read fails |
 | `verify-changes` | Runs change checks on edited files (below) |
-| `watch-pr` | Reminds Claude to watch a PR it opened or pushed to |
+| `watch-pr` | Reminds Claude to watch a PR it opened or pushed to, and assigns you to a PR it opened with no assignee |
 
 Every hook run is logged; `ai-context hooks status` shows crashes, timeouts and slow hooks.
 
@@ -65,6 +65,7 @@ Every hook run is logged; `ai-context hooks status` shows crashes, timeouts and 
 - **Your checks:** lines in `verify-changes` as `<phase> <repository> <path glob> <command>`, with phases `edit`, `format`, `turn` and `handoff`, and `$FILES` for the matched files
 - **Weakening:** flags edits matching `weakening` patterns, such as skipped tests or removed assertions
 - **Finished-work claims:** a "Done" with no run or screenshot after the last edit is sent back once
+- **Ticket state:** on ticket work (a key in the branch, PR title or session name), a "Done" is sent back once when Jira lags the PR: In Progress and assigned to you while editing or in Draft, In Review once Ready, Done once merged into a repository that deploys on merge or after its release succeeds. It reads the ticket with `acli` and asks you to confirm when it can't
 - **Background commands:** a turn ending with a background command still running is sent back once
 - **Response rules:** a reply matching a `response-rules` pattern is sent back once
 
@@ -92,7 +93,8 @@ Settings live in `${XDG_CONFIG_HOME:-$HOME/.config}/agents/`, one file each:
 | `public-denylist` | Regexes kept out of public repositories |
 | `review-triggers` | Comments that request an automated review |
 | `watch-pr` | Check globs to ignore, `noise <regex>` bot comments, and `unreviewed <owner/repo>` for repositories no review bot covers |
-| `session-name` | Areas and their path globs |
+| `session-name` | `<Area>: <globs> [# what the area covers]`; the description steers naming outside a repository, and a folder inside a listed one gets its area |
+| `ticket-state` | `acli <path>` when the Atlassian CLI is not on `PATH` |
 | `verify-changes` | Your change checks and evidence patterns |
 | `style-check` | Repositories with camelCase constants, and rules that can't be kept |
 | `weakening` | Patterns for weakened verification |
