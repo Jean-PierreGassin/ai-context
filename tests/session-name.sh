@@ -554,6 +554,7 @@ expect 'a tab already in a session labelled with the area in another case stays'
 
 printf 'Storefront: %s/storefront-*\n' "$repositories" >"$areas_file"
 storefront_sessions='{"sessions":[{"session_id":"session:storefront-home","label":"Storefront"}]}'
+# shellcheck disable=SC2016 # the backticks delimit Markdown code in the ask, not command substitution
 expect 'outside a repository the ask offers the listed areas' 'use one of these areas when the work belongs to one: `Storefront`' \
   "$(prompt listed-outside-ask)"
 
