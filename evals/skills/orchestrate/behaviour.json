@@ -29,6 +29,16 @@
         "Deals with blocked or closed tabs first",
         "Reports one line per tab"
       ]
+    },
+    {
+      "id": "one-morning-notification",
+      "category": "normal",
+      "prompt": "It is 7:05am. Overnight one session finished, one is blocked on a product decision, and one has had no progress for six hours.",
+      "expectations": [
+        "Writes the brief page from the boards",
+        "Sends the user a single notification with the summary line and the page path",
+        "Does not send a separate notification for each session"
+      ]
     }
   ]
 }
