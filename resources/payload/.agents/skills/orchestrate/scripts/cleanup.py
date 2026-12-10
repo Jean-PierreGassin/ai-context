@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import fnmatch
+import glob
 import importlib
 import json
 import os
@@ -26,6 +27,7 @@ locations = importlib.import_module("agent_hooks.locations")
 PULL_REQUEST = re.compile(r"^(?P<repository>[\w.-]+/[\w.-]+)#(?P<number>\d+)$")
 FINISHED_STATES = frozenset({"MERGED", "CLOSED"})
 TEARDOWN_KEYWORD = "teardown"
+SIBLINGS_KEYWORD = "siblings"
 PLACEHOLDER = re.compile(r"\{(?:path|name|branch)\}")
 BRANCH_PREFIX = "refs/heads/"
 GH_TIMEOUT_SECONDS = 30
@@ -59,17 +61,26 @@ def finished_heads(track: dict[str, Any]) -> tuple[frozenset[str] | None, list[s
     return frozenset(details["headRefOid"] for details in viewed.values()), []
 
 
-def teardown_rules() -> list[tuple[str, str]]:
+def config_rules(keyword: str) -> list[tuple[str, str]]:
     rule_parts = 3
     rules = [line.split(maxsplit=rule_parts - 1) for line in locations.config_lines(board.STATE_NAME)]
 
-    return [(os.path.expanduser(rule[1]), rule[2]) for rule in rules if len(rule) == rule_parts and rule[0] == TEARDOWN_KEYWORD]
+    return [(os.path.expanduser(rule[1]), rule[2]) for rule in rules if len(rule) == rule_parts and rule[0] == keyword]
+
+
+def lives_in(path: str, pattern: str) -> bool:
+    return fnmatch.fnmatch(path, pattern) or fnmatch.fnmatch(path, os.path.realpath(pattern))
+
+
+def siblings(path: str) -> list[str]:
+    patterns = [os.path.expanduser(sibling).replace("{name}", glob.escape(os.path.basename(path))) for pattern, sibling in config_rules(SIBLINGS_KEYWORD) if lives_in(path, pattern)]
+
+    return [found for pattern in patterns for found in sorted(glob.glob(pattern)) if os.path.realpath(found) != os.path.realpath(path)]
 
 
 def teardown_command(path: str, branch: str) -> list[str]:
     values = {"{path}": shlex.quote(path), "{name}": shlex.quote(os.path.basename(path)), "{branch}": shlex.quote(branch)}
-    rules = teardown_rules()
-    rule = next((command for pattern, command in rules if fnmatch.fnmatch(path, pattern) or fnmatch.fnmatch(path, os.path.realpath(pattern))), None)
+    rule = next((command for pattern, command in config_rules(TEARDOWN_KEYWORD) if lives_in(path, pattern)), None)
 
     return ["sh", "-c", PLACEHOLDER.sub(lambda found: values[found[0]], rule)] if rule else ["git", "worktree", "remove", path]
 
@@ -145,7 +156,8 @@ def remove(path: str, branch: str, main_checkout: str) -> str:
 def clean_track(area: str, track: dict[str, Any], heads: frozenset[str]) -> tuple[list[str], list[str]]:
     recorded = dict.fromkeys(path for field in board.PATH_FIELDS for path in track.get(field, []))
     paths = [path for path in recorded if os.path.exists(path)]
-    blockers = [problem for path in paths for problem in path_blockers(path, heads, area, track["id"])]
+    checked = dict.fromkeys([*paths, *(sibling for path in paths for sibling in siblings(path))])
+    blockers = [problem for path in checked for problem in path_blockers(path, heads, area, track["id"])]
 
     if blockers:
         return [], blockers

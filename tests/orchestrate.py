@@ -850,6 +850,26 @@ class OrchestrateTests(unittest.TestCase):
         self.assertEqual((cleaned.returncode, cleaned.stdout), (0, "Billing | FIX-1 | cleaned, removed 2 checkout(s)\n"), cleaned.stderr)
         self.assertEqual(self.branches(main_checkout), ["main"])
 
+    def test_clean_checks_the_siblings_a_teardown_removes_before_running_it(self) -> None:
+        _, worktree, head = self.merged_worktree("fix-1")
+        parser_checkout = self.pushed_checkout("parser-main")
+        sibling = self.root / "paired" / "fix-1"
+        self.git(parser_checkout, "worktree", "add", "-q", "-b", "fix-1", str(sibling))
+        (sibling / "notes.txt").write_text("draft")
+        (self.config / "agents" / "orchestrate").write_text(
+            "siblings " + str(self.root) + "/checkouts/* " + str(self.root) + "/paired/{name}\n"
+            "teardown " + str(self.root) + "/checkouts/* git worktree remove {path} && git -C " + str(parser_checkout) + " worktree remove --force " + str(sibling) + "\n"
+        )
+        self.finished_track("FIX-1", worktree, head)
+
+        cleaned = self.run_script("cleanup.py", "clean")
+
+        (sibling / "notes.txt").unlink()
+        cleaned_after = self.run_script("cleanup.py", "clean")
+
+        self.assertEqual((cleaned.returncode, cleaned.stdout), (1, "Billing | FIX-1 needs you:\n  " + str(sibling) + ": 1 uncommitted file\n"), cleaned.stderr)
+        self.assertEqual((cleaned_after.returncode, worktree.exists(), sibling.exists()), (0, False, False), cleaned_after.stderr)
+
     def test_strays_lists_worktrees_no_track_or_tab_owns(self) -> None:
         main_checkout, owned, _ = self.merged_worktree("fix-1")
         stray = self.root / "checkouts" / "forgotten"
