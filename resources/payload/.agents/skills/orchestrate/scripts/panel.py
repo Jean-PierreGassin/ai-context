@@ -68,7 +68,7 @@ def area_rows(stored: dict[str, Any]) -> list[tuple[str, str]]:
     tabs = [(sessions.tab_state(panes), window, tab_track(window, tracks)) for window, panes in sessions.windows_with_panes(stored.get("windows", []))]
     tabs += [(sessions.RETIRED, window, tab_track(window, tracks)) for window in stored.get("retired", [])]
     shown_tracks = {track_id for _, _, track_id in tabs}
-    rows = [(state, board.SEPARATOR.join(part for part in (window.get("label", ""), track_detail(tracks[track_id]) if track_id in tracks else track_id) if part)) for state, window, track_id in tabs]
+    rows = [(state, board.SEPARATOR.join(part for part in (window.get("label", ""), board.USER_TAB if window.get("adopted") else "", track_detail(tracks[track_id]) if track_id in tracks else track_id) if part)) for state, window, track_id in tabs]
     rows += [(NO_TAB, track_detail(track)) for track_id, track in tracks.items() if track_id not in shown_tracks]
 
     return sorted(rows, key=lambda row: ROW_ORDER.index(row[0]) if row[0] in ROW_ORDER else len(ROW_ORDER))
