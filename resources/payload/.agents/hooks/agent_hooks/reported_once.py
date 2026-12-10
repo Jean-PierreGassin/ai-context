@@ -9,6 +9,8 @@ from typing import Any
 from agent_hooks.state import JsonStore
 
 LOCATION = re.compile(r"([^\s:'\"()\[\]]+):(\d+)")
+COUNT = re.compile(r"(?<![\w.:#/-])\d+(?!\.?\w)")
+ORDINAL_NOUN = re.compile(r"\b(?:parameter|argument|arg|item|element|entry|step|column|position|index)\s+$", re.IGNORECASE)
 
 
 class ReportedOnce:
@@ -85,18 +87,19 @@ def line_text(path: str, number: int, roots: list[str]) -> str | None:
 
 def finding_key(line: str, roots: list[str]) -> str:
     is_located = False
+    parts = []
+    end = 0
 
-    def by_text(location: re.Match[str]) -> str:
-        nonlocal is_located
+    for location in LOCATION.finditer(line):
         text = line_text(location.group(1), int(location.group(2)), roots)
+        is_located = is_located or text is not None
+        parts += [without_counts(line[end : location.start()]), location.group(0) if text is None else location.group(1) + ":" + text]
+        end = location.end()
 
-        if text is None:
-            return location.group(0)
+    parts.append(without_counts(line[end:]))
 
-        is_located = True
+    return "".join(parts) if is_located else ""
 
-        return location.group(1) + ":" + text
 
-    key = LOCATION.sub(by_text, line)
-
-    return key if is_located else ""
+def without_counts(text: str) -> str:
+    return COUNT.sub(lambda number: number.group(0) if ORDINAL_NOUN.search(text, 0, number.start()) else "#", text)
