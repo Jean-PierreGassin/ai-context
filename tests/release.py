@@ -428,6 +428,23 @@ class ReleaseTests(unittest.TestCase):
 
 
 class AfterMergeTests(unittest.TestCase):
+    GH_STUB = """#!/usr/bin/env python3
+import json
+import os
+import pathlib
+import sys
+
+directory = pathlib.Path(os.environ["AFTER_MERGE_STUB_DIRECTORY"])
+with open(directory / "gh.log", "a") as log:
+    log.write(json.dumps(sys.argv[1:]) + "\\n")
+responses = json.loads((directory / "gh.json").read_text())
+endpoint = sys.argv[2] if len(sys.argv) > 2 else ""
+if endpoint not in responses:
+    sys.stderr.write("HTTP 404: Not Found (" + endpoint + ")\\n")
+    sys.exit(1)
+sys.stdout.write(json.dumps(responses[endpoint]))
+"""
+
     def setUp(self) -> None:
         self.root = pathlib.Path(tempfile.mkdtemp(prefix="ai-context-after-merge-test-"))
         self.settings = self.root / "config" / "agents" / "release"
@@ -435,38 +452,91 @@ class AfterMergeTests(unittest.TestCase):
         self.settings.write_text(SETTINGS + "example/app-service AUTO  # merging to main deploys it\n")
         self.bin = self.root / "bin"
         self.bin.mkdir()
+        (self.bin / "gh").write_text(self.GH_STUB)
+        (self.bin / "circleci").write_text("#!/bin/sh\necho called >>\"$0.log\"\nexit 4\n")
 
         for name in ("gh", "circleci"):
-            (self.bin / name).write_text("#!/bin/sh\necho called >>\"$0.log\"\nexit 4\n")
             (self.bin / name).chmod(0o755)
+
+        self.serve({})
 
     def tearDown(self) -> None:
         shutil.rmtree(self.root, ignore_errors=True)
 
+    def serve(self, responses: dict[str, object]) -> None:
+        (self.root / "gh.json").write_text(json.dumps(responses))
+
+    def pulls(self, repository: str, commit: str, *pulls: dict[str, object]) -> dict[str, object]:
+        return {"repos/" + repository + "/commits/" + commit + "/pulls": list(pulls)}
+
+    def gh_calls(self) -> list[list[str]]:
+        log = self.root / "gh.log"
+
+        return [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
+
     def after_merge(self, *arguments: str) -> subprocess.CompletedProcess[str]:
-        environment = {**os.environ, "PATH": str(self.bin) + os.pathsep + os.environ["PATH"], "HOME": str(self.root), "XDG_CONFIG_HOME": str(self.root / "config")}
+        environment = {
+            **os.environ,
+            "PATH": str(self.bin) + os.pathsep + os.environ["PATH"],
+            "HOME": str(self.root),
+            "XDG_CONFIG_HOME": str(self.root / "config"),
+            "AFTER_MERGE_STUB_DIRECTORY": str(self.root),
+        }
         result = subprocess.run(["python3", "-I", "-B", str(AFTER_MERGE), *arguments], capture_output=True, text=True, env=environment, timeout=60)
-        self.assertEqual(sorted(path.name for path in self.bin.glob("*.log")), [], "the next step reads only the settings")
+        self.assertFalse((self.bin / "circleci.log").exists(), "the next step never calls CircleCI")
 
         return result
 
-    def test_a_circleci_repository_asks_the_release_question(self) -> None:
+    def test_a_circleci_repository_asks_the_release_question_naming_the_pull_request(self) -> None:
+        self.serve(self.pulls(REPOSITORY, SHA, {"number": 12, "title": "Add the refund screen", "merge_commit_sha": SHA, "merged_at": "2026-01-01T10:00:00Z"}))
+
         result = self.after_merge(REPOSITORY, SHA)
 
-        self.assertEqual((result.returncode, result.stdout, result.stderr), (0, "Release example/app at " + SHORT_SHA + " to production?\n", ""))
+        self.assertEqual((result.returncode, result.stdout, result.stderr), (0, 'Release example/app #12 "Add the refund screen" at ' + SHORT_SHA + " to production?\n", ""))
 
-    def test_a_repository_that_deploys_on_merge_asks_nothing(self) -> None:
+    def test_a_repository_that_deploys_on_merge_asks_nothing_and_names_the_pull_request(self) -> None:
+        self.serve(self.pulls("Example/App-Service", SHORT_SHA, {"number": 7, "title": "Retry failed webhooks", "merge_commit_sha": SHA, "merged_at": "2026-01-01T10:00:00Z"}))
+
         result = self.after_merge("Example/App-Service", SHORT_SHA)
 
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(result.stdout, "Example/App-Service deploys on merge, so " + SHORT_SHA + " ships to production without a release step.\n")
+        self.assertEqual(result.stdout, 'Example/App-Service deploys on merge, so #7 "Retry failed webhooks" (' + SHORT_SHA + ") ships to production without a release step.\n")
         self.assertNotIn("?", result.stdout)
+
+    def test_the_merged_pull_request_whose_merge_commit_is_the_commit_is_named(self) -> None:
+        self.serve(
+            self.pulls(
+                REPOSITORY,
+                SHORT_SHA,
+                {"number": 11, "title": "An open PR that contains the commit", "merge_commit_sha": "f" * 40, "merged_at": None},
+                {"number": 12, "title": "Add the refund screen", "merge_commit_sha": SHA, "merged_at": "2026-01-01T10:00:00Z"},
+            )
+        )
+
+        result = self.after_merge(REPOSITORY, SHORT_SHA)
+
+        self.assertEqual(result.stdout, 'Release example/app #12 "Add the refund screen" at ' + SHORT_SHA + " to production?\n")
+
+    def test_a_commit_without_a_pull_request_is_named_by_its_subject(self) -> None:
+        self.serve({**self.pulls(REPOSITORY, SHORT_SHA), "repos/" + REPOSITORY + "/commits/" + SHORT_SHA: {"sha": SHA, "commit": {"message": "Hotfix the login redirect\n\nPushed directly."}}})
+
+        result = self.after_merge(REPOSITORY, SHORT_SHA)
+
+        self.assertEqual((result.returncode, result.stdout), (0, 'Release example/app "Hotfix the login redirect" at ' + SHORT_SHA + " to production?\n"))
+
+    def test_a_failed_lookup_still_gives_the_plain_line_and_says_why(self) -> None:
+        result = self.after_merge(REPOSITORY, SHORT_SHA)
+
+        self.assertEqual((result.returncode, result.stdout), (0, "Release example/app at " + SHORT_SHA + " to production?\n"))
+        self.assertIn("Could not name the change at " + SHORT_SHA + ": gh api repos/example/app/commits/" + SHORT_SHA, result.stderr)
+        self.assertIn("HTTP 404", result.stderr)
 
     def test_an_unlisted_repository_has_no_release_configured(self) -> None:
         result = self.after_merge("example/unlisted", SHORT_SHA)
 
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout, "No release is configured for example/unlisted in " + str(self.settings) + ".\n")
+        self.assertEqual(self.gh_calls(), [])
 
     def test_a_missing_settings_file_configures_no_release(self) -> None:
         self.settings.unlink()
@@ -490,13 +560,14 @@ class AfterMergeTests(unittest.TestCase):
                 self.assertEqual((result.returncode, result.stdout), (1, ""))
                 self.assertIn("Refused: ", result.stderr)
                 self.assertIn(refusal, result.stderr)
+                self.assertEqual(self.gh_calls(), [])
 
     def test_a_commit_that_is_not_hex_is_refused(self) -> None:
         result = self.after_merge(REPOSITORY, "main")
 
         self.assertEqual((result.returncode, result.stdout), (1, ""))
         self.assertIn("main is not a commit SHA of 7 to 40 hex characters", result.stderr)
-
+        self.assertEqual(self.gh_calls(), [])
 
 if __name__ == "__main__":
     unittest.main()

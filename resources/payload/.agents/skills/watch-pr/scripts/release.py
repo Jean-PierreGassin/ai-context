@@ -108,8 +108,8 @@ def check_commit(commit: str) -> None:
         raise Refusal(f"{commit} is not a commit SHA of 7 to 40 hex characters.")
 
 
-def release_question(repository: str, commit: str) -> str:
-    return f"Release {repository} at {commit[:SHORT_SHA_LENGTH]} to production?"
+def release_question(repository: str, commit: str, change: str = "") -> str:
+    return f"Release {repository}{' ' + change if change else ''} at {commit[:SHORT_SHA_LENGTH]} to production?"
 
 
 def gh(endpoint: str, *arguments: str) -> str:

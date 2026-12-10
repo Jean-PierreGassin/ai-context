@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import importlib.util
+import json
 import pathlib
 import sys
 import types
@@ -23,6 +24,28 @@ def load_release() -> types.ModuleType:
     return module
 
 
+def change_name(release: types.ModuleType, repository: str, commit: str) -> str:
+    pulls = json.loads(release.gh(f"repos/{repository}/commits/{commit}/pulls") or "[]")
+    merged = [pull for pull in pulls if pull.get("merged_at")]
+    landed = [pull for pull in merged if str(pull.get("merge_commit_sha") or "").lower().startswith(commit.lower())]
+
+    for pull in landed or merged:
+        return f'#{pull["number"]} "{pull["title"]}"'
+
+    details = json.loads(release.gh(f"repos/{repository}/commits/{commit}"))
+    subject = str(details["commit"]["message"]).partition("\n")[0].strip()
+
+    return f'"{subject}"' if subject else ""
+
+
+def named_change(release: types.ModuleType, repository: str, commit: str) -> str:
+    try:
+        return change_name(release, repository, commit)
+    except (release.Refusal, ValueError, KeyError, TypeError) as error:
+        print(f"Could not name the change at {commit[: release.SHORT_SHA_LENGTH]}: {error}", file=sys.stderr)
+        return ""
+
+
 def next_step(release: types.ModuleType, repository: str, commit: str) -> str:
     release.check_commit(commit)
     settings = release.find_settings(repository)
@@ -30,12 +53,16 @@ def next_step(release: types.ModuleType, repository: str, commit: str) -> str:
     if settings is None:
         return f"No release is configured for {repository} in {release.settings_path()}."
 
+    short = commit[: release.SHORT_SHA_LENGTH]
+
     if settings.provider == release.DEPLOYS_ON_MERGE:
-        return f"{repository} deploys on merge, so {commit[: release.SHORT_SHA_LENGTH]} ships to production without a release step."
+        name = named_change(release, repository, commit)
+        return f"{repository} deploys on merge, so {name + ' (' + short + ')' if name else short} ships to production without a release step."
 
     release.provider_for(settings)
+    name = named_change(release, repository, commit)
 
-    return release.release_question(repository, commit)
+    return release.release_question(repository, commit, name)
 
 
 def main(arguments: list[str]) -> int:
