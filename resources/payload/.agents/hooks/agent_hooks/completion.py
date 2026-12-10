@@ -38,20 +38,36 @@ def linked_labels(message: str) -> list[str]:
     return LINK_LABEL.findall(message)
 
 
-def is_broken(rule: ResponseRule, text: str, labels: list[str]) -> bool:
-    return any(not any(match.group(0) in label for label in labels) for match in rule.expression.finditer(text))
+def unlinked_matches(rule: ResponseRule, text: str, labels: list[str]) -> list[str]:
+    matches = [match.group(0) for match in rule.expression.finditer(text)]
+
+    return list(dict.fromkeys(match for match in matches if not any(match in label for label in labels)))
+
+
+def broken_rule_summary(name: str, matches: list[str]) -> str:
+    shown_matches = [match for match in matches if match]
+
+    if not shown_matches:
+        return name
+
+    return name + " (" + ", ".join('"' + match + '"' for match in shown_matches) + ")"
 
 
 def response_rules_report(message: str, rules: list[ResponseRule], has_edits: bool, linked_earlier: list[str]) -> str:
     readable_text = andon.prose(message)
     labels = [*linked_earlier, *linked_labels(message)]
     applicable_rules = [rule for rule in rules if has_edits or not rule.is_after_edits]
-    broken_rules = [rule.name for rule in applicable_rules if is_broken(rule, readable_text, labels)]
+    rule_matches = [(rule.name, unlinked_matches(rule, readable_text, labels)) for rule in applicable_rules]
+    broken_rules = [broken_rule_summary(name, matches) for name, matches in rule_matches if matches]
 
     if not broken_rules:
         return ""
 
-    return "Your last reply breaks these response rules: " + ", ".join(broken_rules) + ". Send the reply again without them."
+    return (
+        "Your last reply breaks these response rules: "
+        + ", ".join(broken_rules)
+        + ". Do not send the whole reply again: send only the sentences that fix them."
+    )
 
 
 def claims_report(claims: list[str], unverified_repositories: list[str]) -> str:
