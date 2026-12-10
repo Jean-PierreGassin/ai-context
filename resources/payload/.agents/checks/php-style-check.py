@@ -54,6 +54,7 @@ NON_CALL_KEYWORDS = {
 CONTROL_BLOCK = re.compile(r"^\s*(if|foreach|for|while|switch|try|do)\b\s*[({]")
 STRING_LITERAL = re.compile(r"\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*'")
 MAXIMUM_LINE_LENGTH = 120
+GENERATED_DOCBLOCK_TAG = re.compile(r"\s*\*\s*@(?:method|property(?:-read|-write)?|mixin)\b")
 MAXIMUM_RETURNS = 3
 COMMENT_OR_STRING = re.compile(r"//[^\n]*|#(?!\[)[^\n]*|/\*.*?\*/|\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*'", re.DOTALL)
 FUNCTION_DECLARATION = re.compile(r"\bfunction\b")
@@ -261,7 +262,7 @@ def line_findings(line: str, previous_line: str, in_docblock: bool, in_string: b
         "comment or docblock prose" if is_comment_prose(line, in_docblock) else "",
         "chain with more than one link on a line" if CHAINED_LINKS.search(code) or PROPERTY_THEN_CALL.search(code) else "",
         nested_new_finding(line),
-        f"line over {MAXIMUM_LINE_LENGTH}" if len(code) > MAXIMUM_LINE_LENGTH else "",
+        f"line over {MAXIMUM_LINE_LENGTH}" if len(code) > MAXIMUM_LINE_LENGTH and not GENERATED_DOCBLOCK_TAG.match(line) else "",
         "control block without a blank line above it" if CONTROL_BLOCK.match(line) and previous_line and not previous_line.endswith(("{", ":", "<?php")) else "",
         broken_call_finding(stripped),
         *call_findings(line, code, path),

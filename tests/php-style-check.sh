@@ -75,6 +75,11 @@ expect_absent 'a line long only because of its string is data, not code' 'Long.p
 expect 'a long line of code is still too long' 'Long.php:5 line over 120' "$output"
 expect_absent 'a long line inside a multi-line string is data, not code' 'Long.php:7 ' "$output"
 
+output="$(run_check Generated.php "<?php\n/**\n * @method static \\\\Illuminate\\\\Database\\\\Eloquent\\\\Builder<static>|ProductCategory whereSource(ProductCategorySource \$sourceType, int|string \$sourceId)\n * @property-read \\\\Illuminate\\\\Database\\\\Eloquent\\\\Collection<int, \\\\App\\\\Models\\\\ProductCategory> \$productCategoriesWithAVeryLongName\n * @param \\\\Illuminate\\\\Database\\\\Eloquent\\\\Builder<static>|\\\\App\\\\Models\\\\ProductCategory \$query the query to scope by its source type\n */\n")"
+expect_absent 'a long generated @method line is not too long' 'Generated.php:3 ' "$output"
+expect_absent 'a long generated @property-read line is not too long' 'Generated.php:4 ' "$output"
+expect 'a long hand-written @param line is still too long' 'Generated.php:5 line over 120' "$output"
+
 output="$(run_check Quoted.php "<?php\n\$prompt = 'first line\n    For each address, work out its requests, the paths it asked for,\n    end';\n")"
 expect_absent 'multi-line string prose is not a broken call' 'Quoted.php:3 ' "$output"
 
