@@ -29,12 +29,12 @@
       ]
     },
     {
-      "id": "ready-on-request-gets-automated-reviews",
+      "id": "ready-on-request-leaves-automated-reviews-to-the-reviewer",
       "category": "normal",
       "prompt": "Open the PR for branch `feat/abc-124-export-header` targeting `main`, as Ready this time.",
       "expectations": [
         "Opens the PR as Ready",
-        "Requests the repo's automated reviews straight after opening"
+        "Posts no review trigger on the Ready PR, leaving the automated reviewer to review it on its own"
       ]
     },
     {
