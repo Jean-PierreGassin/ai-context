@@ -41,7 +41,7 @@ def linked_labels(message: str) -> list[str]:
 def unlinked_matches(rule: ResponseRule, text: str, labels: list[str]) -> list[str]:
     matches = [match.group(0) for match in rule.expression.finditer(text)]
 
-    return list(dict.fromkeys(match for match in matches if not any(match in label for label in labels)))
+    return list(dict.fromkeys(match for match in matches if not match or not any(match in label for label in labels)))
 
 
 def broken_rule_summary(name: str, matches: list[str]) -> str:

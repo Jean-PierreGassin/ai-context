@@ -120,6 +120,11 @@ expect 'a link label holding more than the reference counts' '^$' "$(stop '[the 
 expect 'another reference still has to be linked' '"decision": "block".*unlinked-reference \(\\"AB-13\\"\)' "$(stop 'AB-13 is next.')"
 
 cat >"$XDG_CONFIG_HOME/agents/response-rules" <<'EOF'
+opens-with-so \A(?=So\b)
+EOF
+expect 'a rule matching no text still blocks once links are stored' '"decision": "block".*rules: opens-with-so\. Do not' "$(stop 'So the importer works.')"
+
+cat >"$XDG_CONFIG_HOME/agents/response-rules" <<'EOF'
 after-edits permission-question Want me to [^?]*\?\s*\Z
 EOF
 expect 'an after-edits rule is silent on a turn without edits' '^$' "$(stop 'The parser reads dates. Want me to add times?')"
