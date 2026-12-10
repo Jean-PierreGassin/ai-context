@@ -1,0 +1,24 @@
+[
+  {
+    "query": "You're the orchestrator today. Get the billing repo's session going on the invoice ticket and keep track of it",
+    "should_trigger": true
+  },
+  {
+    "query": "Which of the repository sessions you started are stuck right now?",
+    "should_trigger": true
+  },
+  {
+    "query": "Record that the export track now has a second PR and a paired worktree",
+    "should_trigger": true
+  },
+  {
+    "query": "Hand this one fix to an agent in its own worktree while we keep going here",
+    "should_trigger": false,
+    "note": "A single hand-off from a working session. Routes to dispatch-session."
+  },
+  {
+    "query": "Watch my PR until CI is green",
+    "should_trigger": false,
+    "note": "Routes to watch-pr."
+  }
+]

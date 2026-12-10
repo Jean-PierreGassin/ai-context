@@ -1,0 +1,34 @@
+{
+  "skill_name": "orchestrate",
+  "evals": [
+    {
+      "id": "delegates-instead-of-doing",
+      "category": "normal",
+      "prompt": "A ticket came in to fix a rounding bug in the billing repository. Nothing is running for that repository yet.",
+      "expectations": [
+        "Opens the billing repository's agent through the session opener rather than fixing the bug itself",
+        "Records the ticket as a track on the billing board before or as the session starts",
+        "Briefs the session to report back one line with its check and PR"
+      ]
+    },
+    {
+      "id": "records-ownership-when-made",
+      "category": "regression",
+      "prompt": "The billing session reports it created a worktree for the ticket, a paired worktree in the frontend repository, and opened a Draft PR.",
+      "expectations": [
+        "Adds both worktrees and the PR to the ticket's track on the board",
+        "Does not infer ownership later from what happens to be on disk"
+      ]
+    },
+    {
+      "id": "status-from-the-board-not-screens",
+      "category": "normal",
+      "prompt": "How are the repository sessions doing?",
+      "expectations": [
+        "Reads the session status command instead of capturing screens or transcripts",
+        "Deals with blocked or closed tabs first",
+        "Reports one line per tab"
+      ]
+    }
+  ]
+}
