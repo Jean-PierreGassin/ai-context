@@ -121,18 +121,33 @@ def table(rows: list[list[str]]) -> str:
     return "\n".join("  ".join(cell.ljust(width) for cell, width in zip(row, widths)).rstrip() for row in [COLUMNS, *rows])
 
 
+def reached_hooks(now: float) -> set[str]:
+    try:
+        markers = list((health.directory() / "seen").iterdir())
+    except OSError:
+        return set()
+
+    return {marker.name for marker in markers if now - marker.stat().st_mtime <= WEEK_DAYS * DAY_SECONDS}
+
+
 def report(settings_paths: list[pathlib.Path], now: float) -> str:
     entries = log_entries([health.previous_log_path(), health.log_path()]) + unreaped_runs()
     rows = summary_rows(entries, now)
-    seen = {row[0] for row in rows}
+    logged = {row[0] for row in rows}
+    reached = reached_hooks(now)
     configured = configured_hooks(settings_paths)
-    silent = [hook_label for hook_label, is_conditional in configured.items() if hook_label not in seen and not is_conditional]
-    conditional = [hook_label for hook_label, is_conditional in configured.items() if hook_label not in seen and is_conditional]
+    unlogged = [(hook_label, is_conditional) for hook_label, is_conditional in configured.items() if hook_label not in logged]
+    early_exits = [hook_label for hook_label, _ in unlogged if hook_label in reached]
+    silent = [hook_label for hook_label, is_conditional in unlogged if hook_label not in reached and not is_conditional]
+    conditional = [hook_label for hook_label, is_conditional in unlogged if hook_label not in reached and is_conditional]
     lines = ["Hook runs in " + str(health.log_path()), ""]
     lines.append(table(rows) if rows else "No runs logged in the last " + str(WEEK_DAYS) + " days.")
 
     if silent:
         lines += ["", "No runs in the last " + str(WEEK_DAYS) + " days: " + ", ".join(sorted(silent)) + ". Check that it is installed and reachable, or that it had nothing to check."]
+
+    if early_exits:
+        lines += ["", "Reached in the last " + str(WEEK_DAYS) + " days but exited before logging a run: " + ", ".join(sorted(early_exits)) + "."]
 
     if conditional:
         lines += ["", "No runs in the last " + str(WEEK_DAYS) + " days, but these run only when their condition matches: " + ", ".join(sorted(conditional)) + "."]

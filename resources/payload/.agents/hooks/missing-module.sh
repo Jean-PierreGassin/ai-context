@@ -1,4 +1,7 @@
 #!/bin/sh
+case "$0" in */*) hook_directory="${0%/*}" ;; *) hook_directory=. ;; esac
+. "$hook_directory/log-run.sh"
+mark_seen missing-module
 input="$(cat)"
 
 case "$input" in

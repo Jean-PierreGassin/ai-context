@@ -1,4 +1,7 @@
 #!/bin/sh
+case "$0" in */*) hook_directory="${0%/*}" ;; *) hook_directory=. ;; esac
+. "$hook_directory/log-run.sh"
+mark_seen release-gate
 input="$(cat)"
 
 command="$(printf '%s' "$input" | grep -oE '"command"[[:space:]]*:[[:space:]]*"([^"\\]|\\.)*"' | sed 's/\\\\\\n//g' | tr -d "\\\\\"'")"

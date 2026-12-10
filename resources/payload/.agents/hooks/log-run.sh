@@ -1,5 +1,12 @@
 #!/bin/sh
 
+mark_seen() {
+  mark_seen_directory="${XDG_STATE_HOME:-$HOME/.local/state}/agents/hook-health/seen"
+  [ -d "$mark_seen_directory" ] || mkdir -p "$mark_seen_directory" 2>/dev/null || return 0
+  : >"$mark_seen_directory/$1" 2>/dev/null
+  return 0
+}
+
 log_run() {
   log_run_input="$3"
   log_run_directory="${XDG_STATE_HOME:-$HOME/.local/state}/agents/hook-health"
