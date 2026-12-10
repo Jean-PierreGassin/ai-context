@@ -58,15 +58,22 @@ def page(connection, offset):
     return {"nodes": items[offset:end], "pageInfo": {"hasNextPage": end < len(items), "endCursor": str(end)}}
 
 
+resolved = pathlib.Path(os.environ["GH_STUB_COUNTERS"]) / "resolved"
+
+
 def resolved_threads():
-    calls = [json.loads(line) for line in log.read_text().splitlines()]
-    return {value.split("=", 1)[1] for call in calls for value in call if value.startswith("threadId=")}
+    return set(resolved.read_text().split()) if resolved.exists() else set()
 
 
-if arguments[:2] == ["api", "graphql"] and "resolveReviewThread" in field("query"):
+if arguments[:2] == ["api", "graphql"] and "unresolveReviewThread" in field("query"):
+    resolved.write_text("".join(item + "\n" for item in resolved_threads() - {field("threadId")}))
+    print(json.dumps({"data": {"unresolveReviewThread": {"thread": {"id": field("threadId"), "isResolved": False}}}}))
+elif arguments[:2] == ["api", "graphql"] and "resolveReviewThread" in field("query"):
     if scenario.get("refuse_resolve"):
         sys.stderr.write("GraphQL: Resource not accessible by integration (resolveReviewThread)\n")
         sys.exit(1)
+    with resolved.open("a") as handle:
+        handle.write(field("threadId") + "\n")
     print(json.dumps({"data": {"resolveReviewThread": {"thread": {"id": field("threadId"), "isResolved": True}}}}))
 elif arguments[:2] == ["api", "graphql"]:
     owner, name, number, query, after = field("owner"), field("name"), field("number"), field("query"), field("after")
@@ -358,8 +365,10 @@ class WatchPrsTests(unittest.TestCase):
     def logged_calls(self) -> list[list[str]]:
         return [json.loads(line) for line in self.log.read_text().splitlines()]
 
-    def resolutions(self) -> list[str]:
-        return [value.split("=", 1)[1] for call in self.logged_calls() for value in call if value.startswith("threadId=")]
+    def resolutions(self, mutation: str = "resolveReviewThread") -> list[str]:
+        calls = [call for call in self.logged_calls() if any(value.startswith("query=") and "{ " + mutation + "(" in value for value in call)]
+
+        return [value.split("=", 1)[1] for call in calls for value in call if value.startswith("threadId=")]
 
     def settled_pull(self, summary: str, thread_comments: list[dict], reviews: list[dict] | None = None, summary_updated: float = 60) -> dict:
         first_review = review("R1", "coderabbitai", "COMMENTED", -600, head=REVIEWED_SHA, bot=True, body=ACTIONABLE_REVIEW, inline=1)
@@ -716,6 +725,23 @@ class WatchPrsTests(unittest.TestCase):
         status, lines, _ = self.watch("example/app#12", "--until-green")
         self.assertEqual((status, lines[-1]), (0, "example/app#12: green: checks passed and reviews settled"))
         self.assertEqual(len(lines), 2, lines)
+
+    def test_a_reply_landing_while_the_thread_is_resolved_reopens_it_and_is_reported(self) -> None:
+        opened = inline("RC1", "coderabbitai", -600, REVIEWED_SHA)
+        clean = reviewed_summary(REVIEWED_SHA, FIXED_SHA)
+        replied = self.settled_pull(clean, [opened, inline("RC2", "alice", 30, REVIEWED_SHA, bot=False)])
+        self.given({"example/app#12": [self.settled_pull(clean, [opened]), replied]})
+        status, lines, _ = self.watch("example/app#12", "--until-green")
+        self.assertEqual(status, 0)
+        self.assertEqual(
+            lines[1:],
+            [
+                "example/app#12: reopened the thread on config/deploy.php: a comment arrived while it was being resolved",
+                "example/app#12: review comment by alice on config/deploy.php https://github.com/example/app/pull/12#RC2",
+            ],
+        )
+        self.assertEqual(self.watch("example/app#12", "--until-green", "--timeout", "5m")[:2], (3, []))
+        self.assertEqual((self.resolutions(), self.resolutions("unresolveReviewThread")), (["T1"], ["T1"]))
 
     def test_a_refused_resolve_exits_2_without_green(self) -> None:
         opened = [inline("RC1", "coderabbitai", -600, REVIEWED_SHA)]

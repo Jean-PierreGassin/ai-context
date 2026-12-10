@@ -104,6 +104,7 @@ CHECK_FIELDS = """
 """
 THREAD_FIELDS = "id isResolved path comments(last: 50) { totalCount nodes { id author { __typename login } createdAt updatedAt url commit: originalCommit { oid } } }"
 RESOLVE_THREAD = "mutation($threadId: ID!) { resolveReviewThread(input: {threadId: $threadId}) { thread { id isResolved } } }"
+REOPEN_THREAD = "mutation($threadId: ID!) { unresolveReviewThread(input: {threadId: $threadId}) { thread { id isResolved } } }"
 QUERY = (
     """
 query($owner: String!, $name: String!, $number: Int!) {
@@ -916,21 +917,39 @@ class Reviewer:
         return [], None
 
 
-def resolve_thread(pull: Pull, identifier: str, clock: Clock) -> None:
-    run_gh(["api", "graphql", "-f", "query=" + RESOLVE_THREAD, "-f", "threadId=" + identifier, *host_arguments(pull)], clock)
+def change_thread(pull: Pull, mutation: str, identifier: str, clock: Clock) -> None:
+    run_gh(["api", "graphql", "-f", "query=" + mutation, "-f", "threadId=" + identifier, *host_arguments(pull)], clock)
+
+
+def reopen_changed_threads(pull: Pull, settled: list[Thread], clock: Clock) -> tuple[Snapshot, set[str]]:
+    judged = {item.identifier: item.comments for item in settled}
+    live = fetch(pull, clock)
+    changed = [item for item in live.threads if item.identifier in judged and item.comments != judged[item.identifier]]
+
+    for item in changed:
+        change_thread(pull, REOPEN_THREAD, item.identifier, clock)
+        say(pull, f"reopened the thread on {item.path}: a comment arrived while it was being resolved")
+
+    reopened = tuple(dataclasses.replace(item, resolved=False) if item in changed else item for item in live.threads)
+
+    return dataclasses.replace(live, threads=reopened), set(judged) - {item.identifier for item in changed}
 
 
 def resolve_settled_threads(pull: Pull, poll: Poll, clock: Clock) -> None:
     settled = settled_threads(poll.snapshot)
     head = poll.snapshot.head[:SHORT_SHA_LENGTH]
 
+    if not settled:
+        return
+
     for item in settled:
-        resolve_thread(pull, item.identifier, clock)
+        change_thread(pull, RESOLVE_THREAD, item.identifier, clock)
         opener = item.comments[0]
         say(pull, f"resolved {opener.author}'s thread on {item.path}: it reviewed {head} with no actionable comments {opener.url}")
 
-    remaining = tuple(item for item in poll.snapshot.threads if item not in settled)
-    poll.snapshot = dataclasses.replace(poll.snapshot, threads=remaining)
+    live, resolved = reopen_changed_threads(pull, settled, clock)
+    poll.upcoming = dataclasses.replace(observe(live, poll.baseline, poll.now), taken_at=poll.upcoming.taken_at)
+    poll.snapshot = dataclasses.replace(live, threads=tuple(item for item in live.threads if item.identifier not in resolved))
 
 
 def poll_events(options: argparse.Namespace, reviewer: Reviewer | None, polls: dict[Pull, Poll], clock: Clock) -> tuple[list[str], list[float]]:
