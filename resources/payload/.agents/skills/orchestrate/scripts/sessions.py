@@ -17,11 +17,18 @@ sys.path.insert(0, str(SCRIPT_PATH.parents[INSTALL_ROOT_DEPTH] / ".agents" / "ho
 sys.path.insert(0, str(SCRIPT_PATH.parent))
 
 board = importlib.import_module("board")
+checkouts = importlib.import_module("checkouts")
 session_name = importlib.import_module("agent_hooks.session_name")
 
 AGENT_TAB = SCRIPT_PATH.parents[SKILLS_DEPTH] / "dispatch-session" / "scripts" / "agent-tab.py"
-USAGE = "usage: sessions.py open <folder> <label> [--track <id>] -- <command> [<argument>...]\n       sessions.py status [<area>]"
+USAGE = (
+    "usage: sessions.py open <folder> <label> [--track <id>] -- <command> [<argument>...]\n"
+    "       sessions.py status [<area>]\n"
+    "       sessions.py retire <area>\n"
+    "       sessions.py reopen <area> <label> -- <command> [<argument>...]"
+)
 USAGE_STATUS = 2
+REOPEN_FIXED_COUNT = 2
 REPORTED_STATES = ("blocked", "error", "working", "idle", "done")
 UNLISTED_STATE = "idle"
 NO_AGENT = "no agent"
@@ -30,6 +37,8 @@ CLOSED = "closed"
 UNKNOWN = "unknown"
 STATES_BY_URGENCY = ("blocked", "error", UNKNOWN, "working", RUNNING, "idle", "done", NO_AGENT, CLOSED)
 SHELLS = frozenset({"bash", "dash", "fish", "ksh", "sh", "tcsh", "zsh"})
+RETIRED = "retired"
+RETIRABLE_STATES = frozenset({"idle", "done", NO_AGENT, CLOSED})
 
 
 def window_blocks(window: dict[str, Any]) -> list[str]:
@@ -131,16 +140,130 @@ def window_line(area: str, window: dict[str, Any], state: str) -> str:
     return board.SEPARATOR.join(part for part in parts if part)
 
 
+def windows_with_panes(windows: list[dict[str, Any]]) -> list[tuple[dict[str, Any], list[str]]]:
+    blocks_by_session = {session: open_windows(session) for session in {window["session_id"] for window in windows}}
+
+    return [(window, pane_states(window, blocks_by_session[window["session_id"]])) for window in windows]
+
+
+def busy_state(panes: list[str]) -> str:
+    busy = [state for state in panes if state not in RETIRABLE_STATES]
+
+    return most_urgent(busy) if busy else ""
+
+
 def status(area: str) -> int:
     for stored in board.load_all(area):
-        windows = stored.get("windows", [])
-        blocks_by_session = {session: open_windows(session) for session in {window["session_id"] for window in windows}}
+        area_name = stored.get("area", "")
 
-        for window in windows:
-            state = tab_state(pane_states(window, blocks_by_session[window["session_id"]]))
-            print(window_line(stored.get("area", ""), window, state))
+        for window, panes in windows_with_panes(stored.get("windows", [])):
+            print(window_line(area_name, window, tab_state(panes)))
+
+        for window in stored.get("retired", []):
+            print(window_line(area_name, window, RETIRED))
 
     return 0
+
+
+def owned_checkouts(stored: dict[str, Any]) -> list[str]:
+    tracked = [path for track in stored.get("tracks", []) for field in board.PATH_FIELDS for path in track.get(field, [])]
+    tab_worktrees = [window["folder"] for window in stored.get("windows", []) if checkouts.is_linked_worktree(window["folder"])]
+
+    return list(dict.fromkeys([*tracked, *tab_worktrees]))
+
+
+def retire_blockers(stored: dict[str, Any], tabs: list[tuple[dict[str, Any], list[str]]]) -> list[str]:
+    busy = [window["label"] + ": " + busy_state(panes) for window, panes in tabs if busy_state(panes)]
+
+    return [*busy, *(problem for path in owned_checkouts(stored) for problem in checkouts.local_only_work(path))]
+
+
+def close_window(window: dict[str, Any]) -> str:
+    panes = pane_states(window, open_windows(window["session_id"]))
+
+    if panes == [CLOSED]:
+        return ""
+
+    if busy_state(panes):
+        return window["label"] + ": " + busy_state(panes)
+
+    closed = session_name.run_rex("window", "close", "-s", window["session_id"], window["window_id"])
+
+    if closed is not None and closed.returncode == 0:
+        return ""
+
+    return "" if pane_states(window, open_windows(window["session_id"])) == [CLOSED] else window["label"] + ": rex could not close it"
+
+
+def move_to_retired(stored: dict[str, Any], window_ids: set[str]) -> None:
+    retiring = [window for window in stored.get("windows", []) if window["window_id"] in window_ids]
+    stored["windows"] = [window for window in stored.get("windows", []) if window["window_id"] not in window_ids]
+    stored.setdefault("retired", []).extend(retiring)
+
+
+def remove_empty_sessions(sessions: set[str]) -> None:
+    for session in sessions:
+        if open_windows(session) == {}:
+            session_name.run_rex("kill", session)
+
+
+def report_retired(stored: dict[str, Any], closed_count: int) -> None:
+    noun = "tab" if closed_count == 1 else "tabs"
+    print("retired " + stored.get("area", "") + ": closed " + str(closed_count) + " " + noun)
+
+    for pull_request in dict.fromkeys(pull for track in stored.get("tracks", []) for pull in track.get("pull_requests", [])):
+        print("watch " + pull_request)
+
+
+def retire(area: str) -> int:
+    stored = next(iter(board.load_all(area)), None)
+
+    if stored is None:
+        print("no board for " + area, file=sys.stderr)
+        return 1
+
+    tabs = windows_with_panes(stored.get("windows", []))
+    blockers = retire_blockers(stored, tabs)
+
+    if blockers:
+        print("\n  ".join([stored.get("area", area) + " stays open:", *blockers]))
+        return 1
+
+    reasons = {window["window_id"]: close_window(window) for window, _ in tabs}
+    retired_ids = {window_id for window_id, reason in reasons.items() if not reason}
+    board.store(area).update(lambda current: move_to_retired(current, retired_ids))
+    remove_empty_sessions({window["session_id"] for window, _ in tabs})
+    report_retired(stored, sum(1 for window, panes in tabs if panes != [CLOSED] and window["window_id"] in retired_ids))
+    kept = [reason for reason in reasons.values() if reason]
+
+    if kept:
+        print("\n  ".join([stored.get("area", area) + " kept open:", *kept]))
+
+    return 1 if kept else 0
+
+
+def take_retired(stored: dict[str, Any], label: str) -> dict[str, Any] | None:
+    window = next((window for window in stored.get("retired", []) if window["label"] == label), None)
+
+    if window is not None:
+        stored["retired"].remove(window)
+
+    return window
+
+
+def reopen(area: str, label: str, command: list[str]) -> int:
+    window = board.store(area).update(lambda stored: take_retired(stored, label)) if board.load_all(area) else None
+
+    if window is None:
+        print("no retired tab " + label + " on the " + area + " board", file=sys.stderr)
+        return 1
+
+    opened = open_window(window["folder"], label, window.get("track", ""), command)
+
+    if opened != 0:
+        board.store(area).update(lambda stored: stored.setdefault("retired", []).append(window))
+
+    return opened
 
 
 def parse_open(arguments: list[str]) -> tuple[argparse.Namespace | None, list[str]]:
@@ -182,6 +305,16 @@ def main(arguments: list[str]) -> int:
 
     if command == "status" and len(rest) == 1 and board.area_slug(rest[0]):
         return status(rest[0])
+
+    named_area = bool(rest) and bool(board.area_slug(rest[0]))
+
+    if command == "retire" and named_area and len(rest) == 1:
+        return retire(rest[0])
+
+    separator = rest.index("--") if "--" in rest else -1
+
+    if command == "reopen" and named_area and separator == REOPEN_FIXED_COUNT and rest[separator + 1 :]:
+        return reopen(rest[0], rest[1], rest[separator + 1 :])
 
     print(USAGE, file=sys.stderr)
 
