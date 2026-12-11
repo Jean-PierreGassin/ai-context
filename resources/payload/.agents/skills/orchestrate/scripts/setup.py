@@ -31,12 +31,6 @@ def has_settings() -> bool:
     return settings_path().exists() or settings_path().is_symlink()
 
 
-def signed_in_account() -> str:
-    found = intake.run_json(["gh", "api", "user"])
-
-    return str(found.get("login") or "") if isinstance(found, dict) else ""
-
-
 def own_pulls(account: str) -> str:
     return "is:pr is:open user:" + account
 
@@ -136,7 +130,7 @@ def check() -> int:
         return 1
 
     if not has_settings():
-        account = signed_in_account()
+        account = intake.signed_in_account()
         problem = watch_problem(account)
 
         if problem:
@@ -156,7 +150,7 @@ def watch() -> int:
         print("setup: " + str(settings_path()) + " already says what to watch", file=sys.stderr)
         return 1
 
-    account = signed_in_account()
+    account = intake.signed_in_account()
     problem = watch_problem(account)
 
     if problem:

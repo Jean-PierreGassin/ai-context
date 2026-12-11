@@ -696,7 +696,7 @@ print(json.dumps(answer))
         pushed = {name: (datetime.datetime.now(datetime.UTC) - datetime.timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ") for name, days in (("example/billing", 2), ("example/attic", 40))}
         repositories = [{"full_name": name, "pushed_at": at} for name, at in pushed.items()]
         pages = [{"items": [issue]} for issue in issues]
-        self.write_scenario({"sessions": [], "windows": {}, "status": {}, "repositories": repositories, "issue_pages": pages, "gh": {"items": []}})
+        self.write_scenario({"sessions": [], "windows": {}, "status": {}, "repositories": repositories, "issue_pages": pages, "account": {"login": "example"}, "gh": {"items": []}})
 
         return self.run_script("intake.py")
 
@@ -734,9 +734,11 @@ print(json.dumps(answer))
     def test_intake_reports_issues_when_github_is_signed_in_as_someone_else(self) -> None:
         self.settings().write_text("intake issues another\n")
 
-        read = self.read_issues(self.issue(1, "another/shop", "another", 0))
+        for issues in ([self.issue(1, "another/shop", "another", 0)], []):
+            with self.subTest(issues=len(issues)):
+                read = self.read_issues(*issues)
 
-        self.assertEqual((read.returncode, read.stderr), (1, "intake: could not read issues another\n"))
+                self.assertEqual((read.returncode, read.stderr), (1, "intake: could not read issues another\n"))
 
     def test_intake_leaves_github_issues_alone_beside_jira(self) -> None:
         for jira in ('"assignee = currentUser()"', "assignee = currentUser()", '"assignee = currentUser()'):

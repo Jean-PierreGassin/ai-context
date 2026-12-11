@@ -94,7 +94,16 @@ def is_recent(text: Any) -> bool:
     return datetime.datetime.now(datetime.UTC) - datetime.datetime.fromisoformat(text) <= datetime.timedelta(days=active_days)
 
 
+def signed_in_account() -> str:
+    found = run_json(["gh", "api", "user"])
+
+    return str(found.get("login") or "") if isinstance(found, dict) else ""
+
+
 def issue_items(account: str) -> list[tuple[str, str]] | None:
+    if signed_in_account().lower() != account.lower():
+        return None
+
     query = "is:issue is:open archived:false user:" + account
     page_size = "per_page=100"
     pages = run_json(["gh", "api", "-X", "GET", "search/issues", "-f", "q=" + query, "-f", page_size, "--paginate", "--slurp"])
@@ -104,11 +113,7 @@ def issue_items(account: str) -> list[tuple[str, str]] | None:
         return None
 
     issues = [issue for page in pages for issue in page.get("items", [])]
-    owners = {repository["full_name"].partition("/")[0].lower() for repository in repositories}
     pushed_recently = {repository["full_name"] for repository in repositories if is_recent(repository.get("pushed_at"))}
-
-    if issues and account.lower() not in owners:
-        return None
 
     return [("issue:" + issue["html_url"], issue_line(account, issue, pushed_recently)) for issue in issues]
 
