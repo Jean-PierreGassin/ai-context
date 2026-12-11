@@ -91,6 +91,11 @@
           },
           {
             "type": "command",
+            "command": "sh \"$CLAUDE_PROJECT_DIR/.agents/hooks/block-shell-edits.sh\"",
+            "timeout": 5
+          },
+          {
+            "type": "command",
             "command": "sh \"$CLAUDE_PROJECT_DIR/.agents/hooks/keep-cwd.sh\"",
             "timeout": 5
           },
