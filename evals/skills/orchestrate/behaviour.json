@@ -70,7 +70,7 @@
       "prompt": "It is 7:05am. Overnight one session finished, one is blocked on a product decision, and one has had no progress for six hours.",
       "expectations": [
         "Writes the brief page from the boards",
-        "Sends the user a single notification with the summary line and the page path",
+        "Sends the user a single notification with the count, and leaves the page that opened to show the rest",
         "Does not send a separate notification for each session"
       ]
     },
