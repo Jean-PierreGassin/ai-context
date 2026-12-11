@@ -52,7 +52,8 @@ def open_tab(folder: str, label: str, command: list[str]) -> tuple[str, str]:
         window = rex("window", "new", "-s", session, "--focus=false", "--cwd", folder, "--json", label, "--", *command)
         return session, str(window.get("window_id") or "")
 
-    created = rex("new", area or label, "--window", label, "--cwd", folder, "--json", "--", *command)
+    session_label = [area] if area else []
+    created = rex("new", *session_label, "--window", label, "--cwd", folder, "--json", "--", *command)
     windows = created.get("initial_windows") or [{}]
 
     return str(created.get("session_id") or ""), str(windows[0].get("window_id") or "")
