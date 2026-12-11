@@ -240,7 +240,7 @@ def agent_folder(session: str, blocks: list[str]) -> str:
     return ""
 
 
-def transcript_folder(record: dict[str, Any]) -> str:
+def transcript_folder(record: dict[str, Any]) -> str | None:
     command = [str(word) for word in record.get("command") or []]
 
     if record.get("program") != "claude" or "--resume" not in command[:-1]:
@@ -252,7 +252,7 @@ def transcript_folder(record: dict[str, Any]) -> str:
     try:
         lines = transcript.read_text(errors="replace").splitlines() if transcript else []
     except OSError:
-        return ""
+        return None
 
     for line in reversed(lines):
         try:
@@ -263,7 +263,7 @@ def transcript_folder(record: dict[str, Any]) -> str:
         if isinstance(entry, dict) and entry.get("cwd"):
             return str(entry["cwd"])
 
-    return ""
+    return None
 
 
 def pane_folders(session: str, block: str) -> list[str] | None:
@@ -276,7 +276,7 @@ def pane_folders(session: str, block: str) -> list[str] | None:
     process_folders = [str(process["cwd"]) for process in (answer.get("foreground") or {}, answer.get("child") or {}) if process.get("cwd")]
     agent_folders = [transcript_folder(record) for record in resumable["records"] or [] if isinstance(record, dict)]
 
-    if not process_folders and answer.get("last_exit") is None:
+    if None in agent_folders or (not process_folders and answer.get("last_exit") is None):
         return None
 
     return [folder for folder in [*process_folders, *agent_folders] if folder]

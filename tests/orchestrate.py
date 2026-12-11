@@ -1464,10 +1464,16 @@ print(json.dumps(answer))
 
         unanswered = self.run_script("cleanup.py", "clean")
 
+        self.environment["CLAUDE_CONFIG_DIR"] = str(self.home / ".claude")
+        self.write_scenario({**scenario, "resume_records": {"block:spike": [{"program": "claude", "chosen": True, "command": ["claude", "--resume", "lost-session"]}]}})
+        no_transcript = self.run_script("cleanup.py", "clean")
+
         self.write_scenario({**scenario, "fail": True})
         unlisted = self.run_script("cleanup.py", "clean")
 
-        self.assertEqual((unanswered.returncode, unanswered.stdout), (1, "Billing | FIX-1 needs you:\n  " + str(worktree) + ": rex could not tell where tab Spike - LLM decider works\n"), unanswered.stderr)
+        refused = "Billing | FIX-1 needs you:\n  " + str(worktree) + ": rex could not tell where tab Spike - LLM decider works\n"
+        self.assertEqual((unanswered.returncode, unanswered.stdout), (1, refused), unanswered.stderr)
+        self.assertEqual((no_transcript.returncode, no_transcript.stdout), (1, refused), no_transcript.stderr)
         self.assertEqual((unlisted.returncode, unlisted.stdout), (1, "Billing | FIX-1 needs you:\n  " + str(worktree) + ": rex could not list the open tabs\n"), unlisted.stderr)
         self.assertTrue(worktree.exists())
 
