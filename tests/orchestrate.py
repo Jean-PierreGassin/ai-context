@@ -836,6 +836,31 @@ class OrchestrateTests(unittest.TestCase):
         self.assertNotIn("kill", self.calls.read_text())
         self.assertEqual(status.stdout, "Billing | Bug fix - invoice rounding | idle | FIX-1\nBilling | Feature - row labels | retired\n")
 
+    def test_close_shuts_one_finished_tab_and_forgets_it(self) -> None:
+        self.idle_tabs_with_worktree(self.pushed_checkout("billing-fix"))
+
+        closed = self.run_script("sessions.py", "close", "Billing", "Bug fix - invoice rounding")
+
+        self.assertEqual((closed.returncode, closed.stdout), (0, "closed Billing | Bug fix - invoice rounding\n"), closed.stderr)
+        self.assertEqual(self.calls.read_text().count("window close"), 1)
+        self.assertEqual([window["label"] for window in self.board()["windows"]], ["Feature - row labels"])
+        self.assertEqual(self.board().get("retired", []), [])
+
+    def test_close_refuses_a_busy_tab_and_one_it_did_not_open(self) -> None:
+        scenario = self.idle_tabs_with_worktree(self.pushed_checkout("billing-fix"))
+        scenario["status"]["block:first"] = ["working"]
+        self.write_scenario(scenario)
+        board = self.board()
+        board["windows"][1]["adopted"] = True
+        self.board_path().write_text(json.dumps(board))
+
+        busy = self.run_script("sessions.py", "close", "Billing", "Bug fix - invoice rounding")
+        users = self.run_script("sessions.py", "close", "Billing", "Feature - row labels")
+
+        self.assertEqual((busy.returncode, busy.stdout), (1, "Bug fix - invoice rounding: working\n"))
+        self.assertEqual((users.returncode, users.stderr), (1, "no tab Feature - row labels opened from here in Billing\n"))
+        self.assertNotIn("window close", self.calls.read_text())
+
     def test_retire_and_reopen_need_a_known_area(self) -> None:
         self.idle_tabs_with_worktree(self.pushed_checkout("billing-fix"))
 
