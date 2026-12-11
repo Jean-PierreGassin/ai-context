@@ -22,7 +22,6 @@ state = importlib.import_module("agent_hooks.state")
 locations = importlib.import_module("agent_hooks.locations")
 
 NEEDS_USER_STATES = frozenset({"blocked", "error", sessions.CLOSED})
-NEEDS_USER_OUTCOMES = frozenset({"blocked", "failed"})
 DEFAULT_STALE_HOURS = 4.0
 ALREADY_BRIEFED_STATUS = 3
 SECTIONS = ("Waiting on you", "Stale", "In flight", "Done", "Shipped", "Level changes")
@@ -30,7 +29,7 @@ DRAFT_FIELDS = "state,isDraft,statusCheckRollup,updatedAt"
 GREEN_CONCLUSIONS = frozenset({"SUCCESS", "SKIPPED", "NEUTRAL"})
 DRAFT_WAIT_HOURS = 24
 DAY_SECONDS = 24 * 60 * 60
-TICKET_SOURCES = frozenset({"jira", "github"})
+SOURCE_SECTION_PREFIX = "From "
 PAGE_STYLE = "body{font:15px/1.5 system-ui,sans-serif;max-width:60rem;margin:2rem auto;padding:0 1rem}li{margin:.3rem 0}"
 
 
@@ -62,24 +61,32 @@ def waiting_draft(track: dict[str, Any]) -> bool:
     return any(details and details.get("state") == "OPEN" and details.get("isDraft") and is_green(details) and updated_before(details.get("updatedAt", ""), cutoff) for details in viewed)
 
 
+def stuck_since(track: dict[str, Any]) -> datetime.datetime:
+    result = track.get("result") or {}
+
+    if result.get("outcome") == "blocked" and result.get("at"):
+        return datetime.datetime.strptime(result["at"], "%Y-%m-%dT%H:%M:%S%z")
+
+    return updated_at(track)
+
+
 def section_of(track: dict[str, Any], state_name: str, stale_before: datetime.datetime, stale_hours: float) -> tuple[str, str]:
     outcome = (track.get("result") or {}).get("outcome", "")
-    quiet = updated_at(track) < stale_before
     hours = "{:g}".format(stale_hours) + "h"
 
     if outcome == "failed":
         return "Stale", "the session could not fix it"
 
+    if waiting_draft(track):
+        return "Stale", "a green Draft with no decision for over a day"
+
     if outcome == "done":
         return "Done", ""
 
     if outcome == "blocked" or state_name in NEEDS_USER_STATES:
-        return ("Stale", "stuck for over " + hours) if quiet else ("Waiting on you", "")
+        return ("Stale", "stuck for over " + hours) if stuck_since(track) < stale_before else ("Waiting on you", "")
 
-    if waiting_draft(track):
-        return "Stale", "a green Draft with no decision for over a day"
-
-    return ("Stale", "no update for over " + hours) if quiet else ("In flight", "")
+    return ("Stale", "no update for over " + hours) if updated_at(track) < stale_before else ("In flight", "")
 
 
 def item_text(area: str, track: dict[str, Any], state_name: str, reason: str) -> str:
@@ -105,14 +112,15 @@ def recent(items: list[dict[str, Any]], since: float) -> list[dict[str, Any]]:
 def logged_sections(since: float) -> dict[str, list[str]]:
     shipped = recent(state.JsonStore(board.STATE_NAME, cleanup.FINISHED_NAME).load().get("items", []), since)
     moves = recent(trust.ledger_store().load().get("moves", []), since)
-    arrivals = [item for item in recent(state.JsonStore(board.STATE_NAME, intake.ARRIVALS_NAME, intake.intake_directory()).load().get("items", []), since) if item.get("source") not in TICKET_SOURCES]
+    arrivals = recent(state.JsonStore(board.STATE_NAME, intake.ARRIVALS_NAME, intake.intake_directory()).load().get("items", []), since)
+    configured, _ = intake.sources()
+    command_sources = [arguments[0] for kind, arguments in configured if kind == intake.COMMAND_KIND]
     sections = {
         "Shipped": [board.SEPARATOR.join(part for part in (item.get("area", ""), item.get("id", ""), item.get("title", ""), ", ".join(item.get("pull_requests", []))) if part) for item in shipped],
         "Level changes": [move["category"] + " L" + str(move["from"]) + " -> L" + str(move["to"]) + ": " + move.get("reason", "") for move in moves],
     }
 
-    for item in arrivals:
-        sections.setdefault(str(item["source"]).capitalize(), []).append(item.get("line", ""))
+    sections.update({SOURCE_SECTION_PREFIX + name: [item.get("line", "") for item in arrivals if item.get("source") == name] for name in command_sources})
 
     return sections
 
