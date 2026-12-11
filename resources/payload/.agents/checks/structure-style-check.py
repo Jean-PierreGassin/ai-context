@@ -519,7 +519,7 @@ def in_python_function(code_lines: list[str], index: int) -> bool:
     return False
 
 
-def in_brace_function(code: str, offset: int) -> bool:
+def in_brace_function(path: str, code: str, offset: int) -> bool:
     openings = []
 
     for position, character in enumerate(code[:offset]):
@@ -528,9 +528,32 @@ def in_brace_function(code: str, offset: int) -> bool:
         elif character == "}" and openings:
             openings.pop()
 
-    statement_start = max(code.rfind(";", 0, offset), code.rfind("{", 0, offset), code.rfind("}", 0, offset))
+    return in_arrow_body(path, code, offset) or any(block_kind(header_of(code, opening)[0]) == "function" for opening in openings)
 
-    return "=>" in code[statement_start + 1 : offset] or any(block_kind(header_of(code, opening)[0]) == "function" for opening in openings)
+
+def in_arrow_body(path: str, code: str, offset: int) -> bool:
+    statement_start = max(code.rfind(";", 0, offset), code.rfind("{", 0, offset), code.rfind("}", 0, offset))
+    statement = code[statement_start + 1 : offset]
+    php_arrow = r"\bfn\s*\([^()]*\)\s*(?::\s*[^=]+?)?\s*=>"
+    script_arrow = r"\)\s*(?::\s*[^=;{}()]+)?\s*=>|(?<![\w$.'\"])[A-Za-z_][\w$]*\s*=>"
+    arrow = php_arrow if path.endswith(".php") else script_arrow
+
+    return any(reaches_end(statement[found.end() :]) for found in re.finditer(arrow, statement))
+
+
+def reaches_end(body: str) -> bool:
+    depth = 0
+
+    for character in body:
+        if character in "([{":
+            depth += 1
+        elif character in ")]}":
+            depth -= 1
+
+        if depth < 0 or (character == "," and depth == 0):
+            return False
+
+    return True
 
 
 def is_mutable_state(name: str, definition_line: str, code: str) -> bool:
@@ -570,7 +593,7 @@ def single_use_constant_findings(path: str, source: str, code: str, lines: list[
             continue
 
         use_index = line_number_at(line_starts, uses[0]) - 1
-        in_function = in_python_function(code_lines, use_index) if path.endswith(".py") else in_brace_function(code, uses[0])
+        in_function = in_python_function(code_lines, use_index) if path.endswith(".py") else in_brace_function(path, code, uses[0])
 
         if in_function and not used_in_other_files(path, name) and not defined_before_branch(path, name):
             findings.append(finding(path, number, lines, f"constant {name} is used once (name it with a local variable where it is used)"))
