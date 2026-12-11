@@ -1422,7 +1422,7 @@ class OrchestrateTests(unittest.TestCase):
         self.assertEqual(frame.returncode, 0, frame.stderr)
         self.assertTrue(frame.stdout.startswith("Board  ● 1 need you  ◐ 2 working  ✓ 1 done  "), frame.stdout)
         self.assertEqual(
-            frame.stdout.splitlines()[1:-1],
+            frame.stdout.splitlines()[2:-3],
             [
                 'STATE      AREA     TAB                   OWNER  TICKET   PR         NEXT',
                 '● blocked  Billing  Bug fix - rounding    agent  FIX-1    billing#4  done: tests pass',
@@ -1448,7 +1448,7 @@ class OrchestrateTests(unittest.TestCase):
 
         frame = self.run_script("panel.py", "--once")
 
-        rows = frame.stdout.splitlines()[2:]
+        rows = frame.stdout.splitlines()[3:]
         self.assertEqual([(row[:9], row[11:18].strip()) for row in rows], [("● blocked", "Ops"), ("◐ working", ""), ("○ idle   ", "Billing"), ("○ idle   ", "")], frame.stdout)
 
     def test_the_panel_cuts_the_next_step_before_giving_up_the_table(self) -> None:
@@ -1456,7 +1456,7 @@ class OrchestrateTests(unittest.TestCase):
 
         frame = subprocess.run([sys.executable, str(self.scripts / "panel.py"), "--once"], env={**self.environment, "COLUMNS": "90"}, capture_output=True, text=True, check=False)
 
-        self.assertEqual(frame.stdout.splitlines()[5], "◐ working           FIX-2                 you    FIX-2               needs you: pick a pr…")
+        self.assertEqual(frame.stdout.splitlines()[6], "◐ working           FIX-2                 you    FIX-2               needs you: pick a pr…")
 
     def test_the_panel_ends_with_what_the_orchestrator_watches(self) -> None:
         self.panel_scenario()
@@ -1467,7 +1467,10 @@ class OrchestrateTests(unittest.TestCase):
 
         frame = self.run_script("panel.py", "--once")
 
-        self.assertEqual(frame.stdout.splitlines()[-1], "watching  jira 2m ago · github not read yet · production just now · chat not read yet · 1 PR")
+        lines = frame.stdout.splitlines()
+        self.assertEqual((lines[1], lines[-3]), ("", ""))
+        self.assertEqual(lines[-2], "─" * max(len(line) for line in lines))
+        self.assertEqual(lines[-1], "watching  jira 2m ago · github not read yet · production just now · chat not read yet · 1 PR")
 
     def test_the_panel_gives_each_tab_two_lines_when_the_table_does_not_fit(self) -> None:
         self.panel_scenario()
@@ -1475,7 +1478,7 @@ class OrchestrateTests(unittest.TestCase):
         frame = subprocess.run([sys.executable, str(self.scripts / "panel.py"), "--once"], env={**self.environment, "COLUMNS": "70"}, capture_output=True, text=True, check=False)
 
         self.assertEqual(
-            frame.stdout.splitlines()[1:-1],
+            frame.stdout.splitlines()[2:-3],
             [
                 '● blocked  Bug fix - rounding',
                 '           Billing · agent · FIX-1 · billing#4 · done: tests pass',
@@ -1572,7 +1575,7 @@ class OrchestrateTests(unittest.TestCase):
         self.assertNotIn("\033[", frame)
 
     def test_the_panel_shrinks_its_pane_to_what_it_shows(self) -> None:
-        wanted = {"direction": "vertical", "before_block_id": "block:self", "after_block_id": "block:panel", "ratio": 0.889}
+        wanted = {"direction": "vertical", "before_block_id": "block:self", "after_block_id": "block:panel", "ratio": 0.861}
 
         for unseen, resizes in (([], [wanted]), (["block:panel"], [])):
             with self.subTest(unseen=unseen):
