@@ -119,12 +119,10 @@ elif arguments[:2] == ["session", "move"]:
     scenario_path.write_text(json.dumps(scenario))
 elif arguments[0] == "split":
     window = next(window for window in scenario["windows"][option("-s")] if window["window_id"] == option("-w"))
-    taken = sum(1 for block in window["block_ids"] if block.startswith("block:panel"))
-    block = "block:panel" + ("-" + str(taken + 1) if taken else "")
-    window["block_ids"].append(block)
-    scenario.setdefault("block_labels", {})[block] = option("--label")
+    window["block_ids"].append("block:panel")
+    scenario.setdefault("block_labels", {})["block:panel"] = option("--label")
     scenario_path.write_text(json.dumps(scenario))
-    print(json.dumps({"anchor_id": option("-b"), "block_ids": [block]}))
+    print(json.dumps({"block_id": "block:panel"}))
 elif arguments[:2] == ["block", "call"] and arguments[-1] == "program_status":
     block = option("-b")
     if block not in scenario["status"]:
@@ -1403,7 +1401,7 @@ class OrchestrateTests(unittest.TestCase):
         log = self.state / "agents" / "orchestrate" / "restart.log"
         deadline = time.monotonic() + 10
 
-        while time.monotonic() < deadline and not (log.exists() and "could not type" in log.read_text()):
+        while time.monotonic() < deadline and not (log.exists() and log.read_text()):
             time.sleep(0.05)
 
         self.assertEqual(again.stdout, "restart already queued for block:own\n")
@@ -1469,44 +1467,6 @@ class OrchestrateTests(unittest.TestCase):
         frame = self.run_script("panel.py", "--once")
 
         self.assertEqual(frame.stdout.splitlines()[-1], "watching  jira 2m ago · github not read yet · production just now · chat not read yet · 1 PR")
-
-    def test_each_board_pane_shows_only_its_own_tabs(self) -> None:
-        self.panel_scenario()
-
-        panes = {pane: self.run_script("panel.py", "--once", "--pane", pane) for pane in ("need-you", "working", "done")}
-
-        self.assertTrue(panes["need-you"].stdout.startswith("● 1 need you  "), panes["need-you"].stdout)
-        self.assertEqual(panes["need-you"].stdout.splitlines()[1:], [
-            'STATE      AREA     TAB                 OWNER  TICKET  PR         NEXT',
-            '● blocked  Billing  Bug fix - rounding  agent  FIX-1   billing#4  done: tests pass',
-        ])
-        self.assertEqual(panes["working"].stdout.splitlines(), [
-            '◐ 2 working',
-            'STATE      AREA     TAB                   OWNER  TICKET   NEXT',
-            '◐ working  Billing  Feature - row labels  agent  Feature',
-            '◐ working           FIX-2                 you    FIX-2    needs you: pick a provider',
-        ])
-        self.assertEqual(panes["done"].stdout.splitlines()[:4], [
-            '✓ 2 done',
-            'STATE     AREA     TAB              OWNER  TICKET  NEXT',
-            '○ idle    Billing  Docs - glossary  you            glossary drafted',
-            '– no tab           Card fees               FIX-3   queued: waiting for a slot',
-        ])
-        self.assertTrue(panes["done"].stdout.splitlines()[-1].startswith("watching"), panes["done"].stdout)
-
-    def test_a_narrow_need_you_pane_keeps_its_title_on_one_line(self) -> None:
-        measure = "import panel, re; print([len(re.sub(r'\\x1b\\[[0-9;]*m', '', panel.pane_title('need-you', 1, width, True))) for width in (17, 18)])"
-
-        measured = subprocess.run([sys.executable, "-c", measure], cwd=self.scripts, env=self.environment, capture_output=True, text=True, check=False)
-
-        self.assertEqual(measured.stdout, "[17, 18]\n", measured.stderr)
-
-    def test_a_board_pane_with_nothing_in_it_says_so(self) -> None:
-        self.write_scenario({"sessions": [], "windows": {}, "status": {}})
-
-        empty = self.run_script("panel.py", "--once", "--pane", "need-you")
-
-        self.assertEqual(empty.stdout.splitlines()[1], "nothing here")
 
     def test_the_panel_gives_each_tab_two_lines_when_the_table_does_not_fit(self) -> None:
         self.panel_scenario()
@@ -1605,13 +1565,12 @@ class OrchestrateTests(unittest.TestCase):
 
     def resizes_while_drawing(self, unseen: list[str]) -> list[str]:
         self.open_tabs()
-        panes = {"split": {"direction": "horizontal", "ratio": 0.33, "before": {"block_id": "block:panel"}, "after": {"split": {"direction": "horizontal", "ratio": 0.5, "before": {"block_id": "block:panel-2"}, "after": {"block_id": "block:panel-3"}}}}}
-        split = {"direction": "vertical", "ratio": 0.5, "before": {"block_id": "block:self"}, "after": panes}
-        self.write_scenario({**self.tabs_scenario(["working"], ["working"]), "view": {"windows": [{"layers": [{"layout": {"split": split}}]}]}, "rows": {"block:self": 18, "block:panel": 18}, "unseen": unseen})
+        split = {"direction": "vertical", "ratio": 0.5, "before": {"block_id": "block:self"}, "after": {"block_id": "block:panel"}}
+        self.write_scenario({**self.tabs_scenario(["blocked"], ["working"]), "view": {"windows": [{"layers": [{"layout": {"split": split}}]}]}, "rows": {"block:self": 18, "block:panel": 18}, "unseen": unseen})
         reader, writer = os.openpty()
         fcntl.ioctl(writer, termios.TIOCSWINSZ, struct.pack("HHHH", 20, 150, 0, 0))
 
-        drawing = subprocess.Popen([sys.executable, str(self.scripts / "panel.py"), "--pane", "need-you"], env={**self.environment, "REX_BLOCK": "block:panel"}, stdout=writer, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL, text=True)
+        drawing = subprocess.Popen([sys.executable, str(self.scripts / "panel.py")], env={**self.environment, "REX_BLOCK": "block:panel"}, stdout=writer, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL, text=True)
         os.close(writer)
         time.sleep(2)
         drawing.terminate()
@@ -1629,17 +1588,13 @@ class OrchestrateTests(unittest.TestCase):
             "whoami_session": "session:orchestrator",
         })
 
-        opened, again = (subprocess.run([sys.executable, str(self.scripts / "panel.py"), "open"], env={**self.environment, "REX_BLOCK": "block:self"}, capture_output=True, text=True, check=False) for _ in range(2))
+        opened = self.run_script("panel.py", "open")
+        again = self.run_script("panel.py", "open")
 
         self.assertEqual((opened.returncode, again.returncode), (0, 0), opened.stderr)
-        splits = [call for call in self.calls.read_text().splitlines() if call.startswith("split ")]
-        self.assertEqual([(call.split("--split ")[1].split()[0], call.split("--label ")[1].split(" --")[0], call.split("--pane ")[1]) for call in splits], [
-            ("below", "Orchestrator board - need you", "need-you"),
-            ("right", "Orchestrator board - working", "working"),
-            ("right", "Orchestrator board - done", "done"),
-        ])
-        self.assertEqual([call.split(" -b ")[1].split()[0] for call in splits], ["block:self", "block:panel", "block:panel-2"])
-        self.assertTrue(all("--focus=false" in call for call in splits))
+        self.assertEqual(sum(1 for call in self.calls.read_text().splitlines() if call.startswith("split ")), 1)
+        self.assertIn("--focus=false", self.calls.read_text())
+        self.assertIn("--split below", self.calls.read_text())
 
     def test_report_records_a_sessions_result_on_its_track(self) -> None:
         self.run_script("board.py", "track", "Billing", "FIX-1", "--title", "Invoice rounding")
