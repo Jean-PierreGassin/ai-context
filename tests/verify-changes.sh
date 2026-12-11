@@ -487,6 +487,8 @@ expect 'a keepable finding says how to keep it' '"decision": "block".*Kept findi
 expect 'a reply that does not hand off is not asked for kept findings' '^$' "$(kept_turn 'I added the rounding note.')"
 expect 'a handoff reply that leaves a finding unlisted blocks' '"decision": "block".*Kept findings.*kept.ts:2 comment' "$(kept_turn 'Done.')"
 expect 'a listed location that only shares a file name suffix does not count' '"decision": "block".*kept.ts:2 comment' "$(kept_turn 'Done.\n\nKept findings:\n- `ept.ts:2`: the vendor contract needs the note')"
+expect 'a reason that points at existing code does not count' '"decision": "block".*existing code.*kept.ts:2 comment' "$(kept_turn 'Done.\n\nKept findings:\n- `kept.ts:2` comment: the house pattern for these notes')"
+expect 'a reason about an existing code path still counts' '^$' "$(kept_turn 'Done.\n\nKept findings:\n- `kept.ts:2` comment: the existing code path passes null here, so the note explains the guard')"
 expect 'a handoff reply that lists the kept finding passes' '^$' "$(kept_turn 'Done.\n\n**Kept findings**\n- `kept.ts:2` comment: the vendor contract needs the note')"
 expect 'the kept finding is recorded with its rule and reason' '"location": "kept.ts:2".*"rule": "comment.*"reason": "comment: the vendor contract needs the note"' "$(cat "$kept_state")"
 expect 'a later handoff reply is not asked again for a kept finding' '^$' "$(kept_turn 'All set.')"

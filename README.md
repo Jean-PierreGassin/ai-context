@@ -41,6 +41,7 @@ To update: `git -C "$HOME/.local/share/ai-context" pull --ff-only && ai-context 
 | `block-no-verify` | Refuses `--no-verify` on git commands that run hooks |
 | `block-rex-new` | Sends new agent tabs in Rex through `agent-tab.py`, so they share their area's session |
 | `block-sed-in-place` | Refuses `sed -i`; use Edit or Write |
+| `block-shell-edits` | Refuses file writes through a heredoc or an interpreter one-liner (`python3 -`, `node -e`, `perl -i`); use Edit or Write |
 | `broad-delete` | Refuses recursive deletes of globs, variables or shared folders |
 | `explain-tool-errors` | Explains BSD flags given to GNU tools |
 | `keep-cwd` | Refuses removing the folder the session runs in |
