@@ -20,7 +20,6 @@ state = importlib.import_module("agent_hooks.state")
 
 LEDGER_NAME = "trust"
 PROMOTE_KEYWORD = "promote-after"
-DEFAULT_PROMOTE_AFTER = 5
 CLEAN = "clean"
 CHECK_ADDED = "check-added"
 DEMOTING = ("corrected", "reverted", "post-merge-fix")
@@ -34,9 +33,10 @@ def ledger_store() -> Any:
 
 
 def promote_after(lines: list[str]) -> int:
+    default_promote_after = 5
     counts = [words[1] for words in (line.split() for line in lines) if len(words) == 2 and words[0] == PROMOTE_KEYWORD and words[1].isdigit() and int(words[1]) > 0]
 
-    return int(counts[-1]) if counts else DEFAULT_PROMOTE_AFTER
+    return int(counts[-1]) if counts else default_promote_after
 
 
 def is_current(configured: int, record: dict[str, Any]) -> bool:

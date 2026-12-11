@@ -155,7 +155,12 @@ else:
     sys.exit(1)
 '''
 
-SOURCE_STUB = r'''#!/usr/bin/env python3
+AREA_SESSION = {"session_id": "session:area", "label": "Billing"}
+
+
+class OrchestrateTests(unittest.TestCase):
+    def setUp(self) -> None:
+        source_stub = r'''#!/usr/bin/env python3
 import json
 import os
 import pathlib
@@ -176,11 +181,6 @@ if answer is None:
 print(json.dumps(answer))
 '''
 
-AREA_SESSION = {"session_id": "session:area", "label": "Billing"}
-
-
-class OrchestrateTests(unittest.TestCase):
-    def setUp(self) -> None:
         self.root = pathlib.Path(tempfile.mkdtemp(prefix="ai-context-orchestrate-"))
         self.install = self.root / "install root"
         shutil.copytree(PAYLOAD, self.install / ".agents", ignore=shutil.ignore_patterns("__pycache__"))
@@ -191,7 +191,7 @@ class OrchestrateTests(unittest.TestCase):
         (self.stub_bin / "rex").chmod(0o755)
 
         for tool in ("acli", "gh"):
-            (self.stub_bin / tool).write_text(SOURCE_STUB)
+            (self.stub_bin / tool).write_text(source_stub)
             (self.stub_bin / tool).chmod(0o755)
         self.scenario = self.root / "scenario.json"
         self.calls = self.root / "rex-calls"

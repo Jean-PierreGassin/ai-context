@@ -20,15 +20,7 @@ sys.path.insert(0, str(SCRIPT_PATH.parent))
 board = importlib.import_module("board")
 sessions = importlib.import_module("sessions")
 
-QUIET_STATES = frozenset({"working", sessions.RUNNING, sessions.UNKNOWN})
-WAKING_EVENTS = frozenset({"program_status_changed", "program_status_removed", "child_exited", "process_changed"})
-WAKING_SESSION_EVENTS = frozenset({"window_closed", "block_closed", "window_created", "session_created"})
-NEW_TAB = "new tab"
 TIMED_OUT_STATUS = 3
-DEFAULT_TIMEOUT_SECONDS = 1800
-RECHECK_SECONDS = 2.0
-RECONCILE_SECONDS = 60.0
-READ_BYTES = 65536
 
 
 def reported_at(window: dict[str, Any], open_blocks: dict[str, list[str]] | None, state: str) -> str:
@@ -53,7 +45,9 @@ def tab_states() -> dict[str, dict[str, tuple[str, str]]]:
 
 
 def attention_state(state: str) -> str:
-    return "" if state in QUIET_STATES else state
+    quiet_states = frozenset({"working", sessions.RUNNING, sessions.UNKNOWN})
+
+    return "" if state in quiet_states else state
 
 
 def take_tabs_and_results(stored: dict[str, Any], states: dict[str, tuple[str, str]]) -> list[str]:
@@ -94,6 +88,9 @@ def take_changes(states: dict[str, dict[str, tuple[str, str]]] | None) -> list[s
 
 
 def wakes(line: str) -> bool:
+    waking_events = frozenset({"program_status_changed", "program_status_removed", "child_exited", "process_changed"})
+    waking_session_events = frozenset({"window_closed", "block_closed", "window_created", "session_created"})
+
     try:
         parsed = json.loads(line)
         event = parsed.get("payload", {}).get("event") or parsed
@@ -101,9 +98,9 @@ def wakes(line: str) -> bool:
         return False
 
     if event.get("type") == "block_event":
-        return (event.get("payload") or {}).get("name") in WAKING_EVENTS
+        return (event.get("payload") or {}).get("name") in waking_events
 
-    return event.get("type") in WAKING_SESSION_EVENTS
+    return event.get("type") in waking_session_events
 
 
 def event_streams(session_ids: set[str], selector: selectors.BaseSelector) -> list[subprocess.Popen[bytes]]:
@@ -118,7 +115,8 @@ def event_streams(session_ids: set[str], selector: selectors.BaseSelector) -> li
 
 
 def complete_lines(key: selectors.SelectorKey, selector: selectors.BaseSelector) -> list[str]:
-    chunk = os.read(key.fd, READ_BYTES)
+    read_bytes = 65536
+    chunk = os.read(key.fd, read_bytes)
 
     if not chunk:
         selector.unregister(key.fileobj)
@@ -143,13 +141,16 @@ def woken(selector: selectors.BaseSelector, wait_seconds: float) -> bool:
 
 
 def reported_new_tabs() -> bool:
+    new_tab = "new tab"
     adopted = sessions.adopt_open_tabs()
-    print(*(sessions.window_line(area, window, NEW_TAB) for area, window in adopted), sep="\n", end="\n" if adopted else "", flush=True)
+    print(*(sessions.window_line(area, window, new_tab) for area, window in adopted), sep="\n", end="\n" if adopted else "", flush=True)
 
     return bool(adopted)
 
 
 def watch(timeout_seconds: float) -> int:
+    reconcile_seconds = 60.0
+    recheck_seconds = 2.0
     selector = selectors.DefaultSelector()
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(TIMED_OUT_STATUS))
 
@@ -164,13 +165,13 @@ def watch(timeout_seconds: float) -> int:
     try:
         while time.monotonic() < deadline:
             due = time.monotonic() >= next_reconcile
-            next_reconcile = time.monotonic() + RECONCILE_SECONDS if due else next_reconcile
+            next_reconcile = time.monotonic() + reconcile_seconds if due else next_reconcile
             lines = take_changes(tab_states() if due else None)
 
             if lines or (due and reported_new_tabs()):
                 return 0
 
-            next_reconcile = time.monotonic() if woken(selector, min(RECHECK_SECONDS, max(deadline - time.monotonic(), 0))) else next_reconcile
+            next_reconcile = time.monotonic() if woken(selector, min(recheck_seconds, max(deadline - time.monotonic(), 0))) else next_reconcile
     finally:
         for stream in streams:
             stream.kill()
@@ -182,8 +183,9 @@ def watch(timeout_seconds: float) -> int:
 
 
 def main(arguments: list[str]) -> int:
+    default_timeout_seconds = 1800
     options = argparse.ArgumentParser(description="Wait until a repository tab needs the orchestrator or a session reports its result.")
-    options.add_argument("--timeout", type=float, default=DEFAULT_TIMEOUT_SECONDS, help="seconds to wait before exiting with status 3")
+    options.add_argument("--timeout", type=float, default=default_timeout_seconds, help="seconds to wait before exiting with status 3")
     chosen = options.parse_args(arguments)
 
     return watch(chosen.timeout)

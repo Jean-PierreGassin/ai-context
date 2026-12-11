@@ -20,10 +20,6 @@ locations = importlib.import_module("agent_hooks.locations")
 
 CONFIG_NAME = "write-ticket"
 SETTINGS = ("jira-site", "jira-email-command", "jira-token-command")
-CREDENTIAL_SETTINGS = SETTINGS[1:]
-REQUEST_TIMEOUT_SECONDS = 30
-MULTI_STATUS = 207
-FIRST_FAILING_STATUS = 300
 USAGE = "usage: to-board.py <ticket key>"
 
 
@@ -58,11 +54,12 @@ class Jira:
         self.authorization = "Basic " + base64.b64encode((email + ":" + token).encode()).decode()
 
     def call(self, path: str, body: dict[str, Any] | None = None) -> tuple[int, Any]:
+        request_timeout_seconds = 30
         data = json.dumps(body).encode() if body is not None else None
         headers = {"Authorization": self.authorization, "Accept": "application/json", "Content-Type": "application/json"}
         request = urllib.request.Request(self.site + path, data=data, headers=headers, method="POST" if data else "GET")
 
-        with urllib.request.urlopen(request, timeout=REQUEST_TIMEOUT_SECONDS) as response:
+        with urllib.request.urlopen(request, timeout=request_timeout_seconds) as response:
             payload = response.read()
 
             return response.status, json.loads(payload) if payload else {}
@@ -76,8 +73,10 @@ def in_backlog(jira: Jira, board_id: int, key: str) -> bool:
 
 
 def move(jira: Jira, board: dict[str, Any], key: str) -> str:
+    multi_status = 207
+    first_failing_status = 300
     status, answer = jira.call("/rest/agile/1.0/board/" + str(board["id"]) + "/issue", {"issues": [key]})
-    failed = [entry for entry in (answer.get("entries") or []) if entry.get("status", 0) >= FIRST_FAILING_STATUS] if status == MULTI_STATUS else []
+    failed = [entry for entry in (answer.get("entries") or []) if entry.get("status", 0) >= first_failing_status] if status == multi_status else []
 
     if failed:
         raise Refused("Jira did not move " + key + " onto " + board["name"] + ": " + "; ".join(", ".join(entry.get("errors") or [str(entry.get("status"))]) for entry in failed))
@@ -110,6 +109,8 @@ def to_board(jira: Jira, key: str) -> str:
 
 
 def main(arguments: list[str]) -> int:
+    credential_settings = SETTINGS[1:]
+
     if len(arguments) != 1:
         print(USAGE, file=sys.stderr)
         return 2
@@ -121,7 +122,7 @@ def main(arguments: list[str]) -> int:
         return 1
 
     try:
-        jira = Jira(values["jira-site"], *(credential(setting, values[setting]) for setting in CREDENTIAL_SETTINGS))
+        jira = Jira(values["jira-site"], *(credential(setting, values[setting]) for setting in credential_settings))
         print(to_board(jira, arguments[0]))
     except Refused as refusal:
         print("to-board.py: " + str(refusal), file=sys.stderr)

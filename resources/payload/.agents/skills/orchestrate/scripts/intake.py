@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 from __future__ import annotations
 
+import datetime
 import importlib
 import json
 import os
@@ -23,17 +24,11 @@ board = importlib.import_module("board")
 locations = importlib.import_module("agent_hooks.locations")
 state = importlib.import_module("agent_hooks.state")
 
-INTAKE_KEYWORD = "intake"
-SEEN_NAME = "intake-seen"
-COMMAND_TIMEOUT_SECONDS = 60
-GITHUB_PAGE_SIZE = "100"
 READS_NAME = "intake-reads"
 ARRIVALS_NAME = "intake-arrivals"
-ARRIVALS_KEPT_SECONDS = 7 * 24 * 60 * 60
 COMMAND_KIND = "command"
 SECONDS_PER_MINUTE = 60
 RUN_LIMIT_MINUTES = 60
-SOURCE_ARGUMENT_COUNTS = {"jira": 2, "github": 1, COMMAND_KIND: 3}
 SOURCE_USAGE = "intake lines are `intake jira <browse url> <jql>`, `intake github <search>` or `intake command <name> <every minutes> '<command>'`"
 USAGE = "usage: intake.py"
 USAGE_STATUS = 2
@@ -46,8 +41,10 @@ class Reading:
 
 
 def run_json(command: list[str]) -> Any:
+    command_timeout_seconds = 60
+
     try:
-        ran = subprocess.run(command, capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=COMMAND_TIMEOUT_SECONDS, check=False)
+        ran = subprocess.run(command, capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=command_timeout_seconds, check=False)
     except (OSError, subprocess.TimeoutExpired):
         return None
 
@@ -77,7 +74,8 @@ def jira_item(browse_url: str, item: dict[str, Any]) -> tuple[str, str]:
 
 
 def github_items(query: str) -> list[tuple[str, str]] | None:
-    found = run_json(["gh", "api", "-X", "GET", "search/issues", "-f", "q=" + query, "-f", "sort=updated", "-f", "order=desc", "-f", "per_page=" + GITHUB_PAGE_SIZE])
+    github_page_size = "100"
+    found = run_json(["gh", "api", "-X", "GET", "search/issues", "-f", "q=" + query, "-f", "sort=updated", "-f", "order=desc", "-f", "per_page=" + github_page_size])
 
     if not isinstance(found, dict) or not isinstance(found.get("items"), list):
         return None
@@ -193,7 +191,8 @@ def repeated_names(parsed: list[tuple[int, list[str]]]) -> dict[int, str]:
 
 
 def sources() -> tuple[list[tuple[str, list[str]]], list[str]]:
-    numbered = [(number, line) for number, line in enumerate(locations.config_lines(board.STATE_NAME), start=1) if line.split(maxsplit=1)[:1] == [INTAKE_KEYWORD]]
+    intake_keyword = "intake"
+    numbered = [(number, line) for number, line in enumerate(locations.config_lines(board.STATE_NAME), start=1) if line.split(maxsplit=1)[:1] == [intake_keyword]]
     parsed = [(number, words_of(line)[1:]) for number, line in numbered]
     repeated = repeated_names(parsed)
     valid = [(words[0], words[1:]) for number, words in parsed if well_formed(words) and number not in repeated]
@@ -204,7 +203,9 @@ def sources() -> tuple[list[tuple[str, list[str]]], list[str]]:
 
 
 def well_formed(words: list[str]) -> bool:
-    if not words or SOURCE_ARGUMENT_COUNTS.get(words[0]) != len(words) - 1:
+    source_argument_counts = {"jira": 2, "github": 1, COMMAND_KIND: 3}
+
+    if not words or source_argument_counts.get(words[0]) != len(words) - 1:
         return False
 
     return words[0] != COMMAND_KIND or words[2].isdigit()
@@ -235,7 +236,8 @@ def record_reads(reads: dict[str, Any], names: dict[str, str], read_keys: set[st
 
 
 def record_arrivals(log: dict[str, Any], arrivals: list[tuple[str, str]]) -> None:
-    kept_after = time.time() - ARRIVALS_KEPT_SECONDS
+    arrivals_kept_seconds = datetime.timedelta(days=7).total_seconds()
+    kept_after = time.time() - arrivals_kept_seconds
     log["items"] = [*(item for item in log.get("items", []) if item.get("at", 0) >= kept_after), *({"at": time.time(), "source": source, "line": line} for source, line in arrivals)]
 
 
@@ -251,6 +253,8 @@ def take_arrivals(seen: dict[str, Any], read: dict[str, list[tuple[str, str]]], 
 
 
 def main(arguments: list[str]) -> int:
+    seen_name = "intake-seen"
+
     if arguments:
         print(USAGE, file=sys.stderr)
         return USAGE_STATUS
@@ -264,7 +268,7 @@ def main(arguments: list[str]) -> int:
     names = {source_key(kind, source_arguments): source_name(kind, source_arguments) for kind, source_arguments in configured}
     fetched = {source_key(kind, source_arguments): fetch(kind, source_arguments) for kind, source_arguments in configured}
     read = {key: reading.items for key, reading in fetched.items() if reading.items is not None}
-    fresh = list(dict.fromkeys(state.JsonStore(board.STATE_NAME, SEEN_NAME, intake_directory()).update(lambda seen: take_arrivals(seen, read, set(fetched)))))
+    fresh = list(dict.fromkeys(state.JsonStore(board.STATE_NAME, seen_name, intake_directory()).update(lambda seen: take_arrivals(seen, read, set(fetched)))))
     state.JsonStore(board.STATE_NAME, READS_NAME, intake_directory()).update(lambda reads: record_reads(reads, names, set(read)))
     state.JsonStore(board.STATE_NAME, ARRIVALS_NAME, intake_directory()).update(lambda log: record_arrivals(log, [(names[key], line) for key, line in fresh]))
     problems = [*invalid, *(reading.problem for reading in fetched.values() if reading.problem)]

@@ -17,12 +17,10 @@ session_name = importlib.import_module("agent_hooks.session_name")
 
 USAGE = "usage: notify.py <title> <body>"
 USAGE_STATUS = 2
-ARGUMENT_COUNT = 2
-CONTROL_CHARACTERS = re.compile(r"[\x00-\x1f\x7f]+")
-NO_TERMINAL = "?"
 
 
 def terminal_device() -> str:
+    no_terminal = "?"
     block = os.environ.get("REX_BLOCK", "")
     process = session_name.rex_json("block", "call", "-b", block, "process") if block else {}
     pid = (process.get("child") or {}).get("pid")
@@ -33,15 +31,19 @@ def terminal_device() -> str:
     listed = subprocess.run(["ps", "-o", "tty=", "-p", str(pid)], capture_output=True, text=True, stdin=subprocess.DEVNULL, check=False)
     device = listed.stdout.strip()
 
-    return "/dev/" + device if device.strip(NO_TERMINAL) else ""
+    return "/dev/" + device if device.strip(no_terminal) else ""
 
 
 def clean(text: str) -> str:
-    return CONTROL_CHARACTERS.sub(" ", text).strip()
+    control_characters = re.compile(r"[\x00-\x1f\x7f]+")
+
+    return control_characters.sub(" ", text).strip()
 
 
 def main(arguments: list[str]) -> int:
-    if len(arguments) != ARGUMENT_COUNT or not clean(arguments[0]):
+    argument_count = 2
+
+    if len(arguments) != argument_count or not clean(arguments[0]):
         print(USAGE, file=sys.stderr)
         return USAGE_STATUS
 

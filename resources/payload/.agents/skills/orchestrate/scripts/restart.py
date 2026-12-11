@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import datetime
 import fcntl
 import importlib
 import os
@@ -22,17 +23,12 @@ board = importlib.import_module("board")
 locations = importlib.import_module("agent_hooks.locations")
 session_name = importlib.import_module("agent_hooks.session_name")
 
-START_PROMPT = "You are the orchestrator. Load the orchestrate skill and start: read every board, open the board panel, read intake and run the watcher."
-TURN_ENDED_STATES = frozenset({"idle", "done"})
-WAIT_LIMIT_SECONDS = 30 * 60
-DEFAULT_POLL_SECONDS = 2.0
-DEFAULT_SETTLE_SECONDS = 5.0
 PROMPT_MARK = "\u276f"
-DIM_TEXT = re.compile(r"\x1b\[2m.*?(\x1b\[0m|$)")
-ESCAPE = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 
 
 def draft_typed(block: str) -> bool:
+    dim_text = re.compile(r"\x1b\[2m.*?(\x1b\[0m|$)")
+    escape = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
     screen = session_name.run_rex("capture", "-b", block, "--format=vt")
 
     if screen is None or screen.returncode != 0:
@@ -44,22 +40,24 @@ def draft_typed(block: str) -> bool:
         return False
 
     after_mark = prompt_lines[-1].split(PROMPT_MARK, 1)[1]
-    undimmed = DIM_TEXT.sub("", after_mark)
+    undimmed = dim_text.sub("", after_mark)
 
-    return bool(ESCAPE.sub("", undimmed).strip())
+    return bool(escape.sub("", undimmed).strip())
 
 
 def agent_idle(block: str) -> bool:
+    turn_ended_states = frozenset({"idle", "done"})
     records = [record for record in sessions.status_answer(block, block).get("records") or [] if isinstance(record, dict) and "id" not in record]
 
     if not records:
         return False
 
-    return records[0].get("state") in TURN_ENDED_STATES
+    return records[0].get("state") in turn_ended_states
 
 
 def turn_ended(block: str, poll_seconds: float) -> bool:
-    deadline = time.monotonic() + WAIT_LIMIT_SECONDS
+    wait_limit_seconds = datetime.timedelta(minutes=30).total_seconds()
+    deadline = time.monotonic() + wait_limit_seconds
 
     while time.monotonic() < deadline:
         if agent_idle(block) and not draft_typed(block):
@@ -120,11 +118,14 @@ def queue(block: str, waiting: list[str]) -> bool:
 
 
 def main(arguments: list[str]) -> int:
+    start_prompt = "You are the orchestrator. Load the orchestrate skill and start: read every board, open the board panel, read intake and run the watcher."
+    default_poll_seconds = 2.0
+    default_settle_seconds = 5.0
     options = argparse.ArgumentParser(description="Give this orchestrator a fresh context once its turn ends, then start it again from its boards.")
-    options.add_argument("--prompt", default=START_PROMPT, help="what the fresh context is asked first")
+    options.add_argument("--prompt", default=start_prompt, help="what the fresh context is asked first")
     options.add_argument("--when-idle", action="store_true", help=argparse.SUPPRESS)
-    options.add_argument("--poll-seconds", type=float, default=DEFAULT_POLL_SECONDS, help=argparse.SUPPRESS)
-    options.add_argument("--settle-seconds", type=float, default=DEFAULT_SETTLE_SECONDS, help=argparse.SUPPRESS)
+    options.add_argument("--poll-seconds", type=float, default=default_poll_seconds, help=argparse.SUPPRESS)
+    options.add_argument("--settle-seconds", type=float, default=default_settle_seconds, help=argparse.SUPPRESS)
     chosen = options.parse_args(arguments)
     block = os.environ.get("REX_BLOCK", "")
 

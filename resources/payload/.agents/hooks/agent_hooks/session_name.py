@@ -25,7 +25,6 @@ ALREADY_IN_AREA = "already in the area session"
 LABELLED_IN_PLACE = "labelled its own session"
 GATHERED = "gathered the area session's tabs"
 GATHER_LEFT_OPEN = "left the area session open"
-PLACED_BY_NAME = "name"
 PLACED_BY_FOLDER = "folder"
 REX_TIMEOUT_SECONDS = 3
 UNIX_SERVER = "unix://"
@@ -37,7 +36,6 @@ JOB_ID_LENGTH = 8
 SET_ARGUMENT_COUNT = 3
 USAGE_STATUS = 2
 SEPARATOR = " - "
-NAME_OPTIONS = ("-n", "--name")
 NAME_ASSIGNMENT = "--name="
 KERN_PROCARGS2 = (1, 49)
 ARGUMENT_COUNT_BYTES = 4
@@ -235,10 +233,11 @@ def process_arguments(pid: int) -> list[str]:
 
 
 def launch_name() -> str:
+    name_options = ("-n", "--name")
     arguments = process_arguments(owner_pid())
 
     for index, argument in enumerate(arguments[1:], start=1):
-        if argument in NAME_OPTIONS and index + 1 < len(arguments):
+        if argument in name_options and index + 1 < len(arguments):
             return arguments[index + 1].strip()
 
         if argument.startswith(NAME_ASSIGNMENT):
@@ -459,7 +458,8 @@ def rename_rex(session_id: str, name: str) -> str:
 
 
 def named_area_reply(session_id: str, area: str, renamed_tab: bool) -> str:
-    outcome = placed(session_id, area, PLACED_BY_NAME)
+    placed_by_name = "name"
+    outcome = placed(session_id, area, placed_by_name)
 
     if outcome == ALREADY_IN_AREA:
         tab = " Renamed the Rex tab" if renamed_tab else " Rex refused the tab label"
