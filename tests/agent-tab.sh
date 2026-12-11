@@ -136,9 +136,10 @@ helper_cases() {
   rm "$XDG_CONFIG_HOME/agents/session-name"
 
   sessions '{"sessions":[{"session_id":"session:01a","label":"Seat-Map"}]}'
-  expect 'outside a repository a session labelled with the tab label is created' $'0\nsession:created window:first' \
+  expect 'outside a repository a new session is created' $'0\nsession:created window:first' \
     "$(open_tab "$outside" 'Spike - notes' -- claude)"
-  expect 'outside a repository the tab label names the session' "new Spike - notes --window Spike - notes --cwd $outside_folder --json -- claude" "$(calls)"
+  expect 'outside a repository the session keeps the label Rex gives it, so naming can move or label it' \
+    "new --window Spike - notes --cwd $outside_folder --json -- claude" "$(calls)"
 }
 
 refusal_cases() {
