@@ -1086,6 +1086,27 @@ class OrchestrateTests(unittest.TestCase):
         )
         self.assertEqual([window["window_id"] for window in self.board()["windows"]], ["window:first", "window:second", "window:gone"])
 
+    def test_the_panel_keeps_each_area_together_with_the_most_urgent_area_first(self) -> None:
+        self.open_tabs()
+        scenario = self.tabs_scenario(["blocked"], ["working"])
+        scenario["sessions"].append({"session_id": "session:ops", "label": "Ops"})
+        scenario["windows"]["session:ops"] = [{"window_id": "window:ops", "label": "OPS-1 disk alert", "block_ids": ["block:ops"]}]
+        scenario["status"]["block:ops"] = ["idle"]
+        self.write_scenario(scenario)
+        self.run_script("sessions.py", "status")
+
+        frame = self.run_script("panel.py", "--once")
+
+        rows = frame.stdout.splitlines()[2:]
+        self.assertEqual([(row[:9], row[11:18].strip()) for row in rows], [("● blocked", "Billing"), ("◐ working", ""), ("○ idle   ", "Ops")], frame.stdout)
+
+    def test_the_panel_cuts_the_next_step_before_giving_up_the_table(self) -> None:
+        self.panel_scenario()
+
+        frame = subprocess.run([sys.executable, str(self.scripts / "panel.py"), "--once"], env={**self.environment, "COLUMNS": "90"}, capture_output=True, text=True, check=False)
+
+        self.assertEqual(frame.stdout.splitlines()[5], "◐ working           FIX-2                 you    FIX-2               needs you: pick a pr…")
+
     def test_the_panel_gives_each_tab_two_lines_when_the_table_does_not_fit(self) -> None:
         self.panel_scenario()
 

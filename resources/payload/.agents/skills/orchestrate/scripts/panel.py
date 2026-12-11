@@ -43,6 +43,7 @@ ROW_ORDER = ("blocked", "error", "done", "idle", "working", sessions.RUNNING, se
 COUNTED = (("need you", "blocked", ("blocked", "error")), ("working", "working", ("working", sessions.RUNNING)), ("done", "done", ("done", "idle")))
 COLUMNS = ("STATE", "AREA", "TAB", "OWNER", "TICKET", "PR", "NEXT")
 GAP = "  "
+NEXT_FLOOR = 12
 ELLIPSIS = "…"
 NEEDS_YOU = "needs you"
 DEFAULT_LABEL = re.compile(r"Window [0-9a-f]{8}")
@@ -173,9 +174,12 @@ def table_lines(rows: list[dict[str, str]], width: int, colour: bool) -> list[st
     table = [titles, *({**row, "STATE": state_cell(row["state"])} for row in rows)]
     columns = [column for column in COLUMNS if any(row.get(column) for row in table[1:])]
     widths = {column: max(len(row.get(column, "")) for row in table) for column in columns}
+    next_room = width - sum(size for column, size in widths.items() if column != "NEXT") - len(GAP) * (len(columns) - 1)
 
-    if sum(widths.values()) + len(GAP) * (len(columns) - 1) > width:
+    if next_room < min(widths.get("NEXT", 0), NEXT_FLOOR):
         return stacked_lines(rows, width, colour)
+
+    widths.update({"NEXT": min(widths["NEXT"], next_room)} if "NEXT" in widths else {})
 
     title = GAP.join(padded([fit(column, widths[column]) for column in columns], [widths[column] for column in columns])).rstrip()[:width]
 
@@ -197,12 +201,16 @@ def header_line(rows: list[dict[str, str]], width: int, colour: bool) -> str:
     return GAP.join(style + text + RESET for text, style in parts[:-1]) + spacing + parts[-1][1] + parts[-1][0] + RESET
 
 
+def row_rank(row: dict[str, str]) -> int:
+    return ROW_ORDER.index(row["state"]) if row["state"] in ROW_ORDER else len(ROW_ORDER)
+
+
 def frame(width: int, colour: bool) -> list[str]:
     boards = board.load_all()
     live = sessions.live_tabs() or {}
     unrecorded = unrecorded_tabs(boards, live)
-    rows = [row for stored in boards for row in area_rows({**stored, "windows": [*stored.get("windows", []), *unrecorded.get(board.area_slug(stored.get("area", "")), [])]}, live)]
-    rows.sort(key=lambda row: ROW_ORDER.index(row["state"]) if row["state"] in ROW_ORDER else len(ROW_ORDER))
+    groups = [sorted(area_rows({**stored, "windows": [*stored.get("windows", []), *unrecorded.get(board.area_slug(stored.get("area", "")), [])]}, live), key=row_rank) for stored in boards]
+    rows = [row for group in sorted((group for group in groups if group), key=lambda group: row_rank(group[0])) for row in group]
 
     return [header_line(rows, width, colour), *(table_lines(rows, width, colour) if rows else ["Nothing on the boards yet"[:width]])]
 
