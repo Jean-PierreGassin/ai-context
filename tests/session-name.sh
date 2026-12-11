@@ -577,7 +577,7 @@ expect 'a tab already in a session labelled with the area in another case stays'
 printf 'Storefront: %s/storefront-*\n' "$repositories" >"$areas_file"
 storefront_sessions='{"sessions":[{"session_id":"session:storefront-home","label":"Storefront"}]}'
 # shellcheck disable=SC2016 # the backticks delimit Markdown code in the ask, not command substitution
-expect 'outside a repository the ask offers the listed areas' 'use one of these areas when the work belongs to one: `Storefront`' \
+expect 'outside a repository the ask offers the listed areas' 'pick the area of the repository the work will change, whatever channel, product or service the request names: `Storefront`' \
   "$(prompt listed-outside-ask)"
 
 REX_STUB_SESSION=session:named rex_start block:named named
@@ -647,7 +647,7 @@ mkdir -p "$outside/tools/hooks"
 printf 'Storefront: %s/storefront-* # the shop front, not %s/order-*\nTooling: %s/tools\n' "$repositories" "$repositories" "$outside" >"$areas_file"
 # shellcheck disable=SC2016 # the backticks delimit Markdown code in the ask, not command substitution
 expect 'outside a repository the ask describes each listed area that has a description' \
-  'use one of these areas when the work belongs to one: `Storefront` [(]the shop front, not [^)]*/order-[*][)], `Tooling`[.]' "$(prompt described-outside-ask)"
+  'pick the area of the repository the work will change, whatever channel, product or service the request names: `Storefront` [(]the shop front, not [^)]*/order-[*][)], `Tooling`[.]' "$(prompt described-outside-ask)"
 event_cwd="$repositories/storefront-app"
 expect 'a repository matching a glob before the description gets that area' 'area for this folder is .Storefront.[.]' "$(prompt described-repository-ask)"
 event_cwd="$repositories/order-book"
@@ -662,7 +662,7 @@ expect 'a session started in a listed folder outside any repository is labelled 
   $'^window rename window:w1 Chore - tidying the hooks\nsession rename session:tools Tooling$' "$(cat "$rex_calls")"
 event_cwd="$outside"
 expect 'a folder outside any repository that no glob lists still gets no area' \
-  'one of these areas' "$(prompt unlisted-folder-ask)"
+  'pick the area of the repository the work will change' "$(prompt unlisted-folder-ask)"
 tooling_sessions='{"sessions":[{"session_id":"session:tooling-home","label":"Tooling"}]}'
 REX_STUB_SESSION=session:wanderer rex_start block:wanderer wanderer
 : >"$rex_calls"

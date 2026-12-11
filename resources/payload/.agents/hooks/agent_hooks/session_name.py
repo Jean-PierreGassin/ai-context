@@ -205,7 +205,7 @@ def ask(session_id: str, area: str) -> str:
     script = str(pathlib.Path(__file__).resolve().parents[1] / "session-name.sh")
     command = " ".join(shlex.quote(word) for word in ("sh", script, "set", session_id, EXAMPLE))
     listed_names = ", ".join("`" + listed + "`" + (" (" + description + ")" if description else "") for listed, _, description in described_areas())
-    listed_hint = " Outside a repository, use one of these areas when the work belongs to one: " + listed_names + "." if listed_names else ""
+    listed_hint = " Outside a repository, pick the area of the repository the work will change, whatever channel, product or service the request names: " + listed_names + "." if listed_names else ""
     area_hint = " The area for this folder is `" + area + "`." if area else listed_hint
 
     return (
