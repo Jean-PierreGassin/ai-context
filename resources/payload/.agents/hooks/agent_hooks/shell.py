@@ -52,6 +52,7 @@ class SimpleCommand:
     quoted: list[bool]
     assignments: list[str]
     variables: dict[str, str]
+    follows_pipe: bool = False
 
     @property
     def name(self) -> str:
@@ -264,6 +265,7 @@ def commands(command: str, directory: str | None = None) -> Iterator[SimpleComma
     location = Location(directory, None)
     saved_locations: list[tuple[str | None, str | None]] = []
     words: list[Word] = []
+    after_pipe = [False]
 
     def finish() -> Iterator[SimpleCommand]:
         assignments, command_directory = without_prefixes(words, variables, location.directory)
@@ -279,6 +281,7 @@ def commands(command: str, directory: str | None = None) -> Iterator[SimpleComma
                 [word.quoted for word in words],
                 assignments,
                 dict(variables),
+                after_pipe[0],
             )
 
         words.clear()
@@ -289,6 +292,7 @@ def commands(command: str, directory: str | None = None) -> Iterator[SimpleComma
             continue
 
         yield from finish()
+        after_pipe[0] = token == "|"
 
         if token in SUBSHELL_OPENERS:
             saved_locations.append((location.directory, location.previous))

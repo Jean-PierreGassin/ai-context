@@ -30,6 +30,12 @@
           },
           {
             "type": "command",
+            "command": "sh \"$(git rev-parse --show-toplevel)/.agents/hooks/block-shell-edits.sh\"",
+            "timeout": 5,
+            "statusMessage": "Checking for file edits through the shell"
+          },
+          {
+            "type": "command",
             "command": "sh \"$(git rev-parse --show-toplevel)/.agents/hooks/keep-cwd.sh\"",
             "timeout": 5,
             "statusMessage": "Checking that the working folder survives"

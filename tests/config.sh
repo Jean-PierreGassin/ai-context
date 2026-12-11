@@ -55,7 +55,6 @@ printf '{"hooks":{"Stop":[{"matcher":"","hooks":[{"type":"command","command":"sh
 printf '%s\n' '{"hooks":{
   "PreToolUse":[{"matcher":"Bash","hooks":[
     {"type":"command","command":"sh \"$HOME/.agents/hooks/commit-gate.sh\" check"},
-    {"type":"command","command":"sh \"$HOME/.agents/hooks/block-shell-edits.sh\""},
     {"type":"command","command":"~/mine/audit.sh"}]}],
   "PostToolUse":[{"matcher":"Edit","hooks":[
     {"type":"command","command":"sh \"$HOME/.agents/hooks/ask-first.sh\""},
