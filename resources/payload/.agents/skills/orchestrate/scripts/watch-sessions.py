@@ -29,11 +29,16 @@ def reported_at(window: dict[str, Any], open_blocks: dict[str, list[str]] | None
     return sessions.latest_at(answers, state)
 
 
+def where_now(windows: list[dict[str, Any]], live: dict[str, tuple[str, str, dict[str, Any]]] | None) -> list[dict[str, Any]]:
+    return [{**window, "session_id": live[window["window_id"]][0]} if live and window["window_id"] in live else window for window in windows]
+
+
 def tab_states() -> dict[str, dict[str, tuple[str, str]]]:
     states: dict[str, dict[str, tuple[str, str]]] = {}
+    live = sessions.live_tabs()
 
     for stored in board.load_all():
-        windows = stored.get("windows", [])
+        windows = where_now(stored.get("windows", []), live)
         blocks_by_session = {session: sessions.open_windows(session) for session in {window["session_id"] for window in windows}}
         tab_states_by_window = {window["window_id"]: sessions.tab_state(sessions.pane_states(window, blocks_by_session[window["session_id"]])) for window in windows}
         states[stored.get("area", "")] = {

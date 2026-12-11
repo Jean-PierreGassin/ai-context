@@ -75,6 +75,8 @@ elif arguments[0] == "events":
     time.sleep(scenario.get("event_delay", 0))
     if session in scenario.get("events", {}) and scenario.get("after_events"):
         scenario["status"].update(scenario.pop("after_events"))
+        for gone in scenario.pop("after_gone", []):
+            scenario["windows"] = {listed: [window for window in windows if window["window_id"] != gone] for listed, windows in scenario["windows"].items()}
         for opened, windows in scenario.pop("after_windows", {}).items():
             scenario["windows"].setdefault(opened, []).extend(windows)
         scenario_path.write_text(json.dumps(scenario))
@@ -173,6 +175,8 @@ with open(os.environ["REX_STUB_CALLS"], "a") as handle:
     handle.write(tool + " " + " ".join(arguments) + "\n")
 if tool == "gh" and arguments[:2] == ["pr", "view"]:
     answer = scenario.get("pull_requests", {}).get(arguments[arguments.index("-R") + 1] + "#" + arguments[2])
+elif tool == "gh" and arguments[:1] == ["api"] and arguments[1].startswith("users/"):
+    answer = scenario.get("users", {}).get(arguments[1].removeprefix("users/"))
 else:
     answer = scenario.get(tool)
 if answer is None:
@@ -1783,6 +1787,233 @@ print(json.dumps(answer))
         still_blocked = self.run_script("watch-sessions.py", "--timeout", "3")
 
         self.assertEqual((still_blocked.returncode, still_blocked.stdout), (3, "no change within 3s\n"))
+
+    def test_the_watcher_follows_a_tab_rex_moved_instead_of_calling_it_closed(self) -> None:
+        scenario = self.tabs_scenario(["working"], ["working"])
+        scenario["sessions"].append({"session_id": "session:other", "label": "Billing"})
+        scenario["windows"]["session:other"] = []
+        moved = scenario["windows"]["session:area"][0]
+        scenario.update(events={"session:area": ["window_closed"]}, event_delay=1.5, after_events={"block:first": ["idle"]}, after_gone=["window:first"], after_windows={"session:other": [moved]})
+
+        watcher = self.watching(scenario, "--timeout", "20")
+        output, errors = watcher.communicate(timeout=30)
+
+        again = self.run_script("watch-sessions.py", "--timeout", "3")
+
+        self.assertEqual((watcher.returncode, output), (0, "Billing | Bug fix - invoice rounding | idle | FIX-1\n"), errors)
+        self.assertEqual((again.returncode, again.stdout), (3, "no change within 3s\n"), again.stderr)
+        self.assertEqual(self.board()["windows"][0]["session_id"], "session:other")
+
+    def test_the_watcher_still_reports_a_tab_the_user_closes_while_it_waits(self) -> None:
+        scenario = self.tabs_scenario(["working"], ["working"])
+        scenario.update(events={"session:area": ["window_closed"]}, event_delay=1.5, after_events={"block:first": ["working"]}, after_gone=["window:second"])
+        self.open_tabs()
+        board = self.board()
+        board["windows"][1]["adopted"] = True
+        self.board_path().write_text(json.dumps(board))
+        self.write_scenario(scenario)
+
+        closed = self.run_script("watch-sessions.py", "--timeout", "20")
+
+        self.assertEqual((closed.returncode, closed.stdout), (0, "Billing | Feature - row labels | closed | user's tab\n"), closed.stderr)
+
+    def quiet_scenario(self) -> dict:
+        scenario = self.tabs_scenario(["working"], ["working"])
+        scenario["windows"]["session:area"].append({"window_id": "window:mine", "label": "FIX-9 - my work", "block_ids": ["block:mine"]})
+        scenario["status"]["block:mine"] = ["working"]
+        scenario["sessions"].append({"session_id": "session:other", "label": "Billing"})
+        scenario["windows"]["session:other"] = []
+        scenario["pull_requests"] = {"example/billing#4": {"headRefOid": "a" * 40}, "example/billing#5": {"headRefOid": "b" * 40}}
+        scenario["users"] = {"sonarqubecloud[bot]": {"login": "sonarqubecloud[bot]", "type": "Bot"}, "coderabbitai[bot]": {"login": "coderabbitai[bot]", "type": "Bot"}}
+
+        return scenario
+
+    def quiet_board(self) -> None:
+        self.open_tabs()
+        board = self.board()
+        mine = {"session_id": "session:area", "window_id": "window:mine", "label": "FIX-9 - my work", "folder": str(self.repository), "track": "", "adopted": True}
+        board["windows"] = [{**window, "session_id": "session:area"} for window in board["windows"]] + [mine]
+        self.board_path().write_text(json.dumps(board))
+
+    def fresh_quiet_state(self, scenario: dict) -> None:
+        shutil.rmtree(self.state, ignore_errors=True)
+        self.quiet_board()
+        self.write_scenario(scenario)
+        self.run_script("board.py", "track", "Billing", "Review - Fix rounding", "--pr", "example/billing#5")
+
+    def quiet_filter(self, entries: list[tuple[str, str]]) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [sys.executable, str(self.scripts / "quiet-loop.py"), "filter"],
+            env=self.environment,
+            input="".join(source + "\t" + line + "\n" for source, line in entries),
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+    def brief_written_today(self) -> None:
+        briefs = self.state / "agents" / "orchestrate" / "briefs"
+        briefs.mkdir(parents=True, exist_ok=True)
+        (briefs / ("brief-" + datetime.date.today().isoformat() + "-0705.html")).write_text("<p>brief</p>")
+
+    def test_the_quiet_loop_prints_nothing_for_what_needs_no_one(self) -> None:
+        pull = "example/billing#4: "
+        url = "https://github.com/example/billing/pull/4"
+        today = datetime.date.today().isoformat()
+        moved = self.quiet_scenario()
+        moved["windows"]["session:other"] = [moved["windows"]["session:area"].pop(0)]
+        cases = {
+            "a watcher timeout": [("sessions", "no change within 300s"), ("pr", "watch-prs: no event within 10m")],
+            "a user's tab turning done": [("sessions", "Billing | FIX-9 - my work | done | user's tab")],
+            "a user's tab turning idle": [("sessions", "Billing | FIX-9 - my work | idle | user's tab")],
+            "a user's tab turning working": [("sessions", "Billing | FIX-9 - my work | working | user's tab")],
+            "a user's new tab": [("sessions", "Billing | FIX-9 - my work | new tab | user's tab")],
+            "a user's tab closing": [("sessions", "Billing | FIX-9 - my work | closed | user's tab")],
+            "a tab Rex only moved": [("sessions", "Billing | Bug fix - invoice rounding | closed | FIX-1")],
+            "a GitHub issue from intake": [("intake", "github | Rounding is off | https://github.com/example/billing/issues/7")],
+            "what the PR watcher did itself": [
+                ("pr", pull + "requested a review with @coderabbitai review on aaaaaaa"),
+                ("pr", pull + "resolved coderabbitai's thread on app.py: it reviewed aaaaaaa with no actionable comments " + url + "#discussion_r1"),
+                ("pr", "nothing left to watch: every pull request is merged or closed"),
+                ("pr", pull + "reopened the thread on app.py: a comment arrived while it was being resolved"),
+            ],
+            "the brief before 7am": [("tick", today + "T06:30:00+10:00")],
+            "the brief once it is written": [("tick", today + "T07:05:00+10:00")],
+        }
+        first_reports = {
+            "a bot summary posted again": [("pr", pull + "comment by sonarqubecloud " + url + "#issuecomment-" + str(number)) for number in range(1, 6)],
+            "a bot comment edited": [("pr", pull + "comment by coderabbitai " + url + "#issuecomment-9")] * 2,
+            "a human comment edited": [("pr", pull + "comment by alice " + url + "#issuecomment-8")] * 2,
+            "a PR event on the same head": [("pr", pull + "check failed: tests (failure) " + url + "/checks?check_run_id=1"), ("pr", pull + "check failed: tests (failure) " + url + "/checks?check_run_id=2")],
+            "a bot review on the same head": [("pr", pull + "review comment by coderabbitai on app.py " + url + "#discussion_r" + str(number)) for number in range(1, 4)],
+            "a bot's other kinds of feedback on the same head": [("pr", pull + text + url + "#bot-" + text[0]) for text in ("review (commented) by coderabbitai ", "comment by coderabbitai ", "unresolved thread by coderabbitai on app.py ")],
+            "the brief due twice": [("tick", today + "T07:05:00+10:00"), ("tick", today + "T07:10:00+10:00")],
+        }
+        first_batch = {name: 1 for name in first_reports}
+        first_reports["a source failing again"] = [("failed", "intake: acli failed")] * 4
+        first_batch["a source failing again"] = 3
+        reviewed = "example/billing#5: "
+        cases["a comment on a PR under review"] = [("pr", reviewed + "comment by bob https://github.com/example/billing/pull/5#issuecomment-1")]
+        cases["a PR under review turning green"] = [("pr", reviewed + "green: checks passed and reviews settled")]
+
+        for name, entries in {**cases, **first_reports}.items():
+            with self.subTest(name):
+                self.fresh_quiet_state(moved if name == "a tab Rex only moved" else self.quiet_scenario())
+                self.brief_written_today() if name == "the brief once it is written" else None
+                first = self.quiet_filter(entries[: first_batch[name]]) if name in first_reports else None
+                filtered = self.quiet_filter(entries[first_batch[name] :] if first else entries)
+
+                self.assertEqual((filtered.returncode, filtered.stdout), (0, ""), filtered.stderr)
+                self.assertEqual(len(first.stdout.splitlines()) if first else 1, 1, first and first.stderr)
+
+    def tab_lines_that_need_someone(self) -> dict[str, list[tuple[str, str]]]:
+        cases = {
+            "an orchestrator tab blocked": "Billing | Bug fix - invoice rounding | blocked | FIX-1",
+            "an orchestrator tab error": "Billing | Bug fix - invoice rounding | error | FIX-1",
+            "an orchestrator tab done": "Billing | Bug fix - invoice rounding | done | FIX-1",
+            "an orchestrator tab idle": "Billing | Feature - row labels | idle",
+            "an orchestrator tab with no agent": "Billing | Feature - row labels | no agent",
+            "an orchestrator tab closed for real": "Billing | Bug fix - invoice rounding | closed | FIX-1",
+            "a session's report": "Billing | FIX-1 | done: tests pass | branch fix/invoice-rounding",
+            "a user's tab blocked": "Billing | FIX-9 - my work | blocked | user's tab",
+            "a user's tab error": "Billing | FIX-9 - my work | error | user's tab",
+        }
+
+        return {name: [("sessions", line)] for name, line in cases.items()}
+
+    def test_the_quiet_loop_prints_one_line_for_each_thing_that_needs_someone(self) -> None:
+        pull = "example/billing#4: "
+        url = "https://github.com/example/billing/pull/4"
+        today = datetime.date.today().isoformat()
+        closed = self.quiet_scenario()
+        closed["windows"]["session:area"].pop(0)
+        entries = self.tab_lines_that_need_someone()
+        entries.update(
+            {
+                "a new Jira ticket": [("intake", "jira | FIX-12 To Do | Invoice totals | https://example.atlassian.net/browse/FIX-12")],
+                "a production signal": [("intake", "alerts | 500s on /checkout since 09:10")],
+                "a GitHub pull request from intake": [("intake", "github | Fix rounding | https://github.com/example/billing/pull/9")],
+                "a failed check": [("pr", pull + "check failed: tests (failure) " + url + "/checks")],
+                "a conflict": [("pr", pull + "merge conflict with the base branch")],
+                "a human review": [("pr", pull + "review (changes_requested) by alice " + url + "#pullrequestreview-1")],
+                "a human comment": [("pr", pull + "comment by alice " + url + "#issuecomment-1")],
+                "a human's second comment on the same head": [("pr", pull + "comment by alice " + url + "#issuecomment-2")],
+                "a merge": [("pr", pull + "merged")],
+                "a close": [("pr", pull + "closed")],
+                "a green Draft": [("pr", pull + "green: checks passed and reviews settled; still a Draft, so ask the user whether to mark it Ready")],
+                "a green merge-allowed PR": [("pr", pull + "green: checks passed and reviews settled; the repository is merge-allowed, so mark it Ready and merge it")],
+                "the brief due": [("tick", today + "T07:05:00+10:00")],
+                "a source failing three times": [("failed", "intake: acli failed")] * 3,
+                "a PR under review merging": [("pr", "example/billing#5: merged")],
+                "a thread reopened after its comment was reported": [("pr", pull + "unresolved thread by alice on app.py " + url + "#discussion_r7")],
+            }
+        )
+
+        composed = {"tick": "brief due: run brief.py --once-a-day", "failed": "intake failed 3 times in a row: acli failed"}
+        earlier_lines = {
+            "a human's second comment on the same head": ("pr", pull + "comment by alice " + url + "#issuecomment-1"),
+            "a thread reopened after its comment was reported": ("pr", pull + "review comment by alice on app.py " + url + "#discussion_r7"),
+        }
+
+        for name, fed in entries.items():
+            with self.subTest(name):
+                self.fresh_quiet_state(closed if name == "an orchestrator tab closed for real" else self.quiet_scenario())
+                earlier = self.quiet_filter([earlier_lines[name]]) if name in earlier_lines else None
+                filtered = self.quiet_filter(fed)
+
+                self.assertEqual((filtered.returncode, filtered.stdout), (0, composed.get(fed[0][0], fed[-1][1]) + "\n"), filtered.stderr)
+                self.assertEqual(earlier.stdout.count("\n") if earlier else 1, 1)
+
+    def test_the_quiet_loop_reports_a_close_it_could_not_confirm_once_rex_answers(self) -> None:
+        self.quiet_board()
+        unreachable = {**self.quiet_scenario(), "fail": True}
+        self.write_scenario(unreachable)
+        held = self.quiet_filter([("sessions", "Billing | Bug fix - invoice rounding | closed | FIX-1")])
+        closed = self.quiet_scenario()
+        closed["windows"]["session:area"].pop(0)
+        self.write_scenario(closed)
+        confirmed = self.quiet_filter([("tick", datetime.date.today().isoformat() + "T06:00:00+10:00")])
+        again = self.quiet_filter([("tick", datetime.date.today().isoformat() + "T06:01:00+10:00")])
+
+        self.assertEqual((held.stdout, confirmed.stdout, again.stdout), ("", "Billing | Bug fix - invoice rounding | closed | FIX-1\n", ""))
+
+    def test_the_quiet_loop_puts_what_it_kept_quiet_on_the_board_pane(self) -> None:
+        self.quiet_board()
+        self.write_scenario(self.quiet_scenario())
+        self.quiet_filter([("sessions", "Billing | FIX-9 - my work | done | user's tab")])
+
+        shown = self.run_script("panel.py", "--once")
+
+        self.assertIn("quiet  Billing | FIX-9 - my work | done | user's tab", shown.stdout)
+
+    def test_the_quiet_loop_runs_until_its_deadline_and_prints_only_what_needs_someone(self) -> None:
+        scenario = self.tabs_scenario(["blocked"], ["working"])
+        self.open_tabs()
+        self.write_scenario(scenario)
+        self.brief_written_today()
+
+        looped = self.run_script("quiet-loop.py", "--deadline", "4")
+
+        self.assertEqual((looped.returncode, looped.stdout), (0, "Billing | Bug fix - invoice rounding | blocked | FIX-1\n"), looped.stderr)
+
+    def looped_with_arrange_failing(self, failing_runs: str) -> subprocess.CompletedProcess[str]:
+        shutil.rmtree(self.state, ignore_errors=True)
+        runs = self.root / "arrange-runs"
+        runs.write_text("")
+        (self.scripts / "watch-sessions.py").write_text("print('no change within 0s')\n")
+        arrange = "import pathlib, sys\nruns = pathlib.Path(sys.argv[1])\ncount = len(runs.read_text())\nruns.write_text(runs.read_text() + 'x')\n"
+        arrange += "if str(count) in sys.argv[2].split(','):\n    print('arrange.py: could not list Rex sessions', file=sys.stderr)\n    sys.exit(1)\n"
+        (self.scripts / "arrange.py").write_text(arrange.replace("sys.argv[1]", repr(str(runs))).replace("sys.argv[2]", repr(failing_runs)))
+        self.brief_written_today()
+
+        return self.run_script("quiet-loop.py", "--deadline", "4")
+
+    def test_the_quiet_loop_reports_a_source_failing_only_when_it_fails_in_a_row(self) -> None:
+        separate = self.looped_with_arrange_failing("0,2,4")
+        in_a_row = self.looped_with_arrange_failing(",".join(str(run) for run in range(100)))
+
+        self.assertEqual((separate.returncode, separate.stdout), (0, ""), separate.stderr)
+        self.assertEqual((in_a_row.returncode, in_a_row.stdout), (0, "arrange failed 3 times in a row: could not list Rex sessions\n"), in_a_row.stderr)
 
     def test_notify_needs_a_rex_pane_and_a_title(self) -> None:
         environment = {name: value for name, value in self.environment.items() if name != "REX_BLOCK"}
