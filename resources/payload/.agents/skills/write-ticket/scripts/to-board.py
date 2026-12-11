@@ -20,26 +20,36 @@ locations = importlib.import_module("agent_hooks.locations")
 
 CONFIG_NAME = "write-ticket"
 SETTINGS = ("jira-site", "jira-email-command", "jira-token-command")
+CREDENTIAL_SETTINGS = SETTINGS[1:]
 REQUEST_TIMEOUT_SECONDS = 30
+MULTI_STATUS = 207
+FIRST_FAILING_STATUS = 300
 USAGE = "usage: to-board.py <ticket key>"
 
 
-def settings() -> dict[str, str]:
-    found = {}
+class Refused(Exception):
+    pass
+
+
+def configured() -> dict[str, str]:
+    values = {}
 
     for line in locations.config_lines(CONFIG_NAME):
         name, _, value = line.strip().partition(" ")
 
         if name in SETTINGS and value.strip():
-            found[name] = value.strip()
+            values[name] = value.strip()
 
-    return found
+    return values
 
 
-def command_output(command: str) -> str:
+def credential(setting: str, command: str) -> str:
     ran = subprocess.run(["sh", "-c", command], capture_output=True, text=True, stdin=subprocess.DEVNULL, check=False)
 
-    return ran.stdout.strip() if ran.returncode == 0 else ""
+    if ran.returncode != 0 or not ran.stdout.strip():
+        raise Refused(setting + " failed: " + (ran.stderr.strip() or "it printed nothing"))
+
+    return ran.stdout.strip()
 
 
 class Jira:
@@ -47,7 +57,7 @@ class Jira:
         self.site = site.rstrip("/")
         self.authorization = "Basic " + base64.b64encode((email + ":" + token).encode()).decode()
 
-    def call(self, path: str, body: dict[str, Any] | None = None) -> dict[str, Any]:
+    def call(self, path: str, body: dict[str, Any] | None = None) -> tuple[int, Any]:
         data = json.dumps(body).encode() if body is not None else None
         headers = {"Authorization": self.authorization, "Accept": "application/json", "Content-Type": "application/json"}
         request = urllib.request.Request(self.site + path, data=data, headers=headers, method="POST" if data else "GET")
@@ -55,25 +65,48 @@ class Jira:
         with urllib.request.urlopen(request, timeout=REQUEST_TIMEOUT_SECONDS) as response:
             payload = response.read()
 
-        return json.loads(payload) if payload else {}
+            return response.status, json.loads(payload) if payload else {}
 
 
 def in_backlog(jira: Jira, board_id: int, key: str) -> bool:
-    query = urllib.parse.urlencode({"jql": "key=" + key, "fields": "status"})
+    query = urllib.parse.urlencode({"jql": "key=" + key})
+    _, backlog = jira.call("/rest/software/1.0/board/" + str(board_id) + "/backlog?" + query)
 
-    return bool(jira.call("/rest/agile/1.0/board/" + str(board_id) + "/backlog?" + query).get("total"))
+    return any(issue.get("key") == key for issue in backlog.get("issues") or [])
+
+
+def move(jira: Jira, board: dict[str, Any], key: str) -> str:
+    status, answer = jira.call("/rest/agile/1.0/board/" + str(board["id"]) + "/issue", {"issues": [key]})
+    failed = [entry for entry in (answer.get("entries") or []) if entry.get("status", 0) >= FIRST_FAILING_STATUS] if status == MULTI_STATUS else []
+
+    if failed:
+        raise Refused("Jira did not move " + key + " onto " + board["name"] + ": " + "; ".join(", ".join(entry.get("errors") or [str(entry.get("status"))]) for entry in failed))
+
+    return "moved " + key + " from the backlog onto " + board["name"]
 
 
 def to_board(jira: Jira, key: str) -> str:
     project = key.rsplit("-", 1)[0]
-    boards = jira.call("/rest/agile/1.0/board?projectKeyOrId=" + urllib.parse.quote(project)).get("values") or []
+    _, listing = jira.call("/rest/agile/1.0/board?projectKeyOrId=" + urllib.parse.quote(project))
+    boards = listing.get("values") or []
+    checked, errors = [], []
 
-    for found in boards:
-        if in_backlog(jira, found["id"], key):
-            jira.call("/rest/agile/1.0/board/" + str(found["id"]) + "/issue", {"issues": [key]})
-            return "moved " + key + " from the backlog onto " + found["name"]
+    for board in boards:
+        try:
+            holds_it = in_backlog(jira, board["id"], key)
+        except urllib.error.HTTPError as error:
+            errors.append(board["name"] + ": " + str(error))
+            continue
 
-    return key + " is already on " + " and ".join(found["name"] for found in boards) if boards else "no board shows " + project + " tickets"
+        if holds_it:
+            return move(jira, board, key)
+
+        checked.append(board["name"])
+
+    if not checked and errors:
+        raise Refused("Jira refused every backlog check: " + "; ".join(errors))
+
+    return key + " is in no board's backlog (checked " + ", ".join(checked) + ")" if checked else "no " + project + " board has a backlog to move " + key + " from"
 
 
 def main(arguments: list[str]) -> int:
@@ -81,17 +114,20 @@ def main(arguments: list[str]) -> int:
         print(USAGE, file=sys.stderr)
         return 2
 
-    found = settings()
-    credentials = [command_output(found[name]) for name in SETTINGS[1:] if name in found]
+    values = configured()
 
-    if len(found) < len(SETTINGS) or not all(credentials):
+    if len(values) < len(SETTINGS):
         print("to-board.py: set jira-site, jira-email-command and jira-token-command in " + str(locations.config_file(CONFIG_NAME)) + ", each command printing its value", file=sys.stderr)
         return 1
 
     try:
-        print(to_board(Jira(found["jira-site"], *credentials), arguments[0]))
+        jira = Jira(values["jira-site"], *(credential(setting, values[setting]) for setting in CREDENTIAL_SETTINGS))
+        print(to_board(jira, arguments[0]))
+    except Refused as refusal:
+        print("to-board.py: " + str(refusal), file=sys.stderr)
+        return 1
     except (urllib.error.URLError, OSError, ValueError) as error:
-        print("to-board.py: Jira refused the move: " + str(error), file=sys.stderr)
+        print("to-board.py: Jira could not be reached or answered badly: " + str(error), file=sys.stderr)
         return 1
 
     return 0
