@@ -174,20 +174,43 @@ def remove(path: str, branch: str, main_checkout: str) -> str:
     return tear_down(path, branch, main_checkout) or delete_branch(path, branch, main_checkout)
 
 
-def clean_track(area: str, track: dict[str, Any], heads: frozenset[str]) -> tuple[list[str], list[str]]:
+def close_track_tabs(area: str, track_id: str, heads: frozenset[str]) -> tuple[int, list[str]]:
+    stored = next(iter(board.load_all(area)), {})
+    tabs = [window for window in stored.get("windows", []) if window.get("track") == track_id and not window.get("adopted")]
+    live = sessions.live_tabs() if tabs else {}
+
+    if live is None:
+        return 0, ["rex could not list the open tabs"]
+
+    followed = [{**window, "session_id": live[window["window_id"]][0]} if window["window_id"] in live else window for window in tabs]
+    reasons = [sessions.close_opened(area, window, heads) for window in followed]
+    closed = sum(1 for window, kept in zip(followed, reasons) if not kept and window["window_id"] in live)
+
+    return closed, [reason for kept in reasons for reason in kept]
+
+
+def clean_track(area: str, track: dict[str, Any], heads: frozenset[str]) -> tuple[int, list[str], list[str]]:
     recorded = dict.fromkeys(path for field in board.PATH_FIELDS for path in track.get(field, []))
     paths = [path for path in recorded if os.path.exists(path)]
     checked = dict.fromkeys([*paths, *(sibling for path in paths for sibling in siblings(path))])
+    local_work = [problem for path in checked for problem in checkouts.local_only_work(path, heads)]
+    closed, refused = (0, []) if local_work else close_track_tabs(area, track["id"], heads)
     panes = sessions.live_pane_folders() if checked else []
-    blockers = [problem for path in checked for problem in path_blockers(path, heads, (area, track["id"]), panes)]
+    blockers = list(dict.fromkeys([*refused, *(problem for path in checked for problem in path_blockers(path, heads, (area, track["id"]), panes))]))
 
     if blockers:
-        return [], blockers
+        return closed, [], blockers
 
     locations_of_paths = [located(path) for path in paths]
     failures = [failure for failure in (remove(*location) for location in locations_of_paths) if failure]
 
-    return [path for path in paths if not os.path.exists(path)], failures
+    return closed, [path for path in paths if not os.path.exists(path)], failures
+
+
+def cleaned_line(closed: int, removed: list[str]) -> str:
+    tabs = "closed " + str(closed) + (" tab, " if closed == 1 else " tabs, ") if closed else ""
+
+    return "cleaned, " + tabs + "removed " + str(len(removed)) + " checkout(s)"
 
 
 def forget_track(stored: dict[str, Any], track_id: str) -> None:
@@ -216,7 +239,7 @@ def cleanup(area: str) -> int:
                 print(*(area_name + board.SEPARATOR + track["id"] + board.SEPARATOR + line for line in unreadable), sep="\n", end="\n" if unreadable else "")
                 continue
 
-            removed, problems = clean_track(area_name, track, frozenset(details["headRefOid"] for details in finished.values()))
+            closed, removed, problems = clean_track(area_name, track, frozenset(details["headRefOid"] for details in finished.values()))
 
             if problems:
                 questions += 1
@@ -226,7 +249,7 @@ def cleanup(area: str) -> int:
 
             board.store(area_name).update(lambda current, track_id=track["id"]: forget_track(current, track_id))
             record_finished(area_name, track, finished)
-            print(area_name + board.SEPARATOR + track["id"] + board.SEPARATOR + "cleaned, removed " + str(len(removed)) + " checkout(s)")
+            print(area_name + board.SEPARATOR + track["id"] + board.SEPARATOR + cleaned_line(closed, removed))
 
     return 1 if questions else 0
 
