@@ -130,7 +130,7 @@ expect 'the user'"'"'s uncommitted lines are not passed as added' '^0$' "$(print
 
 run_hook before-tool "$(readme_event moved)"
 printf 'added by the agent\nnotes\nwork in progress by the user\n' >"$project/README.md"
-expect 'moved lines are passed to checks as added' 'README.md:1' "$(run_hook edit "$(readme_event moved)")"
+expect 'lines an edit only moved are not passed to checks as added' '^$' "$(run_hook edit "$(readme_event moved)" | grep -o 'README.md:[0-9]' || true)"
 
 expect 'an edit without a capture passes no added lines' '^$' "$(run_hook edit "$(readme_event uncaptured)" | grep -o 'README.md:[0-9]' || true)"
 
@@ -199,6 +199,12 @@ git -C "$branch_project" mv legacy.ts moved.ts
 printf 'export const ready = true;\n' >>"$branch_project/moved.ts"
 commit_all 'move legacy'
 expect 'a handoff style-checks only the changed lines of a moved file' 'Handoff checks passed on 1 changed file' "$(cd "$branch_project" && sh "$hook" handoff 2>&1 || true)"
+
+git -C "$branch_project" switch -q -c cut-and-paste main
+printf 'export const legacy = ready ? first : fallback ? second : third;\n' >"$branch_project/pasted.ts"
+printf 'export const ready = true;\n' >"$branch_project/legacy.ts"
+commit_all 'move the legacy line to another file'
+expect 'a handoff leaves a line moved unchanged to another file alone' 'Handoff checks passed on 2 changed file' "$(cd "$branch_project" && sh "$hook" handoff 2>&1 || true)"
 
 git -C "$branch_project" switch -q -c reported-once main
 printf 'export const once = ready ? first : fallback ? second : third;\n' >"$branch_project/once.ts"

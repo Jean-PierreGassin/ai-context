@@ -68,9 +68,13 @@ def parse_diff(diff: str) -> AddedLines:
         elif line.startswith("-") and not line.startswith("---"):
             removed_text[line[1:].strip()] += 1
 
-    not_moved = [line for line in added if not take_moved(line, removed_text)]
+    removed = list(removed_text.elements())
 
-    return AddedLines(added, not_moved, list(removed_text.elements()))
+    return AddedLines(added, without_moved(added, removed_text), removed)
+
+
+def without_moved(lines: list[AddedLine], removed_text: Counter[str]) -> list[AddedLine]:
+    return [line for line in lines if not take_moved(line, removed_text)]
 
 
 def take_moved(line: AddedLine, removed_text: Counter[str]) -> bool:

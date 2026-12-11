@@ -31,7 +31,7 @@ from agent_hooks import (
     transcript,
     weakening,
 )
-from agent_hooks.branch_changes import added_on_branch, changed_since, content_fingerprint, file_digest, file_stamps, head, merge_base, session_files
+from agent_hooks.branch_changes import added_on_branch, changed_since, content_fingerprint, file_digest, file_stamps, head, merge_base, removed_on_branch, session_files
 from agent_hooks.check_runner import (
     FALLBACK_PYTHON,
     HANDOFF_STYLE_CHECK,
@@ -194,7 +194,9 @@ def remember_change(hook_event: dict[str, Any], change: FileChange) -> None:
 
 
 def edit_report(config: Config, hook_event: dict[str, Any], change: FileChange) -> str:
-    all_failures = run_with_added_lines({change.file: change.added_lines.all}, lambda environment: failures(config, "edit", {change.root: [change.file]}, environment))
+    removed_elsewhere = removed_on_branch(change.root, merge_base(change.root))
+    added = added_lines.without_moved(change.added_lines.not_moved, removed_elsewhere)
+    all_failures = run_with_added_lines({change.file: added}, lambda environment: failures(config, "edit", {change.root: [change.file]}, environment))
     edit_failures = ReportedOnce("verify-changes", event.session_name(hook_event)).keep_new_findings(all_failures, [change.root])
 
     if not edit_failures:

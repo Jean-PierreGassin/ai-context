@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+from collections import Counter
 
 from agent_hooks import added_lines, repository
 
@@ -48,10 +49,18 @@ def added_since(root: str, base: str, file: str, old_path: str) -> list[added_li
     return added_lines.between("", path).all if os.path.isfile(path) else []
 
 
+def removed_on_branch(root: str, base: str) -> Counter[str]:
+    diff = repository.git_output(root, "diff", "--no-color", "--no-ext-diff", "-U0", "-M", base) if base else ""
+
+    return Counter(added_lines.parse_diff(diff).removed)
+
+
 def added_on_branch(root: str, base: str, files: list[str]) -> dict[str, list[added_lines.AddedLine]]:
     renames = renamed_from(root, base) if files else {}
+    removed = removed_on_branch(root, base) if files else Counter()
+    added = {file: added_since(root, base, file, renames.get(file, "")) for file in files}
 
-    return {file: added_since(root, base, file, renames.get(file, "")) for file in files}
+    return {file: added_lines.without_moved(lines, removed) for file, lines in added.items()}
 
 
 def session_files(root: str, base: str, baseline: str) -> list[str]:
