@@ -65,6 +65,16 @@ expect 'a property then a call is a chain' 'Chain.php:2 chain with more than one
 expect 'chained calls are a chain' 'Chain.php:3 chain with more than one link' "$output"
 expect_absent 'a split chain is silent' 'Chain.php:[45] ' "$output"
 
+output="$(run_check Static.php '<?php\n$settings = Event::find($id)?->defaultSettings();\nOrganizerSettings::organizer($id)->update([]);\n$task = Task::query()->find($id);\n$user = User::factory()->create();\n$found = Event::find($id);\n$value = $event?->settings()?->first();\n$coupon = CreditCoupon::factory([1])->create();\nreturn self::of($value)->integer(1);\n')"
+expect 'a static call then a nullsafe link is a chain' 'Static.php:2 chain with more than one link' "$output"
+expect 'a static call then a link is a chain' 'Static.php:3 chain with more than one link' "$output"
+expect_absent 'a query builder with one link is silent' 'Static.php:4 ' "$output"
+expect_absent 'a factory with one no-argument call is silent' 'Static.php:5 ' "$output"
+expect_absent 'a single static call is silent' 'Static.php:6 ' "$output"
+expect 'nullsafe calls are a chain' 'Static.php:7 chain with more than one link' "$output"
+expect_absent 'a factory with arguments and one no-argument call is silent' 'Static.php:8 ' "$output"
+expect 'a self static call then a link is a chain' 'Static.php:9 chain with more than one link' "$output"
+
 output="$(run_check Heredoc.php "<?php\n\$prompt = <<<'PROMPT'\n    For each address, work out its requests, the paths it asked for,\n    then call \$this->a->b() and it's done\n    $long_prose\n    PROMPT;\n")"
 expect_absent 'heredoc prose is not a broken call' 'Heredoc.php:3 ' "$output"
 expect_absent 'heredoc prose is not a chain' 'Heredoc.php:4 ' "$output"
