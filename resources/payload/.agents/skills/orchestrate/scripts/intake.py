@@ -104,6 +104,10 @@ def take_arrivals(seen: dict[str, Any], read: dict[str, list[tuple[str, str]]], 
     return arrivals
 
 
+def seen_store() -> Any:
+    return state.JsonStore(board.STATE_NAME, SEEN_NAME, locations.state_directory(board.STATE_NAME) / "intake")
+
+
 def main(arguments: list[str]) -> int:
     if arguments:
         print(USAGE, file=sys.stderr)
@@ -118,8 +122,7 @@ def main(arguments: list[str]) -> int:
     fetched = {source_key(kind, source_arguments): fetch(kind, source_arguments) for kind, source_arguments in configured}
     failed = ["could not read " + key for key, items in fetched.items() if items is None]
     read = {key: items for key, items in fetched.items() if items is not None}
-    seen_store = state.JsonStore(board.STATE_NAME, SEEN_NAME, locations.state_directory(board.STATE_NAME) / "intake")
-    fresh = seen_store.update(lambda seen: take_arrivals(seen, read, set(fetched)))
+    fresh = seen_store().update(lambda seen: take_arrivals(seen, read, set(fetched)))
     problems = [*invalid, *failed]
 
     print(*dict.fromkeys(fresh), sep="\n", end="\n" if fresh else "")

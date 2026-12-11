@@ -1072,40 +1072,66 @@ class OrchestrateTests(unittest.TestCase):
         frame = self.run_script("panel.py", "--once")
 
         self.assertEqual(frame.returncode, 0, frame.stderr)
-        self.assertTrue(frame.stdout.startswith("Board  ● 1 need you  ◐ 2 working  ✓ 1 done  "), frame.stdout)
         self.assertEqual(
-            frame.stdout.splitlines()[1:],
+            frame.stdout.splitlines()[:-1],
             [
-                'STATE      AREA     TAB                   OWNER  TICKET   PR         NEXT',
-                '● blocked  Billing  Bug fix - rounding    agent  FIX-1    billing#4  done: tests pass',
-                '○ idle              Docs - glossary       you                        glossary drafted',
-                '◐ working           Feature - row labels  agent  Feature',
-                '◐ working           FIX-2                 you    FIX-2               needs you: pick a provider',
-                '– no tab            Card fees                    FIX-3               queued: waiting for a slot',
+                'Billing',
+                '  ● blocked  Bug fix - rounding    agent  FIX-1    billing#4  done: tests pass',
+                '  ○ idle     Docs - glossary                                  glossary drafted',
+                '  ◐ working  Feature - row labels  agent  Feature',
+                '  ◐ working  FIX-2                        FIX-2               needs you: pick a provider',
+                '  – no tab   Card fees                    FIX-3               queued: waiting for a slot',
             ],
         )
+        self.assertRegex(frame.stdout.splitlines()[-1], r"^watching  1 PR  \d\d:\d\d$")
         self.assertEqual([window["window_id"] for window in self.board()["windows"]], ["window:first", "window:second", "window:gone"])
+
+    def test_the_panel_puts_the_most_urgent_area_first_and_shows_what_it_watches(self) -> None:
+        self.open_tabs()
+        scenario = self.tabs_scenario(["working"], ["working"])
+        scenario["sessions"].append({"session_id": "session:ops", "label": "Ops"})
+        scenario["windows"]["session:ops"] = [{"window_id": "window:ops", "label": "OPS-1 disk alert", "block_ids": ["block:ops"]}]
+        scenario["status"]["block:ops"] = ["blocked"]
+        self.write_scenario(scenario)
+        self.run_script("board.py", "track", "Ops", "OPS-1", "--title", "Disk alert")
+        self.intake_sources([], {"items": []})
+        self.run_script("intake.py")
+
+        frame = self.run_script("panel.py", "--once")
+
+        lines = frame.stdout.splitlines()
+        self.assertEqual([line for line in lines[:-1] if not line.startswith(" ")], ["Ops", "Billing"], frame.stdout)
+        self.assertRegex(lines[-1], r"^watching  intake 2 sources, read just now  \d\d:\d\d$")
+
+    def test_the_panel_cuts_the_next_step_before_giving_up_the_table(self) -> None:
+        self.panel_scenario()
+
+        frame = subprocess.run([sys.executable, str(self.scripts / "panel.py"), "--once"], env={**self.environment, "COLUMNS": "80"}, capture_output=True, text=True, check=False)
+
+        self.assertEqual(frame.stdout.splitlines()[4], "  ◐ working  FIX-2                        FIX-2               needs you: pick a…")
 
     def test_the_panel_gives_each_tab_two_lines_when_the_table_does_not_fit(self) -> None:
         self.panel_scenario()
 
-        frame = subprocess.run([sys.executable, str(self.scripts / "panel.py"), "--once"], env={**self.environment, "COLUMNS": "70"}, capture_output=True, text=True, check=False)
+        frame = subprocess.run([sys.executable, str(self.scripts / "panel.py"), "--once"], env={**self.environment, "COLUMNS": "50"}, capture_output=True, text=True, check=False)
 
         self.assertEqual(
-            frame.stdout.splitlines()[1:],
+            frame.stdout.splitlines()[:-1],
             [
-                '● blocked  Bug fix - rounding',
-                '           Billing · agent · FIX-1 · billing#4 · done: tests pass',
-                '○ idle     Docs - glossary',
-                '           Billing · you · glossary drafted',
-                '◐ working  Feature - row labels',
-                '           Billing · agent · Feature',
-                '◐ working  FIX-2',
-                '           Billing · you · FIX-2 · needs you: pick a provider',
-                '– no tab   Card fees',
-                '           Billing · FIX-3 · queued: waiting for a slot',
+                'Billing',
+                '  ● blocked  Bug fix - rounding',
+                '             agent · FIX-1 · billing#4 · done: te…',
+                '  ○ idle     Docs - glossary',
+                '             glossary drafted',
+                '  ◐ working  Feature - row labels',
+                '             agent · Feature',
+                '  ◐ working  FIX-2',
+                '             FIX-2 · needs you: pick a provider',
+                '  – no tab   Card fees',
+                '             FIX-3 · queued: waiting for a slot',
             ],
         )
+        self.assertRegex(frame.stdout.splitlines()[-1], r"^watching  1 PR  \d\d:\d\d$")
 
     def test_the_panel_fits_its_pane_and_stops_cleanly(self) -> None:
         self.open_tabs()
