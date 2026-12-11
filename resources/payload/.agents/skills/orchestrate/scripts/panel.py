@@ -21,6 +21,7 @@ sys.path.insert(0, str(SCRIPT_PATH.parent))
 board = importlib.import_module("board")
 sessions = importlib.import_module("sessions")
 intake = importlib.import_module("intake")
+quiet_loop = importlib.import_module("quiet-loop")
 state = importlib.import_module("agent_hooks.state")
 session_name = sessions.session_name
 
@@ -249,6 +250,18 @@ def watching_line(boards: list[dict[str, Any]], width: int, colour: bool) -> lis
     return [DIM + line + RESET if colour else line]
 
 
+def quiet_line(width: int, colour: bool) -> list[str]:
+    kept = quiet_loop.recent_quiet()
+
+    if not kept:
+        return []
+
+    latest = kept[-1]
+    line = fit("quiet" + GAP + str(latest.get("line", "")) + GAP + age_text(time.time() - float(latest.get("at") or 0)), width)
+
+    return [DIM + line + RESET if colour else line]
+
+
 def frame(width: int, colour: bool) -> list[str]:
     section_rule = "─"
     styling = re.compile(r"\033\[[0-9;]*m")
@@ -259,7 +272,7 @@ def frame(width: int, colour: bool) -> list[str]:
     rows = [row for group in sorted((group for group in groups if group), key=lambda group: row_rank(group[0])) for row in group]
 
     tasks = [header_line(rows, width, colour), "", *(table_lines(rows, width, colour) if rows else ["Nothing on the boards yet"[:width]])]
-    watching = watching_line(boards, width, colour)
+    watching = watching_line(boards, width, colour) + quiet_line(width, colour)
 
     if not watching:
         return tasks
