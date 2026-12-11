@@ -95,7 +95,7 @@ def parsed_days_off(words: list[str]) -> tuple[frozenset[datetime.date], str]:
 
 
 def intended_keyword(written: str) -> str:
-    misspelling_similarity = 0.75
+    misspelling_similarity = 0.5
 
     if written.startswith("#"):
         return ""
@@ -103,7 +103,7 @@ def intended_keyword(written: str) -> str:
     return next(iter(difflib.get_close_matches(written.lower(), KEYWORDS, n=1, cutoff=misspelling_similarity)), "")
 
 
-def configured() ->tuple[WorkHours | None, list[str]]:
+def configured() -> tuple[WorkHours | None, list[str]]:
     parsers = {HOURS_KEYWORD: parsed_hours, DAYS_OFF_KEYWORD: parsed_days_off}
     settings, problems = {}, []
 

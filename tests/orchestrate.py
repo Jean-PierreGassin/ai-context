@@ -2610,6 +2610,8 @@ runpy.run_path(script, run_name="__main__")
             "an unclosed quote": ("work-hours 08:30 '17:00\n", "line 1: " + hours_usage),
             "two work-hours lines": (good + good, "line 2: work-hours is already set on an earlier line"),
             "a colon after the name": ("work-hours: 08:30 17:00\n", "line 1: unknown setting work-hours:, did you mean work-hours"),
+            "a space in the name": ("work hours 08:30 17:00\n", "line 1: unknown setting work, did you mean work-hours"),
+            "a space in days-off": (good + "days off ~/days-off\n", "line 2: unknown setting days, did you mean days-off"),
             "a capitalised name": ("Work-Hours 08:30 17:00\n", "line 1: unknown setting Work-Hours, did you mean work-hours"),
             "a misspelled days-off": (good + "day_off ~/days-off\n", "line 2: unknown setting day_off, did you mean days-off"),
             "no days-off path": (good + "days-off\n", "line 2: days-off needs <path>"),
