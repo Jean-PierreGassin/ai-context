@@ -116,7 +116,7 @@ def is_watching() -> bool:
 
 
 def answers() -> state.JsonStore:
-    return state.JsonStore(board.STATE_NAME, "setup.json")
+    return state.JsonStore(board.STATE_NAME, "answers", locations.state_directory(board.STATE_NAME) / "setup")
 
 
 def open_questions() -> list[str]:

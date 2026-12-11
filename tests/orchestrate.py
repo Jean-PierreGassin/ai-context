@@ -652,6 +652,12 @@ print(json.dumps(answer))
 
         asked = self.set_up()
         self.set_up("skip")
+        long_ago = time.time() - 90 * 24 * 60 * 60
+
+        for kept in (self.state / "agents" / "orchestrate").rglob("*.json"):
+            os.utime(kept, (long_ago, long_ago))
+
+        self.run_script("trust.py", "record", "invoices", "corrected", "FIX-1 export rounding")
         after = self.set_up()
 
         self.assertIn("no: setup.py skip", asked.stdout)
