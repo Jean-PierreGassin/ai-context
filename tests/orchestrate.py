@@ -579,7 +579,7 @@ print(json.dumps(answer))
 
     def test_setup_watches_the_signed_in_accounts_own_pull_requests_and_sets_the_risk_rules(self) -> None:
         signed_in = {"account": {"login": "Example"}, "github": {"items": []}}
-        (self.config / "agents" / "release").write_text("example/shop auto\nexample/tool tag\nacme/site auto\n")
+        (self.config / "agents" / "release").write_text("example/shop Auto # deploys on merge\nexample/tool tag\nacme/site auto\n")
 
         first = self.set_up(**signed_in)
         written = self.settings().read_text()
@@ -594,7 +594,7 @@ print(json.dumps(answer))
                 'intake github "is:pr is:open user:Example"',
                 "category live-shop L2 example/shop",
                 "category personal L1 Example/*",
-                "trigger database-migration L2 path *migrations/*",
+                "trigger database-migration L2 path *migrat*/*",
                 "trigger ci-workflow L2 path .github/workflows/*",
                 "trigger env-file L3 path *.env*",
             ],
@@ -611,7 +611,7 @@ print(json.dumps(answer))
         checkout = self.gated_change({"app.py": "x\n"})
         ordinary = self.run_script("gate.py", str(checkout)).stdout.splitlines()
 
-        for name in ("database/migrations/add.py", ".github/workflows/ci.yml", "api/.env.local"):
+        for name in ("database/migrations/add.py", "db/migrate/add.rb", "main/db/migration/V1.sql", ".github/workflows/ci.yml", "api/.env.local"):
             (checkout / name).parent.mkdir(parents=True, exist_ok=True)
             (checkout / name).write_text("x\n")
 
@@ -626,7 +626,7 @@ print(json.dumps(answer))
     def test_setup_leaves_an_existing_settings_file_as_it_is(self) -> None:
         for settings, output in (
             ('# work\nintake jira https://tracker.example/browse "assignee = currentUser()"\ncategory invoices L1 example/billing', "^ready\n$"),
-            ("category invoices L1 example/billing\n", "^ask: Nothing tells me about new work yet[^\n]*\n  yes: setup.py watch\n$"),
+            ("category invoices L1 example/billing\n", "^ask: Nothing tells me about new work yet[^\n]*\n  yes: setup.py watch\n  no: setup.py skip\n$"),
         ):
             with self.subTest(settings=settings):
                 self.settings().write_text(settings)
@@ -647,6 +647,17 @@ print(json.dumps(answer))
         self.assertEqual((watched.returncode, repeated.returncode), (0, 1))
         self.assertEqual(self.settings().read_text(), 'category invoices L1 example/billing\nintake github "is:pr is:open user:example"\n')
 
+    def test_setup_does_not_ask_again_after_a_no(self) -> None:
+        self.settings().write_text("category invoices L1 example/billing\n")
+
+        asked = self.set_up()
+        self.set_up("skip")
+        after = self.set_up()
+
+        self.assertIn("no: setup.py skip", asked.stdout)
+        self.assertEqual((after.returncode, after.stdout), (0, "ready\n"))
+        self.assertEqual(self.settings().read_text(), "category invoices L1 example/billing\n")
+
     def test_setup_says_what_it_needs_and_saves_nothing_until_it_has_it(self) -> None:
         signed_out = self.set_up()
         unanswered = self.set_up(account={"login": "example"})
@@ -654,7 +665,7 @@ print(json.dumps(answer))
         outside_rex = self.run_script("setup.py")
 
         self.assertEqual((signed_out.returncode, unanswered.returncode, outside_rex.returncode), (1, 1, 1))
-        self.assertIn("needs: sign in to GitHub by typing `! gh auth login`", signed_out.stdout)
+        self.assertIn("needs: GitHub did not say who is signed in; check this machine is online, or sign in to GitHub by typing `! gh auth login`", signed_out.stdout)
         self.assertIn("needs: GitHub did not answer", unanswered.stdout)
         self.assertIn("needs: open this session in a Rex tab", outside_rex.stdout)
         self.assertFalse(self.settings().exists())

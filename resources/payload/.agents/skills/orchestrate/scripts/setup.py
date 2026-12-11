@@ -17,8 +17,10 @@ sys.path.insert(0, str(SCRIPT_PATH.parent))
 board = importlib.import_module("board")
 intake = importlib.import_module("intake")
 locations = importlib.import_module("agent_hooks.locations")
+release_gate = importlib.import_module("agent_hooks.release_gate")
+state = importlib.import_module("agent_hooks.state")
 
-SIGN_IN = "sign in to GitHub by typing `! gh auth login` here, then start again"
+DECLINED = "declined_watching"
 
 
 def settings_path() -> pathlib.Path:
@@ -44,20 +46,23 @@ def watching_line(account: str) -> str:
 
 
 def watch_problem(account: str) -> str:
+    sign_in = "sign in to GitHub by typing `! gh auth login` here, then start again"
+
     if not shutil.which("gh"):
-        return "install the GitHub command-line tool (`gh`), then " + SIGN_IN
+        return "install the GitHub command-line tool (`gh`), then " + sign_in
 
     if not account:
-        return SIGN_IN
+        return "GitHub did not say who is signed in; check this machine is online, or " + sign_in
 
     return "" if intake.github_items(own_pulls(account)) is not None else "GitHub did not answer, so nothing was saved; start again in a minute"
 
 
 def live_repositories(account: str) -> list[str]:
-    deploys_on_merge = ["auto"]
-    releases = [line.split() for line in locations.config_lines("release")]
+    deploys_on_merge = "auto"
+    released = [fields[0] for line in locations.config_lines("release") if (fields := line.partition("#")[0].split())]
+    owned = [repository for repository in dict.fromkeys(released) if repository.lower().startswith(account.lower() + "/")]
 
-    return [words[0] for words in releases if words[1:] == deploys_on_merge and words[0].lower().startswith(account.lower() + "/")]
+    return [repository for repository in owned if (release_gate.release_line(repository) or ("", ""))[0] == deploys_on_merge]
 
 
 def starting_settings(account: str) -> str:
@@ -71,7 +76,7 @@ def starting_settings(account: str) -> str:
         "category personal L1 " + account + "/*",
         "",
         "# Risky changes wait for the user whatever the repository.",
-        "trigger database-migration L2 path *migrations/*",
+        "trigger database-migration L2 path *migrat*/*",
         "trigger ci-workflow L2 path .github/workflows/*",
         "trigger env-file L3 path *.env*",
     ]
@@ -110,13 +115,18 @@ def is_watching() -> bool:
     return any(intake.sources())
 
 
+def answers() -> state.JsonStore:
+    return state.JsonStore(board.STATE_NAME, "setup.json")
+
+
 def open_questions() -> list[str]:
     watch_question = [
         "ask: Nothing tells me about new work yet. Shall I watch the open pull requests in the GitHub repositories you own?",
         "  yes: setup.py watch",
+        "  no: setup.py skip",
     ]
 
-    return [] if is_watching() else watch_question
+    return [] if is_watching() or answers().load().get(DECLINED) else watch_question
 
 
 def check() -> int:
@@ -158,13 +168,21 @@ def watch() -> int:
     return 0
 
 
+def skip() -> int:
+    answers().update(lambda given: given.update({DECLINED: True}))
+    print("set up: I will not watch GitHub, and will not ask again")
+
+    return 0
+
+
 def main(arguments: list[str]) -> int:
     options = argparse.ArgumentParser(description="Set this machine up for the orchestrator and print what only the user can answer.")
     commands = options.add_subparsers(dest="command")
     commands.add_parser("watch", help="watch the open pull requests in the repositories the signed-in GitHub account owns")
+    commands.add_parser("skip", help="remember that the user does not want anything watched")
     chosen = options.parse_args(arguments)
 
-    return watch() if chosen.command else check()
+    return {"watch": watch, "skip": skip}.get(chosen.command, check)()
 
 
 if __name__ == "__main__":
