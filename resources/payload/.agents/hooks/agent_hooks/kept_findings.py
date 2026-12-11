@@ -147,14 +147,9 @@ def strict_report(findings: list[dict[str, Any]]) -> str:
 
 
 def handoff_report(findings: list[dict[str, Any]]) -> str:
-    def described(entry: dict[str, Any]) -> str:
-        given = " (kept earlier: " + entry["reason"] + ")" if entry.get("reason") else ""
-
-        return entry["location"] + " " + entry["rule"] + given
-
     return (
         "Your reply hands off the work while these style findings are still in the code. Fix each, or "
         + HOW_TO_KEEP
         + ":\n- "
-        + "\n- ".join(described(entry) for entry in findings)
+        + "\n- ".join(entry["location"] + " " + entry["rule"] for entry in findings)
     )

@@ -486,7 +486,7 @@ def kept_findings_report(config: Config, hook_event: dict[str, Any], has_edits: 
     is_rechecked = has_edits and (is_handoff or any(entry["strict"] for entry in current.values()))
     present = kept_findings.with_reasons(present_findings(config, current) if is_rechecked else current, reasons)
     store.merge({"findings": present})
-    unlisted = [entry for entry in present.values() if not entry["strict"] and not kept_findings.listed_reason(reasons, entry["location"])]
+    unlisted = [entry for entry in present.values() if not entry["strict"] and not entry.get("reason")]
 
     if hook_event.get("stop_hook_active"):
         return ""

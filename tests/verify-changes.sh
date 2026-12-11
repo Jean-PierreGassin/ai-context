@@ -489,7 +489,7 @@ expect 'a handoff reply that leaves a finding unlisted blocks' '"decision": "blo
 expect 'a listed location that only shares a file name suffix does not count' '"decision": "block".*kept.ts:2 comment' "$(kept_turn 'Done.\n\nKept findings:\n- `ept.ts:2`: the vendor contract needs the note')"
 expect 'a handoff reply that lists the kept finding passes' '^$' "$(kept_turn 'Done.\n\n**Kept findings**\n- `kept.ts:2` comment: the vendor contract needs the note')"
 expect 'the kept finding is recorded with its rule and reason' '"location": "kept.ts:2".*"rule": "comment.*"reason": "comment: the vendor contract needs the note"' "$(cat "$kept_state")"
-expect 'a later handoff reply must list it again' '"decision": "block".*kept.ts:2 comment.*the vendor contract needs the note' "$(kept_turn 'All set.')"
+expect 'a later handoff reply is not asked again for a kept finding' '^$' "$(kept_turn 'All set.')"
 kept_edit kept.ts 'export const ready = true;\n' >/dev/null
 expect 'a fixed finding is no longer asked for' '^$' "$(kept_turn 'Done.')"
 kept_edit kept.ts 'export const ready = true;\n// the vendor rounds up\n' >/dev/null
