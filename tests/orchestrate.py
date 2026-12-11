@@ -1191,6 +1191,9 @@ print(json.dumps(answer))
     def test_cleanup_leaves_an_open_mistake_on_the_board(self) -> None:
         self.run_script("mistakes.py", "record", "Billing", "FIX-8", "assumed the old fee rate")
         self.run_script("board.py", "track", "Billing", "FIX-8 check", "--pr", "example/billing#9")
+        board = self.board()
+        board["tracks"][0].update(note="Next: a check that catches it", next="")
+        self.board_path().write_text(json.dumps(board))
         self.write_scenario({"sessions": [], "windows": {}, "status": {}, "pull_requests": {"example/billing#9": {"state": "MERGED", "headRefOid": "1"}}})
 
         self.run_script("cleanup.py", "clean", "Billing")
@@ -2155,6 +2158,7 @@ print(json.dumps(answer))
             ("Done: rule agreed; Now: waiting; Needs you: keep the fee on refunds?",): {"done": "rule agreed", "now": "waiting", "needs": "keep the fee on refunds?"},
             ("Next: rerun import; then open PR",): {"next": "rerun import; then open PR"},
             ("needs your call on the fee",): {"next": "needs your call on the fee"},
+            ("Blocked on CI. Done: a; Now: b; Next: c",): {"done": "a", "now": "Blocked on CI; b", "next": "c"},
             ("Tests pass. Next: open the PR",): {"now": "Tests pass", "next": "open the PR"},
         }
 
@@ -2190,6 +2194,28 @@ print(json.dumps(answer))
                 self.assertIn(line if outcome == "blocked" else "1 finished", reported)
                 self.assertNotIn("need", after)
                 self.assertRegex(after, "Rounding .*provider picked +wiring it")
+
+    def test_a_question_about_reported_work_leaves_the_report_standing(self) -> None:
+        self.write_scenario({"sessions": [], "windows": {}, "status": {}})
+        self.run_script("board.py", "track", "Billing", "FIX-1", "--title", "Rounding")
+        shown = []
+
+        for outcome in ("done", "blocked"):
+            self.run_script("board.py", "report", "Billing", "FIX-1", outcome, "tests pass")
+
+            for needs in ("Mark it Ready?", ""):
+                self.run_script("board.py", "track", "Billing", "FIX-1", "--needs", needs)
+                shown.append("\n".join(self.panel_at(120)))
+
+                if outcome == "blocked" and needs:
+                    page = pathlib.Path(self.run_script("brief.py").stdout.splitlines()[0]).read_text()
+
+        asked, answered, blocked, unblocked = shown
+        self.assertIn("needs you: Mark it Ready?", asked)
+        self.assertIn("1 finished", answered)
+        self.assertIn("needs you: Mark it Ready?", blocked)
+        self.assertNotIn("need", unblocked)
+        self.assertIn("<h2>Waiting on you (1)</h2>", page)
 
     def test_the_panel_never_shrinks_while_its_rows_still_fit(self) -> None:
         code = "import itertools, panel; print(*itertools.accumulate((8, 4, 8, 12), lambda slots, rows: panel.steady_slots(rows, slots), initial=6))"
