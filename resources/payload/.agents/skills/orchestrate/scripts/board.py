@@ -61,6 +61,13 @@ def free_mistake_id(board: dict[str, Any], track_id: str) -> str:
     return next(candidate for candidate in itertools.chain([first], numbered) if find_track(board, candidate) is None)
 
 
+def answers_report(track: dict[str, Any], said: dict[str, str]) -> bool:
+    outcome = (track.get("result") or {}).get("outcome")
+    has_moved_on = any(text for name, text in said.items() if name != "needs")
+
+    return bool(outcome) and (has_moved_on or (outcome != "done" and said.get("needs") == ""))
+
+
 def merge_track(board: dict[str, Any], area: str, track_id: str, fields: dict[str, Any]) -> None:
     board.setdefault("area", area)
     track = find_track(board, track_id)
@@ -77,7 +84,7 @@ def merge_track(board: dict[str, Any], area: str, track_id: str, fields: dict[st
     if said:
         track.update({**progress(track), **said})
         track.pop("note", None)
-        track.update({"result": {**track["result"], "is_answered": True}} if track.get("result") else {})
+        track.update({"result": {**track["result"], "is_answered": True}} if answers_report(track, said) else {})
 
     track.update({"title": fields["title"]} if fields["title"] else {})
     track["updated_at"] = time.strftime("%Y-%m-%dT%H:%M:%S%z")
@@ -116,7 +123,9 @@ def from_note(note: str) -> dict[str, str]:
     unlabelled, *labelled = label.split(note)
     parts = {name.lower().removesuffix(" you"): text for name, text in zip(labelled[::2], labelled[1::2])}
     spare = ("now", "done", "next") if parts else ("next",)
-    parts.setdefault(next((name for name in spare if name not in parts), spare[-1]), re.sub(r"^queued:\s*", "", unlabelled))
+    unnamed = next((name for name in spare if name not in parts), spare[0])
+    leading = re.sub(r"^queued:\s*", "", unlabelled).strip(" .;")
+    parts[unnamed] = "; ".join(text for text in (leading, parts.get(unnamed, "")) if text)
     said = {name: " ".join(parts.get(name, "").split()).strip(" ;") for name in PROGRESS_LIMITS}
 
     return {name: (text if name == "needs" else cut(text.rstrip("."), PROGRESS_LIMITS[name])) for name, text in said.items()}
