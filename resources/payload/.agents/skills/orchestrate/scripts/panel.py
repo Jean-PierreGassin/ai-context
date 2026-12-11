@@ -280,10 +280,10 @@ def pane_title(pane: str, count: int, width: int, colour: bool) -> str:
     text = icon + " " + str(count) + " " + name
     clock = datetime.datetime.now().strftime("%H:%M") if pane == PANES[0] else ""
     spacing = GAP if width == UNKNOWN_WIDTH else " " * max(width - len(text) - len(clock), len(GAP))
-    plain = (text + spacing + clock if clock else text)[:width]
+    whole = text + spacing + clock if clock else text
 
-    if not colour or len(plain) < len(text + clock):
-        return plain
+    if not colour or len(whole) > width:
+        return whole[:width]
 
     return BOLD + tint + text + RESET + (spacing + DIM + clock + RESET if clock else "")
 
@@ -429,8 +429,12 @@ def main(arguments: list[str]) -> int:
     if not once:
         return draw_forever(pane)
 
+    if not pane:
+        print("\n".join(frame(pane_width(), uses_colour())))
+        return 0
+
     boards, rows = board_rows()
-    print("\n".join(pane_frame(pane, boards, rows, pane_width(), uses_colour()) if pane else frame(pane_width(), uses_colour())))
+    print("\n".join(pane_frame(pane, boards, rows, pane_width(), uses_colour())))
 
     return 0
 

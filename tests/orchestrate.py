@@ -1407,6 +1407,13 @@ class OrchestrateTests(unittest.TestCase):
         ])
         self.assertTrue(panes["done"].stdout.splitlines()[-1].startswith("watching"), panes["done"].stdout)
 
+    def test_a_narrow_need_you_pane_keeps_its_title_on_one_line(self) -> None:
+        measure = "import panel, re; print([len(re.sub(r'\\x1b\\[[0-9;]*m', '', panel.pane_title('need-you', 1, width, True))) for width in (17, 18)])"
+
+        measured = subprocess.run([sys.executable, "-c", measure], cwd=self.scripts, env=self.environment, capture_output=True, text=True, check=False)
+
+        self.assertEqual(measured.stdout, "[17, 18]\n", measured.stderr)
+
     def test_a_board_pane_with_nothing_in_it_says_so(self) -> None:
         self.write_scenario({"sessions": [], "windows": {}, "status": {}})
 
@@ -1498,7 +1505,7 @@ class OrchestrateTests(unittest.TestCase):
         self.assertNotIn("\033[", frame)
 
     def test_the_panel_shrinks_its_pane_to_what_it_shows(self) -> None:
-        wanted = {"direction": "vertical", "before_block_id": "block:self", "after_block_id": "block:panel", "ratio": 0.917}
+        wanted = {"direction": "vertical", "before_block_id": "block:self", "after_block_id": "block:panel", "ratio": 0.889}
 
         for unseen, resizes in (([], [wanted]), (["block:panel"], [])):
             with self.subTest(unseen=unseen):
@@ -1513,7 +1520,7 @@ class OrchestrateTests(unittest.TestCase):
         self.open_tabs()
         panes = {"split": {"direction": "horizontal", "ratio": 0.33, "before": {"block_id": "block:panel"}, "after": {"split": {"direction": "horizontal", "ratio": 0.5, "before": {"block_id": "block:panel-2"}, "after": {"block_id": "block:panel-3"}}}}}
         split = {"direction": "vertical", "ratio": 0.5, "before": {"block_id": "block:self"}, "after": panes}
-        self.write_scenario({**self.tabs_scenario(["blocked"], ["working"]), "view": {"windows": [{"layers": [{"layout": {"split": split}}]}]}, "rows": {"block:self": 18, "block:panel": 18}, "unseen": unseen})
+        self.write_scenario({**self.tabs_scenario(["working"], ["working"]), "view": {"windows": [{"layers": [{"layout": {"split": split}}]}]}, "rows": {"block:self": 18, "block:panel": 18}, "unseen": unseen})
         reader, writer = os.openpty()
         fcntl.ioctl(writer, termios.TIOCSWINSZ, struct.pack("HHHH", 20, 150, 0, 0))
 
