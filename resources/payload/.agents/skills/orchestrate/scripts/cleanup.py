@@ -12,6 +12,7 @@ import re
 import shlex
 import subprocess
 import sys
+import time
 from typing import Any
 
 INSTALL_ROOT_DEPTH = 4
@@ -23,9 +24,12 @@ sys.path.insert(0, str(SCRIPT_PATH.parent))
 board = importlib.import_module("board")
 checkouts = importlib.import_module("checkouts")
 locations = importlib.import_module("agent_hooks.locations")
+state = importlib.import_module("agent_hooks.state")
 
 PULL_REQUEST = re.compile(r"^(?P<repository>[\w.-]+/[\w.-]+)#(?P<number>\d+)$")
 FINISHED_STATES = frozenset({"MERGED", "CLOSED"})
+FINISHED_NAME = "shipped"
+FINISHED_KEPT_SECONDS = 7 * 24 * 60 * 60
 TEARDOWN_KEYWORD = "teardown"
 SIBLINGS_KEYWORD = "siblings"
 PLACEHOLDER = re.compile(r"\{(?:path|name|branch)\}")
@@ -34,13 +38,13 @@ GH_TIMEOUT_SECONDS = 30
 TEARDOWN_TIMEOUT_SECONDS = 600
 
 
-def pull_request(reference: str) -> dict[str, Any] | None:
+def pull_request(reference: str, fields: str = "state,headRefOid") -> dict[str, Any] | None:
     match = PULL_REQUEST.match(reference)
 
     if match is None:
         return None
 
-    command = ["gh", "pr", "view", match["number"], "-R", match["repository"], "--json", "state,headRefOid"]
+    command = ["gh", "pr", "view", match["number"], "-R", match["repository"], "--json", fields]
 
     try:
         viewed = subprocess.run(command, capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=GH_TIMEOUT_SECONDS, check=False)
@@ -50,7 +54,7 @@ def pull_request(reference: str) -> dict[str, Any] | None:
     return json.loads(viewed.stdout) if viewed.returncode == 0 else None
 
 
-def finished_heads(track: dict[str, Any]) -> tuple[frozenset[str] | None, list[str]]:
+def finished_pull_requests(track: dict[str, Any]) -> tuple[dict[str, dict[str, Any]] | None, list[str]]:
     references = track.get("pull_requests", [])
     viewed = {reference: pull_request(reference) for reference in references}
     unreadable = [reference for reference, details in viewed.items() if details is None]
@@ -58,7 +62,13 @@ def finished_heads(track: dict[str, Any]) -> tuple[frozenset[str] | None, list[s
     if not references or unreadable or any(details["state"] not in FINISHED_STATES for details in viewed.values()):
         return None, ["could not read " + reference for reference in unreadable]
 
-    return frozenset(details["headRefOid"] for details in viewed.values()), []
+    return viewed, []
+
+
+def record_finished(area: str, track: dict[str, Any], finished: dict[str, dict[str, Any]]) -> None:
+    kept_after = time.time() - FINISHED_KEPT_SECONDS
+    entry = {"at": time.time(), "area": area, "id": track["id"], "title": track.get("title", ""), "pull_requests": [reference + " " + details["state"].lower() for reference, details in finished.items()]}
+    state.JsonStore(board.STATE_NAME, FINISHED_NAME).update(lambda log: log.update(items=[*(item for item in log.get("items", []) if item.get("at", 0) >= kept_after), entry]))
 
 
 def config_rules(keyword: str) -> list[tuple[str, str]]:
@@ -187,14 +197,14 @@ def cleanup(area: str) -> int:
         area_name = stored.get("area", "")
 
         for track in stored.get("tracks", []):
-            heads, unreadable = finished_heads(track)
+            finished, unreadable = finished_pull_requests(track)
 
-            if heads is None:
+            if finished is None:
                 questions += len(unreadable)
                 print(*(area_name + board.SEPARATOR + track["id"] + board.SEPARATOR + line for line in unreadable), sep="\n", end="\n" if unreadable else "")
                 continue
 
-            removed, problems = clean_track(area_name, track, heads)
+            removed, problems = clean_track(area_name, track, frozenset(details["headRefOid"] for details in finished.values()))
 
             if problems:
                 questions += 1
@@ -203,6 +213,7 @@ def cleanup(area: str) -> int:
                 continue
 
             board.store(area_name).update(lambda current, track_id=track["id"]: forget_track(current, track_id))
+            record_finished(area_name, track, finished)
             print(area_name + board.SEPARATOR + track["id"] + board.SEPARATOR + "cleaned, removed " + str(len(removed)) + " checkout(s)")
 
     return 1 if questions else 0
