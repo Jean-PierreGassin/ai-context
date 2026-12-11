@@ -1550,6 +1550,35 @@ print(json.dumps(answer))
         self.assertEqual([window["label"] for window in self.board()["windows"]], ["Bug fix - invoice rounding", "Feature - row labels"])
         self.assertEqual(([track["id"] for track in self.board()["tracks"]], worktree.exists()), (["FIX-1"], True))
 
+    def test_clean_keeps_a_finished_tracks_tab_while_its_worktree_holds_local_work(self) -> None:
+        _, worktree = self.finished_track_tab()
+        board = self.board()
+        board["windows"][0]["folder"] = str(self.repository)
+        self.board_path().write_text(json.dumps(board))
+        (worktree / "notes.txt").write_text("draft")
+
+        kept = self.run_script("cleanup.py", "clean")
+
+        reasons = "  " + str(worktree) + ": tab Bug fix - invoice rounding is still open there\n  " + str(worktree) + ": 1 uncommitted file\n"
+        self.assertEqual((kept.returncode, kept.stdout), (1, "Billing | FIX-1 needs you:\n" + reasons), kept.stderr)
+        self.assertNotIn("window close", self.calls.read_text())
+        self.assertEqual(len(self.board()["windows"]), 2)
+
+    def test_clean_follows_a_finished_tracks_tab_rex_moved_and_counts_only_tabs_it_closed(self) -> None:
+        scenario, worktree = self.finished_track_tab()
+        moved = {"session:area": scenario["windows"]["session:area"][1:], "session:other": scenario["windows"]["session:area"][:1]}
+        self.write_scenario({**scenario, "sessions": [AREA_SESSION, {"session_id": "session:other", "label": "Billing"}], "windows": moved, "status": {**scenario["status"], "block:first": ["working"]}})
+
+        busy = self.run_script("cleanup.py", "clean")
+
+        self.write_scenario({**scenario, "windows": {"session:area": scenario["windows"]["session:area"][1:]}})
+        gone = self.run_script("cleanup.py", "clean")
+
+        self.assertEqual((busy.returncode, busy.stdout), (1, "Billing | FIX-1 needs you:\n  Bug fix - invoice rounding: working\n  " + str(worktree) + ": tab Bug fix - invoice rounding is still open there\n"), busy.stderr)
+        self.assertEqual((gone.returncode, gone.stdout), (0, "Billing | FIX-1 | cleaned, removed 1 checkout(s)\n"), gone.stderr)
+        self.assertNotIn("window close", self.calls.read_text())
+        self.assertEqual([window["label"] for window in self.board()["windows"]], ["Feature - row labels"])
+
     def test_strays_leaves_out_worktrees_an_open_tab_works_in(self) -> None:
         main_checkout, owned, _ = self.merged_worktree("fix-1")
         in_use = self.root / "checkouts" / "spike"

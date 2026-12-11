@@ -177,16 +177,24 @@ def remove(path: str, branch: str, main_checkout: str) -> str:
 def close_track_tabs(area: str, track_id: str, heads: frozenset[str]) -> tuple[int, list[str]]:
     stored = next(iter(board.load_all(area)), {})
     tabs = [window for window in stored.get("windows", []) if window.get("track") == track_id and not window.get("adopted")]
-    reasons = [sessions.close_opened(area, window, heads) for window in tabs]
+    live = sessions.live_tabs() if tabs else {}
 
-    return reasons.count([]), [reason for kept in reasons for reason in kept]
+    if live is None:
+        return 0, ["rex could not list the open tabs"]
+
+    followed = [{**window, "session_id": live[window["window_id"]][0]} if window["window_id"] in live else window for window in tabs]
+    reasons = [sessions.close_opened(area, window, heads) for window in followed]
+    closed = sum(1 for window, kept in zip(followed, reasons) if not kept and window["window_id"] in live)
+
+    return closed, [reason for kept in reasons for reason in kept]
 
 
 def clean_track(area: str, track: dict[str, Any], heads: frozenset[str]) -> tuple[int, list[str], list[str]]:
-    closed, refused = close_track_tabs(area, track["id"], heads)
     recorded = dict.fromkeys(path for field in board.PATH_FIELDS for path in track.get(field, []))
     paths = [path for path in recorded if os.path.exists(path)]
     checked = dict.fromkeys([*paths, *(sibling for path in paths for sibling in siblings(path))])
+    local_work = [problem for path in checked for problem in checkouts.local_only_work(path, heads)]
+    closed, refused = (0, []) if local_work else close_track_tabs(area, track["id"], heads)
     panes = sessions.live_pane_folders() if checked else []
     blockers = list(dict.fromkeys([*refused, *(problem for path in checked for problem in path_blockers(path, heads, (area, track["id"]), panes))]))
 
