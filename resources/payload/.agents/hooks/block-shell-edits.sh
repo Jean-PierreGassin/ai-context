@@ -5,7 +5,10 @@ mark_seen block-shell-edits
 input="$(cat)"
 
 case "$input" in
-  *'<<'* | *python* | *node* | *php* | *ruby* | *perl*) ;;
+  *'<<'*) ;;
+  *python* | *node* | *php* | *ruby* | *perl*)
+    printf '%s' "$input" | grep -Eq -- '(python[0-9.]*|node|php|ruby|perl)( [^|;&]*)? -[A-Za-z0-9]*[cepriE]([ =]|\\|$)|\| *(sudo +)?(python[0-9.]*|node|php|ruby|perl)( |\\|")' || exit 0
+    ;;
   *) exit 0 ;;
 esac
 

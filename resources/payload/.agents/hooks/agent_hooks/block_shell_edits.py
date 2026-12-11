@@ -1,80 +1,193 @@
 from __future__ import annotations
 
+import ast
 import os
 import re
+from dataclasses import dataclass
 
-from agent_hooks import event, shell
-
-
-def is_interpreter(name: str) -> bool:
-    return bool(re.fullmatch(r"python[\d.]*|node|php|ruby|perl", name))
+from agent_hooks import event, repository, shell
 
 
-def writes_files(code: str) -> bool:
-    writes = (
-        r"\.write_(?:text|bytes)\("
-        r"|\bopen\([^\n]*?,\s*(?:mode\s*=\s*)?[\"'][rbt]*[wax+]"
-        r"|\bopen\s*\([^\n]*?[\"']\+?>"
-        r"|\b(?:writeFile|appendFile|createWriteStream|file_put_contents|fwrite)"
-        r"|\bfopen\([^\n]*?,\s*[\"'][rbt]*[waxc+]"
-        r"|\b(?:File|IO)\.write\b"
-    )
-
-    return bool(re.search(writes, code))
+@dataclass(frozen=True)
+class Interpreter:
+    family: str
+    options_with_values: frozenset[str]
+    attached_options: frozenset[str]
+    code_options: frozenset[str]
+    script_options: frozenset[str]
 
 
-def inline_code(command: shell.SimpleCommand) -> str:
-    code_options = {"-c", "-e", "-E", "--eval", "-p", "--print", "-r"}
-    arguments = command.words[1:]
-
-    return next((arguments[index + 1] for index, word in enumerate(arguments[:-1]) if word in code_options), "")
-
-
-def edits_in_place(command: shell.SimpleCommand) -> bool:
-    return command.name == "perl" and any(re.fullmatch(r"-[pnlaw0-9]*i.*", word) for word in command.words[1:])
+@dataclass(frozen=True)
+class Feed:
+    text: str = ""
+    from_heredoc: bool = False
 
 
-def interpreter_writes(command: shell.SimpleCommand, heredoc_text: str) -> bool:
-    fed_by_heredoc = shell.HEREDOC_WORD in command.words
+def interpreter(name: str) -> Interpreter | None:
+    family = "python" if re.fullmatch(r"python[\d.]*", name) else name
+    interpreters = {
+        "python": Interpreter("python", frozenset({"-c", "-m", "-W", "-X", "-Q"}), frozenset(), frozenset({"-c"}), frozenset({"-m"})),
+        "node": Interpreter(
+            "node",
+            frozenset({"-e", "--eval", "-p", "--print", "-r", "--require", "--import", "--loader", "--input-type", "-C", "--conditions"}),
+            frozenset(),
+            frozenset({"-e", "--eval", "-p", "--print"}),
+            frozenset(),
+        ),
+        "php": Interpreter("php", frozenset({"-r", "-f", "-d", "-c", "-z", "-B", "-R", "-F", "-E"}), frozenset(), frozenset({"-r"}), frozenset({"-f"})),
+        "ruby": Interpreter("ruby", frozenset({"-e", "-r", "-I", "-C", "-E", "-F"}), frozenset({"-i"}), frozenset({"-e"}), frozenset()),
+        "perl": Interpreter("perl", frozenset({"-e", "-E", "-I", "-M", "-m", "-x", "-C", "-d", "-D", "-F"}), frozenset({"-i"}), frozenset({"-e", "-E"}), frozenset()),
+    }
 
-    return writes_files(inline_code(command)) or (fed_by_heredoc and writes_files(heredoc_text)) or edits_in_place(command)
+    return interpreters.get(family)
 
 
-def heredoc_targets(command: shell.SimpleCommand) -> list[str]:
-    if shell.HEREDOC_WORD not in command.words:
+def literal_path(node: ast.AST, known: dict[str, str]) -> str | None:
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value
+
+    if isinstance(node, ast.Name):
+        return known.get(node.id)
+
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):
+        left, right = literal_path(node.left, known), literal_path(node.right, known)
+
+        return os.path.join(left, right) if left and right else None
+
+    function = node.func if isinstance(node, ast.Call) else None
+    function_name = function.id if isinstance(function, ast.Name) else function.attr if isinstance(function, ast.Attribute) else ""
+
+    if isinstance(node, ast.Call) and function_name in ("Path", "PurePath", "PosixPath") and node.args:
+        return literal_path(node.args[0], known)
+
+    return None
+
+
+def open_mode(call: ast.Call, position: int) -> str:
+    keyword_mode = next((keyword.value for keyword in call.keywords if keyword.arg == "mode"), None)
+    mode = call.args[position] if len(call.args) > position else keyword_mode
+
+    return mode.value if isinstance(mode, ast.Constant) and isinstance(mode.value, str) else ""
+
+
+def written_path(call: ast.Call, known: dict[str, str]) -> str | None:
+    function = call.func
+
+    if isinstance(function, ast.Attribute) and function.attr in ("write_text", "write_bytes"):
+        return literal_path(function.value, known)
+
+    if isinstance(function, ast.Name) and function.id == "open" and call.args and set("wax+") & set(open_mode(call, 1)):
+        return literal_path(call.args[0], known)
+
+    if isinstance(function, ast.Attribute) and function.attr == "open" and set("wax+") & set(open_mode(call, 0)):
+        return literal_path(function.value, known)
+
+    return None
+
+
+def python_targets(code: str) -> list[str]:
+    try:
+        tree = ast.parse(code)
+    except SyntaxError:
         return []
 
-    targets = [target for operator, target in shell.redirects(command) if operator in (">", ">>", ">|")]
+    known: dict[str, str] = {}
 
-    if command.name == "tee":
-        targets += [word for word in shell.without_redirects(command)[1:] if not word.startswith("-") and word != shell.HEREDOC_WORD]
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
+            value = literal_path(node.value, known)
 
-    return targets
+            if value:
+                known[node.targets[0].id] = value
 
-
-def is_scratch(path: str, directory: str) -> bool:
-    if path.startswith("$"):
-        return True
-
-    temporary_roots = ["/tmp/", "/private/tmp/", "/var/folders/", "/private/var/folders/", "/dev/"]
-    temporary_directory = os.environ.get("TMPDIR", "")
-    location = os.path.normpath(os.path.join(directory, path))
-
-    if temporary_directory:
-        temporary_roots.append(os.path.join(os.path.normpath(temporary_directory), ""))
-
-    return location.startswith(tuple(temporary_roots))
+    return [target for node in ast.walk(tree) if isinstance(node, ast.Call) and (target := written_path(node, known))]
 
 
-def edits_through_shell(command_line: str, directory: str) -> bool:
-    heredoc_text = "\n".join(shell.heredoc_bodies(command_line))
+def code_targets(family: str, code: str) -> list[str]:
+    if family == "python":
+        return python_targets(code)
 
-    for command in shell.nested_commands(command_line, directory):
-        if is_interpreter(command.name) and interpreter_writes(command, heredoc_text):
+    quoted_path = r"(['\"`])(?P<path>[^'\"`]+)\1"
+    writes = {
+        "node": [r"\b(?:writeFileSync|appendFileSync|writeFile|appendFile|createWriteStream)\(\s*" + quoted_path],
+        "php": [r"\bfile_put_contents\(\s*" + quoted_path, r"\bfopen\(\s*" + quoted_path + r"\s*,\s*['\"][rbt]*[waxc+]"],
+        "ruby": [r"\bFile\.write\(\s*" + quoted_path, r"\bFile\.open\(\s*" + quoted_path + r"\s*,\s*['\"][rbt]*[wa+]"],
+        "perl": [
+            r"\bopen\s*\(?\s*(?:my\s+)?[\w$]+\s*,\s*(['\"])\+?>{1,2}\s*(?P<path>[^'\"]+)\1",
+            r"\bopen\s*\(?\s*(?:my\s+)?[\w$]+\s*,\s*['\"]\+?>{1,2}['\"]\s*,\s*" + quoted_path,
+        ],
+    }
+
+    return [found.group("path") for pattern in writes.get(family, []) for found in re.finditer(pattern, code)]
+
+
+def interpreter_targets(command: shell.SimpleCommand, spec: Interpreter, bodies: list[str], feed: Feed) -> list[str]:
+    words = [word for word in shell.without_redirects(command)[1:] if word != shell.HEREDOC_WORD]
+    arguments = shell.parse_arguments(words, spec.options_with_values, spec.attached_options, True)
+    inline_code = [value for option in sorted(spec.code_options) for value in arguments.values.get(option, [])]
+    in_place = arguments.operands if spec.family in ("perl", "ruby") and "-i" in arguments.flags else []
+    runs_script = bool(spec.script_options & arguments.flags) or arguments.operands[:1] not in ([], ["-"])
+    here_strings = [target for operator, target in shell.redirects(command) if operator == "<<<"]
+    stdin_code = [] if inline_code or runs_script else [*bodies, *here_strings, feed.text]
+
+    return in_place + code_targets(spec.family, "\n".join(inline_code + stdin_code))
+
+
+def heredoc_targets(command: shell.SimpleCommand, fed_by_heredoc: bool) -> list[str]:
+    words = shell.without_redirects(command)
+    words = words[1:] if words[:1] == ["sudo"] else words
+    writer = os.path.basename(words[0]) if words else ""
+
+    if not fed_by_heredoc or writer not in ("cat", "tee"):
+        return []
+
+    redirected = [target for operator, target in shell.redirects(command) if operator in (">", ">>", ">|")]
+    teed = [word for word in words[1:] if not word.startswith("-") and word != shell.HEREDOC_WORD] if writer == "tee" else []
+
+    return redirected + teed
+
+
+def is_project_file(command: shell.SimpleCommand, path: str) -> bool:
+    resolved = shell.resolve(command.directory, path, command.variables)
+
+    if not resolved:
+        return False
+
+    folder = os.path.dirname(os.path.abspath(resolved))
+
+    while not os.path.isdir(folder) and folder != os.path.dirname(folder):
+        folder = os.path.dirname(folder)
+
+    return bool(repository.toplevel(folder))
+
+
+def output_feed(command: shell.SimpleCommand, bodies: list[str]) -> Feed:
+    if command.name == "cat" and bodies and not shell.redirects(command)[1:]:
+        return Feed("\n".join(bodies), True)
+
+    if command.name in ("echo", "printf"):
+        return Feed(" ".join(shell.without_redirects(command)[1:]))
+
+    return Feed()
+
+
+def edits_through_shell(script: str, directory: str | None) -> bool:
+    remaining_bodies = shell.heredoc_bodies(script)
+    feed = Feed()
+
+    for command in shell.commands(script, directory):
+        heredoc_count = sum(word.count(shell.HEREDOC_WORD) for word in command.words)
+        bodies, remaining_bodies = remaining_bodies[:heredoc_count], remaining_bodies[heredoc_count:]
+        piped = feed if command.follows_pipe else Feed()
+        spec = interpreter(command.name)
+        targets = heredoc_targets(command, bool(bodies) or piped.from_heredoc)
+        targets += interpreter_targets(command, spec, bodies, piped) if spec else []
+        inline_script = shell.inline_script(command)
+
+        if any(is_project_file(command, target) for target in targets) or (inline_script and edits_through_shell(inline_script, command.directory)):
             return True
 
-        if any(not is_scratch(target, command.directory or directory) for target in heredoc_targets(command)):
-            return True
+        feed = output_feed(command, bodies)
 
     return False
 
@@ -83,6 +196,6 @@ def main(arguments: list[str]) -> int:
     hook_event = event.read_event()
 
     if edits_through_shell(event.command(hook_event), event.working_directory(hook_event)):
-        event.deny("Change files with Edit or Write, not a heredoc or a script handed to an interpreter. Write a script file first when you need one.")
+        event.deny("Change files in a repository with Edit or Write, not a heredoc or a script handed to an interpreter. Write a script file first when you need one.")
 
     return 0
