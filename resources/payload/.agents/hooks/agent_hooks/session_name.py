@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import contextlib
 import ctypes
+import enum
 import fcntl
 import fnmatch
 import json
@@ -19,13 +20,18 @@ from typing import Any
 
 from agent_hooks import event, locations, repository, state
 
+
+class PlacedBy(enum.StrEnum):
+    NAME = "name"
+    FOLDER = "folder"
+
+
 HOOK_NAME = "session-name"
 TAB_LOCK_NAME = "agent-tab"
 ALREADY_IN_AREA = "already in the area session"
 LABELLED_IN_PLACE = "labelled its own session"
 GATHERED = "gathered the area session's tabs"
 GATHER_LEFT_OPEN = "left the area session open"
-PLACED_BY_FOLDER = "folder"
 REX_TIMEOUT_SECONDS = 3
 UNIX_SERVER = "unix://"
 PART_COUNT = 3
@@ -458,8 +464,7 @@ def rename_rex(session_id: str, name: str) -> str:
 
 
 def named_area_reply(session_id: str, area: str, renamed_tab: bool) -> str:
-    placed_by_name = "name"
-    outcome = placed(session_id, area, placed_by_name)
+    outcome = placed(session_id, area, PlacedBy.NAME)
 
     if outcome == ALREADY_IN_AREA:
         tab = " Renamed the Rex tab" if renamed_tab else " Rex refused the tab label"
@@ -526,13 +531,13 @@ def place_by_folder(hook_event: dict[str, Any], directory: str) -> None:
     if event.is_headless() or not session_id or not os.environ.get("REX_BLOCK") or not shutil.which("rex") or not terminal_owner(session_id):
         return
 
-    if not may_place(store(session_id).load(), PLACED_BY_FOLDER):
+    if not may_place(store(session_id).load(), PlacedBy.FOLDER):
         return
 
     area = area_for(directory)
 
     if area:
-        placed(session_id, area, PLACED_BY_FOLDER)
+        placed(session_id, area, PlacedBy.FOLDER)
 
 
 def on_cwd_change(hook_event: dict[str, Any]) -> None:
@@ -552,12 +557,12 @@ def on_edit(hook_event: dict[str, Any]) -> None:
         place_by_folder(hook_event, str(existing))
 
 
-def may_place(stored: dict[str, Any], placed_by: str) -> bool:
+def may_place(stored: dict[str, Any], placed_by: PlacedBy) -> bool:
     if stored.get("start_area") != "":
         return False
 
-    if placed_by == PLACED_BY_FOLDER:
-        return stored.get("placed_by") != PLACED_BY_FOLDER
+    if placed_by == PlacedBy.FOLDER:
+        return stored.get("placed_by") != PlacedBy.FOLDER
 
     return not stored.get("placed_area")
 
@@ -569,7 +574,7 @@ def with_area(name: str, area: str) -> str:
     return SEPARATOR.join(parts)
 
 
-def record_placement(stored: dict[str, Any], area: str, placed_by: str) -> None:
+def record_placement(stored: dict[str, Any], area: str, placed_by: PlacedBy) -> None:
     stored.update(area=area, placed_area=area, placed_by=placed_by)
     titles = custom_titles(str(stored.get("transcript") or ""))
 
@@ -582,7 +587,7 @@ def record_placement(stored: dict[str, Any], area: str, placed_by: str) -> None:
         stored.pop("title_attempts", None)
 
 
-def placed(session_id: str, area: str, placed_by: str) -> str:
+def placed(session_id: str, area: str, placed_by: PlacedBy) -> str:
     with tab_lock():
         if not may_place(store(session_id).load(), placed_by):
             return ""
