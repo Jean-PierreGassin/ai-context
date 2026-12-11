@@ -319,6 +319,8 @@ class Outcome:
     waiting: bool = False
     reviewing: bool = False
     finished: str = ""
+    settles: str = ""
+    skipped: bool = False
     subject: str = ""
     hold: str = ""
 
@@ -815,7 +817,7 @@ class Poll:
     absorbed: set[str]
     now: float
     held: list[str] = dataclasses.field(default_factory=list)
-    finished: str = ""
+    review: Outcome | None = None
 
 
 def green_event(snapshot: Snapshot, merge_allowed: bool) -> str:
@@ -1156,13 +1158,12 @@ class Reviewer:
         if outstanding and not answers and now < request.last + REVIEWING_LIMIT_SECONDS:
             return Outcome(due=request.last + REVIEWING_LIMIT_SECONDS, waiting=True, reviewing=True, subject=asked, hold=f"the requested review of {asked}, still in progress")
 
-        if outstanding and (skips or not answers):
+        if outstanding and not answers:
             request.done = now
-            request.skipped = now if skips else request.skipped
             save_request(pull, request)
 
         if skips:
-            return Outcome([f"the reviewer skipped the review ({skips[-1].url}); not requesting it again on this pull request"])
+            return Outcome([f"the reviewer skipped the review ({skips[-1].url}); not requesting it again on this pull request"], settles=request.asked, skipped=True)
 
         if request.skipped is not None:
             return Outcome()
@@ -1170,20 +1171,21 @@ class Reviewer:
         finished = request.asked if completions else ""
 
         if completions and request.asked == snapshot.head:
-            return Outcome(finished=finished)
+            return Outcome(finished=finished, settles=finished)
 
         outcome = self.request_head(pull, snapshot, checks, request)
 
-        return dataclasses.replace(outcome, finished=finished)
+        return dataclasses.replace(outcome, finished=finished, settles=finished)
 
-    def settle(self, pull: Pull, asked: str) -> None:
+    def settle(self, pull: Pull, review: Outcome) -> None:
         path = state_path(pull, ".json")
+        now = self.clock.now()
 
         with locked(state_path(pull, ".request")):
             data = read_state(path)
 
-            if data.get("asked") == asked and data.get("done") is None:
-                write_state(path, {**data, "done": self.clock.now()})
+            if data.get("asked") == review.settles and data.get("done") is None:
+                write_state(path, {**data, "done": now, "skipped": now if review.skipped else data.get("skipped")})
 
     def request_head(self, pull: Pull, snapshot: Snapshot, checks: str, request: Request) -> Outcome:
         now = self.clock.now()
@@ -1314,7 +1316,7 @@ def poll_events(options: argparse.Namespace, reviewer: Reviewer | None, polls: d
             review = reviewer.step(pull, poll.snapshot, checks_state(poll.snapshot, considered, holds))
             lines += [f"{pull.label}: {text}" for text in review.lines]
             wake += [] if review.due is None else [review.due]
-            poll.finished = review.finished
+            poll.review = review
             poll.absorbed = {item.revision for item in reviewer.notices(poll.snapshot)}
 
         merge_allowed = f"{pull.owner}/{pull.name}".lower() in options.merge_allowed
@@ -1372,8 +1374,8 @@ def watch(options: argparse.Namespace, clock: Clock) -> int:
             print(*lines, sep="\n", flush=True)
 
         for pull, poll in polls.items():
-            if reviewer and poll.finished:
-                reviewer.settle(pull, poll.finished)
+            if reviewer and poll.review and poll.review.settles:
+                reviewer.settle(pull, poll.review)
 
         save_baselines(upcoming, options.state_key)
 

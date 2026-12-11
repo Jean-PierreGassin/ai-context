@@ -1005,6 +1005,18 @@ class WatchPrsTests(unittest.TestCase):
         status, lines, _ = self.watch("example/app#12", "--request-review", "--interval", "5m", "--max-interval", "5m", "--timeout", "3h")
         self.assertEqual((status, lines, len(self.posts())), (3, [], 1))
 
+    def test_a_skip_line_lost_to_a_failed_post_is_reported_next_run(self) -> None:
+        self.unthrottled()
+        skip_reply = REPLY_HEADER.removesuffix("<details>\n") + "\nReview skipped: 245 files exceed the limit of 150."
+        self.given({"example/app#12": [draft(head="aaa")]})
+        self.watch("example/app#12", "--request-review", "--timeout", "5m")
+        skipped = draft(head="aaa", comments=[comment("C1", "coderabbitai", 400, skip_reply, bot=True)])
+        self.given({"example/app#12": [skipped], "example/app#13": [draft(number=13)]}, refuse_comment=True)
+        self.assertEqual(self.watch("example/app#12", "example/app#13", "--request-review", "--timeout", "5m")[0], 2)
+        self.given({"example/app#12": [skipped]})
+        status, lines, _ = self.watch("example/app#12", "--request-review", "--timeout", "5m")
+        self.assertEqual((status, lines[-1:]), (0, ["example/app#12: the reviewer skipped the review (https://github.com/example/app/pull/12#C1); not requesting it again on this pull request"]))
+
     def test_findings_are_held_until_the_review_finishes_then_reported_together(self) -> None:
         acknowledged = comment("C1", "coderabbitai", 15 * MINUTE, ACTION_PERFORMED, bot=True)
         finished = comment("C1", "coderabbitai", 15 * MINUTE, REVIEW_FINISHED, bot=True, updated=35 * MINUTE)
