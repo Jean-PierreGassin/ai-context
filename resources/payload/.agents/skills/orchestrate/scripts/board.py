@@ -86,7 +86,10 @@ def merge_track(board: dict[str, Any], area: str, track_id: str, fields: dict[st
         track.pop("note", None)
 
         if answers_report(track, said):
-            track.update(done=track["done"] if "done" in said else done_text(track), result={**track["result"], "is_answered": True})
+            track["result"] = {**track["result"], "is_answered": True}
+
+        if track.get("result") and said.get("done") == "" and not said.get("needs"):
+            track["result"] = {**track["result"], "is_withdrawn": True}
 
     track.update({"title": fields["title"]} if fields["title"] else {})
     track["updated_at"] = time.strftime("%Y-%m-%dT%H:%M:%S%z")
@@ -146,8 +149,9 @@ def latest_report(track: dict[str, Any]) -> dict[str, Any]:
 
 
 def done_text(track: dict[str, Any]) -> str:
-    result = latest_report(track)
-    reported = cut(result["line"], PROGRESS_LIMITS["needs"]) if result.get("outcome") == "done" else ""
+    result = track.get("result") or {}
+    is_standing = result.get("outcome") == "done" and not result.get("is_withdrawn")
+    reported = cut(result["line"], PROGRESS_LIMITS["needs"]) if is_standing else ""
 
     return progress(track)["done"] or reported
 

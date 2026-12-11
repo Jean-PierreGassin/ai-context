@@ -595,6 +595,22 @@ print(json.dumps(answer))
 
                 self.assertEqual(self.brief_sections(page), expected)
 
+        self.run_script("board.py", "drop", "Billing", "FIX-1")
+        self.run_script("board.py", "track", "Billing", "FIX-1", "--title", "Rounding")
+
+        for outcome, progress in (("first pass", ["--now", "Review fixes"]), ("second pass", ["--note", "needs you: Mark it Ready?"])):
+            self.run_script("board.py", "report", "Billing", "FIX-1", "done", outcome)
+            self.run_script("board.py", "track", "Billing", "FIX-1", *progress)
+
+        self.run_script("board.py", "track", "Billing", "FIX-1", "--needs", "")
+        again = pathlib.Path(self.run_script("brief.py").stdout.splitlines()[0]).read_text()
+        self.run_script("board.py", "track", "Billing", "FIX-1", "--done", "")
+        self.run_script("board.py", "track", "Billing", "FIX-1", "--now", "Redoing the fix")
+        withdrawn = pathlib.Path(self.run_script("brief.py").stdout.splitlines()[0]).read_text()
+
+        self.assertEqual(self.brief_sections(again), {"In progress": ["Rounding | Billing | Done: second pass"]})
+        self.assertEqual(self.brief_sections(withdrawn), {"In progress": ["Rounding | Billing | Now: Redoing the fix"]})
+
     def test_the_brief_leaves_out_the_users_own_tab_until_it_needs_an_answer(self) -> None:
         self.open_tabs()
         board = self.board()
