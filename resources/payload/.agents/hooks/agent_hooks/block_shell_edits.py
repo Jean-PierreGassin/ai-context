@@ -92,13 +92,15 @@ def python_targets(code: str) -> list[str]:
         return []
 
     known: dict[str, str] = {}
+    assignments = [node for node in ast.walk(tree) if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name)]
+    assigned_names = [assignment.targets[0].id for assignment in assignments if isinstance(assignment.targets[0], ast.Name)]
 
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
-            value = literal_path(node.value, known)
+    for assignment in assignments:
+        name = assignment.targets[0].id if isinstance(assignment.targets[0], ast.Name) else ""
+        value = literal_path(assignment.value, known)
 
-            if value:
-                known[node.targets[0].id] = value
+        if value and assigned_names.count(name) == 1:
+            known[name] = value
 
     return [target for node in ast.walk(tree) if isinstance(node, ast.Call) and (target := written_path(node, known))]
 
@@ -118,24 +120,42 @@ def code_targets(family: str, code: str) -> list[str]:
         ],
     }
 
-    return [found.group("path") for pattern in writes.get(family, []) for found in re.finditer(pattern, code)]
+    found_paths = [found.group("path") for pattern in writes.get(family, []) for found in re.finditer(pattern, code)]
+
+    return [path for path in found_paths if "://" not in path and not path.startswith("&") and path.strip() != "-"]
 
 
 def interpreter_targets(command: shell.SimpleCommand, spec: Interpreter, bodies: list[str], feed: Feed) -> list[str]:
     words = [word for word in shell.without_redirects(command)[1:] if word != shell.HEREDOC_WORD]
     arguments = shell.parse_arguments(words, spec.options_with_values, spec.attached_options, True)
     inline_code = [value for option in sorted(spec.code_options) for value in arguments.values.get(option, [])]
-    in_place = arguments.operands if spec.family in ("perl", "ruby") and "-i" in arguments.flags else []
     runs_script = bool(spec.script_options & arguments.flags) or arguments.operands[:1] not in ([], ["-"])
     here_strings = [target for operator, target in shell.redirects(command) if operator == "<<<"]
     stdin_code = [] if inline_code or runs_script else [*bodies, *here_strings, feed.text]
 
-    return in_place + code_targets(spec.family, "\n".join(inline_code + stdin_code))
+    return code_targets(spec.family, "\n".join(inline_code + stdin_code))
+
+
+def is_in_place_editor(words: list[str]) -> bool:
+    spec = interpreter(os.path.basename(words[0])) if words else None
+
+    if not spec or spec.family not in ("perl", "ruby"):
+        return False
+
+    return "-i" in shell.parse_arguments(words[1:], spec.options_with_values, spec.attached_options, True).flags
+
+
+def edits_in_place(command: shell.SimpleCommand) -> bool:
+    if command.name != "find":
+        return is_in_place_editor(command.words)
+
+    actions = [index + 1 for index, word in enumerate(command.words) if word in ("-exec", "-execdir", "-ok", "-okdir")]
+
+    return any(is_in_place_editor(command.words[start:]) for start in actions)
 
 
 def heredoc_targets(command: shell.SimpleCommand, fed_by_heredoc: bool) -> list[str]:
     words = shell.without_redirects(command)
-    words = words[1:] if words[:1] == ["sudo"] else words
     writer = os.path.basename(words[0]) if words else ""
 
     if not fed_by_heredoc or writer not in ("cat", "tee"):
@@ -148,7 +168,7 @@ def heredoc_targets(command: shell.SimpleCommand, fed_by_heredoc: bool) -> list[
 
 
 def is_project_file(command: shell.SimpleCommand, path: str) -> bool:
-    resolved = shell.resolve(command.directory, path, command.variables)
+    resolved = shell.resolve(command.directory, path, command.variables) if path.strip() else None
 
     if not resolved:
         return False
@@ -162,7 +182,7 @@ def is_project_file(command: shell.SimpleCommand, path: str) -> bool:
 
 
 def output_feed(command: shell.SimpleCommand, bodies: list[str]) -> Feed:
-    if command.name == "cat" and bodies and not shell.redirects(command)[1:]:
+    if command.name == "cat" and bodies:
         return Feed("\n".join(bodies), True)
 
     if command.name in ("echo", "printf"):
@@ -184,7 +204,10 @@ def edits_through_shell(script: str, directory: str | None) -> bool:
         targets += interpreter_targets(command, spec, bodies, piped) if spec else []
         inline_script = shell.inline_script(command)
 
-        if any(is_project_file(command, target) for target in targets) or (inline_script and edits_through_shell(inline_script, command.directory)):
+        if edits_in_place(command) or any(is_project_file(command, target) for target in targets):
+            return True
+
+        if inline_script and edits_through_shell(inline_script, command.directory):
             return True
 
         feed = output_feed(command, bodies)

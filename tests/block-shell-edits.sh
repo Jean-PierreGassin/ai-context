@@ -73,6 +73,10 @@ denied 'a Perl three-argument open' "perl -e 'open my \$file, \">\", \"app.pl\"'
 denied 'a Perl in-place edit' "perl -pi -e 's/a/b/' src/app.py"
 denied 'a Perl in-place edit with separate flags' "perl -p -i -e 's/a/b/' src/app.py"
 denied 'a Perl in-place edit with a record separator' "perl -0pi -e 's/a/b/' src/app.py"
+denied 'a Perl in-place edit over xargs' "git ls-files | xargs perl -pi -e 's/a/b/'"
+denied 'a Perl in-place edit over command output' "perl -pi -e 's/a/b/' \$(git ls-files)"
+denied 'a Perl in-place edit run by find' "find src -name '*.py' -exec perl -pi -e 's/a/b/' {} +"
+denied 'a Node long eval option' "node --eval 'require(\"fs\").writeFileSync(\"app.js\", \"x\")'"
 denied 'a Ruby in-place edit' "ruby -i -pe 'sub(/a/, \"b\")' src/app.rb"
 denied 'a heredoc redirected into a project file' $'cat > src/app.py <<\'EOF\'\nprint(1)\nEOF'
 denied 'a heredoc redirected after its marker' $'cat <<EOF >> '"$project"$'/notes.md\nmore\nEOF'
@@ -93,6 +97,10 @@ allowed 'a Python module' 'python3 -m json.tool app.json'
 allowed 'a Python heredoc whose output is saved' $'python3 - > out.txt <<EOF\nprint(1)\nEOF'
 allowed 'a Python one-liner that only prints' "python3 -c 'print(1)'"
 allowed 'a PHP one-liner writing to standard error' "php -r 'fwrite(STDERR, \"x\");'"
+allowed 'a PHP write to a standard stream' "php -r 'file_put_contents(\"php://stderr\", \"x\"); \$f = fopen(\"php://stdout\", \"w\");'"
+allowed 'a Perl handle duplicated onto standard output' "perl -e 'open(STDERR, \">&STDOUT\"); open(my \$o, \">-\"); open(my \$e, \">&\", \"STDERR\"); print 1'"
+allowed 'a Python name reused for a scratch write and a project read' $'python3 - <<\'EOF\'\nout = "'"$scratch"$'/a.txt"\nopen(out, "w").write("x")\nout = "app.py"\nprint(open(out).read())\nEOF'
+allowed 'a heredoc into an unquoted command substitution' $'cat <<EOF > $(mktemp)\nscratch\nEOF'
 allowed 'a Node script given heredoc data' $'node scripts/run.js <<EOF\n{"op": "writeFileSync(\\"app.js\\")"}\nEOF'
 allowed 'a Perl script with an argument starting -i' 'perl scripts/run.pl -input data.txt'
 allowed 'a Perl one-liner with arguments after --' "perl -e 'print 1' -- -install"
