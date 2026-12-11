@@ -734,6 +734,14 @@ class OrchestrateTests(unittest.TestCase):
             gated.stderr,
         )
 
+    def test_a_trigger_limited_to_a_repository_fires_only_there(self) -> None:
+        self.gate_rules("trigger billing-money L3 in Example/Billing line \\bfee\\b\ntrigger docs-money L3 in example/docs line \\bfee\\b\n")
+        checkout = self.gated_change({"app/Round.php": "return $fee;\n"})
+
+        gated = self.run_script("gate.py", str(checkout))
+
+        self.assertEqual(gated.stdout.splitlines()[2:4], ["trigger billing-money L3 | app/Round.php: return $fee;", "team review: billing-money"], gated.stderr)
+
     def test_the_gate_reads_an_unmatched_change_as_needing_the_diff_read(self) -> None:
         self.gate_rules("# levels\ncategory invoices L0 example/billing app/Invoices/*\ncategory reports L0 example/reports\nteardown /work/* echo it's gone\n")
         checkout = self.gated_change({"README.md": "notes\n"})
