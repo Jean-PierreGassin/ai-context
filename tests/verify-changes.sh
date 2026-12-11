@@ -130,7 +130,7 @@ expect 'the user'"'"'s uncommitted lines are not passed as added' '^0$' "$(print
 
 run_hook before-tool "$(readme_event moved)"
 printf 'added by the agent\nnotes\nwork in progress by the user\n' >"$project/README.md"
-expect 'moved lines are passed to checks as added' 'README.md:1' "$(run_hook edit "$(readme_event moved)")"
+expect 'lines an edit only moved are not passed to checks as added' '^$' "$(run_hook edit "$(readme_event moved)" | grep -o 'README.md:[0-9]' || true)"
 
 expect 'an edit without a capture passes no added lines' '^$' "$(run_hook edit "$(readme_event uncaptured)" | grep -o 'README.md:[0-9]' || true)"
 
@@ -199,6 +199,45 @@ git -C "$branch_project" mv legacy.ts moved.ts
 printf 'export const ready = true;\n' >>"$branch_project/moved.ts"
 commit_all 'move legacy'
 expect 'a handoff style-checks only the changed lines of a moved file' 'Handoff checks passed on 1 changed file' "$(cd "$branch_project" && sh "$hook" handoff 2>&1 || true)"
+
+git -C "$branch_project" switch -q -c cut-and-paste main
+printf 'export const legacy = ready ? first : fallback ? second : third;\n' >"$branch_project/pasted.ts"
+printf 'export const ready = true;\n' >"$branch_project/legacy.ts"
+commit_all 'move the legacy line to another file'
+expect 'a handoff leaves a line moved unchanged to another file alone' 'Handoff checks passed on 2 changed file' "$(cd "$branch_project" && sh "$hook" handoff 2>&1 || true)"
+
+git -C "$branch_project" switch -q -c spaced-paste main
+printf 'export const other = 1;\n' >"$branch_project/spaced name.ts"
+commit_all 'add a file with a space'
+printf 'export const other = 1;\nexport const legacy = ready ? first : fallback ? second : third;\n' >"$branch_project/spaced name.ts"
+printf 'export const ready = true;\n' >"$branch_project/legacy.ts"
+commit_all 'move the legacy line to the spaced file'
+expect 'a line moved into a file with a space in its name is left alone' 'Handoff checks passed on 2 changed file' "$(cd "$branch_project" && sh "$hook" handoff 2>&1 || true)"
+
+paste_event() {
+  printf '{"session_id":"paste","tool_name":"Write","tool_use_id":"%s","cwd":"%s","tool_input":{"file_path":"%s/%s"}}' "$1" "$branch_project" "$branch_project" "$1"
+}
+
+git -C "$branch_project" switch -q -c edit-paste main
+printf 'edit * *.ts cat "$ADDED_LINES"; false\n' >"$XDG_CONFIG_HOME/agents/verify-changes"
+printf 'export const ready = true;\n' >"$branch_project/legacy.ts"
+run_hook before-tool "$(paste_event c.ts)" >/dev/null
+printf 'export const legacy = ready ? first : fallback ? second : third;\n' >"$branch_project/c.ts"
+expect 'an edit pasting a line cut from another file passes no added lines' '^$' "$(run_hook edit "$(paste_event c.ts)" | grep -o 'c.ts:[0-9]' || true)"
+run_hook before-tool "$(paste_event b.ts)" >/dev/null
+printf 'export const legacy = ready ? first : fallback ? second : third;\n' >"$branch_project/b.ts"
+expect 'a second copy of a cut line is passed as added, whatever the file order' 'b.ts:1' "$(run_hook edit "$(paste_event b.ts)")"
+git -C "$branch_project" config diff.noprefix true
+run_hook before-tool "$(paste_event legacy.ts)" >/dev/null
+printf 'export const ready = true;\n++count;\n' >"$branch_project/legacy.ts"
+expect 'an edit to a tracked file passes its added lines whatever the diff prefix setting' 'legacy.ts:2' "$(run_hook edit "$(paste_event legacy.ts)")"
+git -C "$branch_project" config --unset diff.noprefix
+printf 'ignored.ts\n' >"$branch_project/.gitignore"
+run_hook before-tool "$(paste_event ignored.ts)" >/dev/null
+printf 'export const ignored = 1;\n' >"$branch_project/ignored.ts"
+expect 'an edit to an ignored file passes its added lines' 'ignored.ts:1' "$(run_hook edit "$(paste_event ignored.ts)")"
+rm "$XDG_CONFIG_HOME/agents/verify-changes" "$branch_project/b.ts" "$branch_project/c.ts" "$branch_project/ignored.ts" "$branch_project/.gitignore"
+git -C "$branch_project" checkout -q -- legacy.ts
 
 git -C "$branch_project" switch -q -c reported-once main
 printf 'export const once = ready ? first : fallback ? second : third;\n' >"$branch_project/once.ts"

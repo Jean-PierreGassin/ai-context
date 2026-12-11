@@ -38,7 +38,7 @@ def renamed_from(root: str, base: str) -> dict[str, str]:
 
 def added_since(root: str, base: str, file: str, old_path: str) -> list[added_lines.AddedLine]:
     paths = [old_path, file] if old_path else [file]
-    diff = repository.git_output(root, "diff", "--no-color", "--no-ext-diff", "-U0", "-M", base, "--", *paths) if base else ""
+    diff = repository.git_output(root, "diff", "--no-color", "--no-ext-diff", *added_lines.FIXED_PREFIXES, "-U0", "-M", base, "--", *paths) if base else ""
 
     if diff:
         return added_lines.parse_diff(diff).all
@@ -48,10 +48,27 @@ def added_since(root: str, base: str, file: str, old_path: str) -> list[added_li
     return added_lines.between("", path).all if os.path.isfile(path) else []
 
 
-def added_on_branch(root: str, base: str, files: list[str]) -> dict[str, list[added_lines.AddedLine]]:
-    renames = renamed_from(root, base) if files else {}
+def not_moved_on_branch(root: str, base: str, paired_last: str = "") -> dict[str, list[added_lines.AddedLine]]:
+    diff = repository.git_output(root, "-c", "core.quotePath=false", "diff", "--no-color", "--no-ext-diff", *added_lines.FIXED_PREFIXES, "-U0", "-M", base)
+    added, removed = added_lines.parse_files(diff)
+    untracked = repository.git_fields(root, "ls-files", "-z", "--others", "--exclude-standard")
 
-    return {file: added_since(root, base, file, renames.get(file, "")) for file in files}
+    for file in untracked:
+        added[file] = added_lines.whole_file(os.path.join(root, file))
+
+    pairing_order = sorted(added, key=lambda file: (file == paired_last, file))
+
+    return {file: added_lines.without_moved(added[file], removed) for file in pairing_order}
+
+
+def added_on_branch(root: str, base: str, files: list[str]) -> dict[str, list[added_lines.AddedLine]]:
+    if not base or not files:
+        return {file: added_since(root, base, file, "") for file in files}
+
+    branch_lines = not_moved_on_branch(root, base)
+    renames = renamed_from(root, base)
+
+    return {file: branch_lines[file] if file in branch_lines else added_since(root, base, file, renames.get(file, "")) for file in files}
 
 
 def session_files(root: str, base: str, baseline: str) -> list[str]:
