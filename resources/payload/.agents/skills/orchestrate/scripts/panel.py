@@ -7,6 +7,7 @@ import json
 import os
 import pathlib
 import re
+import select
 import shutil
 import signal
 import sys
@@ -26,6 +27,7 @@ session_name = sessions.session_name
 PANEL_LABEL = "Orchestrator board"
 PANEL_RATIO_PERCENT = "30"
 REFRESH_SECONDS = 5.0
+WAKE_READ_BYTES = 64
 NO_TAB = "no tab"
 CLEAR_SCREEN = "\033[H\033[2J\033[3J"
 RESET = "\033[0m"
@@ -305,15 +307,26 @@ def fit_pane(shown_rows: int) -> None:
     session_name.run_rex("api", "call", "-s", block, "session.resize_pane", json.dumps(resize))
 
 
+def wait_for_refresh(wake_reader: int) -> None:
+    woken, _, _ = select.select([wake_reader], [], [], REFRESH_SECONDS)
+
+    if woken:
+        os.read(wake_reader, WAKE_READ_BYTES)
+
+
 def draw_forever() -> int:
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    wake_reader, wake_writer = os.pipe()
+    os.set_blocking(wake_writer, False)
+    signal.set_wakeup_fd(wake_writer)
+    signal.signal(signal.SIGWINCH, lambda *_: None)
 
     try:
         while True:
             lines = frame(pane_width(), uses_colour())
             print(CLEAR_SCREEN + "\n".join(lines), end="", flush=True)
             fit_pane(len(lines))
-            time.sleep(REFRESH_SECONDS)
+            wait_for_refresh(wake_reader)
     except KeyboardInterrupt:
         return 0
 
