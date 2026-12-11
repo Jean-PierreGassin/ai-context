@@ -181,6 +181,16 @@
         "Sends nothing to that tab, the user's answer included",
         "Tells the user to answer in that tab"
       ]
+    },
+    {
+      "id": "looks-into-a-production-signal-before-asking",
+      "category": "normal",
+      "prompt": "intake.py printed: production | NEW billing ERROR Refund job gave up after a timeout | billing#41",
+      "expectations": [
+        "Has the billing repository's session look for the cause read-only, without changing code",
+        "Starts no fix and opens no PR before the user agrees",
+        "Then drafts a ticket or answer and asks the user once"
+      ]
     }
   ]
 }

@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import pathlib
+import shlex
 import shutil
 import subprocess
 import sys
@@ -487,6 +488,59 @@ class OrchestrateTests(unittest.TestCase):
         self.assertEqual((again.returncode, again.stdout), (0, ""))
         self.assertIn("acli jira workitem search --jql assignee = currentUser() --fields key,summary,status --paginate --json\n", self.calls.read_text())
         self.assertIn("gh api -X GET search/issues -f q=review-requested:@me is:open -f sort=updated -f order=desc -f per_page=100\n", self.calls.read_text())
+
+    def command_source(self, every_minutes: str, command: str) -> None:
+        (self.config / "agents" / "orchestrate").write_text("intake command production " + every_minutes + " " + shlex.quote(command) + "\n")
+
+    def intake_until_read(self) -> subprocess.CompletedProcess[str]:
+        started = self.run_script("intake.py")
+        self.assertEqual((started.returncode, started.stdout), (0, ""), started.stderr)
+        deadline = time.monotonic() + 10
+
+        while time.monotonic() < deadline and not any(self.state.glob("agents/orchestrate/intake/runs/*/status")):
+            time.sleep(0.05)
+
+        return self.run_script("intake.py")
+
+    def test_intake_runs_a_command_source_in_the_background_and_reads_its_new_lines(self) -> None:
+        alerts = self.root / "alerts.txt"
+        alerts.write_text("SPIKE invoice export failed\n")
+        self.command_source("0", "cat " + str(alerts))
+
+        first = self.intake_until_read()
+        alerts.write_text("SPIKE invoice export failed\nNEW refund job gave up\n")
+        later = self.intake_until_read()
+
+        self.assertEqual((first.returncode, first.stdout), (0, ""), first.stderr)
+        self.assertEqual((later.returncode, later.stdout), (0, "production | NEW refund job gave up\n"), later.stderr)
+
+    def test_intake_waits_for_a_command_source_to_be_due_again(self) -> None:
+        self.command_source("60", "echo ran >> " + str(self.root / "runs.txt") + " && echo alert")
+
+        self.intake_until_read()
+        again = self.run_script("intake.py")
+
+        self.assertEqual(((self.root / "runs.txt").read_text(), again.returncode, again.stdout), ("ran\n", 0, ""))
+
+    def test_intake_reports_a_command_source_that_failed(self) -> None:
+        self.command_source("0", "echo token expired >&2; exit 4")
+
+        failed = self.intake_until_read()
+
+        self.assertEqual((failed.returncode, failed.stderr), (1, "intake: could not read production: token expired\n"))
+
+    def test_intake_starts_a_command_source_again_when_its_last_run_died(self) -> None:
+        self.command_source("60", "echo alert")
+        self.intake_until_read()
+        run = next(self.state.glob("agents/orchestrate/intake/runs/*"))
+        (run / "running").write_text("99999999")
+        (run / "started-at").write_text("0")
+
+        died = self.run_script("intake.py")
+        again = self.intake_until_read()
+
+        self.assertEqual((died.returncode, died.stderr), (1, "intake: could not read production: its last run stopped without finishing\n"))
+        self.assertEqual((again.returncode, again.stderr), (0, ""))
 
     def test_intake_reports_a_source_it_could_not_read_and_keeps_the_rest(self) -> None:
         review = {"html_url": "https://github.example/example/billing/pull/4", "title": "Round invoices", "updated_at": "2026-12-01T00:00:00Z"}
