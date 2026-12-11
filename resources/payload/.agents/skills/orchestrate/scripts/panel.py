@@ -43,6 +43,7 @@ ROW_ORDER = ("blocked", "error", "done", "idle", "working", sessions.RUNNING, se
 COUNTED = (("need you", "blocked", ("blocked", "error")), ("working", "working", ("working", sessions.RUNNING)), ("done", "done", ("done", "idle")))
 COLUMNS = ("STATE", "AREA", "TAB", "OWNER", "TICKET", "PR", "NEXT")
 GAP = "  "
+UNKNOWN_WIDTH = sys.maxsize
 NEXT_FLOOR = 12
 ELLIPSIS = "…"
 NEEDS_YOU = "needs you"
@@ -114,7 +115,8 @@ def area_rows(stored: dict[str, Any], live: dict[str, tuple[str, str, dict[str, 
 
 
 def tab_cells(window: dict[str, Any], tracks: dict[str, dict[str, Any]], live: dict[str, tuple[str, str, dict[str, Any]]]) -> dict[str, str]:
-    cells = track_cells(tracks.get(tab_track(window, tracks)))
+    track = tracks.get(tab_track(window, tracks))
+    cells = track_cells(track) if track else {"TICKET": window.get("track", "")}
 
     return cells if cells.get("NEXT") else {**cells, "NEXT": latest_message(window, live)}
 
@@ -196,7 +198,7 @@ def header_line(rows: list[dict[str, str]], width: int, colour: bool) -> str:
     if not colour or len(plain) > width:
         return plain[:width]
 
-    spacing = " " * (width - len(plain) + len(GAP))
+    spacing = GAP if width == UNKNOWN_WIDTH else " " * (width - len(plain) + len(GAP))
 
     return GAP.join(style + text + RESET for text, style in parts[:-1]) + spacing + parts[-1][1] + parts[-1][0] + RESET
 
@@ -216,7 +218,7 @@ def frame(width: int, colour: bool) -> list[str]:
 
 
 def pane_width() -> int:
-    return shutil.get_terminal_size((sys.maxsize, 0)).columns
+    return shutil.get_terminal_size((UNKNOWN_WIDTH, 0)).columns or UNKNOWN_WIDTH
 
 
 def uses_colour() -> bool:

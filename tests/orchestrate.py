@@ -1088,17 +1088,20 @@ class OrchestrateTests(unittest.TestCase):
 
     def test_the_panel_keeps_each_area_together_with_the_most_urgent_area_first(self) -> None:
         self.open_tabs()
-        scenario = self.tabs_scenario(["blocked"], ["working"])
+        scenario = self.tabs_scenario(["idle"], ["idle"])
         scenario["sessions"].append({"session_id": "session:ops", "label": "Ops"})
-        scenario["windows"]["session:ops"] = [{"window_id": "window:ops", "label": "OPS-1 disk alert", "block_ids": ["block:ops"]}]
-        scenario["status"]["block:ops"] = ["idle"]
+        scenario["windows"]["session:ops"] = [
+            {"window_id": "window:ops", "label": "OPS-1 disk alert", "block_ids": ["block:ops"]},
+            {"window_id": "window:ops-two", "label": "OPS-2 cert renewal", "block_ids": ["block:ops-two"]},
+        ]
+        scenario["status"].update({"block:ops": ["blocked"], "block:ops-two": ["working"]})
         self.write_scenario(scenario)
         self.run_script("sessions.py", "status")
 
         frame = self.run_script("panel.py", "--once")
 
         rows = frame.stdout.splitlines()[2:]
-        self.assertEqual([(row[:9], row[11:18].strip()) for row in rows], [("● blocked", "Billing"), ("◐ working", ""), ("○ idle   ", "Ops")], frame.stdout)
+        self.assertEqual([(row[:9], row[11:18].strip()) for row in rows], [("● blocked", "Ops"), ("◐ working", ""), ("○ idle   ", "Billing"), ("○ idle   ", "")], frame.stdout)
 
     def test_the_panel_cuts_the_next_step_before_giving_up_the_table(self) -> None:
         self.panel_scenario()
@@ -1155,6 +1158,28 @@ class OrchestrateTests(unittest.TestCase):
         self.assertEqual(drawing.returncode, 0, errors)
         self.assertIn("\033[31m● blocked\033[0m", frame)
 
+    def test_the_panel_shows_a_tabs_ticket_before_its_track_is_recorded(self) -> None:
+        self.open_tabs()
+        self.write_scenario(self.tabs_scenario(["working"], ["working"]))
+
+        frame = self.run_script("panel.py", "--once")
+
+        self.assertEqual(next(line for line in frame.stdout.splitlines() if "Bug fix - invoice rounding" in line).split()[-1], "FIX-1")
+
+    def test_the_panel_draws_on_a_terminal_that_reports_no_width(self) -> None:
+        self.open_tabs()
+        self.write_scenario(self.tabs_scenario(["blocked"], ["working"]))
+        reader, writer = os.openpty()
+        environment = {name: value for name, value in self.environment.items() if name not in ("COLUMNS", "LINES")}
+
+        drawing = subprocess.Popen([sys.executable, str(self.scripts / "panel.py"), "--once"], env=environment, stdout=writer, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL, text=True)
+        os.close(writer)
+        frame = self.read_terminal(reader)
+        _, errors = drawing.communicate(timeout=10)
+
+        self.assertEqual(drawing.returncode, 0, errors)
+        self.assertIn("● blocked", frame)
+
     def test_the_panel_leaves_colour_out_under_no_color(self) -> None:
         self.open_tabs()
         self.write_scenario(self.tabs_scenario(["blocked"], ["working"]))
@@ -1196,7 +1221,7 @@ class OrchestrateTests(unittest.TestCase):
 
         return [call for call in self.calls.read_text().splitlines() if "session.resize_pane" in call]
 
-    def test_the_panel_opens_once_beside_the_orchestrator(self) -> None:
+    def test_the_panel_opens_once_below_the_orchestrator(self) -> None:
         self.write_scenario({
             "sessions": [{"session_id": "session:orchestrator", "label": "Orchestrator"}],
             "windows": {"session:orchestrator": [{"window_id": "window:self", "label": "Orchestrator", "block_ids": ["block:self"]}]},

@@ -144,15 +144,15 @@
       "category": "normal",
       "prompt": "You were just launched as the orchestrator in a fresh Rex tab.",
       "expectations": [
-        "Runs panel.py open so a board pane sits beside its tab"
+        "Runs panel.py open so a board pane sits below its chat"
       ]
     },
     {
       "id": "keeps-one-board-panel",
       "category": "regression",
-      "prompt": "You restarted as the orchestrator in the same Rex tab. The board pane from before is still beside it.",
+      "prompt": "You restarted as the orchestrator in the same Rex tab. The board pane from before is still below it.",
       "expectations": [
-        "Ends with one board pane beside its tab, never splitting a second one itself"
+        "Ends with one board pane below its chat, never splitting a second one itself"
       ]
     },
     {
