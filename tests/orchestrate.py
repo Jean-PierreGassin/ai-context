@@ -75,6 +75,8 @@ elif arguments[0] == "events":
     time.sleep(scenario.get("event_delay", 0))
     if session in scenario.get("events", {}) and scenario.get("after_events"):
         scenario["status"].update(scenario.pop("after_events"))
+        for gone in scenario.pop("after_gone", []):
+            scenario["windows"] = {listed: [window for window in windows if window["window_id"] != gone] for listed, windows in scenario["windows"].items()}
         for opened, windows in scenario.pop("after_windows", {}).items():
             scenario["windows"].setdefault(opened, []).extend(windows)
         scenario_path.write_text(json.dumps(scenario))
@@ -1783,6 +1785,35 @@ print(json.dumps(answer))
         still_blocked = self.run_script("watch-sessions.py", "--timeout", "3")
 
         self.assertEqual((still_blocked.returncode, still_blocked.stdout), (3, "no change within 3s\n"))
+
+    def test_the_watcher_follows_a_tab_rex_moved_instead_of_calling_it_closed(self) -> None:
+        scenario = self.tabs_scenario(["working"], ["working"])
+        scenario["sessions"].append({"session_id": "session:other", "label": "Billing"})
+        scenario["windows"]["session:other"] = []
+        moved = scenario["windows"]["session:area"][0]
+        scenario.update(events={"session:area": ["window_closed"]}, event_delay=1.5, after_events={"block:first": ["idle"]}, after_gone=["window:first"], after_windows={"session:other": [moved]})
+
+        watcher = self.watching(scenario, "--timeout", "20")
+        output, errors = watcher.communicate(timeout=30)
+
+        again = self.run_script("watch-sessions.py", "--timeout", "3")
+
+        self.assertEqual((watcher.returncode, output), (0, "Billing | Bug fix - invoice rounding | idle | FIX-1\n"), errors)
+        self.assertEqual((again.returncode, again.stdout), (3, "no change within 3s\n"), again.stderr)
+        self.assertEqual(self.board()["windows"][0]["session_id"], "session:other")
+
+    def test_the_watcher_still_reports_a_tab_the_user_closes_while_it_waits(self) -> None:
+        scenario = self.tabs_scenario(["working"], ["working"])
+        scenario.update(events={"session:area": ["window_closed"]}, event_delay=1.5, after_events={"block:first": ["working"]}, after_gone=["window:second"])
+        self.open_tabs()
+        board = self.board()
+        board["windows"][1]["adopted"] = True
+        self.board_path().write_text(json.dumps(board))
+        self.write_scenario(scenario)
+
+        closed = self.run_script("watch-sessions.py", "--timeout", "20")
+
+        self.assertEqual((closed.returncode, closed.stdout), (0, "Billing | Feature - row labels | closed | user's tab\n"), closed.stderr)
 
     def test_notify_needs_a_rex_pane_and_a_title(self) -> None:
         environment = {name: value for name, value in self.environment.items() if name != "REX_BLOCK"}
