@@ -121,7 +121,7 @@ assert_posting_gates() {
 assert_payload_adds_only_posting_gates() {
   local payload_settings="$payload_root/.claude/settings.json"
   assert_jq '[.permissions.ask[] | select(test("^Bash[(]gh (pr|issue|api) |^mcp__") | not)] | length == 0' "$payload_settings"
-  assert_jq '.permissions.allow == ["EnterWorktree", "Bash(git push:*)", "Bash(gh pr create:*)"]' "$payload_settings"
+  assert_jq '.permissions.allow == ["EnterWorktree", "Bash(git push:*)", "Bash(gh pr create:*)", "Bash(gh pr merge:*)"]' "$payload_settings"
   assert_jq '.permissions.deny == ["Edit(.env)", "Edit(**/.env)"] and .permissions.defaultMode == "auto"' "$payload_settings"
 }
 
