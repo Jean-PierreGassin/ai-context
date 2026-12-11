@@ -1128,7 +1128,7 @@ class OrchestrateTests(unittest.TestCase):
         self.assertEqual(frame.returncode, 0, frame.stderr)
         self.assertTrue(frame.stdout.startswith("Board  ● 1 need you  ◐ 2 working  ✓ 1 done  "), frame.stdout)
         self.assertEqual(
-            frame.stdout.splitlines()[1:],
+            frame.stdout.splitlines()[1:-1],
             [
                 'STATE      AREA     TAB                   OWNER  TICKET   PR         NEXT',
                 '● blocked  Billing  Bug fix - rounding    agent  FIX-1    billing#4  done: tests pass',
@@ -1164,13 +1164,24 @@ class OrchestrateTests(unittest.TestCase):
 
         self.assertEqual(frame.stdout.splitlines()[5], "◐ working           FIX-2                 you    FIX-2               needs you: pick a pr…")
 
+    def test_the_panel_ends_with_what_the_orchestrator_watches(self) -> None:
+        self.panel_scenario()
+        (self.config / "agents" / "orchestrate").write_text('intake jira https://tracker.example/browse "assignee = currentUser()"\nintake command production 60 "echo alert"\nintake command chat 30 "echo hello"\n')
+        reads = self.state / "agents" / "orchestrate" / "intake" / "intake-reads.json"
+        reads.parent.mkdir(parents=True, exist_ok=True)
+        reads.write_text(json.dumps({"jira https://tracker.example/browse assignee = currentUser()": {"source": "jira", "read_at": time.time() - 150}, "command production": {"source": "production", "read_at": time.time()}}))
+
+        frame = self.run_script("panel.py", "--once")
+
+        self.assertEqual(frame.stdout.splitlines()[-1], "watching  jira 2m ago · production just now · chat not read yet · 1 PR")
+
     def test_the_panel_gives_each_tab_two_lines_when_the_table_does_not_fit(self) -> None:
         self.panel_scenario()
 
         frame = subprocess.run([sys.executable, str(self.scripts / "panel.py"), "--once"], env={**self.environment, "COLUMNS": "70"}, capture_output=True, text=True, check=False)
 
         self.assertEqual(
-            frame.stdout.splitlines()[1:],
+            frame.stdout.splitlines()[1:-1],
             [
                 '● blocked  Bug fix - rounding',
                 '           Billing · agent · FIX-1 · billing#4 · done: tests pass',

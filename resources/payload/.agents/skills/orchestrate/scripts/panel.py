@@ -19,6 +19,8 @@ sys.path.insert(0, str(SCRIPT_PATH.parent))
 
 board = importlib.import_module("board")
 sessions = importlib.import_module("sessions")
+intake = importlib.import_module("intake")
+state = importlib.import_module("agent_hooks.state")
 session_name = sessions.session_name
 
 PANEL_LABEL = "Orchestrator board"
@@ -43,6 +45,8 @@ ROW_ORDER = ("blocked", "error", "done", "idle", "working", sessions.RUNNING, se
 COUNTED = (("need you", "blocked", ("blocked", "error")), ("working", "working", ("working", sessions.RUNNING)), ("done", "done", ("done", "idle")))
 COLUMNS = ("STATE", "AREA", "TAB", "OWNER", "TICKET", "PR", "NEXT")
 GAP = "  "
+SECONDS_PER_MINUTE = 60
+MINUTES_PER_HOUR = 60
 UNKNOWN_WIDTH = sys.maxsize
 NEXT_FLOOR = 12
 ELLIPSIS = "…"
@@ -207,6 +211,36 @@ def row_rank(row: dict[str, str]) -> int:
     return ROW_ORDER.index(row["state"]) if row["state"] in ROW_ORDER else len(ROW_ORDER)
 
 
+def age_text(seconds: float) -> str:
+    minutes = int(seconds // SECONDS_PER_MINUTE)
+
+    if minutes < 1:
+        return "just now"
+
+    return (str(minutes) + "m" if minutes < MINUTES_PER_HOUR else str(minutes // MINUTES_PER_HOUR) + "h") + " ago"
+
+
+def counted(count: int, noun: str) -> str:
+    return str(count) + " " + noun + "s" * (count != 1)
+
+
+def watching_line(boards: list[dict[str, Any]], width: int, colour: bool) -> list[str]:
+    configured, _ = intake.sources()
+    reads = state.JsonStore(board.STATE_NAME, intake.READS_NAME, intake.intake_directory()).load()
+    read_at = {key: record.get("read_at") for key, record in reads.items() if isinstance(record, dict)}
+    keys = [(intake.source_key(kind, arguments), intake.source_name(kind, arguments)) for kind, arguments in configured]
+    parts = [name + " " + (age_text(time.time() - read_at[key]) if isinstance(read_at.get(key), (int, float)) else "not read yet") for key, name in keys]
+    pull_requests = {pull_request for stored in boards for track in stored.get("tracks", []) for pull_request in track.get("pull_requests", [])}
+    parts += [counted(len(pull_requests), "PR")] if pull_requests else []
+
+    if not parts:
+        return []
+
+    line = fit("watching" + GAP + DETAIL_SEPARATOR.join(parts), width)
+
+    return [DIM + line + RESET if colour else line]
+
+
 def frame(width: int, colour: bool) -> list[str]:
     boards = board.load_all()
     live = sessions.live_tabs() or {}
@@ -214,7 +248,7 @@ def frame(width: int, colour: bool) -> list[str]:
     groups = [sorted(area_rows({**stored, "windows": [*stored.get("windows", []), *unrecorded.get(board.area_slug(stored.get("area", "")), [])]}, live), key=row_rank) for stored in boards]
     rows = [row for group in sorted((group for group in groups if group), key=lambda group: row_rank(group[0])) for row in group]
 
-    return [header_line(rows, width, colour), *(table_lines(rows, width, colour) if rows else ["Nothing on the boards yet"[:width]])]
+    return [header_line(rows, width, colour), *(table_lines(rows, width, colour) if rows else ["Nothing on the boards yet"[:width]]), *watching_line(boards, width, colour)]
 
 
 def pane_width() -> int:
