@@ -1401,7 +1401,7 @@ class OrchestrateTests(unittest.TestCase):
         log = self.state / "agents" / "orchestrate" / "restart.log"
         deadline = time.monotonic() + 10
 
-        while time.monotonic() < deadline and not (log.exists() and log.read_text()):
+        while time.monotonic() < deadline and not (log.exists() and "could not type" in log.read_text()):
             time.sleep(0.05)
 
         self.assertEqual(again.stdout, "restart already queued for block:own\n")
