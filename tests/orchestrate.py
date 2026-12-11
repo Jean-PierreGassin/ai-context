@@ -576,6 +576,25 @@ print(json.dumps(answer))
             ],
         )
 
+    def test_the_brief_follows_progress_made_after_a_report(self) -> None:
+        self.write_scenario({"sessions": [], "windows": {}, "status": {}})
+        cases = {
+            "a withdrawn result": ("done", ["--done", "", "--now", "Redoing the fix"], {"In progress": ["Rounding | Billing | Now: Redoing the fix"]}),
+            "a step after the result": ("done", ["--next", "Merges once checks pass"], {"In progress": ["Rounding | Billing | Done: all tests pass | Next: Merges once checks pass"]}),
+            "an answered question": ("blocked", ["--now", "Wiring it"], {"In progress": ["Rounding | Billing | Now: Wiring it | Next: open the PR"]}),
+        }
+
+        for name, (outcome, progress, expected) in cases.items():
+            with self.subTest(name):
+                self.run_script("board.py", "drop", "Billing", "FIX-1")
+                self.run_script("board.py", "track", "Billing", "FIX-1", "--title", "Rounding", "--now", "Running the tests", "--next", "open the PR")
+                self.run_script("board.py", "report", "Billing", "FIX-1", outcome, "all tests pass")
+                self.run_script("board.py", "track", "Billing", "FIX-1", *progress)
+
+                page = pathlib.Path(self.run_script("brief.py").stdout.splitlines()[0]).read_text()
+
+                self.assertEqual(self.brief_sections(page), expected)
+
     def test_the_brief_leaves_out_the_users_own_tab_until_it_needs_an_answer(self) -> None:
         self.open_tabs()
         board = self.board()
