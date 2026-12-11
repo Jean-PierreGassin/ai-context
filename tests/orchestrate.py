@@ -2491,7 +2491,7 @@ runpy.run_path(script, run_name="__main__")
 '''
 
         return subprocess.run(
-            [sys.executable, "-c", shifted_clock,str(self.scripts / "quiet-loop.py"), day.isoformat() + "T" + clock, "--deadline", deadline],
+            [sys.executable, "-c", shifted_clock, str(self.scripts / "quiet-loop.py"), day.isoformat() + "T" + clock, "--deadline", deadline],
             env=self.environment,
             capture_output=True,
             text=True,
@@ -2609,6 +2609,9 @@ runpy.run_path(script, run_name="__main__")
             "an end before its start": ("work-hours 17:00 08:30\n", "line 1: " + hours_usage),
             "an unclosed quote": ("work-hours 08:30 '17:00\n", "line 1: " + hours_usage),
             "two work-hours lines": (good + good, "line 2: work-hours is already set on an earlier line"),
+            "a colon after the name": ("work-hours: 08:30 17:00\n", "line 1: unknown setting work-hours:, did you mean work-hours"),
+            "a capitalised name": ("Work-Hours 08:30 17:00\n", "line 1: unknown setting Work-Hours, did you mean work-hours"),
+            "a misspelled days-off": (good + "day_off ~/days-off\n", "line 2: unknown setting day_off, did you mean days-off"),
             "no days-off path": (good + "days-off\n", "line 2: days-off needs <path>"),
             "a missing days-off file": (good + "days-off " + missing + "\n", "line 2: could not read " + missing),
             "a days-off file with a bad date": (good + "days-off " + str(bad_days) + "\n", "line 2: " + str(bad_days) + " line 2 does not start with YYYY-MM-DD"),

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import dataclasses
 import datetime
+import difflib
 import importlib
 import pathlib
 import re
@@ -84,27 +85,38 @@ def parsed_days_off(words: list[str]) -> tuple[frozenset[datetime.date], str]:
     except (OSError, UnicodeDecodeError):
         return frozenset(), "could not read " + str(path)
 
-    listed = {number: line.split()[0] for number, line in enumerate(lines, start=1) if line.strip() and not line.lstrip().startswith("#")}
-    unreadable = next((number for number, day in listed.items() if not is_date(day)), None)
+    days_by_line = {number: line.split()[0] for number, line in enumerate(lines, start=1) if line.strip() and not line.lstrip().startswith("#")}
+    unreadable = next((number for number, day in days_by_line.items() if not is_date(day)), None)
 
     if unreadable:
         return frozenset(), str(path) + " line " + str(unreadable) + " does not start with YYYY-MM-DD"
 
-    return frozenset(datetime.date.fromisoformat(day) for day in listed.values()), ""
+    return frozenset(datetime.date.fromisoformat(day) for day in days_by_line.values()), ""
 
 
-def configured() -> tuple[WorkHours | None, list[str]]:
+def intended_keyword(written: str) -> str:
+    misspelling_similarity = 0.75
+
+    if written.startswith("#"):
+        return ""
+
+    return next(iter(difflib.get_close_matches(written.lower(), KEYWORDS, n=1, cutoff=misspelling_similarity)), "")
+
+
+def configured() ->tuple[WorkHours | None, list[str]]:
     parsers = {HOURS_KEYWORD: parsed_hours, DAYS_OFF_KEYWORD: parsed_days_off}
     settings, problems = {}, []
 
     for number, line in enumerate(locations.config_lines(board.STATE_NAME), start=1):
-        keyword = next(iter(line.split(maxsplit=1)), "")
+        written = next(iter(line.split(maxsplit=1)), "")
+        keyword = intended_keyword(written)
 
-        if keyword not in KEYWORDS:
+        if not keyword:
             continue
 
         value, problem = parsers[keyword](intake.words_of(line)[1:])
         problem = keyword + " is already set on an earlier line" if keyword in settings else problem
+        problem = "unknown setting " + written + ", did you mean " + keyword if written != keyword else problem
         settings.setdefault(keyword, value)
         problems += ["line " + str(number) + ": " + problem] if problem else []
 
