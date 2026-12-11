@@ -130,7 +130,7 @@ elif arguments[:2] == ["block", "call"] and arguments[-1] == "program_status":
         sys.exit(1)
     stamp = scenario.get("stamps", {}).get(block, "")
     message = scenario.get("messages", {}).get(block, "")
-    print(json.dumps({"records": [{"state": state, "app": "claude-code", "updated_at": stamp, "msg": message} for state in scenario["status"][block]]}))
+    print(json.dumps({"records": [{"state": state, "app": "claude-code", "updated_at": stamp, "msg": message, **({"id": "task-" + str(index)} if index else {})} for index, state in enumerate(scenario["status"][block])]}))
 elif arguments[:2] == ["api", "call"] and arguments[4] == "session.view":
     print(json.dumps(scenario.get("view", {})))
 elif arguments[:2] == ["api", "call"] and arguments[4] == "session.resize_pane":
@@ -138,6 +138,15 @@ elif arguments[:2] == ["api", "call"] and arguments[4] == "session.resize_pane":
 elif arguments[:2] == ["block", "call"] and arguments[-1] == "size":
     rows = scenario.get("rows", {}).get(option("-b"), 0)
     print(json.dumps({"rows": rows, "desired": [] if option("-b") in scenario.get("unseen", []) else [{"rows": rows}]}))
+elif arguments[0] in ("send", "send-key"):
+    if arguments[0] in scenario.get("refuse", []):
+        sys.stderr.write("rex refused to type\n")
+        sys.exit(1)
+    if arguments[-1] == "/clear" and "screen_after_clear" in scenario:
+        scenario.setdefault("screens", {})[option("-b")] = scenario.pop("screen_after_clear")
+        scenario_path.write_text(json.dumps(scenario))
+elif arguments[0] == "capture":
+    print(scenario.get("screens", {}).get(option("-b"), ""))
 elif arguments[:2] == ["block", "call"] and arguments[-1] == "title":
     print(json.dumps({"title": scenario.get("titles", {}).get(option("-b"), "")}))
 else:
@@ -1325,6 +1334,84 @@ class OrchestrateTests(unittest.TestCase):
         stored = self.board()
         stored["windows"].append({"session_id": "session:area", "window_id": "window:gone", "label": "Closed by the user", "folder": "", "track": "", "adopted": True})
         self.board_path().write_text(json.dumps(stored))
+
+    def restart(self, *arguments: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run([sys.executable, str(self.scripts / "restart.py"), "--poll-seconds", "0.05", "--settle-seconds", "0", *arguments], env={**self.environment, "REX_BLOCK": "block:own"}, capture_output=True, text=True, stdin=subprocess.DEVNULL, check=False)
+
+    def sends_after(self, count: int) -> list[str]:
+        deadline = time.monotonic() + 10
+
+        while time.monotonic() < deadline and sum(line.startswith("send") for line in self.calls.read_text().splitlines()) < count:
+            time.sleep(0.05)
+
+        return [line for line in self.calls.read_text().splitlines() if line.startswith("send")]
+
+    def test_restart_clears_the_orchestrator_once_its_turn_ends_and_starts_it_again(self) -> None:
+        self.write_scenario({"sessions": [], "windows": {}, "status": {"block:own": ["working"]}})
+
+        queued = self.restart("--prompt", "Start the orchestrator")
+        time.sleep(0.5)
+        early = self.sends_after(0)
+        self.write_scenario({"sessions": [], "windows": {}, "status": {"block:own": ["idle"]}})
+
+        self.assertEqual((queued.returncode, queued.stdout), (0, "restart queued: block:own clears its context once its turn ends, then gets its start prompt\n"), queued.stderr)
+        self.assertEqual(early, [])
+        self.assertEqual(self.sends_after(4), ["send -b block:own /clear", "send-key -b block:own enter", "send -b block:own Start the orchestrator", "send-key -b block:own enter"])
+
+    def test_restart_waits_for_the_agent_itself_and_ignores_its_background_tasks(self) -> None:
+        self.write_scenario({"sessions": [], "windows": {}, "status": {"block:own": ["working", "working"]}, "messages": {"block:own": "1 shell still running"}})
+
+        self.restart()
+        time.sleep(0.5)
+        early = self.sends_after(0)
+        self.write_scenario({"sessions": [], "windows": {}, "status": {"block:own": ["idle", "working"]}})
+
+        self.assertEqual(early, [])
+        self.assertEqual(len(self.sends_after(4)), 4)
+
+    def test_restart_holds_the_start_prompt_while_the_user_types_after_the_clear(self) -> None:
+        self.write_scenario({"sessions": [], "windows": {}, "status": {"block:own": ["idle"]}, "screen_after_clear": "\u276f\u00a0wait\n"})
+
+        self.restart()
+        cleared = self.sends_after(2)
+        time.sleep(0.5)
+        held = self.sends_after(2)
+        self.write_scenario({"sessions": [], "windows": {}, "status": {"block:own": ["idle"]}})
+
+        self.assertEqual((cleared, held), (["send -b block:own /clear", "send-key -b block:own enter"],) * 2)
+        self.assertEqual(len(self.sends_after(4)), 4)
+
+    def test_restart_waits_while_the_user_has_a_draft_and_ignores_the_dim_suggestion(self) -> None:
+        self.write_scenario({"sessions": [], "windows": {}, "status": {"block:own": ["idle"]}, "screens": {"block:own": "earlier\n\u276f\u00a0half a question\n"}})
+
+        self.restart()
+        time.sleep(0.5)
+        early = self.sends_after(0)
+        self.write_scenario({"sessions": [], "windows": {}, "status": {"block:own": ["idle"]}, "screens": {"block:own": "earlier\n\u276f\u00a0\x1b[0m\x1b[2mTry something\x1b[0m\n"}})
+
+        self.assertEqual(early, [])
+        self.assertEqual(len(self.sends_after(4)), 4)
+
+    def test_restart_queues_one_waiter_and_stops_when_the_clear_is_not_typed(self) -> None:
+        self.write_scenario({"sessions": [], "windows": {}, "status": {"block:own": ["working"]}, "refuse": ["send"]})
+
+        self.restart()
+        again = self.restart()
+        self.write_scenario({"sessions": [], "windows": {}, "status": {"block:own": ["idle"]}, "refuse": ["send"]})
+        log = self.state / "agents" / "orchestrate" / "restart.log"
+        deadline = time.monotonic() + 10
+
+        while time.monotonic() < deadline and not (log.exists() and log.read_text()):
+            time.sleep(0.05)
+
+        self.assertEqual(again.stdout, "restart already queued for block:own\n")
+        self.assertEqual(self.sends_after(1), ["send -b block:own /clear"])
+        self.assertIn("could not type /clear into block:own, so the context was kept", log.read_text())
+
+    def test_restart_needs_to_run_in_a_rex_pane(self) -> None:
+        refused = subprocess.run([sys.executable, str(self.scripts / "restart.py")], env={name: value for name, value in self.environment.items() if name != "REX_BLOCK"}, capture_output=True, text=True, check=False)
+
+        self.assertEqual((refused.returncode, refused.stderr), (1, "restart: run it from the orchestrator's own Rex pane (REX_BLOCK is not set)\n"))
 
     def test_the_panel_shows_every_area_at_a_glance(self) -> None:
         self.panel_scenario()
