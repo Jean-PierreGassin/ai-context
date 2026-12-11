@@ -544,6 +544,34 @@ print(json.dumps(answer))
 
         self.assertNotIn("Feature - row labels", pathlib.Path(briefed.stdout.splitlines()[0]).read_text())
 
+    def test_the_brief_never_shows_stopped_work_as_running(self) -> None:
+        self.open_tabs()
+        long_line = "all tests pass on fix/rounding " + "and the fees match " * 9
+
+        for track_id, title in (("FIX-1", "Died mid work"), ("FIX-2", "Finished"), ("FIX-3", "Finished, said at length"), ("FIX-4", "Stuck")):
+            self.run_script("board.py", "track", "Billing", track_id, "--title", title)
+
+        for track_id in ("FIX-1", "FIX-2"):
+            self.run_script("board.py", "track", "Billing", track_id, "--done", "rule agreed", "--now", "rounding lines", "--next", "open the PR")
+
+        for track_id, outcome in (("FIX-2", "done"), ("FIX-3", "done"), ("FIX-4", "blocked")):
+            self.run_script("board.py", "report", "Billing", track_id, outcome, long_line)
+
+        self.write_scenario({"sessions": [AREA_SESSION], "windows": {"session:area": []}, "status": {}})
+
+        sections = self.brief_sections(pathlib.Path(self.run_script("brief.py").stdout.splitlines()[0]).read_text())
+
+        short_line = "all tests pass on fix/rounding and the fees match and the fees match and the…"
+        self.assertEqual(sections["Needs you"], [short_line + " | Stuck | Billing"])
+        self.assertEqual(
+            sections["In progress"],
+            [
+                "Died mid work | Its tab closed | Billing | Done: rule agreed | Next: open the PR",
+                "Finished | Billing | Done: rule agreed",
+                "Finished, said at length | Billing | Done: " + short_line,
+            ],
+        )
+
     def test_the_brief_leaves_out_the_users_own_tab_until_it_needs_an_answer(self) -> None:
         self.open_tabs()
         board = self.board()
@@ -1516,6 +1544,7 @@ print(json.dumps(answer))
     def test_clean_removes_a_finished_tracks_worktree_and_branch(self) -> None:
         main_checkout, worktree, head = self.merged_worktree("fix-1")
         self.finished_track("FIX-1", worktree, head)
+        self.run_script("board.py", "report", "Billing", "FIX-1", "done", "Refunds send one email")
         board = self.board()
         board["retired"] = [{"label": "Bug fix - invoice rounding", "folder": str(worktree), "track": "FIX-1"}]
         self.board_path().write_text(json.dumps(board))
@@ -1524,7 +1553,7 @@ print(json.dumps(answer))
 
         self.assertEqual((cleaned.returncode, cleaned.stdout), (0, "Billing | FIX-1 | cleaned, removed 1 checkout(s)\n"), cleaned.stderr)
         shipped = json.loads((self.state / "agents" / "orchestrate" / "shipped.json").read_text())["items"]
-        self.assertEqual([(item["area"], item["id"], item["pull_requests"]) for item in shipped], [("Billing", "FIX-1", ["example/billing#1 merged"])])
+        self.assertEqual([(item["area"], item["id"], item["done"], item["pull_requests"]) for item in shipped], [("Billing", "FIX-1", "Refunds send one email", ["example/billing#1 merged"])])
         self.assertFalse(worktree.exists())
         self.assertEqual(self.branches(main_checkout), ["main"])
         self.assertEqual((self.board()["tracks"], self.board()["retired"]), ([], []))

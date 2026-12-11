@@ -70,7 +70,7 @@ def stuck_since(track: dict[str, Any]) -> datetime.datetime:
 def waiting_item(track: dict[str, Any], state_name: str, stale_hours: float) -> tuple[str, str] | None:
     said = board.progress(track)
     result = track.get("result") or {}
-    outcome, line = result.get("outcome", ""), result.get("line", "")
+    outcome, line = result.get("outcome", ""), board.cut(result.get("line", ""), board.PROGRESS_LIMITS["needs"])
     title = track.get("title") or track["id"]
 
     if said["needs"]:
@@ -104,12 +104,13 @@ def track_item(area: str, track: dict[str, Any], state_name: str, stale_hours: f
     if waiting:
         return brief_page.NEEDS_USER, brief_page.Item(*waiting, area, pull_requests)
 
-    result = track.get("result") or {}
-    said = board.progress(track)
-    is_finished = result.get("outcome") == "done"
-    done = result.get("line", "") if is_finished else said["done"]
-    steps = (("done", done), *((name, said[name]) for name in ("now", "next")))
-    about = "No update for over " + hours_text(stale_hours) if updated_at(track) < hours_ago(stale_hours) and not is_finished else ""
+    is_finished = (track.get("result") or {}).get("outcome") == "done"
+    is_closed = state_name == sessions.CLOSED
+    said = {**board.progress(track), "done": board.done_text(track)}
+    current = ("done",) if is_finished else ("done", "next") if is_closed else ("done", "now", "next")
+    steps = tuple((name, said[name]) for name in current)
+    quiet = "No update for over " + hours_text(stale_hours) if updated_at(track) < hours_ago(stale_hours) else ""
+    about = "" if is_finished else "Its tab closed" if is_closed else quiet
 
     return brief_page.IN_PROGRESS, brief_page.Item(track.get("title") or track["id"], about, area, pull_requests, steps)
 
@@ -121,7 +122,7 @@ def tab_item(area: str, window: dict[str, Any], state_name: str) -> tuple[str, b
     if state_name in STOPPED:
         return brief_page.NEEDS_USER, brief_page.Item(label, STOPPED[state_name].format(whose="Your tab" if is_users else "Its session"), area)
 
-    return None if is_users else (brief_page.IN_PROGRESS, brief_page.Item(label, area=area))
+    return None if is_users or state_name == sessions.CLOSED else (brief_page.IN_PROGRESS, brief_page.Item(label, area=area))
 
 
 def merged_items(finished: list[dict[str, Any]]) -> list[brief_page.Item]:

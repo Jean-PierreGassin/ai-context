@@ -65,7 +65,7 @@ def finished_pull_requests(track: dict[str, Any]) -> tuple[dict[str, dict[str, A
 def record_finished(area: str, track: dict[str, Any], finished: dict[str, dict[str, Any]]) -> None:
     finished_kept_seconds = datetime.timedelta(days=7).total_seconds()
     kept_after = time.time() - finished_kept_seconds
-    entry = {"at": time.time(), "area": area, "id": track["id"], "title": track.get("title", ""), "done": board.progress(track)["done"], "pull_requests": [reference + " " + details["state"].lower() for reference, details in finished.items()]}
+    entry = {"at": time.time(), "area": area, "id": track["id"], "title": track.get("title", ""), "done": board.done_text(track), "pull_requests": [reference + " " + details["state"].lower() for reference, details in finished.items()]}
     state.JsonStore(board.STATE_NAME, FINISHED_NAME).update(lambda log: log.update(items=[*(item for item in log.get("items", []) if item.get("at", 0) >= kept_after), entry]))
 
 

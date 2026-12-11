@@ -124,6 +124,13 @@ def progress(track: dict[str, Any]) -> dict[str, str]:
     return stored if any(stored.values()) or not track.get("note") else {**stored, **from_note(track["note"])}
 
 
+def done_text(track: dict[str, Any]) -> str:
+    result = track.get("result") or {}
+    reported = cut(result["line"], PROGRESS_LIMITS["needs"]) if result.get("outcome") == "done" else ""
+
+    return progress(track)["done"] or reported
+
+
 def progress_text(track: dict[str, Any]) -> str:
     labels = {"needs": "needs you"}
 
