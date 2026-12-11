@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import fcntl
+import datetime
 import json
 import os
 import pathlib
@@ -469,14 +470,47 @@ class OrchestrateTests(unittest.TestCase):
 
         path, summary = briefed.stdout.splitlines()
         written = pathlib.Path(path).read_text()
-        self.assertEqual((briefed.returncode, summary), (0, "3 waiting on you, 1 stale, 2 in flight, 1 done"), briefed.stderr)
+        self.assertEqual((briefed.returncode, summary), (0, "2 waiting on you, 2 stale, 2 in flight, 1 done, 0 shipped, 0 level changes"), briefed.stderr)
         self.assertTrue(pathlib.Path(path).is_relative_to(self.state))
-        self.assertIn("<li>Billing | FIX-2 | Invoice &lt;rounding&gt; | tests fail on CI</li>", written)
+        self.assertIn("<li>Billing | FIX-2 | Invoice &lt;rounding&gt; | tests fail on CI | stale: the session could not fix it</li>", written)
         self.assertIn("<li>Billing | FIX-6 | Invoice &lt;rounding&gt; | blocked</li>", written)
         self.assertIn("<li>Billing | Bug fix - invoice rounding | blocked | FIX-1</li>", written)
-        self.assertIn("<h2>Stale (1)</h2><ul><li>Billing | FIX-4 | Invoice &lt;rounding&gt;</li></ul>", written)
+        self.assertIn("<li>Billing | FIX-4 | Invoice &lt;rounding&gt; | stale: no update for over 1h</li>", written)
         self.assertIn("<h2>Done (1)</h2><ul><li>Billing | FIX-3 | Invoice &lt;rounding&gt; | closed | tests pass, PR example/billing#3</li></ul>", written)
         self.assertEqual((again.returncode, again.stdout), (3, path + "\n"))
+    def test_the_brief_leaves_out_a_tab_the_user_closed(self) -> None:
+        self.open_tabs()
+        board = self.board()
+        board["windows"][1]["adopted"] = True
+        self.board_path().write_text(json.dumps(board))
+        self.write_scenario({"sessions": [AREA_SESSION], "windows": {"session:area": [{"window_id": "window:first", "label": "Bug fix - invoice rounding", "block_ids": ["block:first"]}]}, "status": {"block:first": ["working"]}})
+
+        briefed = self.run_script("brief.py")
+
+        self.assertNotIn("Feature - row labels", pathlib.Path(briefed.stdout.splitlines()[0]).read_text())
+
+    def test_the_brief_adds_what_shipped_moved_and_came_from_production(self) -> None:
+        self.gate_rules("category invoices L1 example/billing\n")
+        self.run_script("trust.py", "record", "invoices", "corrected", "FIX-7 assumed the fee")
+        orchestrate_state = self.state / "agents" / "orchestrate"
+        (orchestrate_state / "shipped.json").write_text(json.dumps({"items": [{"at": time.time(), "area": "Billing", "id": "FIX-9", "title": "Refund email", "pull_requests": ["example/billing#9 merged"]}, {"at": 0, "area": "Billing", "id": "FIX-1", "title": "Old", "pull_requests": []}]}))
+        (orchestrate_state / "intake").mkdir(parents=True, exist_ok=True)
+        (orchestrate_state / "intake" / "intake-arrivals.json").write_text(json.dumps({"items": [{"at": time.time(), "source": "production", "line": "production | NEW refund job gave up | billing#9"}, {"at": time.time(), "source": "jira", "line": "jira | FIX-10 To Do | Export"}]}))
+        self.run_script("board.py", "track", "Billing", "FIX-8", "--title", "Card fees", "--pr", "example/billing#8")
+        board = self.board()
+        board["tracks"][0]["updated_at"] = datetime.datetime.now().astimezone().strftime("%Y-%m-%dT%H:%M:%S%z")
+        self.board_path().write_text(json.dumps(board))
+        self.write_scenario({"sessions": [], "windows": {}, "status": {}, "pull_requests": {"example/billing#8": {"state": "OPEN", "isDraft": True, "statusCheckRollup": [{"conclusion": "SUCCESS"}], "updatedAt": "2026-01-01T00:00:00Z"}}})
+
+        briefed = self.run_script("brief.py")
+
+        written = pathlib.Path(briefed.stdout.splitlines()[0]).read_text()
+        self.assertEqual(briefed.stdout.splitlines()[1], "0 waiting on you, 1 stale, 0 in flight, 0 done, 1 shipped, 1 level changes, 1 production", briefed.stderr)
+        self.assertIn("<li>Billing | FIX-8 | Card fees | example/billing#8 | stale: a green Draft with no decision for over a day</li>", written)
+        self.assertIn("<h2>Shipped (1)</h2><ul><li>Billing | FIX-9 | Refund email | example/billing#9 merged</li></ul>", written)
+        self.assertIn("<h2>Level changes (1)</h2><ul><li>invoices L1 -&gt; L2: corrected: FIX-7 assumed the fee</li></ul>", written)
+        self.assertIn("<h2>Production (1)</h2><ul><li>production | NEW refund job gave up | billing#9</li></ul>", written)
+
     def intake_sources(self, jira: object, github: object) -> None:
         (self.config / "agents" / "orchestrate").write_text(
             "teardown /work/* echo it's gone\n"
@@ -1059,6 +1093,8 @@ class OrchestrateTests(unittest.TestCase):
         cleaned = self.run_script("cleanup.py", "clean")
 
         self.assertEqual((cleaned.returncode, cleaned.stdout), (0, "Billing | FIX-1 | cleaned, removed 1 checkout(s)\n"), cleaned.stderr)
+        shipped = json.loads((self.state / "agents" / "orchestrate" / "shipped.json").read_text())["items"]
+        self.assertEqual([(item["area"], item["id"], item["pull_requests"]) for item in shipped], [("Billing", "FIX-1", ["example/billing#1 merged"])])
         self.assertFalse(worktree.exists())
         self.assertEqual(self.branches(main_checkout), ["main"])
         self.assertEqual((self.board()["tracks"], self.board()["retired"]), ([], []))
