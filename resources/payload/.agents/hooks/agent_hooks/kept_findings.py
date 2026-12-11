@@ -120,10 +120,21 @@ def listed(message: str) -> dict[str, str]:
 
         location = LISTED_LOCATION.match(line) if is_listing else None
 
-        if location and location["reason"].strip():
+        if location and location["reason"].strip() and not cites_existing_code(location["reason"]):
             reasons[location["location"]] = location["reason"].strip()
 
     return reasons
+
+
+def cites_existing_code(reason: str) -> bool:
+    existing_code = (
+        r"\bhouse (?:pattern|style|convention)"
+        r"|\bexisting (?:code|pattern|style|convention)"
+        r"|\b(?:codebase|repo(?:sitory)?)(?:'s)? (?:pattern|style|convention)"
+        r"|\b(?:matches|follows|mirrors|same as|consistent with) (?:the )?(?:existing|surrounding|nearby|neighbouring|neighboring|other|sibling)\b"
+    )
+
+    return bool(re.search(existing_code, reason, re.IGNORECASE))
 
 
 def names_location(listed_location: str, location: str) -> bool:
@@ -163,6 +174,7 @@ def handoff_report(findings: list[dict[str, Any]]) -> str:
     return (
         "Your reply hands off the work while these style findings are still in the code. Fix each, or "
         + HOW_TO_KEEP
+        + ". Existing code or a house pattern is not a reason: the user's rules beat existing code"
         + ":\n- "
         + "\n- ".join(entry["location"] + " " + entry["rule"] for entry in findings)
     )
