@@ -3,10 +3,14 @@ from __future__ import annotations
 
 import importlib
 import json
+import os
 import pathlib
 import shlex
+import signal
 import subprocess
 import sys
+import time
+from dataclasses import dataclass
 from typing import Any
 
 INSTALL_ROOT_DEPTH = 4
@@ -23,10 +27,22 @@ INTAKE_KEYWORD = "intake"
 SEEN_NAME = "intake-seen"
 COMMAND_TIMEOUT_SECONDS = 60
 GITHUB_PAGE_SIZE = "100"
-SOURCE_ARGUMENT_COUNTS = {"jira": 2, "github": 1}
-SOURCE_USAGE = "intake lines are `intake jira <browse url> <jql>` or `intake github <search>`"
+READS_NAME = "intake-reads"
+ARRIVALS_NAME = "intake-arrivals"
+ARRIVALS_KEPT_SECONDS = 7 * 24 * 60 * 60
+COMMAND_KIND = "command"
+SECONDS_PER_MINUTE = 60
+RUN_LIMIT_MINUTES = 60
+SOURCE_ARGUMENT_COUNTS = {"jira": 2, "github": 1, COMMAND_KIND: 3}
+SOURCE_USAGE = "intake lines are `intake jira <browse url> <jql>`, `intake github <search>` or `intake command <name> <every minutes> '<command>'`"
 USAGE = "usage: intake.py"
 USAGE_STATUS = 2
+
+
+@dataclass(frozen=True)
+class Reading:
+    items: list[tuple[str, str]] | None
+    problem: str = ""
 
 
 def run_json(command: list[str]) -> Any:
@@ -69,6 +85,100 @@ def github_items(query: str) -> list[tuple[str, str]] | None:
     return [("github:" + item["html_url"], board.SEPARATOR.join(["github", item.get("title", ""), item["html_url"]])) for item in found["items"] if item.get("html_url")]
 
 
+def intake_directory() -> pathlib.Path:
+    return locations.state_directory(board.STATE_NAME) / "intake"
+
+
+def run_directory(name: str) -> pathlib.Path:
+    return intake_directory() / "runs" / board.area_slug(name)
+
+
+def start_command(directory: pathlib.Path, command: str) -> None:
+    directory.mkdir(parents=True, exist_ok=True)
+
+    for leftover in ("status", "out", "err"):
+        (directory / leftover).unlink(missing_ok=True)
+
+    (directory / "started-at").write_text(str(time.time()))
+    output, errors, status = (shlex.quote(str(directory / name)) for name in ("out", "err", "status"))
+    script = "(" + command + ") > " + output + " 2> " + errors + "; echo $? > " + status + ".tmp && mv " + status + ".tmp " + status
+    started = subprocess.Popen(["sh", "-c", script], cwd=pathlib.Path.home(), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    (directory / "running").write_text(str(started.pid))
+
+
+def is_our_run(directory: pathlib.Path, process_id: str) -> bool:
+    if not process_id.isdigit():
+        return False
+
+    listed = subprocess.run(["ps", "-ww", "-o", "command=", "-p", process_id], capture_output=True, text=True, stdin=subprocess.DEVNULL, check=False)
+
+    return listed.returncode == 0 and str(directory) in listed.stdout
+
+
+def stop_run(process_id: str) -> None:
+    try:
+        os.killpg(int(process_id), signal.SIGTERM)
+    except ProcessLookupError:
+        pass
+
+
+def finished_reading(name: str, directory: pathlib.Path) -> Reading:
+    files = {file_name: directory / file_name for file_name in ("status", "out", "err", "running")}
+    status, output, errors = (files[file_name].read_text(errors="replace") if files[file_name].exists() else "" for file_name in ("status", "out", "err"))
+
+    for path in files.values():
+        path.unlink(missing_ok=True)
+
+    if status.strip() != "0":
+        reason = ([line.strip() for line in errors.splitlines() if line.strip()] or ["exit " + status.strip()])[-1]
+        return Reading(None, "could not read " + name + ": " + reason)
+
+    lines = dict.fromkeys(line.strip() for line in output.splitlines() if line.strip())
+
+    return Reading([(line, board.SEPARATOR.join([name, line])) for line in lines])
+
+
+def ended_run_problem(directory: pathlib.Path) -> str:
+    running = directory / "running"
+    process_id = running.read_text().strip()
+
+    if not is_our_run(directory, process_id):
+        return "its last run stopped without finishing"
+
+    if time.time() - float((directory / "started-at").read_text() or 0) < RUN_LIMIT_MINUTES * SECONDS_PER_MINUTE:
+        return ""
+
+    stop_run(process_id)
+
+    return "its last run took over " + str(RUN_LIMIT_MINUTES) + " minutes, so it was stopped"
+
+
+def command_reading(name: str, every_minutes: str, command: str) -> Reading:
+    directory = run_directory(name)
+
+    if (directory / "status").exists():
+        return finished_reading(name, directory)
+
+    if (directory / "running").exists():
+        problem = ended_run_problem(directory)
+
+        if (directory / "status").exists():
+            return finished_reading(name, directory)
+
+        if not problem:
+            return Reading(None)
+
+        start_command(directory, command)
+        return Reading(None, "could not read " + name + ": " + problem)
+
+    started = directory / "started-at"
+
+    if not started.exists() or time.time() - float(started.read_text() or 0) >= int(every_minutes) * SECONDS_PER_MINUTE:
+        start_command(directory, command)
+
+    return Reading(None)
+
+
 def words_of(line: str) -> list[str]:
     try:
         return shlex.split(line, comments=True)
@@ -76,25 +186,61 @@ def words_of(line: str) -> list[str]:
         return []
 
 
+def repeated_names(parsed: list[tuple[int, list[str]]]) -> dict[int, str]:
+    command_lines = [(number, words[1]) for number, words in parsed if well_formed(words) and words[0] == COMMAND_KIND]
+
+    return {number: name for index, (number, name) in enumerate(command_lines) if board.area_slug(name) in {board.area_slug(earlier) for _, earlier in command_lines[:index]}}
+
+
 def sources() -> tuple[list[tuple[str, list[str]]], list[str]]:
     numbered = [(number, line) for number, line in enumerate(locations.config_lines(board.STATE_NAME), start=1) if line.split(maxsplit=1)[:1] == [INTAKE_KEYWORD]]
     parsed = [(number, words_of(line)[1:]) for number, line in numbered]
-    valid = [(words[0], words[1:]) for _, words in parsed if words and SOURCE_ARGUMENT_COUNTS.get(words[0]) == len(words) - 1]
-    invalid = ["line " + str(number) + ": " + SOURCE_USAGE for number, words in parsed if not words or SOURCE_ARGUMENT_COUNTS.get(words[0]) != len(words) - 1]
+    repeated = repeated_names(parsed)
+    valid = [(words[0], words[1:]) for number, words in parsed if well_formed(words) and number not in repeated]
+    invalid = ["line " + str(number) + ": " + SOURCE_USAGE for number, words in parsed if not well_formed(words)]
+    invalid += ["line " + str(number) + ": command source " + name + " is already named on an earlier line" for number, name in repeated.items()]
 
     return valid, invalid
 
 
-def fetch(kind: str, arguments: list[str]) -> list[tuple[str, str]] | None:
-    return jira_items(*arguments) if kind == "jira" else github_items(*arguments)
+def well_formed(words: list[str]) -> bool:
+    if not words or SOURCE_ARGUMENT_COUNTS.get(words[0]) != len(words) - 1:
+        return False
+
+    return words[0] != COMMAND_KIND or words[2].isdigit()
+
+
+def fetch(kind: str, arguments: list[str]) -> Reading:
+    if kind == COMMAND_KIND:
+        return command_reading(*arguments)
+
+    items = jira_items(*arguments) if kind == "jira" else github_items(*arguments)
+
+    return Reading(items, "" if items is not None else "could not read " + source_key(kind, arguments))
 
 
 def source_key(kind: str, arguments: list[str]) -> str:
-    return " ".join([kind, *arguments])
+    return " ".join([kind, *(arguments[:1] if kind == COMMAND_KIND else arguments)])
 
 
-def take_arrivals(seen: dict[str, Any], read: dict[str, list[tuple[str, str]]], configured_keys: set[str]) -> list[str]:
-    arrivals = [line for key, items in read.items() if isinstance(seen.get(key), list) for identity, line in items if identity not in seen[key]]
+def source_name(kind: str, arguments: list[str]) -> str:
+    return arguments[0] if kind == COMMAND_KIND else kind
+
+
+def record_reads(reads: dict[str, Any], names: dict[str, str], read_keys: set[str]) -> None:
+    for key in set(reads) - set(names):
+        del reads[key]
+
+    reads.update({key: {"source": names[key], "read_at": time.time()} for key in read_keys})
+
+
+def record_arrivals(log: dict[str, Any], arrivals: list[tuple[str, str]]) -> None:
+    kept_after = time.time() - ARRIVALS_KEPT_SECONDS
+    log["items"] = [*(item for item in log.get("items", []) if item.get("at", 0) >= kept_after), *({"at": time.time(), "source": source, "line": line} for source, line in arrivals)]
+
+
+def take_arrivals(seen: dict[str, Any], read: dict[str, list[tuple[str, str]]], configured_keys: set[str]) -> list[tuple[str, str]]:
+    arrivals = [(key, line) for key, items in read.items() if isinstance(seen.get(key), list) for identity, line in items if identity not in seen[key]]
 
     for key in set(seen) - configured_keys:
         del seen[key]
@@ -115,14 +261,15 @@ def main(arguments: list[str]) -> int:
         print("intake: no intake lines in " + str(locations.config_file(board.STATE_NAME)) + "; " + SOURCE_USAGE, file=sys.stderr)
         return 1
 
+    names = {source_key(kind, source_arguments): source_name(kind, source_arguments) for kind, source_arguments in configured}
     fetched = {source_key(kind, source_arguments): fetch(kind, source_arguments) for kind, source_arguments in configured}
-    failed = ["could not read " + key for key, items in fetched.items() if items is None]
-    read = {key: items for key, items in fetched.items() if items is not None}
-    seen_store = state.JsonStore(board.STATE_NAME, SEEN_NAME, locations.state_directory(board.STATE_NAME) / "intake")
-    fresh = seen_store.update(lambda seen: take_arrivals(seen, read, set(fetched)))
-    problems = [*invalid, *failed]
+    read = {key: reading.items for key, reading in fetched.items() if reading.items is not None}
+    fresh = list(dict.fromkeys(state.JsonStore(board.STATE_NAME, SEEN_NAME, intake_directory()).update(lambda seen: take_arrivals(seen, read, set(fetched)))))
+    state.JsonStore(board.STATE_NAME, READS_NAME, intake_directory()).update(lambda reads: record_reads(reads, names, set(read)))
+    state.JsonStore(board.STATE_NAME, ARRIVALS_NAME, intake_directory()).update(lambda log: record_arrivals(log, [(names[key], line) for key, line in fresh]))
+    problems = [*invalid, *(reading.problem for reading in fetched.values() if reading.problem)]
 
-    print(*dict.fromkeys(fresh), sep="\n", end="\n" if fresh else "")
+    print(*(line for _, line in fresh), sep="\n", end="\n" if fresh else "")
     print(*("intake: " + problem for problem in problems), sep="\n", end="\n" if problems else "", file=sys.stderr)
 
     return 1 if problems else 0
