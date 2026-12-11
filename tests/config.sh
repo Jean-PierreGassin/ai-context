@@ -71,13 +71,13 @@ jq -e '[.hooks.Stop[].hooks[].command | select(test("play-sound"))] | length == 
 jq -e '[.hooks.Stop[].hooks[].command | select(test("verify-changes"))] | length == 1' "$target" >/dev/null
 
 # shellcheck disable=SC2016 # the fixture contains literal $CLAUDE_PROJECT_DIR text
-printf '%s\n' '{"autoCompactEnabled":false,"effortLevel":"medium","env":{"MY_TOOL_HOME":"/opt/mine"},"hooks":{"Stop":[{"matcher":"","hooks":[
+printf '%s\n' '{"autoCompactEnabled":false,"effortLevel":"high","env":{"MY_TOOL_HOME":"/opt/mine"},"hooks":{"Stop":[{"matcher":"","hooks":[
   {"type":"command","command":"sh \"$CLAUDE_PROJECT_DIR/.agents/hooks/context-handoff.sh\"","timeout":10}]}]}}' >"$target"
 merge_json_file "$repository_root/resources/payload/.claude/settings.json" "$target" '.claude/settings.json'
 jq -e '.autoCompactEnabled == true and .autoCompactWindow == 400000' "$target" >/dev/null
 jq -e '[.hooks[][].hooks[].command | select(test("context-handoff"))] | length == 0' "$target" >/dev/null
 jq -e '.permissions.allow | index("Bash(git push:*)") != null' "$target" >/dev/null
-jq -e '.model == "opus" and .effortLevel == "high"' "$target" >/dev/null
+jq -e '.model == "opus" and .effortLevel == "medium"' "$target" >/dev/null
 jq -e '.disableAgentView == true' "$target" >/dev/null
 jq -e '.env.MY_TOOL_HOME == "/opt/mine"' "$target" >/dev/null
 
