@@ -489,11 +489,21 @@ expect 'a handoff reply that leaves a finding unlisted blocks' '"decision": "blo
 expect 'a listed location that only shares a file name suffix does not count' '"decision": "block".*kept.ts:2 comment' "$(kept_turn 'Done.\n\nKept findings:\n- `ept.ts:2`: the vendor contract needs the note')"
 expect 'a handoff reply that lists the kept finding passes' '^$' "$(kept_turn 'Done.\n\n**Kept findings**\n- `kept.ts:2` comment: the vendor contract needs the note')"
 expect 'the kept finding is recorded with its rule and reason' '"location": "kept.ts:2".*"rule": "comment.*"reason": "comment: the vendor contract needs the note"' "$(cat "$kept_state")"
-expect 'a later handoff reply must list it again' '"decision": "block".*kept.ts:2 comment.*the vendor contract needs the note' "$(kept_turn 'All set.')"
+expect 'a later handoff reply is not asked again for a kept finding' '^$' "$(kept_turn 'All set.')"
+kept_edit kept.ts 'export const ready = true;\n// the vendor rounds down\n// the vendor rounds down\n' >/dev/null
+expect 'a copy of a kept line is asked for at the copy' '"decision": "block".*kept.ts:3 comment' "$(kept_turn 'Done.')"
+expect 'listing the copy keeps both' '^$' "$(kept_turn 'Done.\n\nKept findings:\n- `kept.ts:3` comment: the vendor contract needs the note')"
+expect 'both kept copies are not asked again' '^$' "$(kept_turn 'All set.')"
+kept_edit kept.ts 'export const ready = true;\n// the vendor rounds down always\n' >/dev/null
+expect 'a kept line whose text changes is asked for again' '"decision": "block".*kept.ts:2 comment' "$(kept_turn 'Done.')"
+kept_edit kept.ts 'export const ready = true;\n// the vendor rounds down\n// a second note\n' >/dev/null
+expect 'a new finding beside a kept one is asked for on its own' '"decision": "block".*kept.ts:3 comment' "$(kept_turn 'Done.')"
 kept_edit kept.ts 'export const ready = true;\n' >/dev/null
 expect 'a fixed finding is no longer asked for' '^$' "$(kept_turn 'Done.')"
+expect 'a fixed finding is dropped from the record' '^0$' "$(grep -c 'rounds down' "$kept_state" || true)"
 kept_edit kept.ts 'export const ready = true;\n// the vendor rounds up\n' >/dev/null
 expect 'a new finding listed as kept passes' '^$' "$(kept_turn 'Done.\n\nKept findings:\n- `kept.ts:2` comment: the vendor contract needs the note')"
+kept_edit kept.ts 'export const ready = true;\n// the vendor rounds up\n// an unlisted note\n' >/dev/null
 printf 'export const ready = true;\n' >"$kept_project/kept.ts"
 expect 'a recorded finding whose line is gone never blocks' '^$' "$(kept_turn 'All set.')"
 kept_edit kept.ts 'export const ready = true;\n' >/dev/null
