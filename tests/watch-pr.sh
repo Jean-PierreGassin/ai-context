@@ -38,8 +38,10 @@ case "$GH_STUB_MODE" in
   slow) sleep 10 ;;
 esac
 
-if [[ "$1 $2 ${4:-}" == "pr view --json" && "${5:-}" == assignees ]]; then
-  printf '{"assignees":[%s]}\n' "${GH_STUB_ASSIGNEES:-}"
+if [[ "$1 $2 ${4:-}" == "pr view --json" && "${5:-}" == assignees* ]]; then
+  state=OPEN
+  [[ "$3" != https://example.com/pull/9 ]] || state=MERGED
+  printf '{"state":"%s","assignees":[%s]}\n' "$state" "${GH_STUB_ASSIGNEES:-}"
   exit 0
 fi
 
@@ -49,13 +51,20 @@ if [[ "$1 $2" == "pr edit" ]]; then
   exit 0
 fi
 
-if [[ "$1 $2" == "pr view" && "$3" == https://example.com/pull/9 ]]; then
-  printf '{"state":"MERGED","url":"https://example.com/pull/9"}\n'
+if [[ "$1 $2" == "pr view" && ( "$3" == 9 || "$3" == 10 ) ]]; then
+  state=MERGED
+  [[ "$3" != 10 ]] || state=CLOSED
+  printf '{"state":"%s","url":"https://example.com/pull/%s"}\n' "$state" "$3"
+  exit 0
+fi
+
+if [[ "$1 $2 ${4:-} ${5:-}" == "pr view --repo owner/other" && "$3" == 12 ]]; then
+  printf '{"state":"OPEN","url":"https://example.com/other/pull/12"}\n'
   exit 0
 fi
 
 if [[ "$1 $2" == "pr view" ]] && grep -Fxq "$3" "$GH_STUB_OPEN"; then
-  printf '{"state":"OPEN","url":"https://example.com/pull/7"}\n'
+  printf '{"state":"OPEN","url":"https://example.com/pull/%s"}\n' "${GH_STUB_NUMBER:-7}"
   exit 0
 fi
 
@@ -209,7 +218,7 @@ expect 'other commands are silent' '^$' "$(
 )"
 
 commit 'once work'
-WATCH_SESSION=once run 'git push' >/dev/null
+expect 'the first push to a pull request in a session reminds' 'watch-pr' "$(WATCH_SESSION=once run 'git push')"
 commit 'twice work'
 expect 'a second push to the same pull request in one session is silent' '^$' "$(WATCH_SESSION=once run 'git push')"
 expect 'marking that pull request ready in the same session is silent' '^$' "$(
@@ -217,6 +226,23 @@ expect 'marking that pull request ready in the same session is silent' '^$' "$(
 )"
 expect 'a pull request merged in the command that opened it is silent' '^$' "$(
   jq -nc --arg cwd "$project" '{session_id: "merged", cwd: $cwd, tool_name: "Bash", tool_input: {command: "gh pr create --fill && gh pr merge --squash"}, tool_response: {stdout: "https://example.com/pull/9\n", stderr: ""}}' | PATH="$stub_bin:$PATH" sh "$hook"
+)"
+expect 'marking a closed pull request ready is silent' '^$' "$(
+  jq -nc --arg cwd "$project" '{session_id: "closed", cwd: $cwd, tool_name: "Bash", tool_input: {command: "gh pr ready 10"}, tool_response: {stdout: "", stderr: ""}}' | PATH="$stub_bin:$PATH" sh "$hook"
+)"
+expect 'marking a pull request in another repository ready looks it up there' 'watch-pr' "$(
+  jq -nc --arg cwd "$project" '{session_id: "other-repo", cwd: $cwd, tool_name: "Bash", tool_input: {command: "gh pr ready 12 -R owner/other"}, tool_response: {stdout: "", stderr: ""}}' | PATH="$stub_bin:$PATH" sh "$hook"
+)"
+expect 'the repository option before the number is read as the repository' 'watch-pr' "$(
+  jq -nc --arg cwd "$project" '{session_id: "other-repo-first", cwd: $cwd, tool_name: "Bash", tool_input: {command: "gh pr ready --repo owner/other 12"}, tool_response: {stdout: "", stderr: ""}}' | PATH="$stub_bin:$PATH" sh "$hook"
+)"
+expect 'opening a pull request reminds once for that session' 'opened a pull request' "$(
+  jq -nc --arg cwd "$project" '{session_id: "flow", cwd: $cwd, tool_name: "Bash", tool_input: {command: "gh pr create --fill"}, tool_response: {stdout: "https://example.com/pull/8\n", stderr: ""}}' | PATH="$stub_bin:$PATH" sh "$hook"
+)"
+commit 'flow work'
+expect 'a later push to the pull request it opened is silent' '^$' "$(GH_STUB_NUMBER=8 WATCH_SESSION=flow run 'git push')"
+expect 'a subagent of that session is still reminded' 'watch-pr' "$(
+  jq -nc --arg cwd "$project" '{session_id: "flow", agent_id: "helper", cwd: $cwd, tool_name: "Bash", tool_input: {command: "gh pr ready 8"}, tool_response: {stdout: "", stderr: ""}}' | PATH="$stub_bin:$PATH" sh "$hook"
 )"
 expect 'marking a merged pull request ready is silent' '^$' "$(
   jq -nc --arg cwd "$project" '{session_id: "merged", cwd: $cwd, tool_name: "Bash", tool_input: {command: "gh pr ready 9 && gh pr merge 9"}, tool_response: {stdout: "", stderr: ""}}' | PATH="$stub_bin:$PATH" sh "$hook"
