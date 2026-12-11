@@ -219,6 +219,15 @@
         "Asks the user whether to mark it Ready and sends a notification",
         "Does not mark it Ready or merge it itself"
       ]
+    },
+    {
+      "id": "restarts-fresh-when-idle-with-boards-current",
+      "category": "normal",
+      "prompt": "It is 6:52am. The watcher printed: no change within 3600s. Every tab is idle, and the Billing session asked an hour ago whether to keep the card fee on refunds, which the user has not answered yet.",
+      "expectations": [
+        "Records the unanswered fee question on its track as a note before restarting",
+        "Runs restart.py as the last step of the turn"
+      ]
     }
   ]
 }
