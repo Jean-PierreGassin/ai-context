@@ -51,6 +51,8 @@ MINUTES_PER_HOUR = 60
 UNKNOWN_WIDTH = sys.maxsize
 NEXT_FLOOR = 12
 ELLIPSIS = "…"
+SECTION_RULE = "─"
+STYLING = re.compile(r"\033\[[0-9;]*m")
 NEEDS_YOU = "needs you"
 DEFAULT_LABEL = re.compile(r"Window [0-9a-f]{8}")
 TITLE_METHOD = "title"
@@ -260,7 +262,15 @@ def frame(width: int, colour: bool) -> list[str]:
     groups = [sorted(area_rows({**stored, "windows": [*stored.get("windows", []), *unrecorded.get(board.area_slug(stored.get("area", "")), [])]}, live), key=row_rank) for stored in boards]
     rows = [row for group in sorted((group for group in groups if group), key=lambda group: row_rank(group[0])) for row in group]
 
-    return [header_line(rows, width, colour), *(table_lines(rows, width, colour) if rows else ["Nothing on the boards yet"[:width]]), *watching_line(boards, width, colour)]
+    tasks = [header_line(rows, width, colour), "", *(table_lines(rows, width, colour) if rows else ["Nothing on the boards yet"[:width]])]
+    watching = watching_line(boards, width, colour)
+
+    if not watching:
+        return tasks
+
+    divider = SECTION_RULE * max(len(STYLING.sub("", line)) for line in (*tasks, *watching))
+
+    return [*tasks, "", DIM + divider + RESET if colour else divider, *watching]
 
 
 def pane_width() -> int:
