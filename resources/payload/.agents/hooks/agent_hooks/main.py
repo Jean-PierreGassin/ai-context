@@ -10,6 +10,7 @@ HOOK_MODULES = {
     "block-no-verify": "agent_hooks.block_no_verify",
     "block-rex-new": "agent_hooks.block_rex_new",
     "block-sed-in-place": "agent_hooks.block_sed_in_place",
+    "block-shell-edits": "agent_hooks.block_shell_edits",
     "broad-delete": "agent_hooks.broad_delete",
     "explain-tool-errors": "agent_hooks.explain_tool_errors",
     "keep-cwd": "agent_hooks.keep_cwd",
