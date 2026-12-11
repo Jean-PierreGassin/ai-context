@@ -1498,6 +1498,58 @@ print(json.dumps(answer))
         self.assertEqual((unlisted.returncode, unlisted.stdout), (1, "Billing | FIX-1 needs you:\n  " + str(worktree) + ": rex could not list the open tabs\n"), unlisted.stderr)
         self.assertTrue(worktree.exists())
 
+    def finished_track_tab(self) -> tuple[dict, pathlib.Path]:
+        _, worktree, head = self.merged_worktree("fix-1")
+        scenario = self.idle_tabs_with_worktree(worktree)
+        board = self.board()
+        board["windows"][0]["folder"] = str(worktree)
+        self.board_path().write_text(json.dumps(board))
+        scenario["status"]["block:second"] = ["working"]
+        scenario["folders"] = {"block:first": str(worktree), "block:second": str(self.repository)}
+        scenario["pull_requests"] = {"example/billing#4": {"state": "MERGED", "headRefOid": head}}
+        self.write_scenario(scenario)
+
+        return scenario, worktree
+
+    def test_clean_closes_a_finished_tracks_idle_tab_while_another_tab_works(self) -> None:
+        _, worktree = self.finished_track_tab()
+
+        cleaned = self.run_script("cleanup.py", "clean")
+
+        self.assertEqual((cleaned.returncode, cleaned.stdout), (0, "Billing | FIX-1 | cleaned, closed 1 tab, removed 1 checkout(s)\n"), cleaned.stderr)
+        self.assertEqual(re.findall(r"window close .*", self.calls.read_text()), ["window close -s session:area window:first"])
+        self.assertEqual([window["label"] for window in self.board()["windows"]], ["Feature - row labels"])
+        self.assertEqual((self.board()["tracks"], worktree.exists()), ([], False))
+
+    def test_clean_keeps_a_finished_tracks_tab_it_cannot_prove_idle_or_safe(self) -> None:
+        tab_worktree = self.root / "checkouts" / "billing-tab"
+        self.git(self.pushed_checkout("billing-main"), "worktree", "add", "-q", "-b", "tab-work", str(tab_worktree))
+        self.git(tab_worktree, "commit", "-q", "--allow-empty", "-m", "local only")
+        scenario, worktree = self.finished_track_tab()
+        in_checkout = "  " + str(worktree) + ": tab Bug fix - invoice rounding is still open there\n"
+        cases = (
+            ("busy in its worktree", worktree, ["working"], False, "  Bug fix - invoice rounding: working\n" + in_checkout),
+            ("busy elsewhere", self.repository, ["working"], False, "  Bug fix - invoice rounding: working\n"),
+            ("unreadable", worktree, None, False, "  Bug fix - invoice rounding: unknown\n" + in_checkout),
+            ("local-only work", tab_worktree.resolve(), ["idle"], False, "  " + str(tab_worktree.resolve()) + ": commits on no remote\n"),
+            ("the user's", worktree, ["idle"], True, in_checkout),
+        )
+
+        for name, folder, states, adopted, reasons in cases:
+            board = self.board()
+            board["windows"][0].update(folder=str(folder), adopted=adopted)
+            self.board_path().write_text(json.dumps(board))
+            status = {"block:second": ["working"], **({"block:first": states} if states else {})}
+            self.write_scenario({**scenario, "status": status, "folders": {**scenario["folders"], "block:first": str(folder)}})
+
+            kept = self.run_script("cleanup.py", "clean")
+
+            self.assertEqual((kept.returncode, kept.stdout), (1, "Billing | FIX-1 needs you:\n" + reasons), name + ": " + kept.stderr)
+
+        self.assertNotIn("window close", self.calls.read_text())
+        self.assertEqual([window["label"] for window in self.board()["windows"]], ["Bug fix - invoice rounding", "Feature - row labels"])
+        self.assertEqual(([track["id"] for track in self.board()["tracks"]], worktree.exists()), (["FIX-1"], True))
+
     def test_strays_leaves_out_worktrees_an_open_tab_works_in(self) -> None:
         main_checkout, owned, _ = self.merged_worktree("fix-1")
         in_use = self.root / "checkouts" / "spike"
