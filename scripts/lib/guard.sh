@@ -12,7 +12,7 @@ place_public_repo_guard() {
     record_failure "not a git repository: $repository"
     return 0
   fi
-  visibility="$(sh "$payload_root/.agents/hooks/public-repo-guard.sh" visibility "$repository")"
+  visibility="$(sh "$payload_root/.agents/hooks/public-repo-guard.sh" visibility "$repository" </dev/null)"
   case "$visibility" in
     private | internal)
       record_skip "no pre-push guard for $repository: its origin is $visibility"

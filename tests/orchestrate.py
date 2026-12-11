@@ -1988,6 +1988,13 @@ print(json.dumps(answer))
         self.assertEqual(early, [])
         self.assertEqual(self.sends_after(4), ["send -b block:own /clear", "send-key -b block:own enter", "send -b block:own Start the orchestrator", "send-key -b block:own enter"])
 
+    def test_restart_starts_again_with_the_command_that_keeps_the_orchestrator_name(self) -> None:
+        self.write_scenario({"sessions": [], "windows": {}, "status": {"block:own": ["idle"]}})
+
+        self.restart()
+
+        self.assertRegex(self.sends_after(4)[2], "^send -b block:own /orchestrate ")
+
     def test_restart_waits_for_the_agent_itself_and_ignores_its_background_tasks(self) -> None:
         self.write_scenario({"sessions": [], "windows": {}, "status": {"block:own": ["working", "working"]}, "messages": {"block:own": "1 shell still running"}})
 

@@ -82,6 +82,15 @@ install_global() {
   "$repository_root/scripts/install.sh" global "$HOME" false "$1" false false 2>&1
 }
 
+waiting_repository="$(make_repository waiting open)"
+mkfifo "$temporary_root/open-input"
+sleep 10 >"$temporary_root/open-input" &
+input_holder=$!
+enable "$waiting_repository" <"$temporary_root/open-input" >/dev/null
+expect 'enabling does not wait for input nobody types' 'answered' "$(kill "$input_holder" 2>/dev/null && printf answered || printf 'waited for input')"
+wait "$input_holder" 2>/dev/null || true
+rm "$guarded"
+
 open_repository="$(make_repository first open)"
 expect 'enabling a public repository places the hook' 'pre-push' "$(enable "$open_repository")"
 expect 'the repository is listed once' '^1$' "$(grep -cFx "$open_repository" "$guarded")"
