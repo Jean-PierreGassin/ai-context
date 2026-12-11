@@ -142,6 +142,9 @@ elif arguments[0] in ("send", "send-key"):
     if arguments[0] in scenario.get("refuse", []):
         sys.stderr.write("rex refused to type\n")
         sys.exit(1)
+    if arguments[-1] == "/clear" and "screen_after_clear" in scenario:
+        scenario.setdefault("screens", {})[option("-b")] = scenario.pop("screen_after_clear")
+        scenario_path.write_text(json.dumps(scenario))
 elif arguments[0] == "capture":
     print(scenario.get("screens", {}).get(option("-b"), ""))
 elif arguments[:2] == ["block", "call"] and arguments[-1] == "title":
@@ -1355,11 +1358,27 @@ class OrchestrateTests(unittest.TestCase):
         self.assertEqual(early, [])
         self.assertEqual(self.sends_after(4), ["send -b block:own /clear", "send-key -b block:own enter", "send -b block:own Start the orchestrator", "send-key -b block:own enter"])
 
-    def test_restart_counts_a_turn_as_ended_while_only_background_shells_run(self) -> None:
+    def test_restart_waits_for_the_agent_itself_and_ignores_its_background_tasks(self) -> None:
         self.write_scenario({"sessions": [], "windows": {}, "status": {"block:own": ["working", "working"]}, "messages": {"block:own": "1 shell still running"}})
 
         self.restart()
+        time.sleep(0.5)
+        early = self.sends_after(0)
+        self.write_scenario({"sessions": [], "windows": {}, "status": {"block:own": ["idle", "working"]}})
 
+        self.assertEqual(early, [])
+        self.assertEqual(len(self.sends_after(4)), 4)
+
+    def test_restart_holds_the_start_prompt_while_the_user_types_after_the_clear(self) -> None:
+        self.write_scenario({"sessions": [], "windows": {}, "status": {"block:own": ["idle"]}, "screen_after_clear": "\u276f\u00a0wait\n"})
+
+        self.restart()
+        cleared = self.sends_after(2)
+        time.sleep(0.5)
+        held = self.sends_after(2)
+        self.write_scenario({"sessions": [], "windows": {}, "status": {"block:own": ["idle"]}})
+
+        self.assertEqual((cleared, held), (["send -b block:own /clear", "send-key -b block:own enter"],) * 2)
         self.assertEqual(len(self.sends_after(4)), 4)
 
     def test_restart_waits_while_the_user_has_a_draft_and_ignores_the_dim_suggestion(self) -> None:

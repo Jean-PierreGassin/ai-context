@@ -29,7 +29,6 @@ DEFAULT_POLL_SECONDS = 2.0
 DEFAULT_SETTLE_SECONDS = 5.0
 PROMPT_MARK = "\u276f"
 DIM_TEXT = re.compile(r"\x1b\[2m.*?(\x1b\[0m|$)")
-SHELLS_LEFT_RUNNING = re.compile(r"^\d+ shells? still running$")
 ESCAPE = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 
 
@@ -44,9 +43,10 @@ def draft_typed(block: str) -> bool:
     if not prompt_lines:
         return False
 
-    typed = ESCAPE.sub("", DIM_TEXT.sub("", prompt_lines[-1].split(PROMPT_MARK, 1)[1]))
+    after_mark = prompt_lines[-1].split(PROMPT_MARK, 1)[1]
+    undimmed = DIM_TEXT.sub("", after_mark)
 
-    return bool(typed.strip())
+    return bool(ESCAPE.sub("", undimmed).strip())
 
 
 def agent_idle(block: str) -> bool:
@@ -55,9 +55,7 @@ def agent_idle(block: str) -> bool:
     if not records:
         return False
 
-    agent = records[0]
-
-    return agent.get("state") in TURN_ENDED_STATES or bool(SHELLS_LEFT_RUNNING.match(str(agent.get("msg") or "")))
+    return records[0].get("state") in TURN_ENDED_STATES
 
 
 def turn_ended(block: str, poll_seconds: float) -> bool:
@@ -92,6 +90,10 @@ def restart_when_idle(block: str, prompt: str, poll_seconds: float, settle_secon
         return 1
 
     time.sleep(settle_seconds)
+
+    if not turn_ended(block, poll_seconds):
+        print("restart: cleared " + block + " but the user kept a draft there for 30 minutes, so it got no start prompt", file=sys.stderr)
+        return 1
 
     if not type_line(block, prompt):
         print("restart: cleared " + block + " but could not type its start prompt, so it is waiting at an empty prompt", file=sys.stderr)
@@ -134,6 +136,7 @@ def main(arguments: list[str]) -> int:
         return restart_when_idle(block, chosen.prompt, chosen.poll_seconds, chosen.settle_seconds)
 
     waiting = [sys.executable, str(SCRIPT_PATH), "--when-idle", "--prompt", chosen.prompt, "--poll-seconds", str(chosen.poll_seconds), "--settle-seconds", str(chosen.settle_seconds)]
+
     if not queue(block, waiting):
         print("restart already queued for " + block)
         return 0
