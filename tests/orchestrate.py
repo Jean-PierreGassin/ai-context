@@ -186,6 +186,8 @@ if tool == "gh" and arguments[:2] == ["pr", "view"]:
     answer = scenario.get("pull_requests", {}).get(arguments[arguments.index("-R") + 1] + "#" + arguments[2])
 elif tool == "gh" and arguments[:1] == ["api"] and arguments[1].startswith("users/"):
     answer = scenario.get("users", {}).get(arguments[1].removeprefix("users/"))
+elif tool == "gh" and arguments == ["api", "user"]:
+    answer = scenario.get("account")
 else:
     answer = scenario.get(tool)
 if answer is None:
@@ -563,6 +565,119 @@ print(json.dumps(answer))
         self.assertIn("<li>Billing | FIX-2 | Fees | example/billing#2 | needs the fee rule | stale: stuck for over 4h</li>", written)
         self.assertIn("<h2>In flight (2)</h2>", written)
         self.assertIn("<h2>Shipped (0)</h2>", written)
+
+    def settings(self) -> pathlib.Path:
+        return self.config / "agents" / "orchestrate"
+
+    def set_up(self, *arguments: str, account: object = None, github: object = None) -> subprocess.CompletedProcess[str]:
+        self.write_scenario({"sessions": [], "windows": {}, "status": {}, "account": account, "gh": github})
+        self.environment["REX_BLOCK"] = "block:own"
+
+        return self.run_script("setup.py", *arguments)
+
+    def test_setup_watches_the_signed_in_accounts_own_pull_requests_and_sets_the_risk_rules(self) -> None:
+        signed_in = {"account": {"login": "Example"}, "github": {"items": []}}
+        (self.config / "agents" / "release").write_text("example/shop Auto # deploys on merge\nexample/tool tag\nacme/site auto\n")
+
+        first = self.set_up(**signed_in)
+        written = self.settings().read_text()
+        again = self.set_up(**signed_in)
+        read = self.run_script("intake.py")
+
+        rules = [line for line in written.splitlines() if line and not line.startswith("#")]
+        self.assertEqual(first.returncode, 0, first.stderr)
+        self.assertEqual(
+            rules,
+            [
+                'intake github "is:pr is:open user:Example"',
+                "category live-shop L2 example/shop",
+                "category personal L1 Example/*",
+                "trigger database-migration L2 path *migrat*/*",
+                "trigger ci-workflow L2 path .github/workflows/*",
+                "trigger env-file L3 path *.env*",
+            ],
+        )
+        self.assertEqual([line.split(":")[0] for line in first.stdout.splitlines()], ["set up"] * 4 + ["ready"])
+        self.assertIn("deploys production (example/shop)", first.stdout)
+        self.assertNotIn("Jira", first.stdout)
+        self.assertEqual((again.returncode, again.stdout, self.settings().read_text()), (0, "ready\n", written))
+        self.assertEqual((read.returncode, read.stderr), (0, ""))
+
+    def test_the_gate_reads_the_rules_setup_writes(self) -> None:
+        self.set_up(account={"login": "example"}, github={"items": []})
+
+        checkout = self.gated_change({"app.py": "x\n"})
+        ordinary = self.run_script("gate.py", str(checkout)).stdout.splitlines()
+
+        for name in ("database/migrations/add.py", "db/migrate/add.rb", "main/db/migration/V1.sql", ".github/workflows/ci.yml", "api/.env.local"):
+            (checkout / name).parent.mkdir(parents=True, exist_ok=True)
+            (checkout / name).write_text("x\n")
+
+        self.git(checkout, "add", "-A")
+        self.git(checkout, "commit", "-q", "-m", "risky")
+        risky = self.run_script("gate.py", str(checkout)).stdout
+
+        self.assertTrue(ordinary[0].startswith("level L1"))
+        self.assertTrue(risky.startswith("level L3"))
+        self.assertEqual(re.findall(r"^trigger (\S+) (L\d)", risky, re.MULTILINE), [("database-migration", "L2"), ("ci-workflow", "L2"), ("env-file", "L3")])
+
+    def test_setup_leaves_an_existing_settings_file_as_it_is(self) -> None:
+        for settings, output in (
+            ('# work\nintake jira https://tracker.example/browse "assignee = currentUser()"\ncategory invoices L1 example/billing', "^ready\n$"),
+            ("category invoices L1 example/billing\n", "^ask: Nothing tells me about new work yet[^\n]*\n  yes: setup.py watch\n  no: setup.py skip\n$"),
+        ):
+            with self.subTest(settings=settings):
+                self.settings().write_text(settings)
+
+                checked = self.set_up(account={"login": "example"}, github={"items": []})
+
+                self.assertEqual(checked.returncode, 0, checked.stderr)
+                self.assertRegex(checked.stdout, output)
+                self.assertEqual(self.settings().read_text(), settings)
+
+    def test_setup_adds_only_the_line_the_user_agreed_to(self) -> None:
+        signed_in = {"account": {"login": "example"}, "github": {"items": []}}
+        self.settings().write_text("category invoices L1 example/billing")
+
+        watched = self.set_up("watch", **signed_in)
+        repeated = self.set_up("watch", **signed_in)
+
+        self.assertEqual((watched.returncode, repeated.returncode), (0, 1))
+        self.assertEqual(self.settings().read_text(), 'category invoices L1 example/billing\nintake github "is:pr is:open user:example"\n')
+
+    def test_setup_does_not_ask_again_after_a_no(self) -> None:
+        self.settings().write_text("category invoices L1 example/billing\n")
+
+        asked = self.set_up()
+        self.set_up("skip")
+        long_ago = time.time() - 90 * 24 * 60 * 60
+
+        for kept in (self.state / "agents" / "orchestrate").rglob("*.json"):
+            os.utime(kept, (long_ago, long_ago))
+
+        self.run_script("trust.py", "record", "invoices", "corrected", "FIX-1 export rounding")
+        after = self.set_up()
+
+        self.assertIn("no: setup.py skip", asked.stdout)
+        self.assertEqual((after.returncode, after.stdout), (0, "ready\n"))
+        self.assertEqual(self.settings().read_text(), "category invoices L1 example/billing\n")
+
+    def test_setup_says_what_it_needs_and_saves_nothing_until_it_has_it(self) -> None:
+        signed_out = self.set_up()
+        unanswered = self.set_up(account={"login": "example"})
+        del self.environment["REX_BLOCK"]
+        outside_rex = self.run_script("setup.py")
+
+        self.assertEqual((signed_out.returncode, unanswered.returncode, outside_rex.returncode), (1, 1, 1))
+        self.assertIn("needs: GitHub did not say who is signed in; check this machine is online, or sign in to GitHub by typing `! gh auth login`", signed_out.stdout)
+        self.assertIn("needs: GitHub did not answer", unanswered.stdout)
+        self.assertIn("needs: open this session in a Rex tab", outside_rex.stdout)
+        self.assertFalse(self.settings().exists())
+
+    def test_intake_without_sources_points_to_setup(self) -> None:
+        unconfigured = self.run_script("intake.py")
+
+        self.assertEqual((unconfigured.returncode, unconfigured.stderr), (1, "intake: nothing to read yet; run setup.py to set this machine up\n"))
 
     def intake_sources(self, jira: object, github: object) -> None:
         (self.config / "agents" / "orchestrate").write_text(
@@ -1860,6 +1975,13 @@ print(json.dumps(answer))
         self.assertEqual((queued.returncode, queued.stdout), (0, "restart queued: block:own clears its context once its turn ends, then gets its start prompt\n"), queued.stderr)
         self.assertEqual(early, [])
         self.assertEqual(self.sends_after(4), ["send -b block:own /clear", "send-key -b block:own enter", "send -b block:own Start the orchestrator", "send-key -b block:own enter"])
+
+    def test_restart_starts_again_with_the_command_that_keeps_the_orchestrator_name(self) -> None:
+        self.write_scenario({"sessions": [], "windows": {}, "status": {"block:own": ["idle"]}})
+
+        self.restart()
+
+        self.assertRegex(self.sends_after(4)[2], "^send -b block:own /orchestrate ")
 
     def test_restart_waits_for_the_agent_itself_and_ignores_its_background_tasks(self) -> None:
         self.write_scenario({"sessions": [], "windows": {}, "status": {"block:own": ["working", "working"]}, "messages": {"block:own": "1 shell still running"}})
