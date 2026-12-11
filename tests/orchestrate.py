@@ -1372,14 +1372,14 @@ class OrchestrateTests(unittest.TestCase):
 
     def test_the_panel_ends_with_what_the_orchestrator_watches(self) -> None:
         self.panel_scenario()
-        (self.config / "agents" / "orchestrate").write_text('intake jira https://tracker.example/browse "assignee = currentUser()"\nintake command production 60 "echo alert"\nintake command chat 30 "echo hello"\n')
+        (self.config / "agents" / "orchestrate").write_text('intake jira https://tracker.example/browse "assignee = currentUser()"\nintake github "author:@me"\nintake github "review-requested:@me"\nintake command production 60 "echo alert"\nintake command chat 30 "echo hello"\n')
         reads = self.state / "agents" / "orchestrate" / "intake" / "intake-reads.json"
         reads.parent.mkdir(parents=True, exist_ok=True)
         reads.write_text(json.dumps({"jira https://tracker.example/browse assignee = currentUser()": {"source": "jira", "read_at": time.time() - 150}, "command production": {"source": "production", "read_at": time.time()}}))
 
         frame = self.run_script("panel.py", "--once")
 
-        self.assertEqual(frame.stdout.splitlines()[-1], "watching  jira 2m ago · production just now · chat not read yet · 1 PR")
+        self.assertEqual(frame.stdout.splitlines()[-1], "watching  jira 2m ago · github not read yet · production just now · chat not read yet · 1 PR")
 
     def test_the_panel_gives_each_tab_two_lines_when_the_table_does_not_fit(self) -> None:
         self.panel_scenario()

@@ -223,12 +223,23 @@ def counted(count: int, noun: str) -> str:
     return str(count) + " " + noun + "s" * (count != 1)
 
 
+def read_age(times: list[Any]) -> str:
+    if not all(isinstance(read_time, (int, float)) for read_time in times):
+        return "not read yet"
+
+    return age_text(time.time() - min(times))
+
+
 def watching_line(boards: list[dict[str, Any]], width: int, colour: bool) -> list[str]:
     configured, _ = intake.sources()
     reads = state.JsonStore(board.STATE_NAME, intake.READS_NAME, intake.intake_directory()).load()
     read_at = {key: record.get("read_at") for key, record in reads.items() if isinstance(record, dict)}
-    keys = [(intake.source_key(kind, arguments), intake.source_name(kind, arguments)) for kind, arguments in configured]
-    parts = [name + " " + (age_text(time.time() - read_at[key]) if isinstance(read_at.get(key), (int, float)) else "not read yet") for key, name in keys]
+    keys_by_name: dict[str, list[str]] = {}
+
+    for kind, arguments in configured:
+        keys_by_name.setdefault(intake.source_name(kind, arguments), []).append(intake.source_key(kind, arguments))
+
+    parts = [name + " " + read_age([read_at.get(key) for key in keys]) for name, keys in keys_by_name.items()]
     pull_requests = {pull_request for stored in boards for track in stored.get("tracks", []) for pull_request in track.get("pull_requests", [])}
     parts += [counted(len(pull_requests), "PR")] if pull_requests else []
 
