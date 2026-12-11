@@ -15,7 +15,6 @@ PULL_REQUEST_URL = re.compile(r"https://\S+/pull/\d+")
 ALREADY_EXISTS = "already exists"
 NO_BRANCH_PUSH_FLAGS = {"--tags", "--delete", "-d", "--dry-run", "-n", "--mirror", "--all", "--branches", "--prune"}
 FINISHED_STATES = ("MERGED", "CLOSED")
-READY_OPTIONS_WITH_VALUES = frozenset({"-R", "--repo"})
 WATCH = "Keep watching it for CI, conflicts and review feedback with the watch-pr skill until it is merged or closed."
 
 
@@ -105,7 +104,9 @@ def current_branch(directory: str) -> str:
 
 
 def ready_reminder(command: shell.SimpleCommand, directory: str) -> list[tuple[str, str]]:
-    arguments = shell.parse_arguments(command.words[3:], READY_OPTIONS_WITH_VALUES)
+    ready_options_with_values = frozenset({"-R", "--repo"})
+    gh_pr_ready_words = 3
+    arguments = shell.parse_arguments(command.words[gh_pr_ready_words:], ready_options_with_values)
     repositories = arguments.values.get("--repo", []) + arguments.values.get("-R", [])
     repository_option = ["--repo", repositories[-1]] if repositories else []
     target = arguments.operands[:1] or ([] if repositories else [current_branch(directory)])

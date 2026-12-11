@@ -26,7 +26,6 @@ LIST_FIELDS = (*PATH_FIELDS, "pull_requests")
 TEXT_FIELDS = ("title", "note")
 OUTCOMES = ("done", "blocked", "failed")
 SEPARATOR = " | "
-USER_TAB = "user's tab"
 
 
 def boards_directory() -> pathlib.Path:
@@ -89,7 +88,9 @@ def track_line(track: dict[str, Any]) -> str:
 
 
 def tab_owner(window: dict[str, Any]) -> str:
-    return USER_TAB if window.get("adopted") else window.get("track", "")
+    user_tab = "user's tab"
+
+    return user_tab if window.get("adopted") else window.get("track", "")
 
 
 def tab_line(window: dict[str, Any]) -> str:

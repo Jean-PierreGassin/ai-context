@@ -25,11 +25,7 @@ state = importlib.import_module("agent_hooks.state")
 session_name = sessions.session_name
 
 PANEL_LABEL = "Orchestrator board"
-PANEL_RATIO_PERCENT = "30"
-REFRESH_SECONDS = 5.0
-WAKE_READ_BYTES = 64
 NO_TAB = "no tab"
-CLEAR_SCREEN = "\033[H\033[2J\033[3J"
 RESET = "\033[0m"
 BOLD = "\033[1m"
 DIM = "\033[2m"
@@ -44,22 +40,11 @@ STYLES = {
 }
 QUIET_STYLE = ("–", DIM)
 ROW_ORDER = ("blocked", "error", "done", "idle", "working", sessions.RUNNING, sessions.UNKNOWN, sessions.NO_AGENT, sessions.CLOSED, sessions.RETIRED, NO_TAB)
-COUNTED = (("need you", "blocked", ("blocked", "error")), ("working", "working", ("working", sessions.RUNNING)), ("done", "done", ("done", "idle")))
 COLUMNS = ("STATE", "TAB", "AREA", "OWNER", "TICKET", "PR", "NEXT")
 GAP = "  "
 MINUTES_PER_HOUR = 60
 UNKNOWN_WIDTH = sys.maxsize
-NEXT_FLOOR = 12
-ELLIPSIS = "…"
-SECTION_RULE = "─"
-STYLING = re.compile(r"\033\[[0-9;]*m")
-NEEDS_YOU = "needs you"
-DEFAULT_LABEL = re.compile(r"Window [0-9a-f]{8}")
-TITLE_METHOD = "title"
-CHAT_SHARE_FLOOR = 0.5
-RATIO_DECIMALS = 3
 DETAIL_SEPARATOR = " · "
-DETAIL_COLUMNS = ("AREA", "OWNER", "TICKET", "PR")
 USAGE = "usage: panel.py [--once] | panel.py open"
 USAGE_STATUS = 2
 
@@ -90,16 +75,18 @@ def track_cells(track: dict[str, Any] | None) -> dict[str, str]:
 
 
 def terminal_title(session: str, blocks: list[str]) -> str:
-    titles = (str(session_name.rex_json("block", "call", "-s", session, "-b", block, TITLE_METHOD).get("title") or "") for block in blocks)
+    title_method = "title"
+    titles = (str(session_name.rex_json("block", "call", "-s", session, "-b", block, title_method).get("title") or "") for block in blocks)
 
     return next((title for title in titles if title), "")
 
 
 def tab_name(window: dict[str, Any], live: dict[str, tuple[str, str, dict[str, Any]]]) -> str:
+    default_label = re.compile(r"Window [0-9a-f]{8}")
     session, _, listed = live.get(window["window_id"], ("", "", {}))
     label = str(listed.get("label") or window.get("label", "")) if session else window.get("label", "")
 
-    return (terminal_title(session, sessions.window_blocks(listed)) or label) if session and DEFAULT_LABEL.fullmatch(label) else label
+    return (terminal_title(session, sessions.window_blocks(listed)) or label) if session and default_label.fullmatch(label) else label
 
 
 def latest_message(window: dict[str, Any], live: dict[str, tuple[str, str, dict[str, Any]]]) -> str:
@@ -133,14 +120,18 @@ def state_cell(state: str) -> str:
 
 
 def fit(text: str, width: int) -> str:
-    return text if len(text) <= width else text[: max(width - 1, 0)] + ELLIPSIS
+    ellipsis = "…"
+
+    return text if len(text) <= width else text[: max(width - 1, 0)] + ellipsis
 
 
 def cell_style(column: str, row: dict[str, str]) -> str:
+    needs_you = "needs you"
+
     if column == "STATE":
         return STYLES.get(row["state"], QUIET_STYLE)[1]
 
-    if column == "NEXT" and row.get("NEXT", "").startswith(NEEDS_YOU):
+    if column == "NEXT" and row.get("NEXT", "").startswith(needs_you):
         return BOLD + RED
 
     return DIM if column == "OWNER" else ""
@@ -164,13 +155,14 @@ def row_line(row: dict[str, str], columns: list[str], widths: dict[str, int], wi
 
 
 def stacked_lines(rows: list[dict[str, str]], width: int, colour: bool) -> list[str]:
+    detail_columns = ("AREA", "OWNER", "TICKET", "PR")
     state_width = max(len(state_cell(row["state"])) for row in rows) + len(GAP)
     lines = []
 
     for row in rows:
         state = state_cell(row["state"]).ljust(state_width)
         name = fit(row.get("TAB", ""), max(width - state_width, 0))
-        details = [row[column] for column in DETAIL_COLUMNS if row.get(column)]
+        details = [row[column] for column in detail_columns if row.get(column)]
         detail = fit(DETAIL_SEPARATOR.join([*details, *[row["NEXT"]] * bool(row.get("NEXT"))]), max(width - state_width, 0))
         lines.append((cell_style("STATE", row) + state.rstrip() + RESET + state[len(state.rstrip()):] + BOLD + name + RESET) if colour else (state + name)[:width])
         lines.append(" " * state_width + (DIM + detail + RESET if colour else detail) if width > state_width else "")
@@ -179,13 +171,14 @@ def stacked_lines(rows: list[dict[str, str]], width: int, colour: bool) -> list[
 
 
 def table_lines(rows: list[dict[str, str]], width: int, colour: bool) -> list[str]:
+    next_floor = 12
     titles = {column: column for column in COLUMNS}
     table = [titles, *({**row, "STATE": state_cell(row["state"])} for row in rows)]
     columns = [column for column in COLUMNS if any(row.get(column) for row in table[1:])]
     widths = {column: max(len(row.get(column, "")) for row in table) for column in columns}
     next_room = width - sum(size for column, size in widths.items() if column != "NEXT") - len(GAP) * (len(columns) - 1)
 
-    if next_room < min(widths.get("NEXT", 0), NEXT_FLOOR):
+    if next_room < min(widths.get("NEXT", 0), next_floor):
         return stacked_lines(rows, width, colour)
 
     widths.update({"NEXT": min(widths["NEXT"], next_room)} if "NEXT" in widths else {})
@@ -198,7 +191,8 @@ def table_lines(rows: list[dict[str, str]], width: int, colour: bool) -> list[st
 
 
 def header_line(rows: list[dict[str, str]], width: int, colour: bool) -> str:
-    counts = [(STYLES[style][0] + " " + str(sum(1 for row in rows if row["state"] in counted)) + " " + name, STYLES[style][1]) for name, style, counted in COUNTED]
+    counted_groups = (("need you", "blocked", ("blocked", "error")), ("working", "working", ("working", sessions.RUNNING)), ("done", "done", ("done", "idle")))
+    counts = [(STYLES[style][0] + " " + str(sum(1 for row in rows if row["state"] in counted)) + " " + name, STYLES[style][1]) for name, style, counted in counted_groups]
     parts = [("Board", BOLD), *counts, (datetime.datetime.now().strftime("%H:%M"), DIM)]
     plain = GAP.join(text for text, _ in parts)
 
@@ -256,6 +250,8 @@ def watching_line(boards: list[dict[str, Any]], width: int, colour: bool) -> lis
 
 
 def frame(width: int, colour: bool) -> list[str]:
+    section_rule = "─"
+    styling = re.compile(r"\033\[[0-9;]*m")
     boards = board.load_all()
     live = sessions.live_tabs() or {}
     unrecorded = unrecorded_tabs(boards, live)
@@ -268,7 +264,7 @@ def frame(width: int, colour: bool) -> list[str]:
     if not watching:
         return tasks
 
-    divider = SECTION_RULE * max(len(STYLING.sub("", line)) for line in (*tasks, *watching))
+    divider = section_rule * max(len(styling.sub("", line)) for line in (*tasks, *watching))
 
     return [*tasks, "", DIM + divider + RESET if colour else divider, *watching]
 
@@ -294,6 +290,8 @@ def shown_size(block: str) -> int:
 
 
 def fit_pane(shown_rows: int) -> None:
+    chat_share_floor = 0.5
+    ratio_decimals = 3
     block = os.environ.get("REX_BLOCK", "")
     view = session_name.rex_json("api", "call", "-s", block, "session.view") if block else {}
     layouts = [layer.get("layout") or {} for window in view.get("windows") or [] for layer in window.get("layers") or []]
@@ -308,7 +306,7 @@ def fit_pane(shown_rows: int) -> None:
     if not chat_rows or not pane_rows or pane_rows == shown_rows:
         return
 
-    wanted = round(max(split["ratio"] - (shown_rows - pane_rows) / (chat_rows + pane_rows), CHAT_SHARE_FLOOR), RATIO_DECIMALS)
+    wanted = round(max(split["ratio"] - (shown_rows - pane_rows) / (chat_rows + pane_rows), chat_share_floor), ratio_decimals)
 
     if wanted == split["ratio"]:
         return
@@ -318,13 +316,16 @@ def fit_pane(shown_rows: int) -> None:
 
 
 def wait_for_refresh(wake_reader: int) -> None:
-    woken, _, _ = select.select([wake_reader], [], [], REFRESH_SECONDS)
+    refresh_seconds = 5.0
+    wake_read_bytes = 64
+    woken, _, _ = select.select([wake_reader], [], [], refresh_seconds)
 
     if woken:
-        os.read(wake_reader, WAKE_READ_BYTES)
+        os.read(wake_reader, wake_read_bytes)
 
 
 def draw_forever() -> int:
+    clear_screen = "\033[H\033[2J\033[3J"
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     wake_reader, wake_writer = os.pipe()
     os.set_blocking(wake_writer, False)
@@ -334,7 +335,7 @@ def draw_forever() -> int:
     try:
         while True:
             lines = frame(pane_width(), uses_colour())
-            print(CLEAR_SCREEN + "\n".join(lines), end="", flush=True)
+            print(clear_screen + "\n".join(lines), end="", flush=True)
             fit_pane(len(lines))
             wait_for_refresh(wake_reader)
     except KeyboardInterrupt:
@@ -349,6 +350,7 @@ def panel_open(session: str, window: str) -> bool:
 
 
 def open_panel() -> int:
+    panel_ratio_percent = "30"
     whoami = session_name.rex_json("whoami", "--json")
     session, window = str(whoami.get("session_id") or ""), str(whoami.get("window_id") or "")
 
@@ -360,7 +362,7 @@ def open_panel() -> int:
         return 0
 
     anchor = ["-b", os.environ["REX_BLOCK"]] if os.environ.get("REX_BLOCK") else []
-    command = ["split", "-s", session, "-w", window, *anchor, "--split", "below", "--focus=false", "--ratio", PANEL_RATIO_PERCENT, "--label", PANEL_LABEL, "--", sys.executable, str(SCRIPT_PATH)]
+    command = ["split", "-s", session, "-w", window, *anchor, "--split", "below", "--focus=false", "--ratio", panel_ratio_percent, "--label", PANEL_LABEL, "--", sys.executable, str(SCRIPT_PATH)]
     opened = session_name.run_rex(*command)
 
     if opened is None or opened.returncode != 0:

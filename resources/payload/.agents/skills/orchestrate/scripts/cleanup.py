@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import datetime
 import fnmatch
 import glob
 import importlib
@@ -29,13 +30,8 @@ state = importlib.import_module("agent_hooks.state")
 PULL_REQUEST = re.compile(r"^(?P<repository>[\w.-]+/[\w.-]+)#(?P<number>\d+)$")
 FINISHED_STATES = frozenset({"MERGED", "CLOSED"})
 FINISHED_NAME = "shipped"
-FINISHED_KEPT_SECONDS = 7 * 24 * 60 * 60
-TEARDOWN_KEYWORD = "teardown"
-SIBLINGS_KEYWORD = "siblings"
-PLACEHOLDER = re.compile(r"\{(?:path|name|branch)\}")
 BRANCH_PREFIX = "refs/heads/"
 GH_TIMEOUT_SECONDS = 30
-TEARDOWN_TIMEOUT_SECONDS = 600
 
 
 def pull_request(reference: str, fields: str = "state,headRefOid") -> dict[str, Any] | None:
@@ -66,7 +62,8 @@ def finished_pull_requests(track: dict[str, Any]) -> tuple[dict[str, dict[str, A
 
 
 def record_finished(area: str, track: dict[str, Any], finished: dict[str, dict[str, Any]]) -> None:
-    kept_after = time.time() - FINISHED_KEPT_SECONDS
+    finished_kept_seconds = datetime.timedelta(days=7).total_seconds()
+    kept_after = time.time() - finished_kept_seconds
     entry = {"at": time.time(), "area": area, "id": track["id"], "title": track.get("title", ""), "pull_requests": [reference + " " + details["state"].lower() for reference, details in finished.items()]}
     state.JsonStore(board.STATE_NAME, FINISHED_NAME).update(lambda log: log.update(items=[*(item for item in log.get("items", []) if item.get("at", 0) >= kept_after), entry]))
 
@@ -83,16 +80,19 @@ def lives_in(path: str, pattern: str) -> bool:
 
 
 def siblings(path: str) -> list[str]:
-    patterns = [os.path.expanduser(sibling).replace("{name}", glob.escape(os.path.basename(path))) for pattern, sibling in config_rules(SIBLINGS_KEYWORD) if lives_in(path, pattern)]
+    siblings_keyword = "siblings"
+    patterns = [os.path.expanduser(sibling).replace("{name}", glob.escape(os.path.basename(path))) for pattern, sibling in config_rules(siblings_keyword) if lives_in(path, pattern)]
 
     return [found for pattern in patterns for found in sorted(glob.glob(pattern)) if os.path.realpath(found) != os.path.realpath(path)]
 
 
 def teardown_command(path: str, branch: str) -> list[str]:
+    teardown_keyword = "teardown"
+    placeholder = re.compile(r"\{(?:path|name|branch)\}")
     values = {"{path}": shlex.quote(path), "{name}": shlex.quote(os.path.basename(path)), "{branch}": shlex.quote(branch)}
-    rule = next((command for pattern, command in config_rules(TEARDOWN_KEYWORD) if lives_in(path, pattern)), None)
+    rule = next((command for pattern, command in config_rules(teardown_keyword) if lives_in(path, pattern)), None)
 
-    return ["sh", "-c", PLACEHOLDER.sub(lambda found: values[found[0]], rule)] if rule else ["git", "worktree", "remove", path]
+    return ["sh", "-c", placeholder.sub(lambda found: values[found[0]], rule)] if rule else ["git", "worktree", "remove", path]
 
 
 def is_within(folder: str, path: str) -> bool:
@@ -134,11 +134,13 @@ def located(path: str) -> tuple[str, str, str]:
 
 
 def tear_down(path: str, branch: str, main_checkout: str) -> str:
+    teardown_timeout_seconds = 600
+
     if not os.path.exists(path):
         return ""
 
     try:
-        removed = subprocess.run(teardown_command(path, branch), cwd=main_checkout, capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=TEARDOWN_TIMEOUT_SECONDS, check=False)
+        removed = subprocess.run(teardown_command(path, branch), cwd=main_checkout, capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=teardown_timeout_seconds, check=False)
     except (OSError, subprocess.TimeoutExpired):
         return path + ": teardown did not finish"
 

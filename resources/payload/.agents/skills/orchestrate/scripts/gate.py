@@ -25,15 +25,11 @@ trust = importlib.import_module("trust")
 
 REVIEW_DEPTHS = ("the user sees the summary", "the user checks the outcome against the ticket", "the user reads the diff", "the user decides")
 UNMATCHED_LEVEL = 2
-FOLLOW_UP_SEPARATOR = " -- "
-RULE_KEYWORDS = ("category", "trigger")
 OTHER_KEYWORDS = ("teardown", "siblings", "intake", trust.PROMOTE_KEYWORD)
 TRUNK_CANDIDATES = ("origin/HEAD", "origin/main", "origin/master", "main", "master")
 EXCERPT_LENGTH = 80
-TRIGGER_KINDS = ("path", "line")
 CATEGORY_USAGE = "category needs <name> <level L0-L3> <owner/repo glob> [<path glob>...]"
 TRIGGER_USAGE = "trigger needs <name> <floor L0-L3> [in <owner/repo>] path <glob>|line <regex> [-- <follow-up for the user>]"
-REPOSITORY_SCOPE = "in"
 
 
 @dataclasses.dataclass(frozen=True)
@@ -84,13 +80,15 @@ def parse_rules(lines: list[str]) -> tuple[list[Category], list[Trigger], list[s
 
 
 def rule_of(keyword: str, line: str) -> tuple[Category | Trigger | None, str]:
+    rule_keywords = ("category", "trigger")
+
     if keyword == "category":
         return category_rule(line.split())
 
     if keyword == "trigger":
         return trigger_rule(line)
 
-    return None, "unknown rule " + keyword + "; rules start with " + ", ".join((*RULE_KEYWORDS, *OTHER_KEYWORDS))
+    return None, "unknown rule " + keyword + "; rules start with " + ", ".join((*rule_keywords, *OTHER_KEYWORDS))
 
 
 def category_rule(words: list[str]) -> tuple[Category | None, str]:
@@ -109,7 +107,11 @@ def category_rule(words: list[str]) -> tuple[Category | None, str]:
 
 def trigger_rule(line: str) -> tuple[Trigger | None, str]:
     fixed_words = 5
-    scoped = line.split()[3:4] == [REPOSITORY_SCOPE]
+    repository_scope = "in"
+    scope_index = 3
+    trigger_kinds = ("path", "line")
+    follow_up_separator = " -- "
+    scoped = line.split()[scope_index:scope_index + 1] == [repository_scope]
     scope_words = 2 if scoped else 0
     words = line.split(maxsplit=fixed_words - 1 + scope_words)
 
@@ -119,9 +121,9 @@ def trigger_rule(line: str) -> tuple[Trigger | None, str]:
     _, name, floor = words[:3]
     repository = words[4].lower() if scoped else ""
     kind, rest = words[3 + scope_words:]
-    pattern, _, follow_up = rest.partition(FOLLOW_UP_SEPARATOR)
+    pattern, _, follow_up = rest.partition(follow_up_separator)
 
-    if level_value(floor) is None or kind not in TRIGGER_KINDS or (kind == "path" and len(pattern.split()) != 1):
+    if level_value(floor) is None or kind not in trigger_kinds or (kind == "path" and len(pattern.split()) != 1):
         return None, TRIGGER_USAGE
 
     if kind == "line" and not patterns.is_valid_pattern(pattern.strip()):

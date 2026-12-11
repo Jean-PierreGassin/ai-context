@@ -29,8 +29,6 @@ USAGE = (
     "       sessions.py reopen <area> <label> -- <command> [<argument>...]"
 )
 USAGE_STATUS = 2
-CLOSE_ARGUMENT_COUNT = 2
-REOPEN_FIXED_COUNT = 2
 REPORTED_STATES = ("blocked", "error", "working", "idle", "done")
 UNLISTED_STATE = "idle"
 NO_AGENT = "no agent"
@@ -40,7 +38,6 @@ UNKNOWN = "unknown"
 STATES_BY_URGENCY = ("blocked", "error", UNKNOWN, "working", RUNNING, "idle", "done", NO_AGENT, CLOSED)
 SHELLS = frozenset({"bash", "dash", "fish", "ksh", "sh", "tcsh", "zsh"})
 RETIRED = "retired"
-RETIRABLE_STATES = frozenset({"idle", "done", NO_AGENT, CLOSED})
 
 
 def window_blocks(window: dict[str, Any]) -> list[str]:
@@ -161,7 +158,8 @@ def windows_with_panes(windows: list[dict[str, Any]]) -> list[tuple[dict[str, An
 
 
 def busy_state(panes: list[str]) -> str:
-    busy = [state for state in panes if state not in RETIRABLE_STATES]
+    retirable_states = frozenset({"idle", "done", NO_AGENT, CLOSED})
+    busy = [state for state in panes if state not in retirable_states]
 
     return most_urgent(busy) if busy else ""
 
@@ -432,6 +430,8 @@ def open_command(arguments: list[str]) -> int:
 
 
 def main(arguments: list[str]) -> int:
+    close_argument_count = 2
+    reopen_fixed_count = 2
     command, rest = (arguments[0], arguments[1:]) if arguments else ("", [])
 
     if command == "open":
@@ -448,12 +448,12 @@ def main(arguments: list[str]) -> int:
     if command == "retire" and named_area and len(rest) == 1:
         return retire(rest[0])
 
-    if command == "close" and named_area and len(rest) == CLOSE_ARGUMENT_COUNT:
+    if command == "close" and named_area and len(rest) == close_argument_count:
         return close(rest[0], rest[1])
 
     separator = rest.index("--") if "--" in rest else -1
 
-    if command == "reopen" and named_area and separator == REOPEN_FIXED_COUNT and rest[separator + 1 :]:
+    if command == "reopen" and named_area and separator == reopen_fixed_count and rest[separator + 1 :]:
         return reopen(rest[0], rest[1], rest[separator + 1 :])
 
     print(USAGE, file=sys.stderr)

@@ -516,7 +516,7 @@ REX_STUB_SESSION=session:resumed cwd_change resumed "$repositories/storefront-ap
 expect 'a session resumed in an area keeps its tab where it is' '^$' "$(cat "$rex_calls")"
 expect 'placing a tab shares the lock agent-tab takes to find or create area sessions, and keeps no other state' 'lock' \
   "$(ls "$XDG_STATE_HOME/agents/agent-tab")"
-expect 'placing a tab keeps no state of its own about area sessions' '^$' "$(ls "$XDG_STATE_HOME/agents/session-name" | grep area-sessions || true)"
+expect 'placing a tab keeps no state of its own about area sessions' '^$' "$(find "$XDG_STATE_HOME/agents/session-name" -maxdepth 1 -name '*area-sessions*')"
 
 REX_STUB_SESSION=session:retry rex_start block:retry retry
 : >"$rex_calls"

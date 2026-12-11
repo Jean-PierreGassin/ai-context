@@ -22,15 +22,7 @@ state = importlib.import_module("agent_hooks.state")
 locations = importlib.import_module("agent_hooks.locations")
 
 NEEDS_USER_STATES = frozenset({"blocked", "error", sessions.CLOSED})
-DEFAULT_STALE_HOURS = 4.0
-ALREADY_BRIEFED_STATUS = 3
-SECTIONS = ("Waiting on you", "Stale", "In flight", "Done", "Shipped", "Level changes")
-DRAFT_FIELDS = "state,isDraft,statusCheckRollup,updatedAt"
-GREEN_CONCLUSIONS = frozenset({"SUCCESS", "SKIPPED", "NEUTRAL"})
-DRAFT_WAIT_HOURS = 24
 DAY_SECONDS = 24 * 60 * 60
-SOURCE_SECTION_PREFIX = "From "
-PAGE_STYLE = "body{font:15px/1.5 system-ui,sans-serif;max-width:60rem;margin:2rem auto;padding:0 1rem}li{margin:.3rem 0}"
 
 
 def updated_at(track: dict[str, Any]) -> datetime.datetime:
@@ -49,14 +41,17 @@ def updated_before(text: str, cutoff: datetime.datetime) -> bool:
 
 
 def is_green(details: dict[str, Any]) -> bool:
+    green_conclusions = frozenset({"SUCCESS", "SKIPPED", "NEUTRAL"})
     checks = details.get("statusCheckRollup") or []
 
-    return all((check.get("conclusion") or check.get("state") or "") in GREEN_CONCLUSIONS for check in checks)
+    return all((check.get("conclusion") or check.get("state") or "") in green_conclusions for check in checks)
 
 
 def waiting_draft(track: dict[str, Any]) -> bool:
-    cutoff = datetime.datetime.now().astimezone() - datetime.timedelta(hours=DRAFT_WAIT_HOURS)
-    viewed = [cleanup.pull_request(reference, DRAFT_FIELDS) for reference in track.get("pull_requests", [])]
+    draft_wait_hours = 24
+    draft_fields = "state,isDraft,statusCheckRollup,updatedAt"
+    cutoff = datetime.datetime.now().astimezone() - datetime.timedelta(hours=draft_wait_hours)
+    viewed = [cleanup.pull_request(reference, draft_fields) for reference in track.get("pull_requests", [])]
 
     return any(details and details.get("state") == "OPEN" and details.get("isDraft") and is_green(details) and updated_before(details.get("updatedAt", ""), cutoff) for details in viewed)
 
@@ -110,6 +105,7 @@ def recent(items: list[dict[str, Any]], since: float) -> list[dict[str, Any]]:
 
 
 def logged_sections(since: float) -> dict[str, list[str]]:
+    source_section_prefix = "From "
     shipped = recent(state.JsonStore(board.STATE_NAME, cleanup.FINISHED_NAME).load().get("items", []), since)
     moves = recent(trust.ledger_store().load().get("moves", []), since)
     arrivals = recent(state.JsonStore(board.STATE_NAME, intake.ARRIVALS_NAME, intake.intake_directory()).load().get("items", []), since)
@@ -120,14 +116,15 @@ def logged_sections(since: float) -> dict[str, list[str]]:
         "Level changes": [move["category"] + " L" + str(move["from"]) + " -> L" + str(move["to"]) + ": " + move.get("reason", "") for move in moves],
     }
 
-    sections.update({SOURCE_SECTION_PREFIX + name: [item.get("line", "") for item in arrivals if item.get("source") == name] for name in command_sources})
+    sections.update({source_section_prefix + name: [item.get("line", "") for item in arrivals if item.get("source") == name] for name in command_sources})
 
     return sections
 
 
 def sorted_items(stale_hours: float) -> dict[str, list[str]]:
+    section_names = ("Waiting on you", "Stale", "In flight", "Done", "Shipped", "Level changes")
     stale_before = datetime.datetime.now().astimezone() - datetime.timedelta(hours=stale_hours)
-    sections: dict[str, list[str]] = {name: [] for name in SECTIONS}
+    sections: dict[str, list[str]] = {name: [] for name in section_names}
 
     for stored in board.load_all():
         area = stored.get("area", "")
@@ -149,7 +146,8 @@ def sorted_items(stale_hours: float) -> dict[str, list[str]]:
 
 
 def page(sections: dict[str, list[str]], made_at: datetime.datetime) -> str:
-    parts = ["<!DOCTYPE html><meta charset=utf-8><title>Brief " + made_at.strftime("%Y-%m-%d") + "</title><style>" + PAGE_STYLE + "</style>"]
+    page_style = "body{font:15px/1.5 system-ui,sans-serif;max-width:60rem;margin:2rem auto;padding:0 1rem}li{margin:.3rem 0}"
+    parts = ["<!DOCTYPE html><meta charset=utf-8><title>Brief " + made_at.strftime("%Y-%m-%d") + "</title><style>" + page_style + "</style>"]
     parts.append("<h1>Brief, " + made_at.strftime("%A %d %B %H:%M") + "</h1>")
 
     for name, items in sections.items():
@@ -163,8 +161,10 @@ def summary(sections: dict[str, list[str]]) -> str:
 
 
 def main(arguments: list[str]) -> int:
+    default_stale_hours = 4.0
+    already_briefed_status = 3
     options = argparse.ArgumentParser(description="Write the brief page from every board and print its path and a one-line summary.")
-    options.add_argument("--stale-hours", type=float, default=DEFAULT_STALE_HOURS, help="hours without an update before a track counts as stale")
+    options.add_argument("--stale-hours", type=float, default=default_stale_hours, help="hours without an update before a track counts as stale")
     options.add_argument("--once-a-day", action="store_true", help="print today's brief and exit 3 if one was already written today")
     chosen = options.parse_args(arguments)
     made_at = datetime.datetime.now().astimezone()
@@ -173,7 +173,7 @@ def main(arguments: list[str]) -> int:
 
     if chosen.once_a_day and written_today:
         print(written_today[-1])
-        return ALREADY_BRIEFED_STATUS
+        return already_briefed_status
 
     earlier = sorted(briefs.glob("brief-*.html"))
     since = earlier[-1].stat().st_mtime if earlier else made_at.timestamp() - DAY_SECONDS
