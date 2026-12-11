@@ -990,6 +990,44 @@ class OrchestrateTests(unittest.TestCase):
         self.assertNotIn("kill", self.calls.read_text())
         self.assertEqual(status.stdout, "Billing | Bug fix - invoice rounding | idle | FIX-1\nBilling | Feature - row labels | retired\n")
 
+    def test_close_shuts_one_finished_tab_and_forgets_it(self) -> None:
+        scenario = self.idle_tabs_with_worktree(self.pushed_checkout("billing-fix"))
+        scenario["windows"]["session:area"] = scenario["windows"]["session:area"][1:]
+        self.write_scenario(scenario)
+
+        closed = self.run_script("sessions.py", "close", "Billing", "Feature - row labels")
+
+        self.assertEqual((closed.returncode, closed.stdout), (0, "closed Billing | Feature - row labels\n"), closed.stderr)
+        self.assertEqual(self.calls.read_text().count("window close"), 1)
+        self.assertIn("kill session:area\n", self.calls.read_text())
+        self.assertEqual([window["label"] for window in self.board()["windows"]], ["Bug fix - invoice rounding"])
+        self.assertEqual(self.board().get("retired", []), [])
+
+    def test_close_refuses_a_busy_tracked_or_users_tab_and_local_only_work(self) -> None:
+        scenario = self.idle_tabs_with_worktree(self.pushed_checkout("billing-fix"))
+        scenario["status"]["block:second"] = ["working"]
+        self.write_scenario(scenario)
+        busy = self.run_script("sessions.py", "close", "Billing", "Feature - row labels")
+        tracked = self.run_script("sessions.py", "close", "Billing", "Bug fix - invoice rounding")
+        tab_worktree = self.root / "checkouts" / "billing-review"
+        self.git(self.pushed_checkout("billing-main"), "worktree", "add", "-q", "-b", "review", str(tab_worktree))
+        self.git(tab_worktree, "commit", "-q", "--allow-empty", "-m", "local only")
+        scenario["status"]["block:second"] = ["idle"]
+        self.write_scenario(scenario)
+        board = self.board()
+        board["windows"][1]["folder"] = str(tab_worktree.resolve())
+        self.board_path().write_text(json.dumps(board))
+        local = self.run_script("sessions.py", "close", "Billing", "Feature - row labels")
+        board["windows"][1]["adopted"] = True
+        self.board_path().write_text(json.dumps(board))
+        users = self.run_script("sessions.py", "close", "Billing", "Feature - row labels")
+
+        self.assertEqual((busy.returncode, busy.stdout), (1, "Feature - row labels: working\n"))
+        self.assertEqual((tracked.returncode, tracked.stdout), (1, "Bug fix - invoice rounding is on track FIX-1, so retire the area instead\n"))
+        self.assertEqual((local.returncode, local.stdout), (1, str(tab_worktree.resolve()) + ": commits on no remote\n"))
+        self.assertEqual((users.returncode, users.stderr), (1, "no tab Feature - row labels opened from here in Billing\n"))
+        self.assertNotIn("window close", self.calls.read_text())
+
     def test_retire_and_reopen_need_a_known_area(self) -> None:
         self.idle_tabs_with_worktree(self.pushed_checkout("billing-fix"))
 
