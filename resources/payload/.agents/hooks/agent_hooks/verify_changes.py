@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import collections
 import contextlib
 import fnmatch
 import hashlib
@@ -462,11 +463,12 @@ def present_findings(config: Config, recorded: dict[str, dict[str, Any]]) -> dic
         if not is_complete:
             present.update({entry_key: entry for entry_key, entry in recorded.items() if entry["root"] == root})
 
-        for finding in current:
-            finding_key = kept_findings.key(root, finding.file, finding.rule, kept_findings.line_text(root, finding.file, finding.number))
+        keyed = [(kept_findings.key(root, finding.file, finding.rule, kept_findings.line_text(root, finding.file, finding.number)), finding) for finding in current]
+        copies = collections.Counter(finding_key for finding_key, _ in keyed)
 
+        for finding_key, finding in keyed:
             if finding_key in recorded:
-                present[finding_key] = {**recorded[finding_key], "location": finding.location, "strict": finding.is_strict}
+                present[finding_key] = kept_findings.with_copies(recorded[finding_key], finding, copies[finding_key])
 
     return present
 

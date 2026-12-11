@@ -70,8 +70,12 @@ def still_present(findings: dict[str, dict[str, Any]]) -> dict[str, dict[str, An
     for entry_key, entry in findings.items():
         lines = stripped_lines(entry["root"], entry["file"])
 
-        if entry["text"] in lines:
-            present[entry_key] = {**entry, "location": entry["file"] + ":" + str(lines.index(entry["text"]) + 1)}
+        if entry["text"] not in lines:
+            continue
+
+        _, _, stored_number = entry["location"].rpartition(":")
+        is_in_place = stored_number.isdigit() and 0 < int(stored_number) <= len(lines) and lines[int(stored_number) - 1] == entry["text"]
+        present[entry_key] = entry if is_in_place else {**entry, "location": entry["file"] + ":" + str(lines.index(entry["text"]) + 1)}
 
     return present
 
@@ -132,12 +136,21 @@ def listed_reason(reasons: dict[str, str], location: str) -> str:
     return matches[0] if matches else ""
 
 
+def with_copies(entry: dict[str, Any], finding: Finding, copies: int) -> dict[str, Any]:
+    current = {**entry, "location": finding.location, "strict": finding.is_strict, "copies": copies}
+
+    if copies > entry.get("kept_copies", 1):
+        current.pop("reason", None)
+
+    return current
+
+
 def with_reasons(findings: dict[str, dict[str, Any]], reasons: dict[str, str]) -> dict[str, dict[str, Any]]:
     for entry in findings.values():
         reason = listed_reason(reasons, entry["location"])
 
         if reason and not entry["strict"]:
-            entry["reason"] = reason
+            entry.update(reason=reason, kept_copies=entry.get("copies", 1))
 
     return findings
 
