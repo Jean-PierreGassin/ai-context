@@ -71,6 +71,8 @@ def parse_rules(lines: list[str]) -> tuple[list[Category], list[Trigger], list[s
 
         if problem:
             problems.append("line " + str(number) + ": " + problem)
+        elif isinstance(rule, Category) and rule.name in {category.name for category in categories}:
+            problems.append("line " + str(number) + ": category " + rule.name + " is already named on an earlier line")
         elif isinstance(rule, Category):
             categories.append(rule)
         else:

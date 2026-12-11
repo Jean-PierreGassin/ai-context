@@ -39,19 +39,28 @@ def promote_after(lines: list[str]) -> int:
     return int(counts[-1]) if counts else DEFAULT_PROMOTE_AFTER
 
 
+def is_current(configured: int, record: dict[str, Any]) -> bool:
+    return record.get("base") == configured and isinstance(record.get("level"), int)
+
+
 def effective_level(configured: int, record: dict[str, Any]) -> int:
-    return min(max(configured + int(record.get("offset", 0)), LOWEST_LEVEL), HIGHEST_LEVEL)
+    return min(max(record["level"], LOWEST_LEVEL), HIGHEST_LEVEL) if is_current(configured, record) else configured
 
 
-def category_record(ledger: dict[str, Any], name: str) -> dict[str, Any]:
-    return ledger.setdefault("categories", {}).setdefault(name, {"offset": 0, "clean": 0})
+def category_record(ledger: dict[str, Any], name: str, configured: int) -> dict[str, Any]:
+    records = ledger.setdefault("categories", {})
+
+    if not is_current(configured, records.get(name, {})):
+        records[name] = {"base": configured, "level": configured, "clean": 0}
+
+    return records[name]
 
 
 def move(ledger: dict[str, Any], name: str, configured: int, step: int, reason: str) -> str:
-    record = category_record(ledger, name)
-    before = effective_level(configured, record)
+    record = category_record(ledger, name, configured)
+    before = record["level"]
     after = min(max(before + step, LOWEST_LEVEL), HIGHEST_LEVEL)
-    record.update(offset=after - configured, clean=0)
+    record.update(level=after, clean=0)
 
     if after == before:
         return name + " stays L" + str(before) + ": " + reason
@@ -62,8 +71,8 @@ def move(ledger: dict[str, Any], name: str, configured: int, step: int, reason: 
 
 
 def apply_outcome(ledger: dict[str, Any], name: str, configured: int, outcome: str, what: str, evidence: str, needed: int) -> str:
-    record = category_record(ledger, name)
-    level = effective_level(configured, record)
+    record = category_record(ledger, name, configured)
+    level = record["level"]
 
     if outcome in DEMOTING:
         return move(ledger, name, configured, 1, outcome + ": " + what)
@@ -87,7 +96,7 @@ def apply_outcome(ledger: dict[str, Any], name: str, configured: int, outcome: s
 
 def summary_line(name: str, configured: int, record: dict[str, Any], needed: int) -> str:
     level = effective_level(configured, record)
-    progress = ", " + str(record.get("clean", 0)) + " of " + str(needed) + " clean deliveries toward L" + str(level - 1) if level > LOWEST_LEVEL else ""
+    progress = ", " + str(record.get("clean", 0) if is_current(configured, record) else 0) + " of " + str(needed) + " clean deliveries toward L" + str(level - 1) if level > LOWEST_LEVEL else ""
 
     return name + " L" + str(level) + (" (L" + str(configured) + " in config)" if level != configured else "") + progress
 
