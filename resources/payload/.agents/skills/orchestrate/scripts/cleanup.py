@@ -25,6 +25,7 @@ sys.path.insert(0, str(SCRIPT_PATH.parent))
 board = importlib.import_module("board")
 checkouts = importlib.import_module("checkouts")
 locations = importlib.import_module("agent_hooks.locations")
+sessions = importlib.import_module("sessions")
 state = importlib.import_module("agent_hooks.state")
 
 PULL_REQUEST = re.compile(r"^(?P<repository>[\w.-]+/[\w.-]+)#(?P<number>\d+)$")
@@ -99,10 +100,18 @@ def is_within(folder: str, path: str) -> bool:
     return folder == path or folder.startswith(path.rstrip(os.sep) + os.sep)
 
 
-def open_tabs_within(path: str) -> list[str]:
-    tabs = [window for stored in board.load_all() for window in stored.get("windows", [])]
+def works_within(folders: list[str], path: str) -> bool:
+    return any(is_within(os.path.realpath(folder), os.path.realpath(path)) for folder in folders)
 
-    return [path + ": tab " + window["label"] + " is still open there" for window in tabs if is_within(window["folder"], path)]
+
+def open_tabs_within(path: str, panes: list[tuple[str, list[str] | None]] | None) -> list[str]:
+    tabs = [window for stored in board.load_all() for window in stored.get("windows", [])]
+    recorded = [window["label"] for window in tabs if is_within(window["folder"], path)]
+    working = [label for label, folders in panes or [] if folders and works_within(folders, path)]
+    unlisted = [path + ": rex could not list the open tabs"] if panes is None else []
+    unanswered = [path + ": rex could not tell where tab " + label + " works" for label, folders in panes or [] if folders is None]
+
+    return list(dict.fromkeys([*unlisted, *(path + ": tab " + label + " is still open there" for label in [*recorded, *working]), *unanswered]))
 
 
 def other_owners(path: str, area: str, track_id: str) -> list[str]:
@@ -116,7 +125,7 @@ def other_owners(path: str, area: str, track_id: str) -> list[str]:
     return [path + ": " + owner + " also records it" for owner in owners]
 
 
-def path_blockers(path: str, heads: frozenset[str], area: str, track_id: str) -> list[str]:
+def path_blockers(path: str, heads: frozenset[str], owner: tuple[str, str], panes: list[tuple[str, list[str] | None]] | None) -> list[str]:
     entry = checkouts.worktree_entry(path)
 
     if not checkouts.is_linked_worktree(path) or not entry:
@@ -124,7 +133,7 @@ def path_blockers(path: str, heads: frozenset[str], area: str, track_id: str) ->
 
     locked = [path + ": locked" + (" (" + entry["locked"] + ")" if entry["locked"] else "")] if "locked" in entry else []
 
-    return [*locked, *open_tabs_within(path), *other_owners(path, area, track_id), *checkouts.local_only_work(path, heads)]
+    return [*locked, *open_tabs_within(path, panes), *other_owners(path, *owner), *checkouts.local_only_work(path, heads)]
 
 
 def located(path: str) -> tuple[str, str, str]:
@@ -169,7 +178,8 @@ def clean_track(area: str, track: dict[str, Any], heads: frozenset[str]) -> tupl
     recorded = dict.fromkeys(path for field in board.PATH_FIELDS for path in track.get(field, []))
     paths = [path for path in recorded if os.path.exists(path)]
     checked = dict.fromkeys([*paths, *(sibling for path in paths for sibling in siblings(path))])
-    blockers = [problem for path in checked for problem in path_blockers(path, heads, area, track["id"])]
+    panes = sessions.live_pane_folders() if checked else []
+    blockers = [problem for path in checked for problem in path_blockers(path, heads, (area, track["id"]), panes)]
 
     if blockers:
         return [], blockers
@@ -229,12 +239,25 @@ def owned_paths(boards: list[dict[str, Any]]) -> set[str]:
 
 
 def strays() -> int:
+    panes = sessions.live_pane_folders()
+
+    if panes is None:
+        print("strays not listed: rex could not list the open tabs")
+        return 1
+
+    unanswered = dict.fromkeys("strays not listed: rex could not tell where tab " + label + " works" for label, folders in panes if folders is None)
+
+    if unanswered:
+        print(*unanswered, sep="\n")
+        return 1
+
     owned = owned_paths(board.load_all())
+    worked_in = [folder for _, folders in panes if folders for folder in folders]
     main_checkouts = {checkouts.worktrees(path)[0]["worktree"] for path in owned if os.path.isdir(path) and checkouts.worktrees(path)}
 
     for main_checkout in sorted(main_checkouts):
         for entry in checkouts.worktrees(main_checkout)[1:]:
-            if any(is_within(path, entry["worktree"]) for path in owned):
+            if any(is_within(path, entry["worktree"]) for path in owned) or works_within(worked_in, entry["worktree"]):
                 continue
 
             branch = entry.get("branch", "").removeprefix(BRANCH_PREFIX) or "detached"

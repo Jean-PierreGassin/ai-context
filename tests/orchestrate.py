@@ -102,10 +102,15 @@ elif arguments[:2] == ["window", "ls"]:
     ]
     print(json.dumps({"session_id": session, "windows": windows}))
 elif arguments[:2] == ["block", "call"] and arguments[-1] == "process":
+    if option("-b") in scenario.get("unanswered", []):
+        sys.stderr.write("block not found\n")
+        sys.exit(1)
     foreground = scenario.get("foreground", {}).get(option("-b"), "zsh")
     last_exit = {"code": 0} if option("-b") in scenario.get("exited", []) else None
     folder = scenario.get("folders", {}).get(option("-b"), "")
     print(json.dumps({"child": {"name": "zsh", "cwd": folder}, "foreground": {"name": foreground, "cwd": folder} if foreground else None, "last_exit": last_exit}))
+elif arguments[:2] == ["block", "call"] and arguments[-1] == "program_resume_records":
+    print(json.dumps({"records": scenario.get("resume_records", {}).get(option("-b"), [])}))
 elif arguments[0] == "whoami":
     print(json.dumps({"window_id": scenario.get("whoami", ""), "session_id": scenario.get("whoami_session", "")}))
 elif arguments[:2] == ["window", "move"]:
@@ -1290,6 +1295,9 @@ print(json.dumps(answer))
         self.finished_track("FIX-4", in_use, in_use_head)
         self.finished_track("FIX-5", plain, "0" * 40)
         self.run_script("sessions.py", "open", str(in_use / "packages"), "Bug fix - export", "--track", "FIX-4", "--", "claude")
+        scenario = json.loads(self.scenario.read_text())
+        scenario["folders"] = {"block:first-new": str(in_use / "packages")}
+        self.write_scenario(scenario)
         self.run_script("board.py", "track", "Billing", "FIX-6", "--pr", "example/billing#99")
         self.finished_track("FIX-7", shared, shared_head)
         self.run_script("board.py", "track", "Reports", "FIX-8", "--scratch", str(shared))
@@ -1401,6 +1409,111 @@ print(json.dumps(answer))
 
         self.assertEqual((listed.returncode, listed.stdout), (0, "stray " + str(stray.resolve()) + " | forgotten | locked\n"))
         self.assertTrue(stray.exists())
+
+    def user_tab(self, label: str, block: str, folder: pathlib.Path, transcript_folders: list[pathlib.Path] | None = None) -> None:
+        scenario = json.loads(self.scenario.read_text())
+        scenario["sessions"] = [*scenario["sessions"], *([] if any(listed["session_id"] == "session:website" for listed in scenario["sessions"]) else [{"session_id": "session:website", "label": "Website"}])]
+        scenario["windows"].setdefault("session:website", []).append({"window_id": "window:" + block, "label": label, "block_ids": ["block:" + block]})
+        scenario.setdefault("folders", {})["block:" + block] = str(folder)
+
+        if transcript_folders is not None:
+            claude_home = self.home / ".claude"
+            transcript = claude_home / "projects" / str(folder).replace(os.sep, "-") / (block + "-session.jsonl")
+            transcript.parent.mkdir(parents=True, exist_ok=True)
+            transcript.write_text("".join(json.dumps({"type": "user", "cwd": str(path)}) + "\n" + json.dumps({"type": "summary"}) + "\n" for path in transcript_folders))
+            self.environment["CLAUDE_CONFIG_DIR"] = str(claude_home)
+            command = ["claude", "--resume", block + "-session", "-n", label]
+            scenario.setdefault("resume_records", {})["block:" + block] = [{"program": "claude", "cwd": str(folder), "chosen": True, "command": command}]
+
+        self.write_scenario(scenario)
+
+    def test_clean_refuses_a_worktree_an_open_tab_works_in_whatever_folder_it_was_opened_from(self) -> None:
+        _, in_pane, in_pane_head = self.merged_worktree("fix-1")
+        _, moved_into, moved_into_head = self.merged_worktree("fix-2")
+        _, left, left_head = self.merged_worktree("fix-3")
+        (in_pane / "packages").mkdir()
+        self.finished_track("FIX-1", in_pane, in_pane_head)
+        self.finished_track("FIX-2", moved_into, moved_into_head)
+        self.finished_track("FIX-3", left, left_head)
+        board = self.board()
+        board["windows"] = [{"session_id": "session:website", "window_id": "window:spike", "label": "Spike - LLM decider", "folder": str(self.root), "track": "", "adopted": True}]
+        self.board_path().write_text(json.dumps(board))
+        self.user_tab("Spike - LLM decider", "spike", in_pane / "packages")
+        self.user_tab("Docs - notes", "notes", self.root, [left, moved_into / "src"])
+
+        cleaned = self.run_script("cleanup.py", "clean")
+
+        self.assertEqual(
+            (cleaned.returncode, cleaned.stdout),
+            (
+                1,
+                "Billing | FIX-1 needs you:\n  " + str(in_pane) + ": tab Spike - LLM decider is still open there\n"
+                + "Billing | FIX-2 needs you:\n  " + str(moved_into) + ": tab Docs - notes is still open there\n"
+                + "Billing | FIX-3 | cleaned, removed 1 checkout(s)\n",
+            ),
+            cleaned.stderr,
+        )
+        self.assertEqual((in_pane.exists(), moved_into.exists(), left.exists()), (True, True, False))
+
+    def test_clean_asks_rex_again_for_each_track_after_earlier_teardowns(self) -> None:
+        _, first, first_head = self.merged_worktree("fix-1")
+        _, second, second_head = self.merged_worktree("fix-2")
+        self.finished_track("FIX-1", first, first_head)
+        self.finished_track("FIX-2", second, second_head)
+        before = self.scenario.read_text()
+        self.user_tab("Spike - LLM decider", "spike", second)
+        after = self.root / "scenario-after-teardown.json"
+        after.write_text(self.scenario.read_text())
+        self.scenario.write_text(before)
+        (self.config / "agents" / "orchestrate").write_text("teardown " + str(first) + " git worktree remove {path} && cp " + shlex.quote(str(after)) + " " + shlex.quote(str(self.scenario)) + "\n")
+
+        cleaned = self.run_script("cleanup.py", "clean")
+
+        self.assertEqual(
+            (cleaned.returncode, cleaned.stdout),
+            (1, "Billing | FIX-1 | cleaned, removed 1 checkout(s)\nBilling | FIX-2 needs you:\n  " + str(second) + ": tab Spike - LLM decider is still open there\n"),
+            cleaned.stderr,
+        )
+        self.assertEqual((first.exists(), second.exists()), (False, True))
+
+    def test_clean_removes_nothing_while_rex_cannot_say_where_a_tab_works(self) -> None:
+        _, worktree, head = self.merged_worktree("fix-1")
+        self.finished_track("FIX-1", worktree, head)
+        self.user_tab("Spike - LLM decider", "spike", self.root)
+        scenario = json.loads(self.scenario.read_text())
+        self.write_scenario({**scenario, "unanswered": ["block:spike"]})
+
+        unanswered = self.run_script("cleanup.py", "clean")
+
+        self.environment["CLAUDE_CONFIG_DIR"] = str(self.home / ".claude")
+        self.write_scenario({**scenario, "resume_records": {"block:spike": [{"program": "claude", "chosen": True, "command": ["claude", "--resume", "lost-session"]}]}})
+        no_transcript = self.run_script("cleanup.py", "clean")
+
+        self.write_scenario({**scenario, "fail": True})
+        unlisted = self.run_script("cleanup.py", "clean")
+
+        refused = "Billing | FIX-1 needs you:\n  " + str(worktree) + ": rex could not tell where tab Spike - LLM decider works\n"
+        self.assertEqual((unanswered.returncode, unanswered.stdout), (1, refused), unanswered.stderr)
+        self.assertEqual((no_transcript.returncode, no_transcript.stdout), (1, refused), no_transcript.stderr)
+        self.assertEqual((unlisted.returncode, unlisted.stdout), (1, "Billing | FIX-1 needs you:\n  " + str(worktree) + ": rex could not list the open tabs\n"), unlisted.stderr)
+        self.assertTrue(worktree.exists())
+
+    def test_strays_leaves_out_worktrees_an_open_tab_works_in(self) -> None:
+        main_checkout, owned, _ = self.merged_worktree("fix-1")
+        in_use = self.root / "checkouts" / "spike"
+        stray = self.root / "checkouts" / "forgotten"
+        self.git(main_checkout, "worktree", "add", "-q", "-b", "spike", str(in_use))
+        self.git(main_checkout, "worktree", "add", "-q", "-b", "forgotten", str(stray))
+        self.run_script("board.py", "track", "Billing", "FIX-1", "--worktree", str(owned))
+        self.user_tab("Spike - LLM decider", "spike", self.root, [in_use.resolve()])
+
+        listed = self.run_script("cleanup.py", "strays")
+
+        self.write_scenario({**json.loads(self.scenario.read_text()), "fail": True})
+        unlisted = self.run_script("cleanup.py", "strays")
+
+        self.assertEqual((listed.returncode, listed.stdout), (0, "stray " + str(stray.resolve()) + " | forgotten\n"), listed.stderr)
+        self.assertEqual((unlisted.returncode, unlisted.stdout), (1, "strays not listed: rex could not list the open tabs\n"), unlisted.stderr)
     def panel_scenario(self) -> None:
         self.open_tabs()
         scenario = self.tabs_scenario(["blocked"], ["working"])
