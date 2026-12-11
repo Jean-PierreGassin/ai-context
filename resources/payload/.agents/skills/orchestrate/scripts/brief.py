@@ -160,6 +160,14 @@ def summary(sections: dict[str, list[str]]) -> str:
     return ", ".join(str(len(items)) + " " + name.lower() for name, items in sections.items())
 
 
+def briefs_directory() -> pathlib.Path:
+    return locations.state_directory(board.STATE_NAME) / "briefs"
+
+
+def written_on(day: datetime.datetime) -> list[pathlib.Path]:
+    return sorted(briefs_directory().glob("brief-" + day.strftime("%Y-%m-%d") + "-*.html"))
+
+
 def main(arguments: list[str]) -> int:
     default_stale_hours = 4.0
     already_briefed_status = 3
@@ -168,8 +176,8 @@ def main(arguments: list[str]) -> int:
     options.add_argument("--once-a-day", action="store_true", help="print today's brief and exit 3 if one was already written today")
     chosen = options.parse_args(arguments)
     made_at = datetime.datetime.now().astimezone()
-    briefs = locations.state_directory(board.STATE_NAME) / "briefs"
-    written_today = sorted(briefs.glob("brief-" + made_at.strftime("%Y-%m-%d") + "-*.html"))
+    briefs = briefs_directory()
+    written_today = written_on(made_at)
 
     if chosen.once_a_day and written_today:
         print(written_today[-1])
