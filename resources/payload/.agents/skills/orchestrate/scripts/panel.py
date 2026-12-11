@@ -56,7 +56,11 @@ CHAT_SHARE_FLOOR = 0.5
 RATIO_DECIMALS = 3
 DETAIL_SEPARATOR = " · "
 DETAIL_COLUMNS = ("AREA", "OWNER", "TICKET", "PR")
-USAGE = "usage: panel.py [--once] | panel.py open"
+PANES = tuple(name.replace(" ", "-") for name, _, _ in COUNTED)
+QUIET_PANE = PANES[-1]
+PANE_SPLIT_PERCENTS = ("67", "50")
+EMPTY_PANE = "nothing here"
+USAGE = "usage: panel.py [--once] [--pane " + "|".join(PANES) + "] | panel.py open"
 USAGE_STATUS = 2
 
 
@@ -251,14 +255,44 @@ def watching_line(boards: list[dict[str, Any]], width: int, colour: bool) -> lis
     return [DIM + line + RESET if colour else line]
 
 
-def frame(width: int, colour: bool) -> list[str]:
+def board_rows() -> tuple[list[dict[str, Any]], list[dict[str, str]]]:
     boards = board.load_all()
     live = sessions.live_tabs() or {}
     unrecorded = unrecorded_tabs(boards, live)
     groups = [sorted(area_rows({**stored, "windows": [*stored.get("windows", []), *unrecorded.get(board.area_slug(stored.get("area", "")), [])]}, live), key=row_rank) for stored in boards]
-    rows = [row for group in sorted((group for group in groups if group), key=lambda group: row_rank(group[0])) for row in group]
+
+    return boards, [row for group in sorted((group for group in groups if group), key=lambda group: row_rank(group[0])) for row in group]
+
+
+def frame(width: int, colour: bool) -> list[str]:
+    boards, rows = board_rows()
 
     return [header_line(rows, width, colour), *(table_lines(rows, width, colour) if rows else ["Nothing on the boards yet"[:width]]), *watching_line(boards, width, colour)]
+
+
+def pane_of(row: dict[str, str]) -> str:
+    return next((pane for pane, (_, _, states) in zip(PANES, COUNTED) if row["state"] in states), QUIET_PANE)
+
+
+def pane_title(pane: str, count: int, width: int, colour: bool) -> str:
+    name, style, _ = COUNTED[PANES.index(pane)]
+    icon, tint = STYLES[style]
+    text = icon + " " + str(count) + " " + name
+    clock = datetime.datetime.now().strftime("%H:%M") if pane == PANES[0] else ""
+    spacing = GAP if width == UNKNOWN_WIDTH else " " * max(width - len(text) - len(clock), len(GAP))
+    whole = text + spacing + clock if clock else text
+
+    if not colour or len(whole) > width:
+        return whole[:width]
+
+    return BOLD + tint + text + RESET + (spacing + DIM + clock + RESET if clock else "")
+
+
+def pane_frame(pane: str, boards: list[dict[str, Any]], rows: list[dict[str, str]], width: int, colour: bool) -> list[str]:
+    shown = [row for row in rows if pane_of(row) == pane]
+    body = table_lines(shown, width, colour) if shown else [DIM + EMPTY_PANE[:width] + RESET if colour else EMPTY_PANE[:width]]
+
+    return [pane_title(pane, len(shown), width, colour), *body, *(watching_line(boards, width, colour) if pane == QUIET_PANE else [])]
 
 
 def pane_width() -> int:
@@ -281,11 +315,20 @@ def shown_size(block: str) -> int:
     return int(size.get("rows") or 0) if size.get("desired") else 0
 
 
+def blocks_in(node: dict[str, Any]) -> list[str]:
+    split = node.get("split")
+
+    if not split:
+        return [node["block_id"]] if node.get("block_id") else []
+
+    return [*blocks_in(split.get("before") or {}), *blocks_in(split.get("after") or {})]
+
+
 def fit_pane(shown_rows: int) -> None:
     block = os.environ.get("REX_BLOCK", "")
     view = session_name.rex_json("api", "call", "-s", block, "session.view") if block else {}
     layouts = [layer.get("layout") or {} for window in view.get("windows") or [] for layer in window.get("layers") or []]
-    split = next((found for layout in layouts for found in splits(layout) if found.get("direction") == "vertical" and (found.get("after") or {}).get("block_id") == block and (found.get("before") or {}).get("block_id")), None)
+    split = next((found for layout in layouts for found in splits(layout) if found.get("direction") == "vertical" and block in blocks_in(found.get("after") or {}) and (found.get("before") or {}).get("block_id")), None)
 
     if not split:
         return
@@ -305,14 +348,27 @@ def fit_pane(shown_rows: int) -> None:
     session_name.run_rex("api", "call", "-s", block, "session.resize_pane", json.dumps(resize))
 
 
-def draw_forever() -> int:
+def draw_pane(pane: str) -> None:
+    boards, rows = board_rows()
+    width, colour = pane_width(), uses_colour()
+    print(CLEAR_SCREEN + "\n".join(pane_frame(pane, boards, rows, width, colour)), end="", flush=True)
+
+    if pane == PANES[0]:
+        fit_pane(max(len(pane_frame(each, boards, rows, width, colour)) for each in PANES))
+
+
+def draw_board() -> None:
+    lines = frame(pane_width(), uses_colour())
+    print(CLEAR_SCREEN + "\n".join(lines), end="", flush=True)
+    fit_pane(len(lines))
+
+
+def draw_forever(pane: str) -> int:
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
 
     try:
         while True:
-            lines = frame(pane_width(), uses_colour())
-            print(CLEAR_SCREEN + "\n".join(lines), end="", flush=True)
-            fit_pane(len(lines))
+            draw_pane(pane) if pane else draw_board()
             time.sleep(REFRESH_SECONDS)
     except KeyboardInterrupt:
         return 0
@@ -322,7 +378,18 @@ def panel_open(session: str, window: str) -> bool:
     listing = session_name.rex_json("window", "ls", "-s", session, "--json").get("windows") or []
     labels = [block.get("label") for listed in listing if listed.get("window_id") == window for layer in listed.get("layers") or [] for block in layer.get("blocks") or []]
 
-    return PANEL_LABEL in labels
+    return any(str(label).startswith(PANEL_LABEL) for label in labels)
+
+
+def split_pane(session: str, window: str, anchor: str, direction: str, ratio: str, pane: str) -> str:
+    command = ["split", "-s", session, "-w", window, "-b", anchor, "--split", direction, "--focus=false", "--ratio", ratio, "--label", PANEL_LABEL + " - " + pane.replace("-", " "), "--json", "--", sys.executable, str(SCRIPT_PATH), "--pane", pane]
+    opened = session_name.run_rex(*command)
+
+    if opened is None or opened.returncode != 0:
+        print("panel.py open: rex split failed" + (": " + opened.stderr.strip() if opened else ""), file=sys.stderr)
+        return ""
+
+    return str((json.loads(opened.stdout or "{}").get("block_ids") or [""])[0])
 
 
 def open_panel() -> int:
@@ -336,30 +403,40 @@ def open_panel() -> int:
     if panel_open(session, window):
         return 0
 
-    anchor = ["-b", os.environ["REX_BLOCK"]] if os.environ.get("REX_BLOCK") else []
-    command = ["split", "-s", session, "-w", window, *anchor, "--split", "below", "--focus=false", "--ratio", PANEL_RATIO_PERCENT, "--label", PANEL_LABEL, "--", sys.executable, str(SCRIPT_PATH)]
-    opened = session_name.run_rex(*command)
+    anchor = split_pane(session, window, os.environ.get("REX_BLOCK") or str(whoami.get("block_id") or ""), "below", PANEL_RATIO_PERCENT, PANES[0])
 
-    if opened is None or opened.returncode != 0:
-        print("panel.py open: rex split failed" + (": " + opened.stderr.strip() if opened else ""), file=sys.stderr)
-        return 1
+    for pane, ratio in zip(PANES[1:], PANE_SPLIT_PERCENTS):
+        if not anchor:
+            return 1
 
-    return 0
+        anchor = split_pane(session, window, anchor, "right", ratio, pane)
+
+    return 0 if anchor else 1
 
 
 def main(arguments: list[str]) -> int:
     if arguments == ["open"]:
         return open_panel()
 
-    if arguments == ["--once"]:
-        print("\n".join(frame(pane_width(), uses_colour())))
-        return 0
+    once = arguments[:1] == ["--once"]
+    rest = arguments[1:] if once else arguments
+    pane = rest[1] if rest[:1] == ["--pane"] and len(rest) == 2 else ""
 
-    if arguments:
+    if (rest and not pane) or (pane and pane not in PANES):
         print(USAGE, file=sys.stderr)
         return USAGE_STATUS
 
-    return draw_forever()
+    if not once:
+        return draw_forever(pane)
+
+    if not pane:
+        print("\n".join(frame(pane_width(), uses_colour())))
+        return 0
+
+    boards, rows = board_rows()
+    print("\n".join(pane_frame(pane, boards, rows, pane_width(), uses_colour())))
+
+    return 0
 
 
 if __name__ == "__main__":
