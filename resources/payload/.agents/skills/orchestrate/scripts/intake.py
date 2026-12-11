@@ -100,12 +100,17 @@ def issue_items(account: str) -> list[tuple[str, str]] | None:
     pages = run_json(["gh", "api", "-X", "GET", "search/issues", "-f", "q=" + query, "-f", page_size, "--paginate", "--slurp"])
     repositories = run_json(["gh", "api", "-X", "GET", "user/repos", "-f", "affiliation=owner", "-f", "sort=pushed", "-f", page_size])
 
-    if not isinstance(pages, list) or not isinstance(repositories, list):
+    if not isinstance(pages, list) or not isinstance(repositories, list) or any(page.get("incomplete_results") for page in pages):
         return None
 
+    issues = [issue for page in pages for issue in page.get("items", [])]
+    owners = {repository["full_name"].partition("/")[0].lower() for repository in repositories}
     pushed_recently = {repository["full_name"] for repository in repositories if is_recent(repository.get("pushed_at"))}
 
-    return [("issue:" + issue["html_url"], issue_line(account, issue, pushed_recently)) for page in pages for issue in page.get("items", [])]
+    if issues and account.lower() not in owners:
+        return None
+
+    return [("issue:" + issue["html_url"], issue_line(account, issue, pushed_recently)) for issue in issues]
 
 
 def issue_line(account: str, issue: dict[str, Any], pushed_recently: set[str]) -> str:
@@ -234,7 +239,7 @@ def sources() -> tuple[list[tuple[str, list[str]]], list[str]]:
     parsed = [(number, words_of(line)[1:]) for number, line in numbered]
     repeated = repeated_names(parsed)
     well_formed_sources = [(words[0], words[1:]) for number, words in parsed if well_formed(words) and number not in repeated]
-    tracks_work_in_jira = any(kind == JIRA_KIND for kind, _ in well_formed_sources)
+    tracks_work_in_jira = any(line.split()[1:2] == [JIRA_KIND] for _, line in numbered)
     valid = [(kind, arguments) for kind, arguments in well_formed_sources if not (tracks_work_in_jira and kind == ISSUES_KIND)]
     invalid = ["line " + str(number) + ": " + SOURCE_USAGE for number, words in parsed if not well_formed(words)]
     invalid += ["line " + str(number) + ": command source " + name + " is already named on an earlier line" for number, name in repeated.items()]
@@ -288,7 +293,8 @@ def take_arrivals(seen: dict[str, Any], read: dict[str, list[tuple[str, str]]], 
     for key in set(seen) - configured_keys:
         del seen[key]
 
-    seen.update({key: [identity for identity, _ in items] for key, items in read.items()})
+    kept = {key: seen.get(key) or [] if key.startswith(ISSUES_KIND + " ") else [] for key in read}
+    seen.update({key: list(dict.fromkeys([*kept[key], *(identity for identity, _ in items)])) for key, items in read.items()})
 
     return arrivals
 

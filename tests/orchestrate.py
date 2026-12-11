@@ -719,12 +719,33 @@ print(json.dumps(answer))
         )
         self.assertEqual((again.returncode, again.stdout), (0, ""))
 
+    def test_intake_never_takes_an_issue_for_new_again_after_a_short_read(self) -> None:
+        self.settings().write_text("intake issues example\n")
+        first, second = (self.issue(number, "example/billing", "example", 1) for number in (1, 2))
+        self.read_issues(first, second)
+
+        reopened = [self.read_issues(second), self.read_issues(first, second)]
+        self.write_scenario({**json.loads(self.scenario.read_text()), "issue_pages": [{"incomplete_results": True, "items": [second]}]})
+        partial = self.run_script("intake.py")
+
+        self.assertEqual([read.stdout for read in reopened], ["", ""])
+        self.assertEqual((partial.returncode, partial.stderr), (1, "intake: could not read issues example\n"))
+
+    def test_intake_reports_issues_when_github_is_signed_in_as_someone_else(self) -> None:
+        self.settings().write_text("intake issues another\n")
+
+        read = self.read_issues(self.issue(1, "another/shop", "another", 0))
+
+        self.assertEqual((read.returncode, read.stderr), (1, "intake: could not read issues another\n"))
+
     def test_intake_leaves_github_issues_alone_beside_jira(self) -> None:
-        self.settings().write_text('intake jira https://tracker.example/browse "assignee = currentUser()"\nintake issues example\n')
+        for jira in ('"assignee = currentUser()"', "assignee = currentUser()", '"assignee = currentUser()'):
+            with self.subTest(jira=jira):
+                self.settings().write_text("intake jira https://tracker.example/browse " + jira + "\nintake issues example\n")
 
-        self.read_issues()
+                self.read_issues()
 
-        self.assertNotIn("is:issue", self.calls.read_text())
+                self.assertNotIn("is:issue", self.calls.read_text())
 
     def test_intake_reports_issues_it_could_not_read(self) -> None:
         self.settings().write_text("intake issues example\n")
