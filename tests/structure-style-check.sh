@@ -484,6 +484,199 @@ printf '{"retries": 5000}\n' >"$temporary_root/settings.json"
 output="$(check_all settings.json)"
 expect_absent 'a data file is silent' 'settings.json' "$output"
 
+readonly constants_repository="$temporary_root/constants"
+mkdir -p "$constants_repository"
+git -C "$constants_repository" init -q
+cat >"$constants_repository/limits.py" <<'EOF'
+TIMEOUT_SECONDS = 30
+RETRY_LIMIT = 3
+SHARED_NAME = "limits"
+EXPORTED_LIMIT = 9
+
+
+def fetch() -> int:
+    return TIMEOUT_SECONDS + RETRY_LIMIT
+
+
+def retry() -> int:
+    return RETRY_LIMIT + len(SHARED_NAME + SHARED_NAME)
+EOF
+cat >"$constants_repository/user.py" <<'EOF'
+from limits import EXPORTED_LIMIT
+EOF
+cat >"$constants_repository/Order.php" <<'EOF'
+<?php
+
+class Order
+{
+    private const MAX_ITEMS = 10;
+    private const CURRENCY = 'AUD';
+
+    public function limit(): int
+    {
+        return self::MAX_ITEMS;
+    }
+
+    public function currency(): string
+    {
+        return self::CURRENCY . self::CURRENCY;
+    }
+}
+EOF
+cat >"$constants_repository/poll.ts" <<'EOF'
+export const POLL_MS = 500;
+
+export function poll(): number {
+  return POLL_MS;
+}
+EOF
+cat >"$constants_repository/outside.py" <<'EOF'
+import functools
+
+DEFAULT_TIMEOUT = 30
+CACHE_SIZE = 128
+BASE_DELAY = 2
+DERIVED_DELAY = BASE_DELAY * 2
+GREETING = "hello"
+PUBLIC_LIMIT = 5
+REGISTRY: list[str] = []
+WRAPPED_DEFAULT = 7
+
+__all__ = ["PUBLIC_LIMIT"]
+
+
+@functools.lru_cache(CACHE_SIZE)
+def fetch(timeout: int = DEFAULT_TIMEOUT) -> str:
+    REGISTRY.append(f"{GREETING} there")
+
+    return GREETING + str(DERIVED_DELAY)
+
+
+def wrapped(
+    limit: int = WRAPPED_DEFAULT,
+) -> int:
+    return limit
+EOF
+cat >"$constants_repository/Typed.php" <<'EOF'
+<?php
+
+#[Retry(self::RETRIES)]
+class Typed
+{
+    private const int MAX_LINES = 10;
+    private const int RETRIES = 3;
+    private const int BASE_FEE = 2;
+    private const int TOTAL_FEE = self::BASE_FEE * 2;
+    private const ?string DEFAULT_LIMIT = '5';
+    private ?string $limit = self::DEFAULT_LIMIT;
+
+    public function limit(): int
+    {
+        return self::MAX_LINES + self::TOTAL_FEE;
+    }
+}
+EOF
+cat >"$constants_repository/local.ts" <<'EOF'
+export const INTERVAL_MS = 500;
+export const LABEL = "poll";
+export const FOO = process.env.FOO ?? "x";
+export const POLLER = new Poller(INTERVAL_MS);
+
+export function poll(): string {
+  const MAX_TRIES = 3;
+
+  return `${LABEL} ${MAX_TRIES}` + LABEL.length;
+}
+EOF
+cat >"$constants_repository/spread.ts" <<'EOF'
+export const BASE_ITEMS = [1, 2];
+export const MAX_AGE_MS = 1000;
+
+export function first(): number[] {
+  return [...BASE_ITEMS, 3];
+}
+
+export function second(): number {
+  return BASE_ITEMS.length;
+}
+
+export const isExpired = (age: number): boolean => age > MAX_AGE_MS;
+EOF
+cat >"$constants_repository/state.py" <<'EOF'
+import heapq
+
+QUEUE: list[int] = []
+RETRY_COUNT = 3
+
+
+def push(item: int) -> None:
+    heapq.heappush(QUEUE, item)
+
+
+def retry() -> int:
+    # retries up to RETRY_COUNT times
+    return RETRY_COUNT
+EOF
+git -C "$constants_repository" add -A
+output="$(cd "$constants_repository" && check_all constants/spread.ts)"
+expect_absent 'a constant spread in one function and read in another is silent' 'spread.ts:1 ' "$output"
+expect 'a constant used once inside an expression arrow function is flagged' 'spread.ts:2 constant MAX_AGE_MS is used once' "$output"
+output="$(cd "$constants_repository" && check_all constants/state.py)"
+expect_absent 'module state passed to a function that changes it is silent' 'QUEUE' "$output"
+expect 'a comment naming the constant is not a use' 'state.py:4 constant RETRY_COUNT is used once' "$output"
+output="$(cd "$constants_repository" && check_all constants/outside.py)"
+expect_absent 'a constant used as a default argument is silent' 'DEFAULT_TIMEOUT' "$output"
+expect_absent 'a constant used in a decorator is silent' 'CACHE_SIZE' "$output"
+expect_absent 'a constant used by another constant is silent' 'outside.py:5 ' "$output"
+expect 'a constant used once inside a function is flagged' 'outside.py:6 constant DERIVED_DELAY is used once' "$output"
+expect_absent 'a constant used in an f-string and elsewhere is silent' 'GREETING' "$output"
+expect_absent 'a constant listed in __all__ is silent' 'PUBLIC_LIMIT' "$output"
+expect_absent 'module state a function changes is silent' 'REGISTRY' "$output"
+expect_absent 'a default argument in a multi-line header is silent' 'WRAPPED_DEFAULT' "$output"
+output="$(cd "$constants_repository" && check_all constants/Typed.php)"
+expect 'a typed class constant used once is flagged in PHP' 'Typed.php:6 constant MAX_LINES is used once' "$output"
+expect_absent 'a constant used in an attribute is silent in PHP' 'RETRIES' "$output"
+expect_absent 'a constant used by another constant is silent in PHP' 'Typed.php:8 ' "$output"
+expect_absent 'a constant used as a property default is silent in PHP' 'DEFAULT_LIMIT' "$output"
+output="$(cd "$constants_repository" && check_all constants/local.ts)"
+expect_absent 'a constant used in a top-level initialiser is silent' 'INTERVAL_MS' "$output"
+expect_absent 'a constant used in a template literal and elsewhere is silent' 'LABEL' "$output"
+expect_absent 'a same-named property access is not a use' 'FOO' "$output"
+expect_absent 'a function-local const is silent' 'MAX_TRIES' "$output"
+readonly outside_repository="$temporary_root/outside-repository"
+mkdir -p "$outside_repository"
+printf 'LIMIT = 3\n\n\ndef limit() -> int:\n    return LIMIT\n' >"$outside_repository/lib.py"
+printf 'from lib import LIMIT\n' >"$outside_repository/user.py"
+output="$(cd "$outside_repository" && check_all outside-repository/lib.py)"
+expect_absent 'a constant outside a repository is silent' 'LIMIT' "$output"
+readonly changed_repository="$temporary_root/changed"
+mkdir -p "$changed_repository"
+git -C "$changed_repository" init -q
+printf 'TIMEOUT = 30\n\n\ndef wait() -> int:\n    return TIMEOUT\n' >"$changed_repository/wait.py"
+git -C "$changed_repository" add -A
+git -C "$changed_repository" -c user.name=test -c user.email=test@example.com commit -qm base
+printf 'TIMEOUT = 60\n\n\ndef wait() -> int:\n    return TIMEOUT\n' >"$changed_repository/wait.py"
+output="$(cd "$changed_repository" && check_lines changed/wait.py 1)"
+expect_absent 'a changed value of an existing constant is silent' 'TIMEOUT' "$output"
+git -C "$changed_repository" mv wait.py moved.py
+printf 'TIMEOUT = 90\n\n\ndef wait() -> int:\n    return TIMEOUT\n' >"$changed_repository/moved.py"
+output="$(cd "$changed_repository" && check_lines changed/moved.py 1)"
+expect_absent 'an existing constant in a moved file is silent' 'TIMEOUT' "$output"
+output="$(cd "$constants_repository" && check_all constants/limits.py)"
+expect 'a module constant used once is flagged' 'limits.py:1 constant TIMEOUT_SECONDS is used once \(name it with a local variable where it is used\)' "$output"
+expect_absent 'a constant used by two functions is silent' 'limits.py:2 ' "$output"
+expect_absent 'a constant used twice in one place is silent' 'limits.py:3 ' "$output"
+expect_absent 'a constant another file imports is silent' 'limits.py:4 ' "$output"
+output="$(cd "$constants_repository" && check_all constants/Order.php)"
+expect 'a class constant used once is flagged in PHP' 'Order.php:5 constant MAX_ITEMS is used once' "$output"
+expect_absent 'a class constant used twice is silent in PHP' 'Order.php:6 ' "$output"
+output="$(cd "$constants_repository" && check_all constants/poll.ts)"
+expect 'a module constant used once is flagged in TypeScript' 'poll.ts:1 constant POLL_MS is used once' "$output"
+output="$(cd "$constants_repository" && check_lines constants/limits.py 8)"
+expect_absent 'an existing constant is only checked on its own new line' 'TIMEOUT_SECONDS' "$output"
+output="$(check_all report.py)"
+expect_absent 'the literal rule asks for a local variable, not a constant' 'or constant' "$output"
+
 if ((failures > 0)); then
   exit 1
 fi

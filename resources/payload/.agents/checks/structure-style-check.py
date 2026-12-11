@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import bisect
 import importlib
+import os
 import re
+import subprocess
 import sys
 from pathlib import Path
 from types import ModuleType
@@ -445,7 +447,133 @@ def literal_findings(path: str, code_lines: list[str], lines: list[str], numbers
         ]
 
         if unnamed:
-            findings.append(finding(path, number, lines, f"unnamed literal {unnamed[0]} (name it with a local variable or constant)"))
+            findings.append(finding(path, number, lines, f"unnamed literal {unnamed[0]} (name it with a local variable)"))
+
+    return findings
+
+
+def defined_constant(path: str, code_line: str) -> str:
+    if path.endswith(".php"):
+        definition = re.match(r"^\s*(?:(?:public|private|protected|final)\s+)*const\s+(?:\??[\w\\|]+\s+)?([A-Z][A-Z0-9_]+)\s*=", code_line)
+    elif path.endswith(".py"):
+        definition = re.match(r"^([A-Z][A-Z0-9_]+)\s*(?::[^=]+)?=(?!=)", code_line)
+    else:
+        definition = re.match(r"^(?:export\s+)?const\s+([A-Z][A-Z0-9_]+)\b", code_line)
+
+    return definition.group(1) if definition else ""
+
+
+def git_output(folder: str, arguments: list[str], quiet_exit_codes: tuple[int, ...] = (0,)) -> str | None:
+    timeout_seconds = 5
+
+    try:
+        result = subprocess.run(["git", "-C", folder, *arguments], capture_output=True, text=True, timeout=timeout_seconds, check=False)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+
+    return result.stdout if result.returncode in quiet_exit_codes else None
+
+
+def used_in_other_files(path: str, name: str) -> bool:
+    folder = os.path.dirname(os.path.abspath(path))
+    top = git_output(folder, ["rev-parse", "--show-toplevel"])
+    listed = git_output(folder, ["grep", "--untracked", "--full-name", "-l", "-w", "-e", name, "--", ":/"], (0, 1))
+
+    if top is None or listed is None:
+        return True
+
+    own_file = os.path.realpath(path)
+
+    return any(os.path.realpath(os.path.join(top.strip(), file)) != own_file for file in listed.splitlines())
+
+
+def defined_before_branch(path: str, name: str) -> bool:
+    folder = os.path.dirname(os.path.abspath(path))
+    head_commit = git_output(folder, ["rev-parse", "--verify", "-q", "HEAD"])
+    base = next((found.strip() for ref in ("origin/HEAD", "origin/main", "origin/master") if (found := git_output(folder, ["merge-base", ref, "HEAD"]))), "HEAD")
+
+    if not head_commit:
+        return False
+
+    earlier = git_output(folder, ["grep", "-l", "-w", "-e", name, base, "--", ":/"], (0, 1))
+
+    return earlier is None or bool(earlier.strip())
+
+
+def in_python_function(code_lines: list[str], index: int) -> bool:
+    indent = indent_of(code_lines[index])
+
+    for earlier in range(index - 1, -1, -1):
+        line = code_lines[earlier]
+
+        if not line.strip() or indent_of(line) >= indent:
+            continue
+
+        if re.match(r"\s*(?:async\s+)?def\b", line):
+            header_end = next((later for later in range(earlier, index) if code_lines[later].rstrip().endswith(":")), index)
+
+            return index > header_end
+
+        indent = indent_of(line)
+
+    return False
+
+
+def in_brace_function(code: str, offset: int) -> bool:
+    openings = []
+
+    for position, character in enumerate(code[:offset]):
+        if character == "{":
+            openings.append(position)
+        elif character == "}" and openings:
+            openings.pop()
+
+    statement_start = max(code.rfind(";", 0, offset), code.rfind("{", 0, offset), code.rfind("}", 0, offset))
+
+    return "=>" in code[statement_start + 1 : offset] or any(block_kind(header_of(code, opening)[0]) == "function" for opening in openings)
+
+
+def is_mutable_state(name: str, definition_line: str, code: str) -> bool:
+    empty_container = r"=\s*(?:\[\s*\]|\{\s*\}|(?:set|dict|list|deque|defaultdict|OrderedDict|Counter|new\s+(?:Map|Set|WeakMap|Array))\([^)]*\))\s*;?\s*$"
+    mutation = (
+        r"(?<![\w$.])" + name + r"\s*(?:\.(?:append|add|update|setdefault|pop|clear|extend|insert|remove|discard|push|set|delete)\("
+        r"|\[[^\]\n]*\]\s*=(?!=))|\b(?:global|del)\s+[\w\s,]*\b" + name + r"\b"
+    )
+
+    return bool(re.search(empty_container, definition_line) or re.search(mutation, code))
+
+
+def without_comments(path: str, source: str) -> str:
+    if path.endswith(".py"):
+        return HASH_COMMENT.sub(blank, source)
+
+    return SLASH_COMMENT.sub(blank, BLOCK_COMMENT.sub(blank, source))
+
+
+def single_use_constant_findings(path: str, source: str, code: str, lines: list[str], numbers: set[int]) -> list[str]:
+    checked_files = (".py", ".php", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs")
+
+    if CONFIG_PATH.search(path) or not path.endswith(checked_files):
+        return []
+
+    code_lines = code.splitlines()
+    line_starts = [0, *(match.end() for match in re.finditer(r"\n", code))]
+    commentless = without_comments(path, source)
+    findings = []
+
+    for number in sorted(numbers):
+        name = defined_constant(path, code_lines[number - 1]) if number <= len(code_lines) else ""
+        use_pattern = r"(?<![\w$])(?<!(?<!\.\.)\.)" + name + r"(?![\w$])"
+        uses = [use.start() for use in re.finditer(use_pattern, commentless) if line_number_at(line_starts, use.start()) != number] if name else []
+
+        if len(uses) != 1 or is_mutable_state(name, code_lines[number - 1], code):
+            continue
+
+        use_index = line_number_at(line_starts, uses[0]) - 1
+        in_function = in_python_function(code_lines, use_index) if path.endswith(".py") else in_brace_function(code, uses[0])
+
+        if in_function and not used_in_other_files(path, name) and not defined_before_branch(path, name):
+            findings.append(finding(path, number, lines, f"constant {name} is used once (name it with a local variable where it is used)"))
 
     return findings
 
@@ -476,7 +604,7 @@ def file_findings(path: str, numbers: set[int]) -> list[str]:
     else:
         structure = keyword_findings(path, code_lines, lines, numbers)
 
-    return structure + literal_findings(path, code_lines, lines, numbers)
+    return structure + literal_findings(path, code_lines, lines, numbers) + single_use_constant_findings(path, source, code, lines, numbers)
 
 
 def main() -> int:
