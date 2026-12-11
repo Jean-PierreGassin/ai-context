@@ -6,7 +6,9 @@ import fcntl
 import json
 import os
 import pathlib
+import shlex
 import shutil
+import signal
 import struct
 import subprocess
 import sys
@@ -500,6 +502,90 @@ class OrchestrateTests(unittest.TestCase):
         self.assertEqual((again.returncode, again.stdout), (0, ""))
         self.assertIn("acli jira workitem search --jql assignee = currentUser() --fields key,summary,status --paginate --json\n", self.calls.read_text())
         self.assertIn("gh api -X GET search/issues -f q=review-requested:@me is:open -f sort=updated -f order=desc -f per_page=100\n", self.calls.read_text())
+
+    def command_source(self, every_minutes: str, command: str) -> None:
+        (self.config / "agents" / "orchestrate").write_text("intake command production " + every_minutes + " " + shlex.quote(command) + "\n")
+
+    def intake_until_read(self) -> subprocess.CompletedProcess[str]:
+        started = self.run_script("intake.py")
+        self.assertEqual((started.returncode, started.stdout), (0, ""), started.stderr)
+
+        return self.read_when_finished()
+
+    def read_when_finished(self) -> subprocess.CompletedProcess[str]:
+        deadline = time.monotonic() + 10
+
+        while time.monotonic() < deadline and not any(self.state.glob("agents/orchestrate/intake/runs/*/status")):
+            time.sleep(0.05)
+
+        return self.run_script("intake.py")
+
+    def test_intake_runs_a_command_source_in_the_background_and_reads_its_new_lines(self) -> None:
+        alerts = self.root / "alerts.txt"
+        alerts.write_text("SPIKE invoice export failed\n")
+        self.command_source("0", "cat " + str(alerts))
+
+        first = self.intake_until_read()
+        alerts.write_text("SPIKE invoice export failed\nNEW refund job gave up\n")
+        later = self.intake_until_read()
+
+        self.assertEqual((first.returncode, first.stdout), (0, ""), first.stderr)
+        self.assertEqual((later.returncode, later.stdout), (0, "production | NEW refund job gave up\n"), later.stderr)
+        intake_state = self.state / "agents" / "orchestrate" / "intake"
+        self.assertEqual(list(json.loads((intake_state / "intake-reads.json").read_text())), ["command production"])
+        self.assertLess(time.time() - json.loads((intake_state / "intake-reads.json").read_text())["command production"]["read_at"], 60)
+        self.assertEqual([(item["source"], item["line"]) for item in json.loads((intake_state / "intake-arrivals.json").read_text())["items"]], [("production", "production | NEW refund job gave up")])
+
+    def test_intake_waits_for_a_command_source_to_be_due_again(self) -> None:
+        self.command_source("60", "echo ran >> " + str(self.root / "runs.txt") + " && echo alert")
+
+        self.intake_until_read()
+        again = self.run_script("intake.py")
+
+        self.assertEqual(((self.root / "runs.txt").read_text(), again.returncode, again.stdout), ("ran\n", 0, ""))
+
+    def test_intake_reports_a_command_source_that_failed(self) -> None:
+        self.command_source("0", "echo token expired >&2; exit 4")
+
+        failed = self.intake_until_read()
+
+        self.assertEqual((failed.returncode, failed.stderr), (1, "intake: could not read production: token expired\n"))
+
+    def test_intake_starts_a_command_source_again_when_its_last_run_died(self) -> None:
+        self.command_source("60", "echo alert")
+        self.intake_until_read()
+        run = next(self.state.glob("agents/orchestrate/intake/runs/*"))
+        (run / "running").write_text("99999999")
+        (run / "started-at").write_text("0")
+
+        died = self.run_script("intake.py")
+        again = self.read_when_finished()
+
+        self.assertEqual((died.returncode, died.stderr), (1, "intake: could not read production: its last run stopped without finishing\n"))
+        self.assertEqual((again.returncode, again.stderr), (0, ""))
+
+    def test_intake_stops_a_command_source_that_runs_too_long_and_starts_it_again(self) -> None:
+        self.command_source("60", "sleep 30")
+        self.run_script("intake.py")
+        run = next(self.state.glob("agents/orchestrate/intake/runs/*"))
+        hung = int((run / "running").read_text())
+        (run / "started-at").write_text("0")
+
+        stopped = self.run_script("intake.py")
+        time.sleep(0.5)
+
+        self.assertEqual((stopped.returncode, stopped.stderr), (1, "intake: could not read production: its last run took over 60 minutes, so it was stopped\n"))
+        self.assertNotEqual(subprocess.run(["ps", "-p", str(hung)], capture_output=True, check=False).returncode, 0)
+        restarted = int((run / "running").read_text())
+        self.addCleanup(os.killpg, restarted, signal.SIGTERM)
+        self.assertNotEqual(restarted, hung)
+
+    def test_intake_refuses_two_command_sources_with_one_name(self) -> None:
+        (self.config / "agents" / "orchestrate").write_text('intake command chat 0 "echo a"\nintake command Chat 0 "echo b"\n')
+
+        refused = self.run_script("intake.py")
+
+        self.assertEqual((refused.returncode, refused.stderr), (1, "intake: line 2: command source Chat is already named on an earlier line\n"))
 
     def test_intake_reports_a_source_it_could_not_read_and_keeps_the_rest(self) -> None:
         review = {"html_url": "https://github.example/example/billing/pull/4", "title": "Round invoices", "updated_at": "2026-12-01T00:00:00Z"}
@@ -1074,7 +1160,7 @@ class OrchestrateTests(unittest.TestCase):
         self.assertEqual(frame.returncode, 0, frame.stderr)
         self.assertTrue(frame.stdout.startswith("Board  ● 1 need you  ◐ 2 working  ✓ 1 done  "), frame.stdout)
         self.assertEqual(
-            frame.stdout.splitlines()[1:],
+            frame.stdout.splitlines()[1:-1],
             [
                 'STATE      AREA     TAB                   OWNER  TICKET   PR         NEXT',
                 '● blocked  Billing  Bug fix - rounding    agent  FIX-1    billing#4  done: tests pass',
@@ -1110,13 +1196,24 @@ class OrchestrateTests(unittest.TestCase):
 
         self.assertEqual(frame.stdout.splitlines()[5], "◐ working           FIX-2                 you    FIX-2               needs you: pick a pr…")
 
+    def test_the_panel_ends_with_what_the_orchestrator_watches(self) -> None:
+        self.panel_scenario()
+        (self.config / "agents" / "orchestrate").write_text('intake jira https://tracker.example/browse "assignee = currentUser()"\nintake command production 60 "echo alert"\nintake command chat 30 "echo hello"\n')
+        reads = self.state / "agents" / "orchestrate" / "intake" / "intake-reads.json"
+        reads.parent.mkdir(parents=True, exist_ok=True)
+        reads.write_text(json.dumps({"jira https://tracker.example/browse assignee = currentUser()": {"source": "jira", "read_at": time.time() - 150}, "command production": {"source": "production", "read_at": time.time()}}))
+
+        frame = self.run_script("panel.py", "--once")
+
+        self.assertEqual(frame.stdout.splitlines()[-1], "watching  jira 2m ago · production just now · chat not read yet · 1 PR")
+
     def test_the_panel_gives_each_tab_two_lines_when_the_table_does_not_fit(self) -> None:
         self.panel_scenario()
 
         frame = subprocess.run([sys.executable, str(self.scripts / "panel.py"), "--once"], env={**self.environment, "COLUMNS": "70"}, capture_output=True, text=True, check=False)
 
         self.assertEqual(
-            frame.stdout.splitlines()[1:],
+            frame.stdout.splitlines()[1:-1],
             [
                 '● blocked  Bug fix - rounding',
                 '           Billing · agent · FIX-1 · billing#4 · done: tests pass',
