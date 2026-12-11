@@ -5,7 +5,8 @@
     "allow": [
       "EnterWorktree",
       "Bash(git push:*)",
-      "Bash(gh pr create:*)"
+      "Bash(gh pr create:*)",
+      "Bash(gh pr merge:*)"
     ],
     "deny": [
       "Edit(.env)",
@@ -286,5 +287,5 @@
   "inputNeededNotifEnabled": true,
   "agentPushNotifEnabled": false,
   "autoConnectIde": true,
-  "effortLevel": "high"
+  "effortLevel": "medium"
 }
