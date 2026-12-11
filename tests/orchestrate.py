@@ -1432,12 +1432,12 @@ class OrchestrateTests(unittest.TestCase):
         self.assertEqual(
             frame.stdout.splitlines()[2:-3],
             [
-                'STATE      AREA     TAB                   OWNER  TICKET   PR         NEXT',
-                '● blocked  Billing  Bug fix - rounding    agent  FIX-1    billing#4  done: tests pass',
-                '○ idle              Docs - glossary       you                        glossary drafted',
-                '◐ working           Feature - row labels  agent  Feature',
-                '◐ working           FIX-2                 you    FIX-2               needs you: pick a provider',
-                '– no tab            Card fees                    FIX-3               queued: waiting for a slot',
+                'STATE      TAB                   AREA     OWNER  TICKET   PR         NEXT',
+                '● blocked  Bug fix - rounding    Billing  agent  FIX-1    billing#4  done: tests pass',
+                '○ idle     Docs - glossary                you                        glossary drafted',
+                '◐ working  Feature - row labels           agent  Feature',
+                '◐ working  FIX-2                          you    FIX-2               needs you: pick a provider',
+                '– no tab   Card fees                             FIX-3               queued: waiting for a slot',
             ],
         )
         self.assertEqual([window["window_id"] for window in self.board()["windows"]], ["window:first", "window:second", "window:gone"])
@@ -1456,15 +1456,16 @@ class OrchestrateTests(unittest.TestCase):
 
         frame = self.run_script("panel.py", "--once")
 
-        rows = frame.stdout.splitlines()[3:]
-        self.assertEqual([(row[:9], row[11:18].strip()) for row in rows], [("● blocked", "Ops"), ("◐ working", ""), ("○ idle   ", "Billing"), ("○ idle   ", "")], frame.stdout)
+        header, *rows = frame.stdout.splitlines()[2:]
+        area_at = header.index("AREA")
+        self.assertEqual([(row[:9], row[area_at:area_at + 7].strip()) for row in rows], [("● blocked", "Ops"), ("◐ working", ""), ("○ idle   ", "Billing"), ("○ idle   ", "")], frame.stdout)
 
     def test_the_panel_cuts_the_next_step_before_giving_up_the_table(self) -> None:
         self.panel_scenario()
 
         frame = subprocess.run([sys.executable, str(self.scripts / "panel.py"), "--once"], env={**self.environment, "COLUMNS": "90"}, capture_output=True, text=True, check=False)
 
-        self.assertEqual(frame.stdout.splitlines()[6], "◐ working           FIX-2                 you    FIX-2               needs you: pick a pr…")
+        self.assertEqual(frame.stdout.splitlines()[6], "◐ working  FIX-2                          you    FIX-2               needs you: pick a pr…")
 
     def test_the_panel_ends_with_what_the_orchestrator_watches(self) -> None:
         self.panel_scenario()
