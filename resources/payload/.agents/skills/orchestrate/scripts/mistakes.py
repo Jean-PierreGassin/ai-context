@@ -15,7 +15,7 @@ board = importlib.import_module("board")
 
 
 def record(options: argparse.Namespace) -> int:
-    fields = {**{name: [] for name in board.LIST_FIELDS}, "title": options.what, "note": "Next: a check that catches it"}
+    fields = {**{name: [] for name in board.LIST_FIELDS}, "title": options.what, "next": "a check that catches it"}
 
     def add(stored: dict) -> str:
         track_id = board.free_mistake_id(stored, options.track)
