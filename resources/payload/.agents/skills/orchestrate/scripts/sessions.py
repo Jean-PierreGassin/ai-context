@@ -333,7 +333,12 @@ def close(area: str, label: str) -> int:
         print("no tab " + label + " opened from here in " + stored.get("area", area), file=sys.stderr)
         return 1
 
-    reason = close_window(window)
+    if window.get("track"):
+        print(label + " is on track " + window["track"] + ", so retire the area instead")
+        return 1
+
+    local_work = checkouts.local_only_work(window["folder"]) if checkouts.is_linked_worktree(window["folder"]) else []
+    reason = "\n".join(local_work) or close_window(window)
 
     if reason:
         print(reason)
