@@ -27,9 +27,11 @@ state = importlib.import_module("agent_hooks.state")
 READS_NAME = "intake-reads"
 ARRIVALS_NAME = "intake-arrivals"
 COMMAND_KIND = "command"
+ISSUES_KIND = "issues"
+JIRA_KIND = "jira"
 SECONDS_PER_MINUTE = 60
 RUN_LIMIT_MINUTES = 60
-SOURCE_USAGE = "intake lines are `intake jira <browse url> <jql>`, `intake github <search>` or `intake command <name> <every minutes> '<command>'`"
+SOURCE_USAGE = "intake lines are `intake jira <browse url> <jql>`, `intake github <search>`, `intake issues <account>` or `intake command <name> <every minutes> '<command>'`"
 USAGE = "usage: intake.py"
 USAGE_STATUS = 2
 
@@ -81,6 +83,52 @@ def github_items(query: str) -> list[tuple[str, str]] | None:
         return None
 
     return [("github:" + item["html_url"], board.SEPARATOR.join(["github", item.get("title", ""), item["html_url"]])) for item in found["items"] if item.get("html_url")]
+
+
+def is_recent(text: Any) -> bool:
+    active_days = 30
+
+    if not isinstance(text, str):
+        return False
+
+    return datetime.datetime.now(datetime.UTC) - datetime.datetime.fromisoformat(text) <= datetime.timedelta(days=active_days)
+
+
+def signed_in_account() -> str:
+    found = run_json(["gh", "api", "user"])
+
+    return str(found.get("login") or "") if isinstance(found, dict) else ""
+
+
+def issue_items(account: str) -> list[tuple[str, str]] | None:
+    if signed_in_account().lower() != account.lower():
+        return None
+
+    query = "is:issue is:open archived:false user:" + account
+    page_size = "per_page=100"
+    pages = run_json(["gh", "api", "-X", "GET", "search/issues", "-f", "q=" + query, "-f", page_size, "--paginate", "--slurp"])
+    repositories = run_json(["gh", "api", "-X", "GET", "user/repos", "-f", "affiliation=owner", "-f", "sort=pushed", "-f", page_size])
+
+    if not isinstance(pages, list) or not isinstance(repositories, list) or any(page.get("incomplete_results") for page in pages):
+        return None
+
+    issues = [issue for page in pages for issue in page.get("items", [])]
+    pushed_recently = {repository["full_name"] for repository in repositories if is_recent(repository.get("pushed_at"))}
+
+    return [("issue:" + issue["html_url"], issue_line(account, issue, pushed_recently)) for issue in issues]
+
+
+def issue_line(account: str, issue: dict[str, Any], pushed_recently: set[str]) -> str:
+    author = str((issue.get("user") or {}).get("login") or "")
+    repository = issue["repository_url"].partition("/repos/")[2]
+
+    if repository not in pushed_recently or not is_recent(issue.get("updated_at")):
+        return ""
+
+    verdict = "start" if author.lower() == account.lower() else "ask first, written by " + author
+    title = issue.get("title", "").replace(board.SEPARATOR.strip(), "/")
+
+    return board.SEPARATOR.join(["issue", verdict, title, issue["html_url"]])
 
 
 def intake_directory() -> pathlib.Path:
@@ -195,7 +243,9 @@ def sources() -> tuple[list[tuple[str, list[str]]], list[str]]:
     numbered = [(number, line) for number, line in enumerate(locations.config_lines(board.STATE_NAME), start=1) if line.split(maxsplit=1)[:1] == [intake_keyword]]
     parsed = [(number, words_of(line)[1:]) for number, line in numbered]
     repeated = repeated_names(parsed)
-    valid = [(words[0], words[1:]) for number, words in parsed if well_formed(words) and number not in repeated]
+    well_formed_sources = [(words[0], words[1:]) for number, words in parsed if well_formed(words) and number not in repeated]
+    tracks_work_in_jira = any(line.split()[1:2] == [JIRA_KIND] for _, line in numbered)
+    valid = [(kind, arguments) for kind, arguments in well_formed_sources if not (tracks_work_in_jira and kind == ISSUES_KIND)]
     invalid = ["line " + str(number) + ": " + SOURCE_USAGE for number, words in parsed if not well_formed(words)]
     invalid += ["line " + str(number) + ": command source " + name + " is already named on an earlier line" for number, name in repeated.items()]
 
@@ -203,7 +253,7 @@ def sources() -> tuple[list[tuple[str, list[str]]], list[str]]:
 
 
 def well_formed(words: list[str]) -> bool:
-    source_argument_counts = {"jira": 2, "github": 1, COMMAND_KIND: 3}
+    source_argument_counts = {JIRA_KIND: 2, "github": 1, ISSUES_KIND: 1, COMMAND_KIND: 3}
 
     if not words or source_argument_counts.get(words[0]) != len(words) - 1:
         return False
@@ -215,7 +265,8 @@ def fetch(kind: str, arguments: list[str]) -> Reading:
     if kind == COMMAND_KIND:
         return command_reading(*arguments)
 
-    items = jira_items(*arguments) if kind == "jira" else github_items(*arguments)
+    readers = {JIRA_KIND: jira_items, "github": github_items, ISSUES_KIND: issue_items}
+    items = readers[kind](*arguments)
 
     return Reading(items, "" if items is not None else "could not read " + source_key(kind, arguments))
 
@@ -242,12 +293,13 @@ def record_arrivals(log: dict[str, Any], arrivals: list[tuple[str, str]]) -> Non
 
 
 def take_arrivals(seen: dict[str, Any], read: dict[str, list[tuple[str, str]]], configured_keys: set[str]) -> list[tuple[str, str]]:
-    arrivals = [(key, line) for key, items in read.items() if isinstance(seen.get(key), list) for identity, line in items if identity not in seen[key]]
+    arrivals = [(key, line) for key, items in read.items() if isinstance(seen.get(key), list) for identity, line in items if line and identity not in seen[key]]
 
     for key in set(seen) - configured_keys:
         del seen[key]
 
-    seen.update({key: [identity for identity, _ in items] for key, items in read.items()})
+    kept = {key: seen.get(key) or [] if key.startswith(ISSUES_KIND + " ") else [] for key in read}
+    seen.update({key: list(dict.fromkeys([*kept[key], *(identity for identity, _ in items)])) for key, items in read.items()})
 
     return arrivals
 

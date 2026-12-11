@@ -43,7 +43,7 @@ def roots_of(command: shell.SimpleCommand) -> set[str]:
 
 
 def is_local(address: str) -> bool:
-    local_address = re.compile(r"\b(?:localhost|127\.0\.0\.1|0\.0\.0\.0|[\w-]+\.(?:test|local|localhost))\b|\[::1\]")
+    local_address = re.compile(r"\b(?:localhost|127\.0\.0\.1|0\.0\.0\.0|[\w-]+\.(?:test|local|localhost))(?![\w.-])|\[::1\]")
 
     return bool(local_address.search(address))
 
@@ -107,8 +107,10 @@ def proven(hook_event: dict[str, Any]) -> Iterator[tuple[str, str]]:
         yield proof.committed_head(root), proof.VISUAL
 
     address = str(call.tool_input.get("url") or "")
+    found_patterns = evidence.load_patterns()
+    is_elsewhere = bool(address) and asks_elsewhere(["curl", address], found_patterns)
 
-    if root and evidence.load_patterns().data_tools.search(call.name) and (not address or is_local(address)):
+    if root and found_patterns.data_tools.search(call.name) and not is_elsewhere:
         yield proof.committed_head(root), proof.RUNTIME
 
 
