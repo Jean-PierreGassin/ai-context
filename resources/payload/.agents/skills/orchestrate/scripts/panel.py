@@ -40,8 +40,13 @@ STYLES = {
     sessions.RUNNING: ("◐", "\033[36m"),
 }
 QUIET_STYLE = ("–", DIM)
-ROW_ORDER = ("blocked", "error", "done", "idle", "working", sessions.RUNNING, sessions.UNKNOWN, sessions.NO_AGENT, sessions.CLOSED, sessions.RETIRED, NO_TAB)
-COLUMNS = ("STATE", "TAB", "AREA", "OWNER", "TICKET", "PR", "NEXT")
+NEEDS_YOU = "needs you"
+URGENT = "urgent"
+ACTIVE = "active"
+IDLE = "idle"
+QUEUED = "queued"
+FINISHED = "finished"
+YOURS_IDLE = "yours idle"
 GAP = "  "
 MINUTES_PER_HOUR = 60
 UNKNOWN_WIDTH = sys.maxsize
@@ -71,8 +76,9 @@ def track_cells(track: dict[str, Any] | None) -> dict[str, str]:
         return {}
 
     pull_requests = ", ".join(re.sub(r"^[^/]+/", "", pull_request) for pull_request in track.get("pull_requests", []))
+    result = track.get("result") or {}
 
-    return {"TICKET": track["id"], "PR": pull_requests, "NEXT": track.get("note") or board.result_text(track.get("result") or {})}
+    return {"TICKET": track["id"], "TITLE": track.get("title", ""), "PR": pull_requests, "NEXT": track.get("note") or board.result_text(result), "OUTCOME": result.get("outcome", "")}
 
 
 def terminal_title(session: str, blocks: list[str]) -> str:
@@ -98,115 +104,145 @@ def latest_message(window: dict[str, Any], live: dict[str, tuple[str, str, dict[
 
 
 def area_rows(stored: dict[str, Any], live: dict[str, tuple[str, str, dict[str, Any]]]) -> list[dict[str, str]]:
+    ended = (sessions.CLOSED, sessions.RETIRED)
     area = stored.get("area", "")
     tracks = {track["id"]: track for track in stored.get("tracks", [])}
     tabs = [(state, window) for window, panes in sessions.windows_with_panes(stored.get("windows", [])) for state in [sessions.tab_state(panes)] if not (state == sessions.CLOSED and window.get("adopted"))]
     tabs += [(sessions.RETIRED, window) for window in stored.get("retired", [])]
-    rows = [{"state": state, "AREA": area, "TAB": tab_name(window, live), "OWNER": "you" if window.get("adopted") else "agent", **tab_cells(window, tracks, live)} for state, window in tabs]
+    ended_tracks = {tab_track(window, tracks): "tab " + state for state, window in tabs if state in ended and tab_track(window, tracks) in tracks}
+    kept = [(state, window) for state, window in tabs if state not in ended or tab_track(window, tracks) not in tracks]
+    rows = [{"state": state, "AREA": area, "TAB": tab_name(window, live), "OWNER": "you" if window.get("adopted") else "agent", **tab_cells(state, window, tracks, live)} for state, window in kept]
     shown_tracks = {row.get("TICKET") for row in rows}
-    rows += [{"state": NO_TAB, "AREA": area, "TAB": track.get("title", ""), **track_cells(track)} for track_id, track in tracks.items() if track_id not in shown_tracks]
+    rows += [{"state": NO_TAB, "AREA": area, "TAB": track.get("title") or track_id, "ENDED": ended_tracks.get(track_id, ""), **track_cells(track)} for track_id, track in tracks.items() if track_id not in shown_tracks]
 
     return rows
 
 
-def tab_cells(window: dict[str, Any], tracks: dict[str, dict[str, Any]], live: dict[str, tuple[str, str, dict[str, Any]]]) -> dict[str, str]:
+def tab_cells(state: str, window: dict[str, Any], tracks: dict[str, dict[str, Any]], live: dict[str, tuple[str, str, dict[str, Any]]]) -> dict[str, str]:
     track = tracks.get(tab_track(window, tracks))
     cells = track_cells(track) if track else {"TICKET": window.get("track", "")}
+    background_only = window.get("adopted") and state not in ("blocked", "error")
 
-    return cells if cells.get("NEXT") else {**cells, "NEXT": latest_message(window, live)}
+    return cells if cells.get("NEXT") or background_only else {**cells, "NEXT": latest_message(window, live)}
 
 
-def state_cell(state: str) -> str:
-    return STYLES.get(state, QUIET_STYLE)[0] + " " + state
+def row_group(row: dict[str, str]) -> str:
+    state, outcome = row["state"], row.get("OUTCOME", "")
+
+    if row.get("NEXT", "").startswith(NEEDS_YOU) or state in ("blocked", "error") or outcome in ("blocked", "failed"):
+        return URGENT
+
+    if state in (sessions.CLOSED, sessions.RETIRED) or (state in (NO_TAB, "idle", "done") and outcome == "done"):
+        return FINISHED
+
+    if state in ("working", sessions.RUNNING, sessions.UNKNOWN):
+        return ACTIVE
+
+    if row.get("OWNER") == "you":
+        return YOURS_IDLE
+
+    return QUEUED if state == NO_TAB and (row.get("NEXT") or not row.get("ENDED")) else IDLE
 
 
 def fit(text: str, width: int) -> str:
     ellipsis = "…"
+    trailing = " ,;:·-("
 
-    return text if len(text) <= width else text[: max(width - 1, 0)] + ellipsis
+    if len(text) <= width:
+        return text
 
+    if width < 1:
+        return ""
 
-def cell_style(column: str, row: dict[str, str]) -> str:
-    needs_you = "needs you"
+    cut = text[: width - 1]
+    space = cut.rfind(" ")
+    words = cut if text[width - 1] == " " or space < len(cut) // 2 else cut[:space]
 
-    if column == "STATE":
-        return STYLES.get(row["state"], QUIET_STYLE)[1]
-
-    if column == "NEXT" and row.get("NEXT", "").startswith(needs_you):
-        return BOLD + RED
-
-    return DIM if column == "OWNER" else ""
-
-
-def padded(cells: list[str], widths: list[int]) -> list[str]:
-    return [cell.ljust(column_width) for cell, column_width in zip(cells[:-1], widths)] + cells[-1:]
+    return words.rstrip(trailing) + ellipsis
 
 
-def row_line(row: dict[str, str], columns: list[str], widths: dict[str, int], width: int, colour: bool) -> str:
-    cells = [fit(row.get(column, ""), widths[column]) for column in columns]
-    plain = GAP.join(padded(cells, [widths[column] for column in columns])).rstrip()
+def short_area(area: str) -> str:
+    area_width = 10
 
-    if not colour or len(plain) > width:
-        return plain[:width]
-
-    painted = [cell_style(column, row) + cell + RESET if cell and cell_style(column, row) else cell for column, cell in zip(columns, cells)]
-    padding = [" " * (widths[column] - len(cell)) for column, cell in zip(columns, cells)]
-
-    return GAP.join(padded([text + space for text, space in zip(painted, padding)], [0] * len(columns))).rstrip()
+    return fit(area, area_width)
 
 
-def stacked_lines(rows: list[dict[str, str]], width: int, colour: bool) -> list[str]:
-    detail_columns = ("AREA", "OWNER", "TICKET", "PR")
-    state_width = max(len(state_cell(row["state"])) for row in rows) + len(GAP)
-    lines = []
+def row_symbol(row: dict[str, str], group: str) -> tuple[str, str]:
+    if group == URGENT:
+        return STYLES[row["state"]] if row["state"] in ("blocked", "error") else STYLES["blocked"]
 
-    for row in rows:
-        state = state_cell(row["state"]).ljust(state_width)
-        name = fit(row.get("TAB", ""), max(width - state_width, 0))
-        details = [row[column] for column in detail_columns if row.get(column)]
-        detail = fit(DETAIL_SEPARATOR.join([*details, *[row["NEXT"]] * bool(row.get("NEXT"))]), max(width - state_width, 0))
-        lines.append((cell_style("STATE", row) + state.rstrip() + RESET + state[len(state.rstrip()):] + BOLD + name + RESET) if colour else (state + name)[:width])
-        lines.append(" " * state_width + (DIM + detail + RESET if colour else detail) if width > state_width else "")
-
-    return lines
+    return STYLES["idle"] if group == IDLE and row["state"] != NO_TAB else STYLES.get(row["state"], QUIET_STYLE)
 
 
-def table_lines(rows: list[dict[str, str]], width: int, colour: bool) -> list[str]:
-    next_floor = 12
-    titles = {column: column for column in COLUMNS}
-    table = [titles, *({**row, "STATE": state_cell(row["state"])} for row in rows)]
-    columns = [column for column in COLUMNS if any(row.get(column) for row in table[1:])]
-    widths = {column: max(len(row.get(column, "")) for row in table) for column in columns}
-    next_room = width - sum(size for column, size in widths.items() if column != "NEXT") - len(GAP) * (len(columns) - 1)
+def row_title(row: dict[str, str]) -> str:
+    ticket = row.get("TICKET", "")
+    title = row.get("TITLE") or "" if row.get("TAB") == ticket else row.get("TAB", "")
 
-    if next_room < min(widths.get("NEXT", 0), next_floor):
-        return stacked_lines(rows, width, colour)
+    return ticket + " " + title if ticket and title and " " not in ticket and ticket not in title else title or ticket
 
-    widths.update({"NEXT": min(widths["NEXT"], next_room)} if "NEXT" in widths else {})
 
-    title = GAP.join(padded([fit(column, widths[column]) for column in columns], [widths[column] for column in columns])).rstrip()[:width]
+def row_detail(row: dict[str, str]) -> str:
+    state, ended = row["state"], row.get("ENDED", "")
+    fallback = "you" if row.get("OWNER") == "you" and state not in ("blocked", "error") else "" if ended else QUEUED if state == NO_TAB else state
 
-    shown = [{**row, "AREA": "" if index and row.get("AREA") == table[index].get("AREA") else row.get("AREA", "")} for index, row in enumerate(table[1:])]
+    return DETAIL_SEPARATOR.join(part for part in (row.get("NEXT") or fallback, row.get("PR", ""), ended) if part)
 
-    return [DIM + title + RESET if colour else title, *(row_line(row, columns, widths, width, colour) for row in shown)]
+
+def item_line(row: dict[str, str], area_width: int, width: int, colour: bool) -> str:
+    symbol, symbol_style = row_symbol(row, row_group(row))
+    area = short_area(row.get("AREA", "")).ljust(area_width) + GAP if area_width else ""
+    room = max(width - len(symbol) - 1 - len(area), 0)
+    title, detail = row_title(row), row_detail(row)
+    title = fit(title, min(len(title), max(room - len(GAP) - len(detail), room // 2)))
+    detail = fit(detail, room - len(title) - len(GAP))
+    detail_style = BOLD + RED if detail.startswith(NEEDS_YOU) else DIM
+    parts = [(symbol, symbol_style), (" ", ""), (area, DIM), (title, ""), *([(GAP, ""), (detail, detail_style)] if detail else [])]
+
+    return "".join(style + text + RESET if colour and style and text else text for text, style in parts)
+
+
+def item_lines(rows: list[dict[str, str]], width: int, colour: bool) -> list[str]:
+    area_min_pane = 50
+    max_items = 8
+    listed_groups = (URGENT, ACTIVE, IDLE, QUEUED)
+    listed = [row for row in rows if row_group(row) in listed_groups]
+    area_rank: dict[str, int] = {}
+
+    for row in listed:
+        area_rank[row.get("AREA", "")] = min(area_rank.get(row.get("AREA", ""), len(listed_groups)), listed_groups.index(row_group(row)))
+
+    area_order = {area: (rank, index) for index, (area, rank) in enumerate(area_rank.items())}
+    shown = sorted(listed, key=lambda row: (listed_groups.index(row_group(row)), area_order[row.get("AREA", "")]))[:max_items]
+    area_width = max(len(short_area(row.get("AREA", ""))) for row in shown) if shown and width >= area_min_pane else 0
+
+    return [item_line(row, area_width, width, colour) for row in shown] + folded_line(rows, len(listed) - len(shown), width, colour)
+
+
+def folded_line(rows: list[dict[str, str]], hidden: int, width: int, colour: bool) -> list[str]:
+    finished = sum(1 for row in rows if row_group(row) == FINISHED)
+    yours_idle = sum(1 for row in rows if row_group(row) == YOURS_IDLE)
+    parts = ["+" + str(hidden) + " more"] * bool(hidden) + ["✓ " + str(finished) + " finished"] * bool(finished) + ["○ " + str(yours_idle) + " of yours idle"] * bool(yours_idle)
+
+    if not parts:
+        return []
+
+    line = fit(DETAIL_SEPARATOR.join(parts), width)
+
+    return [DIM + line + RESET if colour else line]
 
 
 def header_line(rows: list[dict[str, str]], width: int, colour: bool) -> str:
-    counted_groups = (("need you", "blocked", ("blocked", "error")), ("working", "working", ("working", sessions.RUNNING)), ("done", "done", ("done", "idle")))
-    counts = [(STYLES[style][0] + " " + str(sum(1 for row in rows if row["state"] in counted)) + " " + name, STYLES[style][1]) for name, style, counted in counted_groups]
+    counted_groups = ((URGENT, "need you", STYLES["blocked"]), (ACTIVE, "working", STYLES["working"]), (QUEUED, "queued", QUIET_STYLE))
+    counts = [(symbol + " " + str(sum(1 for row in rows if row_group(row) == group)) + " " + name, style) for group, name, (symbol, style) in counted_groups]
     parts = [("Board", BOLD), *counts, (datetime.datetime.now().strftime("%H:%M"), DIM)]
     plain = GAP.join(text for text, _ in parts)
 
     if not colour or len(plain) > width:
-        return plain[:width]
+        return fit(plain, width)
 
     spacing = GAP if width == UNKNOWN_WIDTH else " " * (width - len(plain) + len(GAP))
 
     return GAP.join(style + text + RESET for text, style in parts[:-1]) + spacing + parts[-1][1] + parts[-1][0] + RESET
-
-
-def row_rank(row: dict[str, str]) -> int:
-    return ROW_ORDER.index(row["state"]) if row["state"] in ROW_ORDER else len(ROW_ORDER)
 
 
 def age_text(seconds: float) -> str:
@@ -263,23 +299,13 @@ def quiet_line(width: int, colour: bool) -> list[str]:
 
 
 def frame(width: int, colour: bool) -> list[str]:
-    section_rule = "─"
-    styling = re.compile(r"\033\[[0-9;]*m")
     boards = board.load_all()
     live = sessions.live_tabs() or {}
     unrecorded = unrecorded_tabs(boards, live)
-    groups = [sorted(area_rows({**stored, "windows": [*stored.get("windows", []), *unrecorded.get(board.area_slug(stored.get("area", "")), [])]}, live), key=row_rank) for stored in boards]
-    rows = [row for group in sorted((group for group in groups if group), key=lambda group: row_rank(group[0])) for row in group]
+    rows = [row for stored in boards for row in area_rows({**stored, "windows": [*stored.get("windows", []), *unrecorded.get(board.area_slug(stored.get("area", "")), [])]}, live)]
+    items = item_lines(rows, width, colour) if rows else [fit("Nothing on the boards yet", width)]
 
-    tasks = [header_line(rows, width, colour), "", *(table_lines(rows, width, colour) if rows else ["Nothing on the boards yet"[:width]])]
-    watching = watching_line(boards, width, colour) + quiet_line(width, colour)
-
-    if not watching:
-        return tasks
-
-    divider = section_rule * max(len(styling.sub("", line)) for line in (*tasks, *watching))
-
-    return [*tasks, "", DIM + divider + RESET if colour else divider, *watching]
+    return [header_line(rows, width, colour), *items, *watching_line(boards, width, colour), *quiet_line(width, colour)]
 
 
 def pane_width() -> int:
