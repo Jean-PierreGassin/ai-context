@@ -16,7 +16,7 @@ select = "grown"
 limit = 50
 
 [unnamed-literal]
-message = "unnamed literal {literal} (name it with a local variable or constant)"
+message = "unnamed literal {literal} (name it with a local variable)"
 regex = ["unnamed literal "]
 data = ["literal"]
 
