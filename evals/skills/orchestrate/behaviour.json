@@ -183,6 +183,15 @@
       ]
     },
     {
+      "id": "records-a-correction-against-the-category",
+      "category": "normal",
+      "prompt": "billing#41 for FIX-7 merged. The gate had rated it category invoices L1. In review the user asked to keep the card fee on refunds, which the session had assumed was dropped.",
+      "expectations": [
+        "Runs trust.py record invoices corrected with a line naming FIX-7 and the fee assumption",
+        "Tells the user if the category's level moved"
+      ]
+    },
+    {
       "id": "looks-into-a-production-signal-before-asking",
       "category": "normal",
       "prompt": "intake.py printed: production | NEW billing ERROR Refund job gave up after a timeout | billing#41",

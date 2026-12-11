@@ -675,6 +675,74 @@ class OrchestrateTests(unittest.TestCase):
 
         self.assertEqual(gated.stdout, "level L2: the user reads the diff\ncategory none matched, so L2\n")
 
+    def test_trust_promotes_a_category_after_clean_deliveries_with_proof(self) -> None:
+        self.gate_rules("category invoices L2 example/billing\npromote-after 2\n")
+        checkout = self.gated_change({"app/Round.php": "return 1;\n"})
+
+        unproven = self.run_script("trust.py", "record", "invoices", "clean", "FIX-1 merged untouched")
+        first = self.run_script("trust.py", "record", "invoices", "clean", "FIX-2 merged untouched", "--evidence", "suite and a run on real input")
+        second = self.run_script("trust.py", "record", "invoices", "clean", "FIX-3 merged untouched", "--evidence", "suite and a run on real input")
+        gated = self.run_script("gate.py", str(checkout))
+
+        self.assertEqual(unproven.stdout, "invoices stays L2: not counted, a clean delivery needs verification evidence\n")
+        self.assertEqual(first.stdout, "invoices stays L2: 1 of 2 clean deliveries toward L1\n")
+        self.assertEqual(second.stdout, "invoices moved L2 -> L1: 2 clean deliveries with proof\n")
+        self.assertEqual(gated.stdout, "level L1: the user checks the outcome against the ticket\ncategory invoices L1, moved from L2 by the trust ledger\n")
+
+    def test_trust_demotes_a_category_at_once_and_ignores_feedback_that_became_a_check(self) -> None:
+        self.gate_rules("category invoices L1 example/billing\n")
+        self.run_script("trust.py", "record", "invoices", "clean", "FIX-1", "--evidence", "suite")
+
+        checked = self.run_script("trust.py", "record", "invoices", "check-added", "rounding rule is now a PHPStan check")
+        corrected = self.run_script("trust.py", "record", "invoices", "corrected", "assumed refunds keep the fee")
+        reverted = self.run_script("trust.py", "record", "invoices", "reverted", "FIX-4 broke invoices")
+        capped = self.run_script("trust.py", "record", "invoices", "post-merge-fix", "FIX-5 needed a follow-up")
+        shown = self.run_script("trust.py", "show")
+
+        self.assertEqual(checked.stdout, "invoices stays L1: not counted, the feedback is now a check\n")
+        self.assertEqual(corrected.stdout, "invoices moved L1 -> L2: corrected: assumed refunds keep the fee\n")
+        self.assertEqual(reverted.stdout, "invoices moved L2 -> L3: reverted: FIX-4 broke invoices\n")
+        self.assertEqual(capped.stdout, "invoices stays L3: post-merge-fix: FIX-5 needed a follow-up\n")
+        self.assertEqual(shown.stdout.splitlines()[0], "invoices L3 (L1 in config), 0 of 5 clean deliveries toward L2")
+
+    def test_trust_never_lowers_a_hard_trigger_floor_and_logs_each_move(self) -> None:
+        self.gate_rules("category invoices L1 example/billing\npromote-after 1\ntrigger migrations L3 path database/migrations/*\n")
+        checkout = self.gated_change({"database/migrations/add_total.php": "up\n"})
+
+        self.run_script("trust.py", "record", "invoices", "clean", "FIX-1", "--evidence", "suite")
+        gated = self.run_script("gate.py", str(checkout))
+        moves = json.loads((self.state / "agents" / "orchestrate" / "trust.json").read_text())["moves"]
+
+        self.assertEqual(gated.stdout.splitlines()[:2], ["level L3: the user decides", "category invoices L0, moved from L1 by the trust ledger"])
+        self.assertEqual([(move["category"], move["from"], move["to"]) for move in moves], [("invoices", 1, 0)])
+        self.assertLess(time.time() - moves[0]["at"], 60)
+
+    def test_trust_starts_again_from_a_level_the_user_changes_in_config(self) -> None:
+        self.gate_rules("category invoices L1 example/billing\n")
+        self.run_script("trust.py", "record", "invoices", "corrected", "FIX-1 assumed the fee")
+        self.gate_rules("category invoices L2 example/billing\n")
+
+        shown = self.run_script("trust.py", "show")
+
+        self.assertEqual(shown.stdout, "invoices L2, 0 of 5 clean deliveries toward L1\n")
+
+    def test_trust_refuses_a_category_or_outcome_it_does_not_know(self) -> None:
+        self.gate_rules("category invoices L1 example/billing\n")
+
+        unknown = self.run_script("trust.py", "record", "refunds", "clean", "FIX-1")
+        wrong = self.run_script("trust.py", "record", "invoices", "great", "FIX-1")
+
+        self.assertEqual((unknown.returncode, unknown.stderr), (1, "trust: no category refunds in the gate rules\n"))
+        self.assertEqual(wrong.returncode, 2)
+
+    def test_the_gate_refuses_two_categories_with_one_name(self) -> None:
+        self.gate_rules("category invoices L1 example/billing\ncategory invoices L3 example/billing-api\n")
+        checkout = self.gated_change({"README.md": "notes\n"})
+
+        gated = self.run_script("gate.py", str(checkout))
+
+        self.assertEqual((gated.returncode, gated.stderr.splitlines()[1:]), (1, ["line 2: category invoices is already named on an earlier line"]))
+
     def test_the_gate_refuses_rules_it_cannot_read_and_a_folder_it_cannot_diff(self) -> None:
         self.gate_rules("category invoices L7 example/billing\ntrigger money L2 line (\ntrigger secrets L3 path .env extra\ntrgger money L3 line fee\n")
         checkout = self.gated_change({"README.md": "notes\n"})
