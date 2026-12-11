@@ -118,7 +118,7 @@ def queue(block: str, waiting: list[str]) -> bool:
 
 
 def main(arguments: list[str]) -> int:
-    start_prompt = "You are the orchestrator. Load the orchestrate skill and start: read every board, open the board panel, read intake and run the watcher."
+    start_prompt = "/orchestrate You are the orchestrator. Start: read every board, open the board panel, read intake and run the watcher."
     default_poll_seconds = 2.0
     default_settle_seconds = 5.0
     options = argparse.ArgumentParser(description="Give this orchestrator a fresh context once its turn ends, then start it again from its boards.")
