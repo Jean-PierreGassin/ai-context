@@ -285,6 +285,7 @@ def on_start(hook_event: dict[str, Any]) -> None:
     def remember(stored: dict[str, Any]) -> dict[str, Any]:
         if hook_event.get("source") != "compact":
             stored.pop("placed_area", None)
+            stored.pop("placed_by", None)
             stored["start_area"] = area_for(directory)
 
         stored.update(transcript=transcript_path, area=stored.get("placed_area") or area_for(directory))
@@ -465,6 +466,9 @@ def place_by_folder(hook_event: dict[str, Any], directory: str) -> None:
     if event.is_headless() or not session_id or not os.environ.get("REX_BLOCK") or not shutil.which("rex") or not terminal_owner(session_id):
         return
 
+    if not may_place(store(session_id).load(), PLACED_BY_FOLDER):
+        return
+
     area = area_for(directory)
 
     if area:
@@ -484,7 +488,7 @@ def on_edit(hook_event: dict[str, Any]) -> None:
 
     existing = next((folder for folder in pathlib.Path(edited).parents if folder.is_dir()), None)
 
-    if existing:
+    if existing and main_checkout(str(existing)):
         place_by_folder(hook_event, str(existing))
 
 
@@ -507,6 +511,10 @@ def with_area(name: str, area: str) -> str:
 
 def record_placement(stored: dict[str, Any], area: str, placed_by: str) -> None:
     stored.update(area=area, placed_area=area, placed_by=placed_by)
+    titles = custom_titles(str(stored.get("transcript") or ""))
+
+    if titles and titles[-1] != stored.get("name"):
+        return
 
     if stored.get("name") and name_area(stored["name"]) != area:
         stored["name"] = with_area(stored["name"], area)
@@ -515,14 +523,14 @@ def record_placement(stored: dict[str, Any], area: str, placed_by: str) -> None:
 
 
 def placed(session_id: str, area: str, placed_by: str) -> str:
-    if not may_place(store(session_id).load(), placed_by):
-        return ""
-
     with tab_lock():
+        if not may_place(store(session_id).load(), placed_by):
+            return ""
+
         outcome = placed_tab(area)
 
-    if outcome:
-        store(session_id).update(lambda stored: record_placement(stored, area, placed_by))
+        if outcome:
+            store(session_id).update(lambda stored: record_placement(stored, area, placed_by))
 
     return outcome
 

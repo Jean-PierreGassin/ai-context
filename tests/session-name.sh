@@ -604,6 +604,24 @@ REX_STUB_SESSION=session:home REX_STUB_SESSIONS="$storefront_sessions" edit_even
 REX_STUB_SESSION=session:home REX_STUB_SESSIONS="$storefront_sessions" cwd_change named "$repositories/storefront-app" block:named
 expect 'a tab placed by the repository it edits stays there' '^$' "$(cat "$rex_calls")"
 
+mkdir -p "$outside/notes"
+printf 'Storefront: %s/storefront-*\nNotes: %s/notes\n' "$repositories" "$outside" >"$areas_file"
+REX_STUB_SESSION=session:ticketed rex_start block:ticketed ticketed
+REX_STUB_SESSION=session:ticketed REX_STUB_WINDOWS=0 REX_STUB_SESSIONS="$storefront_sessions" rex_name block:ticketed ticketed 'ABC-9 - Storefront - fixing the basket' >/dev/null
+: >"$rex_calls"
+REX_STUB_SESSION=session:ticketed REX_STUB_LABEL=Storefront REX_STUB_SESSIONS="$area_sessions" edit_event ticketed "$outside/notes/memory.md" block:ticketed
+expect 'an edit outside any repository places nothing, even in a listed folder' '^$' "$(cat "$rex_calls")"
+jq -nc --arg session ticketed --arg file "$repositories/order-book/basket.ipynb" --arg cwd "$event_cwd" '{session_id: $session, hook_event_name: "PostToolUse", cwd: $cwd, tool_name: "NotebookEdit", tool_input: {notebook_path: $file}}' \
+  | REX_BLOCK=block:ticketed REX_STUB_SESSION=session:ticketed REX_STUB_LABEL=Storefront REX_STUB_SESSIONS="$area_sessions" PATH="$stub_bin:$bare_bin" sh "$hook" edit
+expect 'a notebook edit in a repository places the tab' $'^window move -s session:ticketed window:w1 --to session:home --focus$' "$(cat "$rex_calls")"
+expect 'a ticket name keeps its key and takes the new area' '"sessionTitle": "ABC-9 - Order-Book - fixing the basket"' "$(prompt ticketed)"
+REX_BLOCK=block:ticketed hook_path="$stub_bin:$bare_bin" start ticketed resume >/dev/null
+: >"$rex_calls"
+REX_STUB_SESSION=session:home REX_STUB_SESSIONS="$storefront_sessions" edit_event ticketed "$repositories/storefront-app/basket.php" block:ticketed
+expect 'a session resumed outside any area is placed again by the repository it edits' \
+  $'^window move -s session:home window:w1 --to session:storefront-home --focus$' "$(cat "$rex_calls")"
+printf 'Storefront: %s/storefront-*\n' "$repositories" >"$areas_file"
+
 REX_STUB_SESSION=session:ticket-name rex_start block:ticket-name ticket-name
 : >"$rex_calls"
 ticket_output="$(REX_STUB_SESSION=session:ticket-name REX_STUB_WINDOWS=2 rex_name block:ticket-name ticket-name 'ABC-7 - Storefront - fixing the basket')"
