@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 
 MAXIMUM_COMPARED_BYTES = 2_000_000
 HUNK_HEADER = re.compile(r"^@@ -\S+ \+(\d+)")
+FIXED_PREFIXES = ("--src-prefix=a/", "--dst-prefix=b/")
 
 
 @dataclass(frozen=True)
@@ -42,7 +43,7 @@ def between(before: str, after_path: str) -> AddedLines:
         before_file.write(before)
         before_file.flush()
         diff = subprocess.run(
-            ["git", "diff", "--no-index", "--no-color", "--no-ext-diff", "-U0", "--", before_file.name, after_path],
+            ["git", "diff", "--no-index", "--no-color", "--no-ext-diff", *FIXED_PREFIXES, "-U0", "--", before_file.name, after_path],
             capture_output=True,
             text=True,
             errors="replace",
@@ -52,22 +53,18 @@ def between(before: str, after_path: str) -> AddedLines:
     return parse_diff(diff)
 
 
+def whole_file(path: str) -> list[AddedLine]:
+    if not os.path.isfile(path) or os.path.getsize(path) >= MAXIMUM_COMPARED_BYTES:
+        return []
+
+    text = read_text(path)
+
+    return [AddedLine(number, line) for number, line in enumerate(text.splitlines(), start=1)]
+
+
 def parse_diff(diff: str) -> AddedLines:
-    added = []
-    removed_text: Counter[str] = Counter()
-    number = 0
-
-    for line in diff.splitlines():
-        hunk = HUNK_HEADER.match(line)
-
-        if hunk:
-            number = int(hunk.group(1))
-        elif line.startswith("+") and not line.startswith("+++"):
-            added.append(AddedLine(number, line[1:]))
-            number += 1
-        elif line.startswith("-") and not line.startswith("---"):
-            removed_text[line[1:].strip()] += 1
-
+    added_by_file, removed_text = parse_files(diff)
+    added = [line for lines in added_by_file.values() for line in lines]
     not_moved = without_moved(added, removed_text)
 
     return AddedLines(added, not_moved, list(removed_text.elements()))

@@ -221,13 +221,22 @@ paste_event() {
 git -C "$branch_project" switch -q -c edit-paste main
 printf 'edit * *.ts cat "$ADDED_LINES"; false\n' >"$XDG_CONFIG_HOME/agents/verify-changes"
 printf 'export const ready = true;\n' >"$branch_project/legacy.ts"
-run_hook before-tool "$(paste_event b.ts)" >/dev/null
-printf 'export const legacy = ready ? first : fallback ? second : third;\n' >"$branch_project/b.ts"
-expect 'an edit pasting a line cut from another file passes no added lines' '^$' "$(run_hook edit "$(paste_event b.ts)" | grep -o 'b.ts:[0-9]' || true)"
 run_hook before-tool "$(paste_event c.ts)" >/dev/null
 printf 'export const legacy = ready ? first : fallback ? second : third;\n' >"$branch_project/c.ts"
-expect 'a second copy of a cut line is passed as added' 'c.ts:1' "$(run_hook edit "$(paste_event c.ts)")"
-rm "$XDG_CONFIG_HOME/agents/verify-changes" "$branch_project/b.ts" "$branch_project/c.ts"
+expect 'an edit pasting a line cut from another file passes no added lines' '^$' "$(run_hook edit "$(paste_event c.ts)" | grep -o 'c.ts:[0-9]' || true)"
+run_hook before-tool "$(paste_event b.ts)" >/dev/null
+printf 'export const legacy = ready ? first : fallback ? second : third;\n' >"$branch_project/b.ts"
+expect 'a second copy of a cut line is passed as added, whatever the file order' 'b.ts:1' "$(run_hook edit "$(paste_event b.ts)")"
+git -C "$branch_project" config diff.noprefix true
+run_hook before-tool "$(paste_event legacy.ts)" >/dev/null
+printf 'export const ready = true;\n++count;\n' >"$branch_project/legacy.ts"
+expect 'an edit to a tracked file passes its added lines whatever the diff prefix setting' 'legacy.ts:2' "$(run_hook edit "$(paste_event legacy.ts)")"
+git -C "$branch_project" config --unset diff.noprefix
+printf 'ignored.ts\n' >"$branch_project/.gitignore"
+run_hook before-tool "$(paste_event ignored.ts)" >/dev/null
+printf 'export const ignored = 1;\n' >"$branch_project/ignored.ts"
+expect 'an edit to an ignored file passes its added lines' 'ignored.ts:1' "$(run_hook edit "$(paste_event ignored.ts)")"
+rm "$XDG_CONFIG_HOME/agents/verify-changes" "$branch_project/b.ts" "$branch_project/c.ts" "$branch_project/ignored.ts" "$branch_project/.gitignore"
 git -C "$branch_project" checkout -q -- legacy.ts
 
 git -C "$branch_project" switch -q -c reported-once main

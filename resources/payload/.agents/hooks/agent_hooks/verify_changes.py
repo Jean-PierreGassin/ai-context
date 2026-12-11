@@ -195,12 +195,12 @@ def remember_change(hook_event: dict[str, Any], change: FileChange) -> None:
 
 def edit_added_lines(change: FileChange) -> list[added_lines.AddedLine]:
     base = merge_base(change.root)
+    branch_lines = not_moved_on_branch(change.root, base, change.file) if base else {}
 
-    if not base:
+    if change.file not in branch_lines:
         return change.added_lines.not_moved
 
-    branch_lines = not_moved_on_branch(change.root, base).get(change.file, [])
-    added_on_branch_numbers = {line.number for line in branch_lines}
+    added_on_branch_numbers = {line.number for line in branch_lines[change.file]}
 
     return [line for line in change.added_lines.not_moved if line.number in added_on_branch_numbers]
 

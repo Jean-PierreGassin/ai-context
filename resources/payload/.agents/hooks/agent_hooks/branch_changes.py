@@ -38,7 +38,7 @@ def renamed_from(root: str, base: str) -> dict[str, str]:
 
 def added_since(root: str, base: str, file: str, old_path: str) -> list[added_lines.AddedLine]:
     paths = [old_path, file] if old_path else [file]
-    diff = repository.git_output(root, "diff", "--no-color", "--no-ext-diff", "-U0", "-M", base, "--", *paths) if base else ""
+    diff = repository.git_output(root, "diff", "--no-color", "--no-ext-diff", *added_lines.FIXED_PREFIXES, "-U0", "-M", base, "--", *paths) if base else ""
 
     if diff:
         return added_lines.parse_diff(diff).all
@@ -48,16 +48,17 @@ def added_since(root: str, base: str, file: str, old_path: str) -> list[added_li
     return added_lines.between("", path).all if os.path.isfile(path) else []
 
 
-def not_moved_on_branch(root: str, base: str) -> dict[str, list[added_lines.AddedLine]]:
-    diff = repository.git_output(root, "-c", "core.quotePath=false", "diff", "--no-color", "--no-ext-diff", "-U0", "-M", base)
+def not_moved_on_branch(root: str, base: str, paired_last: str = "") -> dict[str, list[added_lines.AddedLine]]:
+    diff = repository.git_output(root, "-c", "core.quotePath=false", "diff", "--no-color", "--no-ext-diff", *added_lines.FIXED_PREFIXES, "-U0", "-M", base)
     added, removed = added_lines.parse_files(diff)
     untracked = repository.git_fields(root, "ls-files", "-z", "--others", "--exclude-standard")
 
     for file in untracked:
-        path = os.path.join(root, file)
-        added[file] = added_lines.between("", path).all if os.path.isfile(path) else []
+        added[file] = added_lines.whole_file(os.path.join(root, file))
 
-    return {file: added_lines.without_moved(added[file], removed) for file in sorted(added)}
+    pairing_order = sorted(added, key=lambda file: (file == paired_last, file))
+
+    return {file: added_lines.without_moved(added[file], removed) for file in pairing_order}
 
 
 def added_on_branch(root: str, base: str, files: list[str]) -> dict[str, list[added_lines.AddedLine]]:
