@@ -2215,7 +2215,7 @@ print(json.dumps(answer))
         self.assertIn("1 finished", answered)
         self.assertIn("needs you: Mark it Ready?", blocked)
         self.assertNotIn("need", unblocked)
-        self.assertIn("<h2>Waiting on you (1)</h2>", page)
+        self.assertEqual(self.brief_sections(page), {"Needs you": ["Mark it Ready? | Rounding | Billing"]})
 
     def test_the_panel_never_shrinks_while_its_rows_still_fit(self) -> None:
         code = "import itertools, panel; print(*itertools.accumulate((8, 4, 8, 12), lambda slots, rows: panel.steady_slots(rows, slots), initial=6))"
