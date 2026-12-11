@@ -129,9 +129,8 @@ def listed(message: str) -> dict[str, str]:
 def cites_existing_code(reason: str) -> bool:
     existing_code = (
         r"\bhouse (?:pattern|style|convention)"
-        r"|\bexisting (?:code|pattern|style|convention)"
-        r"|\b(?:codebase|repo(?:sitory)?)(?:'s)? (?:pattern|style|convention)"
-        r"|\b(?:matches|follows|mirrors|same as|consistent with) (?:the )?(?:existing|surrounding|nearby|neighbouring|neighboring|other|sibling)\b"
+        r"|\bexisting code (?:does|uses|already|writes)\b"
+        r"|\b(?:matches|follows|mirrors|same as|consistent with) (?:the )?(?:existing|surrounding|nearby|neighbouring|neighboring) (?:code|pattern|style|calls?)\b"
     )
 
     return bool(re.search(existing_code, reason, re.IGNORECASE))
