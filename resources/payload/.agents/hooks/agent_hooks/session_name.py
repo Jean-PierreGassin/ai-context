@@ -229,7 +229,7 @@ def process_arguments(pid: int) -> list[str]:
 
     count = int.from_bytes(buffer.raw[:ARGUMENT_COUNT_BYTES], sys.byteorder)
     _, _, after_executable = buffer.raw[ARGUMENT_COUNT_BYTES:size.value].partition(b"\0")
-    words = [word for word in after_executable.split(b"\0") if word]
+    words = after_executable.lstrip(b"\0").split(b"\0")
 
     return [word.decode(errors="replace") for word in words[:count]]
 
@@ -335,7 +335,10 @@ def on_start(hook_event: dict[str, Any]) -> None:
         return
 
     claim_terminal(session_id)
-    label_launch_tab(session_id)
+
+    if hook_event.get("source") != "compact":
+        label_launch_tab(session_id)
+
     transcript_path = str(hook_event.get("transcript_path") or "")
     directory = event.working_directory(hook_event)
 
