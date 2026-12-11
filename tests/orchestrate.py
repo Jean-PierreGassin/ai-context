@@ -137,6 +137,8 @@ elif arguments[:2] == ["api", "call"] and arguments[4] == "session.resize_pane":
 elif arguments[:2] == ["block", "call"] and arguments[-1] == "size":
     rows = scenario.get("rows", {}).get(option("-b"), 0)
     print(json.dumps({"rows": rows, "desired": [] if option("-b") in scenario.get("unseen", []) else [{"rows": rows}]}))
+elif arguments[0] in ("send", "send-key"):
+    pass
 elif arguments[:2] == ["block", "call"] and arguments[-1] == "title":
     print(json.dumps({"title": scenario.get("titles", {}).get(option("-b"), "")}))
 else:
@@ -1257,6 +1259,34 @@ class OrchestrateTests(unittest.TestCase):
         stored = self.board()
         stored["windows"].append({"session_id": "session:area", "window_id": "window:gone", "label": "Closed by the user", "folder": "", "track": "", "adopted": True})
         self.board_path().write_text(json.dumps(stored))
+
+    def restart(self, *arguments: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run([sys.executable, str(self.scripts / "restart.py"), "--poll-seconds", "0.05", "--settle-seconds", "0", *arguments], env={**self.environment, "REX_BLOCK": "block:own"}, capture_output=True, text=True, stdin=subprocess.DEVNULL, check=False)
+
+    def sends_after(self, count: int) -> list[str]:
+        deadline = time.monotonic() + 10
+
+        while time.monotonic() < deadline and sum(line.startswith("send") for line in self.calls.read_text().splitlines()) < count:
+            time.sleep(0.05)
+
+        return [line for line in self.calls.read_text().splitlines() if line.startswith("send")]
+
+    def test_restart_clears_the_orchestrator_once_its_turn_ends_and_starts_it_again(self) -> None:
+        self.write_scenario({"sessions": [], "windows": {}, "status": {"block:own": ["working"]}})
+
+        queued = self.restart("--prompt", "Start the orchestrator")
+        time.sleep(0.5)
+        early = self.sends_after(0)
+        self.write_scenario({"sessions": [], "windows": {}, "status": {"block:own": ["idle"]}})
+
+        self.assertEqual((queued.returncode, queued.stdout), (0, "restart queued: block:own clears its context once its turn ends, then gets its start prompt\n"), queued.stderr)
+        self.assertEqual(early, [])
+        self.assertEqual(self.sends_after(4), ["send -b block:own /clear", "send-key -b block:own enter", "send -b block:own Start the orchestrator", "send-key -b block:own enter"])
+
+    def test_restart_needs_to_run_in_a_rex_pane(self) -> None:
+        refused = subprocess.run([sys.executable, str(self.scripts / "restart.py")], env={name: value for name, value in self.environment.items() if name != "REX_BLOCK"}, capture_output=True, text=True, check=False)
+
+        self.assertEqual((refused.returncode, refused.stderr), (1, "restart: run it from the orchestrator's own Rex pane (REX_BLOCK is not set)\n"))
 
     def test_the_panel_shows_every_area_at_a_glance(self) -> None:
         self.panel_scenario()
