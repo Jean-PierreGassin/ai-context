@@ -489,10 +489,15 @@ def used_in_other_files(path: str, name: str) -> bool:
 
 def defined_before_branch(path: str, name: str) -> bool:
     folder = os.path.dirname(os.path.abspath(path))
+    head_commit = git_output(folder, ["rev-parse", "--verify", "-q", "HEAD"])
     base = next((found.strip() for ref in ("origin/HEAD", "origin/main", "origin/master") if (found := git_output(folder, ["merge-base", ref, "HEAD"]))), "HEAD")
-    earlier = git_output(folder, ["show", base + ":./" + os.path.basename(path)])
 
-    return bool(earlier) and any(defined_constant(path, line) == name for line in earlier.splitlines())
+    if not head_commit:
+        return False
+
+    earlier = git_output(folder, ["grep", "-l", "-w", "-e", name, base, "--", ":/"], (0, 1))
+
+    return earlier is None or bool(earlier.strip())
 
 
 def in_python_function(code_lines: list[str], index: int) -> bool:
@@ -523,16 +528,26 @@ def in_brace_function(code: str, offset: int) -> bool:
         elif character == "}" and openings:
             openings.pop()
 
-    return any(block_kind(header_of(code, opening)[0]) == "function" for opening in openings)
+    statement_start = max(code.rfind(";", 0, offset), code.rfind("{", 0, offset), code.rfind("}", 0, offset))
+
+    return "=>" in code[statement_start + 1 : offset] or any(block_kind(header_of(code, opening)[0]) == "function" for opening in openings)
 
 
-def is_mutated(name: str, code: str) -> bool:
+def is_mutable_state(name: str, definition_line: str, code: str) -> bool:
+    empty_container = r"=\s*(?:\[\s*\]|\{\s*\}|(?:set|dict|list|deque|defaultdict|OrderedDict|Counter|new\s+(?:Map|Set|WeakMap|Array))\([^)]*\))\s*;?\s*$"
     mutation = (
         r"(?<![\w$.])" + name + r"\s*(?:\.(?:append|add|update|setdefault|pop|clear|extend|insert|remove|discard|push|set|delete)\("
-        r"|\[[^\]\n]*\]\s*=(?!=))|\bglobal\s+[\w\s,]*\b" + name + r"\b"
+        r"|\[[^\]\n]*\]\s*=(?!=))|\b(?:global|del)\s+[\w\s,]*\b" + name + r"\b"
     )
 
-    return bool(re.search(mutation, code))
+    return bool(re.search(empty_container, definition_line) or re.search(mutation, code))
+
+
+def without_comments(path: str, source: str) -> str:
+    if path.endswith(".py"):
+        return HASH_COMMENT.sub(blank, source)
+
+    return SLASH_COMMENT.sub(blank, BLOCK_COMMENT.sub(blank, source))
 
 
 def single_use_constant_findings(path: str, source: str, code: str, lines: list[str], numbers: set[int]) -> list[str]:
@@ -543,13 +558,15 @@ def single_use_constant_findings(path: str, source: str, code: str, lines: list[
 
     code_lines = code.splitlines()
     line_starts = [0, *(match.end() for match in re.finditer(r"\n", code))]
+    commentless = without_comments(path, source)
     findings = []
 
     for number in sorted(numbers):
         name = defined_constant(path, code_lines[number - 1]) if number <= len(code_lines) else ""
-        uses = [use.start() for use in re.finditer(r"(?<![\w$.])" + name + r"(?![\w$])", source) if line_number_at(line_starts, use.start()) != number] if name else []
+        use_pattern = r"(?<![\w$])(?<!(?<!\.\.)\.)" + name + r"(?![\w$])"
+        uses = [use.start() for use in re.finditer(use_pattern, commentless) if line_number_at(line_starts, use.start()) != number] if name else []
 
-        if len(uses) != 1 or is_mutated(name, code):
+        if len(uses) != 1 or is_mutable_state(name, code_lines[number - 1], code):
             continue
 
         use_index = line_number_at(line_starts, uses[0]) - 1

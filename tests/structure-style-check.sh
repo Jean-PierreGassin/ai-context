@@ -588,7 +588,42 @@ export function poll(): string {
   return `${LABEL} ${MAX_TRIES}` + LABEL.length;
 }
 EOF
+cat >"$constants_repository/spread.ts" <<'EOF'
+export const BASE_ITEMS = [1, 2];
+export const MAX_AGE_MS = 1000;
+
+export function first(): number[] {
+  return [...BASE_ITEMS, 3];
+}
+
+export function second(): number {
+  return BASE_ITEMS.length;
+}
+
+export const isExpired = (age: number): boolean => age > MAX_AGE_MS;
+EOF
+cat >"$constants_repository/state.py" <<'EOF'
+import heapq
+
+QUEUE: list[int] = []
+RETRY_COUNT = 3
+
+
+def push(item: int) -> None:
+    heapq.heappush(QUEUE, item)
+
+
+def retry() -> int:
+    # retries up to RETRY_COUNT times
+    return RETRY_COUNT
+EOF
 git -C "$constants_repository" add -A
+output="$(cd "$constants_repository" && check_all constants/spread.ts)"
+expect_absent 'a constant spread in one function and read in another is silent' 'spread.ts:1 ' "$output"
+expect 'a constant used once inside an expression arrow function is flagged' 'spread.ts:2 constant MAX_AGE_MS is used once' "$output"
+output="$(cd "$constants_repository" && check_all constants/state.py)"
+expect_absent 'module state passed to a function that changes it is silent' 'QUEUE' "$output"
+expect 'a comment naming the constant is not a use' 'state.py:4 constant RETRY_COUNT is used once' "$output"
 output="$(cd "$constants_repository" && check_all constants/outside.py)"
 expect_absent 'a constant used as a default argument is silent' 'DEFAULT_TIMEOUT' "$output"
 expect_absent 'a constant used in a decorator is silent' 'CACHE_SIZE' "$output"
@@ -623,6 +658,10 @@ git -C "$changed_repository" -c user.name=test -c user.email=test@example.com co
 printf 'TIMEOUT = 60\n\n\ndef wait() -> int:\n    return TIMEOUT\n' >"$changed_repository/wait.py"
 output="$(cd "$changed_repository" && check_lines changed/wait.py 1)"
 expect_absent 'a changed value of an existing constant is silent' 'TIMEOUT' "$output"
+git -C "$changed_repository" mv wait.py moved.py
+printf 'TIMEOUT = 90\n\n\ndef wait() -> int:\n    return TIMEOUT\n' >"$changed_repository/moved.py"
+output="$(cd "$changed_repository" && check_lines changed/moved.py 1)"
+expect_absent 'an existing constant in a moved file is silent' 'TIMEOUT' "$output"
 output="$(cd "$constants_repository" && check_all constants/limits.py)"
 expect 'a module constant used once is flagged' 'limits.py:1 constant TIMEOUT_SECONDS is used once \(name it with a local variable where it is used\)' "$output"
 expect_absent 'a constant used by two functions is silent' 'limits.py:2 ' "$output"
