@@ -95,6 +95,7 @@ Settings live in `${XDG_CONFIG_HOME:-$HOME/.config}/agents/`, one file each:
 | `watch-pr` | Check globs to ignore, `noise <regex>` bot comments, and `unreviewed <owner/repo>` for repositories no review bot covers |
 | `session-name` | `<Area>: <globs> [# what the area covers]`; the description steers naming outside a repository, and a folder inside a listed one gets its area |
 | `ticket-state` | `acli <path>` when the Atlassian CLI is not on `PATH` |
+| `write-ticket` | `jira-site <url>`, `jira-email-command <command>` and `jira-token-command <command>`, each command printing its value, for moving a ticket from the backlog onto its board |
 | `verify-changes` | Your change checks and evidence patterns |
 | `style-check` | Repositories with camelCase constants, and rules that can't be kept |
 | `weakening` | Patterns for weakened verification |

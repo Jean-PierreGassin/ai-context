@@ -86,6 +86,82 @@ class SkillScriptsTests(unittest.TestCase):
         self.assertEqual(bad.returncode, 1)
         self.assertEqual((repo / "app.py").read_text(), "VALUE = 2\n")
 
+    def jira_stub(self, backlog: set[str], refusal: dict | None = None) -> tuple[http.server.HTTPServer, list[tuple[str, str, str]]]:
+        posted: list[tuple[str, str, str]] = []
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def reply(self, status: int, body: dict | list | None) -> None:
+                self.send_response(status)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                if body is not None:
+                    self.wfile.write(json.dumps(body).encode())
+
+            def do_GET(self) -> None:
+                if self.path.startswith("/rest/agile/1.0/board?projectKeyOrId=WEB"):
+                    self.reply(200, {"values": [{"id": 3, "name": "Old board"}, {"id": 4, "name": "WEB board"}]})
+                    return
+                if self.path.startswith("/rest/software/1.0/board/3/backlog"):
+                    self.reply(400, {"errorMessages": ["The board does not support a backlog"]})
+                    return
+                key = self.path.split("key%3D", 1)[1].split("&", 1)[0] if "key%3D" in self.path else ""
+                self.reply(200, {"isLast": True, "issues": [{"key": key}] if key in backlog else []})
+
+            def do_POST(self) -> None:
+                body = self.rfile.read(int(self.headers["Content-Length"])).decode()
+                posted.append((self.path, body, self.headers["Authorization"]))
+                if refusal:
+                    self.reply(207, {"entries": [refusal]})
+                    return
+                backlog.clear()
+                self.reply(204, None)
+
+            def log_message(self, format: str, *args: object) -> None:
+                return
+
+        server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        config = self.tmp / "config" / "agents"
+        config.mkdir(parents=True, exist_ok=True)
+        (config / "write-ticket").write_text(f"jira-site http://127.0.0.1:{server.server_address[1]}\njira-email-command echo me@example.com\njira-token-command printf secret\n")
+
+        return server, posted
+
+    def to_board(self, key: str) -> subprocess.CompletedProcess[str]:
+        return run(["python3", str(SKILLS_ROOT / "write-ticket" / "scripts" / "to-board.py"), key], cwd=self.tmp, env={"XDG_CONFIG_HOME": str(self.tmp / "config")})
+
+    def test_to_board_moves_a_backlog_ticket_onto_its_board_with_the_configured_credentials(self) -> None:
+        _, posted = self.jira_stub({"WEB-7"})
+
+        moved = self.to_board("WEB-7")
+        again = self.to_board("WEB-7")
+
+        self.assertEqual((moved.returncode, moved.stdout), (0, "moved WEB-7 from the backlog onto WEB board\n"), moved.stderr)
+        self.assertEqual(posted, [("/rest/agile/1.0/board/4/issue", '{"issues": ["WEB-7"]}', "Basic bWVAZXhhbXBsZS5jb206c2VjcmV0")])
+        self.assertEqual((again.returncode, again.stdout), (0, "WEB-7 is in no board's backlog (checked WEB board)\n"), again.stderr)
+
+    def test_to_board_reports_a_move_jira_refused(self) -> None:
+        self.jira_stub({"WEB-7"}, {"issueKey": "WEB-7", "status": 403, "errors": ["You cannot schedule issues"]})
+
+        refused = self.to_board("WEB-7")
+
+        self.assertEqual((refused.returncode, refused.stdout), (1, ""))
+        self.assertIn("Jira did not move WEB-7 onto WEB board: You cannot schedule issues", refused.stderr)
+
+    def test_to_board_names_the_settings_it_needs_and_a_failing_command(self) -> None:
+        missing = self.to_board("WEB-7")
+        config = self.tmp / "config" / "agents"
+        config.mkdir(parents=True)
+        (config / "write-ticket").write_text("jira-site http://127.0.0.1:9\njira-email-command echo no such key >&2; false\njira-token-command printf secret\n")
+        failing = self.to_board("WEB-7")
+
+        self.assertEqual(missing.returncode, 1)
+        self.assertIn("jira-site, jira-email-command and jira-token-command", missing.stderr)
+        self.assertEqual(failing.returncode, 1)
+        self.assertIn("jira-email-command failed: no such key", failing.stderr)
+
     def test_verify_http_checks_status_body_and_appended_logs(self) -> None:
         log_file = self.tmp / "app.log"
         log_file.write_text("INFO old error-free boot\nERROR old historical error\n")
