@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import bisect
 import importlib
+import os
 import re
+import subprocess
 import sys
 from pathlib import Path
 from types import ModuleType
@@ -72,6 +74,7 @@ KEY_BEFORE_COLON =re.compile(r"(?:[A-Za-z_$][\w$]*|[\"'`])\s*:\s*-?\s*$")
 CONSTANT_DEFINITION = re.compile(
     r"^\s*(?:(?:export|public|private|protected|final|static|pub|readonly)\s+)*(?:const|define\(|static\s+final|enum)\b|^[A-Z][A-Z0-9_]*\s*(?::[^=]+)?="
 )
+GIT_TIMEOUT_SECONDS = 5
 TEST_PATH = re.compile(r"(^|/)(tests?|__tests__|spec|specs)/|\.(test|spec)\.\w+$|Test\.php$|_test\.\w+$|(^|/)test_[^/]*\.py$")
 CONFIG_PATH = re.compile(r"(^|/)(config|migrations|database|fixtures|seeders|factories)/|\.config\.\w+$")
 PYTHON_CONTROL = re.compile(r"^(if|for|while|try|match|async\s+for|async\s+with)\b")
@@ -445,7 +448,54 @@ def literal_findings(path: str, code_lines: list[str], lines: list[str], numbers
         ]
 
         if unnamed:
-            findings.append(finding(path, number, lines, f"unnamed literal {unnamed[0]} (name it with a local variable or constant)"))
+            findings.append(finding(path, number, lines, f"unnamed literal {unnamed[0]} (name it with a local variable)"))
+
+    return findings
+
+
+def defined_constant(code_line: str) -> str:
+    constant_name = (
+        r"^(?:export\s+)?const\s+([A-Z][A-Z0-9_]+)\b"
+        r"|^\s*(?:(?:public|private|protected|final)\s+)*const\s+([A-Z][A-Z0-9_]+)\s*="
+        r"|^([A-Z][A-Z0-9_]+)\s*(?::[^=]+)?=(?!=)"
+    )
+    definition = re.match(constant_name, code_line)
+
+    return next((name for name in definition.groups() if name), "") if definition else ""
+
+
+def used_in_other_files(path: str, name: str) -> bool:
+    folder = os.path.dirname(os.path.abspath(path))
+    search = ["git", "-C", folder, "grep", "--untracked", "--full-name", "-l", "-w", "-e", name, "--", ":/"]
+
+    try:
+        top = subprocess.run(["git", "-C", folder, "rev-parse", "--show-toplevel"], capture_output=True, text=True, timeout=GIT_TIMEOUT_SECONDS, check=False)
+        found = subprocess.run(search, capture_output=True, text=True, timeout=GIT_TIMEOUT_SECONDS, check=False)
+    except (OSError, subprocess.TimeoutExpired):
+        return True
+
+    if top.returncode != 0:
+        return False
+
+    own_file = os.path.realpath(path)
+
+    return any(os.path.realpath(os.path.join(top.stdout.strip(), listed)) != own_file for listed in found.stdout.splitlines())
+
+
+def single_use_constant_findings(path: str, code: str, code_lines: list[str], lines: list[str], numbers: set[int]) -> list[str]:
+    checked_files = (".py", ".php", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs")
+
+    if CONFIG_PATH.search(path) or not path.endswith(checked_files):
+        return []
+
+    findings = []
+
+    for number in sorted(numbers):
+        name = defined_constant(code_lines[number - 1]) if number <= len(code_lines) else ""
+        uses = len(re.findall(r"(?<![\w$])" + name + r"(?![\w$])", code)) - 1 if name else 0
+
+        if uses == 1 and not used_in_other_files(path, name):
+            findings.append(finding(path, number, lines, f"constant {name} is used once (name it with a local variable where it is used)"))
 
     return findings
 
@@ -476,7 +526,7 @@ def file_findings(path: str, numbers: set[int]) -> list[str]:
     else:
         structure = keyword_findings(path, code_lines, lines, numbers)
 
-    return structure + literal_findings(path, code_lines, lines, numbers)
+    return structure + literal_findings(path, code_lines, lines, numbers) + single_use_constant_findings(path, code, code_lines, lines, numbers)
 
 
 def main() -> int:

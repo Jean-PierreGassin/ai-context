@@ -484,6 +484,68 @@ printf '{"retries": 5000}\n' >"$temporary_root/settings.json"
 output="$(check_all settings.json)"
 expect_absent 'a data file is silent' 'settings.json' "$output"
 
+readonly constants_repository="$temporary_root/constants"
+mkdir -p "$constants_repository"
+git -C "$constants_repository" init -q
+cat >"$constants_repository/limits.py" <<'EOF'
+TIMEOUT_SECONDS = 30
+RETRY_LIMIT = 3
+SHARED_NAME = "limits"
+EXPORTED_LIMIT = 9
+
+
+def fetch() -> int:
+    return TIMEOUT_SECONDS + RETRY_LIMIT
+
+
+def retry() -> int:
+    return RETRY_LIMIT + len(SHARED_NAME + SHARED_NAME)
+EOF
+cat >"$constants_repository/user.py" <<'EOF'
+from limits import EXPORTED_LIMIT
+EOF
+cat >"$constants_repository/Order.php" <<'EOF'
+<?php
+
+class Order
+{
+    private const MAX_ITEMS = 10;
+    private const CURRENCY = 'AUD';
+
+    public function limit(): int
+    {
+        return self::MAX_ITEMS;
+    }
+
+    public function currency(): string
+    {
+        return self::CURRENCY . self::CURRENCY;
+    }
+}
+EOF
+cat >"$constants_repository/poll.ts" <<'EOF'
+export const POLL_MS = 500;
+
+export function poll(): number {
+  return POLL_MS;
+}
+EOF
+git -C "$constants_repository" add -A
+output="$(cd "$constants_repository" && check_all constants/limits.py)"
+expect 'a module constant used once is flagged' 'limits.py:1 constant TIMEOUT_SECONDS is used once \(name it with a local variable where it is used\)' "$output"
+expect_absent 'a constant used by two functions is silent' 'limits.py:2 ' "$output"
+expect_absent 'a constant used twice in one place is silent' 'limits.py:3 ' "$output"
+expect_absent 'a constant another file imports is silent' 'limits.py:4 ' "$output"
+output="$(cd "$constants_repository" && check_all constants/Order.php)"
+expect 'a class constant used once is flagged in PHP' 'Order.php:5 constant MAX_ITEMS is used once' "$output"
+expect_absent 'a class constant used twice is silent in PHP' 'Order.php:6 ' "$output"
+output="$(cd "$constants_repository" && check_all constants/poll.ts)"
+expect 'a module constant used once is flagged in TypeScript' 'poll.ts:1 constant POLL_MS is used once' "$output"
+output="$(cd "$constants_repository" && check_lines constants/limits.py 8)"
+expect_absent 'an existing constant is only checked on its own new line' 'TIMEOUT_SECONDS' "$output"
+output="$(check_all report.py)"
+expect_absent 'the literal rule asks for a local variable, not a constant' 'or constant' "$output"
+
 if ((failures > 0)); then
   exit 1
 fi

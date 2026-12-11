@@ -258,7 +258,7 @@ added_all "$stub_scripts/src/wait.ts" "$stub_scripts/src/broken.ts"
 output="$(run_in "$stub_scripts" edit "$style_check" "$stub_scripts/src/wait.ts" "$stub_scripts/src/broken.ts")"
 expect 'the project'"'"'s own ESLint runs on an edit' 'ran' "$(cat "$STUB_RECORD/eslint-runs" 2>/dev/null || true)"
 expect 'an ESLint finding is rewritten to the rule message' 'wait.ts:2 if without braces: if \(ready\)' "$output"
-expect 'a magic number keeps the literal rule message' 'wait.ts:4 unnamed literal 1500 \(name it with a local variable or constant\)' "$output"
+expect 'a magic number keeps the literal rule message' 'wait.ts:4 unnamed literal 1500 \(name it with a local variable\)' "$output"
 expect_absent 'team rules are left to the team' 'team rule' "$output"
 expect 'a file ESLint cannot parse falls back to the regex rules' 'broken.ts:2 if without braces' "$output"
 
