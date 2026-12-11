@@ -785,6 +785,16 @@ expect 'a session the hook named earlier takes the orchestrator title' '"session
 
 record_title user-orchestrator 'My own title'
 expect 'an orchestrator keeps a title the user chose' '^$' "$(event_prompt=/orchestrate prompt user-orchestrator)"
+
+record_title cleared 'Billing - Bug fix - invoice rounding'
+mkdir -p "$CLAUDE_CONFIG_DIR/sessions"
+printf '{"sessionId":"cleared","name":"Billing - Bug fix - invoice rounding","nameSource":"hook"}' >"$CLAUDE_CONFIG_DIR/sessions/$CLAUDE_PID.json"
+expect 'a hook title carried over /clear gives way to the orchestrator title' '"sessionTitle": "Orchestrator"' "$(event_prompt=/orchestrate prompt cleared)"
+record_title cleared-by-user 'My own title'
+printf '{"sessionId":"cleared-by-user","name":"My own title","nameSource":"user"}' >"$CLAUDE_CONFIG_DIR/sessions/$CLAUDE_PID.json"
+expect 'a title the user chose is kept over /clear' '^$' "$(event_prompt=/orchestrate prompt cleared-by-user)"
+rm "$CLAUDE_CONFIG_DIR/sessions/$CLAUDE_PID.json"
+
 expect 'another command that starts the same way still asks for a name' '"additionalContext"' "$(event_prompt=/orchestrated prompt other-command)"
 
 if ((failures > 0)); then

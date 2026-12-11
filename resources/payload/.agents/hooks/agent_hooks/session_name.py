@@ -202,13 +202,23 @@ def job_state_path(session_id: str) -> pathlib.Path:
     return claude_config() / "jobs" / event.file_safe(session_id)[:JOB_ID_LENGTH] / "state.json"
 
 
-def load_job(session_id: str) -> dict[str, Any]:
+def session_record(path: pathlib.Path, session_id: str) -> dict[str, Any]:
     try:
-        job = json.loads(job_state_path(session_id).read_text())
+        record = json.loads(path.read_text())
     except (OSError, ValueError):
         return {}
 
-    return job if isinstance(job, dict) and job.get("sessionId") == session_id else {}
+    return record if isinstance(record, dict) and record.get("sessionId") == session_id else {}
+
+
+def load_job(session_id: str) -> dict[str, Any]:
+    return session_record(job_state_path(session_id), session_id)
+
+
+def named_by_hook(session_id: str) -> bool:
+    running = claude_config() / "sessions" / (str(owner_pid()) + ".json")
+
+    return session_record(running, session_id).get("nameSource") == "hook"
 
 
 def named_by_user(session_id: str, transcript_path: str) -> bool:
@@ -275,7 +285,7 @@ def is_orchestrator(stored: dict[str, Any]) -> bool:
 
 def become_orchestrator(stored: dict[str, Any], session_id: str) -> None:
     titles = custom_titles(stored["transcript"])
-    is_hook_title = bool(titles) and titles[-1] == stored.get("name")
+    is_hook_title = named_by_hook(session_id) or (bool(titles) and titles[-1] == stored.get("name"))
     stored["orchestrator"] = True
 
     if stored.get("name") == ORCHESTRATOR or (named_by_user(session_id, stored["transcript"]) and not is_hook_title):
