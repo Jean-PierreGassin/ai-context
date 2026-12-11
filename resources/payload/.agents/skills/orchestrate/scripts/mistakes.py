@@ -17,40 +17,46 @@ board = importlib.import_module("board")
 def record(options: argparse.Namespace) -> int:
     fields = {**{name: [] for name in board.LIST_FIELDS}, "title": options.what, "note": "Next: a check that catches it"}
 
-    def add(stored: dict) -> None:
-        board.merge_track(stored, options.area, board.mistake_track(options.track), fields)
-        board.find_track(stored, board.mistake_track(options.track))[board.MISTAKE_FIELD] = True
+    def add(stored: dict) -> str:
+        track_id = board.free_mistake_id(stored, options.track)
+        board.merge_track(stored, options.area, track_id, fields)
+        board.find_track(stored, track_id)[board.MISTAKE_FIELD] = True
 
-    board.store(options.area).update(add)
+        return track_id
+
+    print(board.store(options.area).update(add))
 
     return 0
 
 
-def check_problem(command: list[str], mistake: str, fix: str) -> str:
+def check_problem(command: list[str], mistake: str, fix: str, says: str) -> str:
     check_timeout_seconds = 900
 
     try:
-        on_mistake, on_fix = (subprocess.run(command, cwd=folder, capture_output=True, stdin=subprocess.DEVNULL, timeout=check_timeout_seconds, check=False).returncode for folder in (mistake, fix))
+        on_mistake, on_fix = (
+            subprocess.run(command, cwd=folder, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", stdin=subprocess.DEVNULL, timeout=check_timeout_seconds, check=False)
+            for folder in (mistake, fix)
+        )
     except (OSError, subprocess.TimeoutExpired):
         return "could not run " + command[0]
 
-    if not on_mistake:
-        return "the check passes on the mistake, so it would not catch it"
+    if not on_mistake.returncode or says not in on_mistake.stdout:
+        return "the check does not fail on the mistake with: " + says
 
-    return "the check fails on the fix" if on_fix else ""
+    return "the check fails on the fix" if on_fix.returncode else ""
 
 
 def close(options: argparse.Namespace) -> int:
-    track_id = board.mistake_track(options.track)
-    is_open = board.board_exists(options.area) and board.find_track(board.store(options.area).load(), track_id)
-    problem = check_problem(options.check, options.mistake, options.fix) if is_open else "no open mistake for " + options.track + " on the " + options.area + " board"
+    track = board.find_track(board.store(options.area).load(), options.track) if board.board_exists(options.area) else None
+    is_open = bool(track and track.get(board.MISTAKE_FIELD))
+    problem = check_problem(options.check, options.mistake, options.fix, options.says) if is_open else "no open mistake " + options.track + " on the " + options.area + " board"
 
     if problem:
         print("mistakes: " + problem, file=sys.stderr)
         return 1
 
-    board.store(options.area).update(lambda stored: board.remove_track(stored, track_id))
-    print(track_id + " closed: the check catches the mistake and passes the fix")
+    board.store(options.area).update(lambda stored: board.remove_track(stored, options.track))
+    print(options.track + " closed: the check catches the mistake and passes the fix")
 
     return 0
 
@@ -58,16 +64,17 @@ def close(options: argparse.Namespace) -> int:
 def main(arguments: list[str]) -> int:
     options = argparse.ArgumentParser(description="Keep a correction, revert or fix after merge open on the board until a check catches it.")
     commands = options.add_subparsers(dest="command", required=True)
-    recording = commands.add_parser("record", help="put a mistake on the board")
+    recording = commands.add_parser("record", help="put a mistake on the board and print its id")
     closing = commands.add_parser("close", help="take it off once a check fails on the mistake and passes on the fix")
 
-    for command in (recording, closing):
+    for command, track_help in ((recording, "the track the mistake was made on"), (closing, "the id that record printed")):
         command.add_argument("area", type=board.area_name)
-        command.add_argument("track")
+        command.add_argument("track", help=track_help)
 
     recording.add_argument("what", help="one line: what went wrong")
     closing.add_argument("--mistake", required=True, help="checkout that still has the mistake")
     closing.add_argument("--fix", required=True, help="checkout with the fix")
+    closing.add_argument("--says", required=True, help="text the check prints when it catches the mistake")
     closing.add_argument("check", nargs="+", help="the check's command, after --")
     chosen = options.parse_args(arguments)
 

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import importlib
+import itertools
 import json
 import os
 import pathlib
@@ -52,8 +53,11 @@ def find_track(board: dict[str, Any], track_id: str) -> dict[str, Any] | None:
     return next((track for track in board.get("tracks", []) if track.get("id") == track_id), None)
 
 
-def mistake_track(track_id: str) -> str:
-    return track_id + " check"
+def free_mistake_id(board: dict[str, Any], track_id: str) -> str:
+    first = track_id + " check"
+    numbered = (first + " " + str(number) for number in itertools.count(2))
+
+    return next(candidate for candidate in itertools.chain([first], numbered) if find_track(board, candidate) is None)
 
 
 def merge_track(board: dict[str, Any], area: str, track_id: str, fields: dict[str, Any]) -> None:

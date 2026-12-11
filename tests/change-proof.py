@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import os
 import pathlib
+import shutil
 import subprocess
 import tempfile
 import time
@@ -63,7 +64,7 @@ class ChangeProofTests(unittest.TestCase):
         return "checked\n" + ran.stdout + "\n## rounding\n"
 
     def test_running_the_changed_file_proves_only_the_clean_commit_it_ran_on(self) -> None:
-        for command in ("cat round.py", "python3 -m pytest round.py", "git log"):
+        for command in ("cat round.py", "python3 -m pytest round.py", "git log", "curl -s https://example.com"):
             self.after_tool("Bash", {"command": command})
 
         self.assertEqual(self.proven(), set())
@@ -76,6 +77,19 @@ class ChangeProofTests(unittest.TestCase):
         self.commit("round.py", "print(3)\n")
         self.assertEqual(self.proven(), set())
 
+    def test_running_only_the_changed_tests_proves_nothing(self) -> None:
+        (self.checkout / "tests").mkdir()
+        self.commit("tests/round_check.py", "print(1)\n")
+
+        self.after_tool("Bash", {"command": "python3 tests/round_check.py"})
+
+        self.assertEqual(self.proven(), set())
+
+    def test_a_request_to_the_local_app_counts_as_seeing_it_run(self) -> None:
+        self.after_tool("Bash", {"command": "curl -s http://localhost:8000/invoices"})
+
+        self.assertEqual(self.proven(), {"runtime"})
+
     def test_a_run_that_failed_or_has_not_finished_proves_nothing(self) -> None:
         unfinished: list[object] = ["Exit code 1", {"stdout": "", "interrupted": True}, {"stdout": "", "backgroundTaskId": "b1"}]
 
@@ -85,9 +99,11 @@ class ChangeProofTests(unittest.TestCase):
                 self.assertEqual(self.proven(), set())
 
     def test_a_run_from_another_folder_counts_for_the_checkout_it_runs(self) -> None:
-        self.after_tool("Bash", {"command": "python3 " + str(self.checkout / "round.py")}, cwd=str(self.root))
-
-        self.assertEqual(self.proven(), {"runtime"})
+        for command in ("python3 " + str(self.checkout / "round.py"), str(self.checkout / "round.py") + " 1"):
+            with self.subTest(command=command):
+                shutil.rmtree(self.state, ignore_errors=True)
+                self.after_tool("Bash", {"command": command}, cwd=str(self.root))
+                self.assertEqual(self.proven(), {"runtime"})
 
     def test_only_an_independent_reviewer_with_nothing_left_to_fix_proves_a_review(self) -> None:
         command = {"command": "python3 ~/.agents/skills/review-code/scripts/attribute-findings.py origin/main < findings.json"}
@@ -96,7 +112,11 @@ class ChangeProofTests(unittest.TestCase):
 
         self.after_tool("Bash", command, clean)
         self.after_tool("Bash", command, clean, agent_type="general-purpose")
-        self.after_tool("Bash", command, self.review([finding]), agent_type="code-reviewer")
+        misplaced = [{**finding, "snippet": "absent()"}, {**finding, "line": "1-2"}]
+
+        for findings in ([finding], *([each] for each in misplaced)):
+            self.after_tool("Bash", command, self.review(findings), agent_type="code-reviewer")
+
         self.assertEqual(self.proven(), set())
         self.after_tool("Bash", command, clean, agent_type="code-reviewer")
         self.assertEqual(self.proven(), {"review"})
@@ -120,6 +140,13 @@ class ChangeProofTests(unittest.TestCase):
         os.utime(image)
         self.after_tool("Read", {"file_path": str(image)})
         self.assertEqual(self.proven(), {"visual"})
+
+    def test_an_image_that_is_part_of_the_repository_is_no_screenshot(self) -> None:
+        self.commit("logo.png", "png")
+
+        self.after_tool("Read", {"file_path": str(self.checkout / "logo.png")})
+
+        self.assertEqual(self.proven(), set())
 
     def test_passing_the_handoff_proves_the_commit_it_checked(self) -> None:
         subprocess.run(["sh", str(HOOKS / "verify-changes.sh"), "handoff"], cwd=self.checkout, env=self.environment, check=True, capture_output=True)

@@ -3,6 +3,7 @@ from __future__ import annotations
 import functools
 import json
 import os
+import re
 from collections.abc import Iterator
 from typing import Any
 
@@ -13,7 +14,10 @@ from agent_hooks.transcript import ToolCall
 
 @functools.cache
 def changed_paths(root: str) -> frozenset[str]:
-    return frozenset(changed_since(root, merge_base(root)))
+    found_patterns = evidence.load_patterns()
+    files = changed_since(root, merge_base(root))
+
+    return frozenset(file for file in files if evidence.file_kind(file, found_patterns) == "behaviour")
 
 
 def reviewed_commit(output: str) -> str:
@@ -27,13 +31,22 @@ def reviewed_commit(output: str) -> str:
     except ValueError:
         return ""
 
-    return str(report.get("head_commit") or "") if report.get("findings") == [] else ""
+    has_open_findings = any(report.get(group) for group in ("findings", "unverified", "unattributed"))
+
+    return "" if has_open_findings or "findings" not in report else str(report.get("head_commit") or "")
 
 
 def roots_of(command: shell.SimpleCommand) -> set[str]:
-    folders = [command.directory, *(os.path.dirname(word) for word in command.words if os.path.isabs(word) and os.path.isfile(word))]
+    folders = [command.directory, *(os.path.dirname(word) for word in (command.program, *command.words) if os.path.isabs(word) and os.path.isfile(word))]
 
     return {root for folder in folders if folder and os.path.isdir(folder) for root in [repository.toplevel(folder)] if root}
+
+
+def asks_elsewhere(words: list[str]) -> bool:
+    http_clients = {"curl", "wget", "xh", "http", "https"}
+    local_address = re.compile(r"\b(?:localhost|127\.0\.0\.1|0\.0\.0\.0|[\w-]+\.(?:test|local|localhost))\b|\[::1\]")
+
+    return os.path.basename(words[0]) in http_clients and not any(local_address.search(word) for word in words[1:])
 
 
 def roots_run(command: str, directory: str) -> Iterator[str]:
@@ -42,7 +55,7 @@ def roots_run(command: str, directory: str) -> Iterator[str]:
     for simple in shell.nested_commands(command, directory):
         words = evidence.unwrapped(simple.words)
 
-        if not words or os.path.basename(words[0]) in evidence.NOT_PRODUCING:
+        if not words or os.path.basename(words[0]) in evidence.NOT_PRODUCING or asks_elsewhere(words):
             continue
 
         yield from (root for root in roots_of(simple) if evidence.is_runtime_command(words, found_patterns, set(changed_paths(root))))
@@ -54,9 +67,12 @@ def shows_the_change(call: ToolCall, root: str) -> bool:
     if call.name != "Read":
         return evidence.is_visual_tool(call, evidence.load_patterns())
 
+    if not evidence.IMAGE.search(path) or not os.path.isfile(path) or repository.git(os.path.dirname(path), "ls-files", "--", os.path.basename(path)):
+        return False
+
     committed_at = float(repository.git(root, "log", "-1", "--format=%ct") or 0)
 
-    return bool(evidence.IMAGE.search(path)) and os.path.isfile(path) and os.path.getmtime(path) >= committed_at
+    return os.path.getmtime(path) >= committed_at
 
 
 def proven(hook_event: dict[str, Any]) -> Iterator[tuple[str, str]]:

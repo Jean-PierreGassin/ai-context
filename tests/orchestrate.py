@@ -826,27 +826,49 @@ print(json.dumps(answer))
             folder.mkdir()
             (folder / "rate.txt").write_text(rate)
 
-        check = ["--mistake", str(wrong), "--fix", str(fixed), "--", "grep", "-q", "0.2", "rate.txt"]
-        recorded = self.run_script("mistakes.py", "record", "Billing", "FIX-7", "assumed the old fee rate")
+        (fixed / "rate_check.sh").write_text("grep -q 0.2 rate.txt || { echo old fee rate; exit 1; }\n")
+        (wrong / "flags.sh").write_text("echo old fee rate; exit 1\n")
+        (fixed / "flags.sh").write_text("echo old fee rate; exit 1\n")
+        folders = ["--mistake", str(wrong), "--fix", str(fixed), "--says", "old fee rate", "--"]
+        recorded = [self.run_script("mistakes.py", "record", "Billing", "FIX-7", what).stdout for what in ("assumed the old fee rate", "dropped the fee on refunds")]
         shown = self.run_script("board.py", "show").stdout
         dropped = self.run_script("board.py", "drop", "Billing", "FIX-7 check")
-        blind = self.run_script("mistakes.py", "close", "Billing", "FIX-7", "--mistake", str(wrong), "--fix", str(fixed), "--", "true")
-        strict = self.run_script("mistakes.py", "close", "Billing", "FIX-7", "--mistake", str(wrong), "--fix", str(fixed), "--", "false")
-        absent = self.run_script("mistakes.py", "close", "Billing", "FIX-7", "--mistake", str(wrong), "--fix", str(fixed), "--", "no-such-check")
+        refused = {
+            name: self.run_script("mistakes.py", "close", "Billing", "FIX-7 check", *folders, *command)
+            for name, command in {"blind": ["true"], "missing on the mistake": ["sh", "rate_check.sh"], "flags the fix too": ["sh", "flags.sh"], "no such command": ["no-such-check"]}.items()
+        }
         still_open = self.run_script("board.py", "show").stdout
-        closed = self.run_script("mistakes.py", "close", "Billing", "FIX-7", *check)
-        again = self.run_script("mistakes.py", "close", "Billing", "FIX-7", *check)
+        closed = self.run_script("mistakes.py", "close", "Billing", "FIX-7 check", *folders, "sh", str(fixed / "rate_check.sh"))
+        again = self.run_script("mistakes.py", "close", "Billing", "FIX-7 check", *folders, "true")
+        left = self.run_script("board.py", "show").stdout
 
-        self.assertEqual(recorded.returncode, 0, recorded.stderr)
+        self.assertEqual(recorded, ["FIX-7 check\n", "FIX-7 check 2\n"])
         self.assertIn("FIX-7 check | assumed the old fee rate", shown)
+        self.assertIn("FIX-7 check 2 | dropped the fee on refunds", shown)
         self.assertEqual((dropped.returncode, dropped.stderr), (1, "FIX-7 check stays on the board until mistakes.py close proves a check catches it\n"))
-        self.assertEqual((blind.returncode, blind.stderr), (1, "mistakes: the check passes on the mistake, so it would not catch it\n"))
-        self.assertEqual((strict.returncode, strict.stderr), (1, "mistakes: the check fails on the fix\n"))
-        self.assertEqual((absent.returncode, absent.stderr), (1, "mistakes: could not run no-such-check\n"))
-        self.assertIn("FIX-7 check", still_open)
-        self.assertEqual((closed.returncode, closed.stdout), (0, "FIX-7 check closed: the check catches the mistake and passes the fix\n"))
-        self.assertEqual((again.returncode, again.stderr), (1, "mistakes: no open mistake for FIX-7 on the Billing board\n"))
-        self.assertNotIn("FIX-7", self.run_script("board.py", "show").stdout)
+        self.assertEqual(
+            {name: (result.returncode, result.stderr) for name, result in refused.items()},
+            {
+                "blind": (1, "mistakes: the check does not fail on the mistake with: old fee rate\n"),
+                "missing on the mistake": (1, "mistakes: the check does not fail on the mistake with: old fee rate\n"),
+                "flags the fix too": (1, "mistakes: the check fails on the fix\n"),
+                "no such command": (1, "mistakes: could not run no-such-check\n"),
+            },
+        )
+        self.assertIn("FIX-7 check | ", still_open)
+        self.assertEqual((closed.returncode, closed.stdout), (0, "FIX-7 check closed: the check catches the mistake and passes the fix\n"), closed.stderr)
+        self.assertEqual((again.returncode, again.stderr), (1, "mistakes: no open mistake FIX-7 check on the Billing board\n"))
+        self.assertNotIn("FIX-7 check | ", left)
+        self.assertIn("FIX-7 check 2 | ", left)
+
+    def test_cleanup_leaves_an_open_mistake_on_the_board(self) -> None:
+        self.run_script("mistakes.py", "record", "Billing", "FIX-8", "assumed the old fee rate")
+        self.run_script("board.py", "track", "Billing", "FIX-8 check", "--pr", "example/billing#9")
+        self.write_scenario({"sessions": [], "windows": {}, "status": {}, "pull_requests": {"example/billing#9": {"state": "MERGED", "headRefOid": "1"}}})
+
+        self.run_script("cleanup.py", "clean", "Billing")
+
+        self.assertIn("FIX-8 check", self.run_script("board.py", "show").stdout)
 
     def test_the_gate_refuses_two_categories_with_one_name(self) -> None:
         self.gate_rules("category invoices L1 example/billing\ncategory invoices L3 example/billing-api\n")
