@@ -193,10 +193,12 @@ def custom_titles(transcript_path: str) -> list[str]:
     return titles
 
 
-def job_state_path(session_id: str) -> pathlib.Path:
-    config = pathlib.Path(os.environ.get("CLAUDE_CONFIG_DIR") or pathlib.Path.home() / ".claude")
+def claude_config() -> pathlib.Path:
+    return pathlib.Path(os.environ.get("CLAUDE_CONFIG_DIR") or pathlib.Path.home() / ".claude")
 
-    return config / "jobs" / event.file_safe(session_id)[:JOB_ID_LENGTH] / "state.json"
+
+def job_state_path(session_id: str) -> pathlib.Path:
+    return claude_config() / "jobs" / event.file_safe(session_id)[:JOB_ID_LENGTH] / "state.json"
 
 
 def load_job(session_id: str) -> dict[str, Any]:

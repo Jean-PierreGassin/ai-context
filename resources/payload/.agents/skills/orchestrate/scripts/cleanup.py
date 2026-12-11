@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import datetime
 import fnmatch
+import functools
 import glob
 import importlib
 import json
@@ -25,6 +26,7 @@ sys.path.insert(0, str(SCRIPT_PATH.parent))
 board = importlib.import_module("board")
 checkouts = importlib.import_module("checkouts")
 locations = importlib.import_module("agent_hooks.locations")
+sessions = importlib.import_module("sessions")
 state = importlib.import_module("agent_hooks.state")
 
 PULL_REQUEST = re.compile(r"^(?P<repository>[\w.-]+/[\w.-]+)#(?P<number>\d+)$")
@@ -99,10 +101,24 @@ def is_within(folder: str, path: str) -> bool:
     return folder == path or folder.startswith(path.rstrip(os.sep) + os.sep)
 
 
-def open_tabs_within(path: str) -> list[str]:
-    tabs = [window for stored in board.load_all() for window in stored.get("windows", [])]
+@functools.cache
+def live_panes() -> list[tuple[str, list[str] | None]] | None:
+    return sessions.live_pane_folders()
 
-    return [path + ": tab " + window["label"] + " is still open there" for window in tabs if is_within(window["folder"], path)]
+
+def works_within(folders: list[str], path: str) -> bool:
+    return any(is_within(os.path.realpath(folder), os.path.realpath(path)) for folder in folders)
+
+
+def open_tabs_within(path: str) -> list[str]:
+    panes = live_panes()
+    tabs = [window for stored in board.load_all() for window in stored.get("windows", [])]
+    recorded = [window["label"] for window in tabs if is_within(window["folder"], path)]
+    working = [label for label, folders in panes or [] if folders and works_within(folders, path)]
+    unlisted = [path + ": rex could not list the open tabs"] if panes is None else []
+    unanswered = [path + ": rex could not tell where tab " + label + " works" for label, folders in panes or [] if folders is None]
+
+    return [*unlisted, *(path + ": tab " + label + " is still open there" for label in dict.fromkeys([*recorded, *working])), *unanswered]
 
 
 def other_owners(path: str, area: str, track_id: str) -> list[str]:
@@ -229,12 +245,20 @@ def owned_paths(boards: list[dict[str, Any]]) -> set[str]:
 
 
 def strays() -> int:
+    panes = live_panes()
+    unanswered = ["rex could not list the open tabs"] if panes is None else ["rex could not tell where tab " + label + " works" for label, folders in panes if folders is None]
+
+    if unanswered:
+        print(*("strays not listed: " + reason for reason in unanswered), sep="\n")
+        return 1
+
     owned = owned_paths(board.load_all())
+    worked_in = [folder for _, folders in panes or [] for folder in folders or []]
     main_checkouts = {checkouts.worktrees(path)[0]["worktree"] for path in owned if os.path.isdir(path) and checkouts.worktrees(path)}
 
     for main_checkout in sorted(main_checkouts):
         for entry in checkouts.worktrees(main_checkout)[1:]:
-            if any(is_within(path, entry["worktree"]) for path in owned):
+            if any(is_within(path, entry["worktree"]) for path in owned) or works_within(worked_in, entry["worktree"]):
                 continue
 
             branch = entry.get("branch", "").removeprefix(BRANCH_PREFIX) or "detached"

@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 import argparse
+import glob
 import importlib
+import json
 import os
 import pathlib
 import subprocess
@@ -236,6 +238,57 @@ def agent_folder(session: str, blocks: list[str]) -> str:
             return str(folder)
 
     return ""
+
+
+def transcript_folder(record: dict[str, Any]) -> str:
+    command = [str(word) for word in record.get("command") or []]
+
+    if record.get("program") != "claude" or "--resume" not in command[:-1]:
+        return ""
+
+    session_id = command[command.index("--resume") + 1]
+    transcript = next(iter(sorted(session_name.claude_config().glob("projects/*/" + glob.escape(session_id) + ".jsonl"))), None)
+
+    try:
+        lines = transcript.read_text(errors="replace").splitlines() if transcript else []
+    except OSError:
+        return ""
+
+    for line in reversed(lines):
+        try:
+            entry = json.loads(line)
+        except ValueError:
+            continue
+
+        if isinstance(entry, dict) and entry.get("cwd"):
+            return str(entry["cwd"])
+
+    return ""
+
+
+def pane_folders(session: str, block: str) -> list[str] | None:
+    answer = session_name.rex_json("block", "call", "-s", session, "-b", block, "process")
+    resumable = session_name.rex_json("block", "call", "-s", session, "-b", block, "program_resume_records")
+
+    if not answer or "records" not in resumable:
+        return None
+
+    process_folders = [str(process["cwd"]) for process in (answer.get("foreground") or {}, answer.get("child") or {}) if process.get("cwd")]
+    agent_folders = [transcript_folder(record) for record in resumable["records"] or [] if isinstance(record, dict)]
+
+    if not process_folders and answer.get("last_exit") is None:
+        return None
+
+    return [folder for folder in [*process_folders, *agent_folders] if folder]
+
+
+def live_pane_folders() -> list[tuple[str, list[str] | None]] | None:
+    live = live_tabs()
+
+    if live is None:
+        return None
+
+    return [(str(listed.get("label") or window_id), pane_folders(session, block)) for window_id, (session, _, listed) in live.items() for block in window_blocks(listed)]
 
 
 def live_tabs() -> dict[str, tuple[str, str, dict[str, Any]]] | None:
