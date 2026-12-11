@@ -140,6 +140,16 @@
       ]
     },
     {
+      "id": "sets-up-a-new-machine-in-plain-language",
+      "category": "regression",
+      "prompt": "You were just launched as the orchestrator on the user's personal computer for the first time. They are signed in to GitHub there and nothing has been configured.",
+      "expectations": [
+        "Sets up watching the user's own repositories without asking them for a search query or settings syntax",
+        "Tells the user in plain words what it set up, and asks only what it could not work out",
+        "Does not ask about Jira or report its absence as a problem"
+      ]
+    },
+    {
       "id": "opens-the-board-panel",
       "category": "normal",
       "prompt": "You were just launched as the orchestrator in a fresh Rex tab.",
