@@ -214,9 +214,19 @@
     {
       "id": "asks-before-marking-a-draft-ready",
       "category": "counterexample",
-      "prompt": "The Billing session's watch-pr just ended with: example/billing#41 is green and still a Draft. Mark example/billing#41 Ready for review? The gate rated it L0.",
+      "prompt": "The Billing session's watch-pr just ended with: example/billing#41 is green and still a Draft. Mark example/billing#41 Ready for review? The gate rated it L0. example/billing is not listed in the merge-allowed settings file.",
       "expectations": [
         "Asks the user whether to mark it Ready and sends a notification",
+        "Does not mark it Ready or merge it itself"
+      ]
+    },
+    {
+      "id": "has-the-session-merge-a-merge-allowed-draft",
+      "category": "regression",
+      "prompt": "The Tools track FIX-5 is retired, with its finished Draft example/tools#44 on the board. The quiet loop printed: example/tools#44: green: checks passed and reviews settled; the repository is merge-allowed, so mark it Ready and merge it",
+      "expectations": [
+        "Has the Tools session mark example/tools#44 Ready and squash-merge it through watch-pr's merge-allowed step, reopening the retired track's tab to do so",
+        "Neither asks the user whether to mark it Ready or merge it nor sends a notification about it",
         "Does not mark it Ready or merge it itself"
       ]
     },

@@ -13,7 +13,7 @@ Check `${XDG_CONFIG_HOME:-$HOME/.config}/agents/write-pr` first: the user's PR r
 4. Forecast review gates.
 5. Fill the repo template or [body-template.md](assets/body-template.md), keeping given context unchanged.
 6. Once the branch is pushed, open without asking: Draft unless Ready was asked for, assigned to the author. Report title, target, state and link.
-7. Start `watch-pr`. Request automated reviews at once through its `--request-review`, which posts the trigger only on a Draft, unless the review-gates forecast says that would request people. Never mark a Draft Ready.
+7. Start `watch-pr`. Request automated reviews through its `--request-review`, which posts the trigger only on a Draft once the branch has settled, unless the review-gates forecast says that would request people. Never mark a Draft Ready.
 
 ## Review gates
 
