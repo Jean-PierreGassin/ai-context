@@ -262,7 +262,7 @@ def main(arguments: list[str]) -> int:
     configured, invalid = sources()
 
     if not configured and not invalid:
-        print("intake: no intake lines in " + str(locations.config_file(board.STATE_NAME)) + "; " + SOURCE_USAGE, file=sys.stderr)
+        print("intake: nothing to read yet; run setup.py to set this machine up", file=sys.stderr)
         return 1
 
     names = {source_key(kind, source_arguments): source_name(kind, source_arguments) for kind, source_arguments in configured}
