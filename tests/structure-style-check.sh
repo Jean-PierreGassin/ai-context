@@ -605,6 +605,8 @@ EOF
 cat >"$constants_repository/routes.ts" <<'EOF'
 export const TTL_MS = 5;
 export const ROUTES = { home: () => 1, ttl: TTL_MS };
+export const MAX_ROWS = 5;
+export const select = (items: number[]) => items.filter((item) => item > 0).slice(0, MAX_ROWS);
 EOF
 cat >"$constants_repository/Cache.php" <<'EOF'
 <?php
@@ -640,6 +642,7 @@ EOF
 git -C "$constants_repository" add -A
 output="$(cd "$constants_repository" && check_all constants/routes.ts)"
 expect_absent 'a constant beside an arrow in an object literal is silent' 'TTL_MS' "$output"
+expect 'a constant used once after a nested arrow is flagged' 'routes.ts:3 constant MAX_ROWS is used once' "$output"
 output="$(cd "$constants_repository" && check_all constants/Cache.php)"
 expect_absent 'a constant used as an array value in a property default is silent in PHP' 'DEFAULT_TTL' "$output"
 expect 'a constant used once inside a PHP arrow function is flagged' 'Cache.php:6 constant SHORT_TTL is used once' "$output"

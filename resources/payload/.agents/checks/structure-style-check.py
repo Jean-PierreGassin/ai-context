@@ -536,13 +536,15 @@ def in_arrow_body(path: str, code: str, offset: int) -> bool:
     statement = code[statement_start + 1 : offset]
     php_arrow = r"\bfn\s*\([^()]*\)\s*(?::\s*[^=]+?)?\s*=>"
     script_arrow = r"\)\s*(?::\s*[^=;{}()]+)?\s*=>|(?<![\w$.'\"])[A-Za-z_][\w$]*\s*=>"
-    arrows = list(re.finditer(php_arrow if path.endswith(".php") else script_arrow, statement))
+    arrow = php_arrow if path.endswith(".php") else script_arrow
+
+    return any(reaches_end(statement[found.end() :]) for found in re.finditer(arrow, statement))
+
+
+def reaches_end(body: str) -> bool:
     depth = 0
 
-    if not arrows:
-        return False
-
-    for character in statement[arrows[-1].end() :]:
+    for character in body:
         if character in "([{":
             depth += 1
         elif character in ")]}":
