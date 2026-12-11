@@ -24,6 +24,7 @@ board = importlib.import_module("board")
 brief = importlib.import_module("brief")
 intake = importlib.import_module("intake")
 sessions = importlib.import_module("sessions")
+work_hours = importlib.import_module("work_hours")
 state = board.state
 locations = board.locations
 
@@ -439,6 +440,14 @@ class QuietLoop:
         entries += self.reap()
         take([*entries, (TICK_SOURCE, datetime.datetime.now().astimezone().isoformat())])
 
+    def cycle_unless_paused(self) -> work_hours.Pause | None:
+        pause = work_hours.pause_at(datetime.datetime.now())
+
+        if not pause:
+            self.cycle()
+
+        return pause
+
     def stop(self) -> None:
         wait_seconds = 10
         self.stopping = True
@@ -458,13 +467,20 @@ class QuietLoop:
         for signal_number in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
             signal.signal(signal_number, lambda *_: setattr(self, "stopping", True))
 
+        pause = None
+
         try:
-            while time.monotonic() < self.end and not self.stopping:
-                self.cycle()
+            while time.monotonic() < self.end and not self.stopping and not pause:
+                pause = self.cycle_unless_paused()
         finally:
             self.stop()
 
-        return 0
+        if not pause:
+            return 0
+
+        print(pause.line, flush=True)
+
+        return pause.status
 
 
 def filter_lines() -> int:
