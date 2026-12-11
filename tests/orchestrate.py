@@ -989,10 +989,13 @@ print(json.dumps(answer))
         self.run_script("cleanup.py", "clean", "Billing")
         kept = self.run_script("board.py", "show").stdout
         closed = self.run_script("mistakes.py", "close", "Billing", "FIX-8 check", "--mistake", str(self.root), "--fix", str(self.repository), "--says", "wrong folder", "--", "sh", "-c", "test -d .git || { echo wrong ''folder; exit 1; }")
+        settled = self.run_script("board.py", "show").stdout
         self.run_script("cleanup.py", "clean", "Billing")
 
         self.assertIn("FIX-8 check", kept)
         self.assertEqual(closed.returncode, 0, closed.stderr)
+        self.assertIn("a check that catches it", kept)
+        self.assertNotIn("a check that catches it", settled)
         self.assertNotIn("FIX-8 check", self.run_script("board.py", "show").stdout)
         self.assertEqual([item["id"] for item in json.loads((self.state / "agents" / "orchestrate" / "shipped.json").read_text())["items"]], ["FIX-8 check"])
 

@@ -54,6 +54,7 @@ def settle(stored: dict, track_id: str) -> None:
 
     if any(track.get(field) for field in board.LIST_FIELDS):
         del track[board.MISTAKE_FIELD]
+        track["note"] = ""
     else:
         board.remove_track(stored, track_id)
 
