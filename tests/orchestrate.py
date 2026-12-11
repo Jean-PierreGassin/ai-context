@@ -2,6 +2,7 @@
 """Tests for the orchestrate skill's boards and repository sessions, against a stubbed rex."""
 from __future__ import annotations
 
+import concurrent.futures
 import datetime
 import fcntl
 import json
@@ -1502,6 +1503,25 @@ class OrchestrateTests(unittest.TestCase):
 
         self.assertEqual(max(len(line) for line in frame.stdout.splitlines()), 20, frame.stdout)
         self.assertEqual((drawing.returncode, errors), (0, ""))
+
+    def test_the_panel_redraws_at_once_when_its_pane_is_resized(self) -> None:
+        self.open_tabs()
+        self.write_scenario(self.tabs_scenario(["blocked"], ["working"]))
+        reader, writer = os.openpty()
+        fcntl.ioctl(writer, termios.TIOCSWINSZ, struct.pack("HHHH", 20, 150, 0, 0))
+
+        drawing = subprocess.Popen([sys.executable, str(self.scripts / "panel.py")], env=self.environment, stdout=writer, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL, text=True)
+        os.close(writer)
+        reading = concurrent.futures.ThreadPoolExecutor().submit(self.read_terminal, reader)
+        time.sleep(1)
+        fcntl.ioctl(reader, termios.TIOCSWINSZ, struct.pack("HHHH", 20, 90, 0, 0))
+        drawing.send_signal(signal.SIGWINCH)
+        time.sleep(1)
+        drawing.terminate()
+        drawing.communicate(timeout=10)
+        output = reading.result(timeout=10)
+
+        self.assertEqual(output.count("\x1b[H\x1b[2J"), 2, output)
 
     def test_the_panel_colours_its_frame_on_a_terminal(self) -> None:
         self.open_tabs()
