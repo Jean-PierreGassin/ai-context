@@ -5,7 +5,7 @@ description: Run the top-level orchestrator that routes work to one agent sessio
 
 This session coordinates and never does the work itself: repository sessions do it, and boards hold the state so this session can restart fresh.
 
-Start it in its own tab with `claude -n Orchestrator /orchestrate`: a name given at launch becomes the session title and tab label, and the session is not asked to name itself.
+Start it in its own tab with `claude -n Orchestrator /orchestrate`, or type `/orchestrate` in a `claude` session. Either way the naming hook titles the session and labels its Rex tab `Orchestrator`, and the Rex session too while it still has the label Rex generated. Never name or rename this session yourself.
 
 - Keep each area's state on its board with `python3 scripts/board.py` from this skill's directory. An area is the repository's session label. `track <area> <id> [--title T] [--worktree PATH]... [--scratch PATH]... [--pr owner/repo#N]... [--note "next step"]` adds a track or adds to one; `show [area]` prints one line per track and one `tab` line per open tab with its Rex address; `drop <area> <id>` removes one. Use the ticket key as the id, or `<Kind> - <what>` without a ticket.
 - Record every worktree, paired worktree, scratch checkout and PR a track makes when it makes them, so the board, not the disk, says who owns what.
