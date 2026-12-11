@@ -148,6 +148,9 @@ elif arguments[0] in ("send", "send-key"):
     if arguments[-1] == "/clear" and "screen_after_clear" in scenario:
         scenario.setdefault("screens", {})[option("-b")] = scenario.pop("screen_after_clear")
         scenario_path.write_text(json.dumps(scenario))
+    if arguments[-1] in scenario.get("screens_after_key", {}):
+        scenario.setdefault("screens", {})[option("-b")] = scenario["screens_after_key"].pop(arguments[-1])
+        scenario_path.write_text(json.dumps(scenario))
 elif arguments[0] == "capture":
     print(scenario.get("screens", {}).get(option("-b"), ""))
 elif arguments[:2] == ["block", "call"] and arguments[-1] == "title":
@@ -1152,6 +1155,73 @@ print(json.dumps(answer))
         self.assertIn("new Billing --window Bug fix - invoice rounding --cwd " + str(self.repository) + " --json -- claude resume FIX-1", self.calls.read_text())
         self.assertEqual((unknown.returncode, unknown.stderr), (1, "no retired tab Bug fix - invoice rounding on the Billing board\n"))
         self.assertEqual(status, "Billing | Bug fix - invoice rounding | no agent | FIX-1\nBilling | Feature - row labels | retired\n")
+
+    def trust_screen(self, folder: str, chosen: int, repository: str) -> str:
+        pane_width = 78
+        wrapped_path = [" " + folder[start : start + pane_width] for start in range(0, len(folder), pane_width)]
+        yes = "Yes, I trust this folder and its repository" if repository else "Yes, I trust this folder"
+        choices = [" " + ("❯ " if index == chosen else "  ") + choice for index, choice in enumerate(("No, exit", yes))]
+        question = " Quick safety check: Is this a project you created or one you trust?"
+        repository_note = [" This folder is part of the repository at:", " " + repository, " Saying yes trusts that whole repository.", ""] if repository else []
+
+        return "\n".join(["─" * 80, " Accessing workspace:", "", *wrapped_path, "", question, "", " Security guide", "", *repository_note, *choices, "", " enter to confirm · esc to cancel", ""])
+
+    def open_with_trust_prompt(self, shown_folder: str, *options: str, repository: str = "") -> tuple[subprocess.CompletedProcess[str], pathlib.Path]:
+        folder = self.repository / "worktrees" / "a-worktree-whose-name-is-long-enough-to-wrap-in-the-prompt"
+        folder.mkdir(parents=True)
+        shown = shown_folder.replace("{folder}", str(folder))
+        self.write_scenario({
+            "sessions": [AREA_SESSION],
+            "windows": {"session:area": []},
+            "status": {"block:added": ["blocked"]} if shown else {"block:added": []},
+            "screens": {"block:added": self.trust_screen(shown, 0, repository)} if shown else {},
+            "screens_after_key": {"down": self.trust_screen(shown, 1, repository)},
+        })
+        opened = subprocess.run(
+            [sys.executable, str(self.scripts / "sessions.py"), "open", str(folder), "Feature - row labels", *options, "--", "claude"],
+            env=self.environment,
+            capture_output=True,
+            text=True,
+            stdin=subprocess.DEVNULL,
+            check=False,
+            timeout=30,
+        )
+
+        return opened, folder
+
+    def keys_sent(self) -> list[str]:
+        return [line for line in self.calls.read_text().splitlines() if line.startswith("send")]
+
+    def test_open_accepts_the_trust_prompt_that_names_the_folder_it_opened(self) -> None:
+        opened, folder = self.open_with_trust_prompt("{folder}")
+
+        self.assertGreater(len(str(folder)), 78)
+        self.assertEqual((opened.returncode, opened.stdout), (0, "Billing session:area window:added\n"), opened.stderr)
+        self.assertIn("capture -s session:area -b block:added", self.calls.read_text())
+        self.assertEqual(self.keys_sent(), ["send-key -s session:area -b block:added down", "send-key -s session:area -b block:added enter"])
+
+    def test_open_accepts_the_trust_prompt_for_a_worktree_it_opened_and_its_repository(self) -> None:
+        opened, _ = self.open_with_trust_prompt("{folder}", repository=str(self.repository))
+
+        self.assertEqual(opened.returncode, 0, opened.stderr)
+        self.assertEqual(self.keys_sent(), ["send-key -s session:area -b block:added down", "send-key -s session:area -b block:added enter"])
+
+    def test_open_leaves_a_trust_prompt_for_another_folder_alone(self) -> None:
+        opened, _ = self.open_with_trust_prompt("{folder}-elsewhere")
+
+        self.assertEqual(opened.returncode, 0, opened.stderr)
+        self.assertIn("capture -s session:area -b block:added", self.calls.read_text())
+        self.assertEqual(self.keys_sent(), [])
+
+    def test_open_stops_watching_after_a_bounded_wait_when_no_trust_prompt_appears(self) -> None:
+        started = time.monotonic()
+        opened, _ = self.open_with_trust_prompt("", "--trust-wait-seconds", "1")
+        elapsed = time.monotonic() - started
+
+        self.assertEqual((opened.returncode, opened.stdout), (0, "Billing session:area window:added\n"), opened.stderr)
+        self.assertGreaterEqual(elapsed, 1)
+        self.assertIn("capture -s session:area -b block:added", self.calls.read_text())
+        self.assertEqual(self.keys_sent(), [])
 
     def merged_worktree(self, branch: str) -> tuple[pathlib.Path, pathlib.Path, str]:
         main_checkout = self.pushed_checkout("billing-" + branch + "-main")

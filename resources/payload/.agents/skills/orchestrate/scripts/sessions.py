@@ -7,6 +7,7 @@ import os
 import pathlib
 import subprocess
 import sys
+import time
 from typing import Any
 
 INSTALL_ROOT_DEPTH = 4
@@ -38,6 +39,7 @@ UNKNOWN = "unknown"
 STATES_BY_URGENCY = ("blocked", "error", UNKNOWN, "working", RUNNING, "idle", "done", NO_AGENT, CLOSED)
 SHELLS = frozenset({"bash", "dash", "fish", "ksh", "sh", "tcsh", "zsh"})
 RETIRED = "retired"
+TRUST_WAIT_SECONDS = 30.0
 
 
 def window_blocks(window: dict[str, Any]) -> list[str]:
@@ -123,7 +125,63 @@ def record_window(stored: dict[str, Any], area: str, window: dict[str, Any]) -> 
     stored["windows"] = [*(recorded for recorded in stored.get("windows", []) if recorded["window_id"] != window["window_id"]), window]
 
 
-def open_window(folder: str, label: str, track: str, command: list[str]) -> int:
+def trust_prompt(session: str, block: str) -> tuple[str, int] | None:
+    heading = "Accessing workspace:"
+    accepting = ("Yes, I trust this folder", "Yes, I trust this folder and its repository")
+    prompt_mark = "❯"
+    captured = session_name.run_rex("capture", "-s", session, "-b", block)
+    lines = [line.strip() for line in captured.stdout.splitlines()] if captured is not None and captured.returncode == 0 else []
+    shown = {line.removeprefix(prompt_mark).strip(): index for index, line in enumerate(lines)}
+    yes_row = next((shown[choice] for choice in accepting if choice in shown), None)
+    no_row = shown.get("No, exit")
+    cursor = next((row for row in (no_row, yes_row) if row is not None and lines[row].startswith(prompt_mark)), None)
+
+    if heading not in lines or yes_row is None or no_row is None or cursor is None:
+        return None
+
+    after_heading = lines[lines.index(heading) + 1 :]
+    path_start = next((index for index, line in enumerate(after_heading) if line), len(after_heading))
+    path_end = next((index for index, line in enumerate(after_heading) if index > path_start and not line), len(after_heading))
+
+    return "".join(after_heading[path_start:path_end]), yes_row - cursor
+
+
+def still_starting(session: str, block: str) -> bool:
+    answer = status_answer(session, block)
+
+    return "records" in answer and all(isinstance(record, dict) and record.get("state") == "blocked" for record in answer["records"] or [])
+
+
+def accept_trust_prompt(session: str, window_id: str, folder: str, wait_seconds: float) -> None:
+    poll_seconds = 0.3
+    deadline = time.monotonic() + wait_seconds
+    block = next(iter((open_windows(session) or {}).get(window_id, [])), "")
+    moved = False
+
+    while block and time.monotonic() < deadline:
+        prompt = trust_prompt(session, block)
+
+        if prompt is not None and prompt[0] != folder:
+            return
+
+        if prompt == (folder, 0):
+            session_name.run_rex("send-key", "-s", session, "-b", block, "enter")
+            return
+
+        if prompt is None and not still_starting(session, block):
+            return
+
+        if prompt is not None and not moved:
+            moved = True
+            key = "down" if prompt[1] > 0 else "up"
+
+            for _ in range(abs(prompt[1])):
+                session_name.run_rex("send-key", "-s", session, "-b", block, key)
+
+        time.sleep(poll_seconds)
+
+
+def open_window(folder: str, label: str, track: str, command: list[str], trust_wait_seconds: float = TRUST_WAIT_SECONDS) -> int:
     opened = subprocess.run(
         [sys.executable, str(AGENT_TAB), folder, label, "--", *command],
         capture_output=True,
@@ -140,7 +198,8 @@ def open_window(folder: str, label: str, track: str, command: list[str]) -> int:
     area = session_name.area_for(folder) or label
     window = {"session_id": session, "window_id": window_id, "label": label, "folder": folder, "track": track}
     board.store(area).update(lambda stored: record_window(stored, area, window))
-    print(area, session, window_id)
+    print(area, session, window_id, flush=True)
+    accept_trust_prompt(session, window_id, folder, trust_wait_seconds)
 
     return 0
 
@@ -410,6 +469,7 @@ def parse_open(arguments: list[str]) -> tuple[argparse.Namespace | None, list[st
     fixed.add_argument("folder")
     fixed.add_argument("label")
     fixed.add_argument("--track", default="")
+    fixed.add_argument("--trust-wait-seconds", type=float, default=TRUST_WAIT_SECONDS, help=argparse.SUPPRESS)
     options, unknown = fixed.parse_known_args(arguments[:separator])
 
     return (None, []) if unknown else (options, arguments[separator + 1 :])
@@ -426,7 +486,7 @@ def open_command(arguments: list[str]) -> int:
         print("not a folder: " + options.folder, file=sys.stderr)
         return USAGE_STATUS
 
-    return open_window(os.path.realpath(options.folder), options.label, options.track, command)
+    return open_window(os.path.realpath(options.folder), options.label, options.track, command, options.trust_wait_seconds)
 
 
 def main(arguments: list[str]) -> int:
