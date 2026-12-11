@@ -24,6 +24,8 @@ ALREADY_IN_AREA = "already in the area session"
 LABELLED_IN_PLACE = "labelled its own session"
 GATHERED = "gathered the area session's tabs"
 GATHER_LEFT_OPEN = "left the area session open"
+PLACED_BY_NAME = "name"
+PLACED_BY_FOLDER = "folder"
 REX_TIMEOUT_SECONDS = 3
 UNIX_SERVER = "unix://"
 PART_COUNT = 3
@@ -396,7 +398,7 @@ def rename_rex(session_id: str, name: str) -> str:
 
 
 def named_area_reply(session_id: str, area: str, renamed_tab: bool) -> str:
-    outcome = placed(session_id, area)
+    outcome = placed(session_id, area, PLACED_BY_NAME)
 
     if outcome == ALREADY_IN_AREA:
         tab = " Renamed the Rex tab" if renamed_tab else " Rex refused the tab label"
@@ -457,29 +459,70 @@ def moved_tab(location: dict[str, Any], home: str) -> str:
     return close_if_empty(location, rex_session)
 
 
-def on_cwd_change(hook_event: dict[str, Any]) -> None:
+def place_by_folder(hook_event: dict[str, Any], directory: str) -> None:
     session_id = str(hook_event.get("session_id") or "")
 
     if event.is_headless() or not session_id or not os.environ.get("REX_BLOCK") or not shutil.which("rex") or not terminal_owner(session_id):
         return
 
-    area = area_for(str(hook_event.get("new_cwd") or ""))
+    area = area_for(directory)
 
     if area:
-        placed(session_id, area)
+        placed(session_id, area, PLACED_BY_FOLDER)
 
 
-def placed(session_id: str, area: str) -> str:
-    stored = store(session_id).load()
+def on_cwd_change(hook_event: dict[str, Any]) -> None:
+    place_by_folder(hook_event, str(hook_event.get("new_cwd") or ""))
 
-    if stored.get("start_area") != "" or stored.get("placed_area"):
+
+def on_edit(hook_event: dict[str, Any]) -> None:
+    tool_input = hook_event.get("tool_input") or {}
+    edited = str(tool_input.get("file_path") or tool_input.get("notebook_path") or "")
+
+    if not edited:
+        return
+
+    existing = next((folder for folder in pathlib.Path(edited).parents if folder.is_dir()), None)
+
+    if existing:
+        place_by_folder(hook_event, str(existing))
+
+
+def may_place(stored: dict[str, Any], placed_by: str) -> bool:
+    if stored.get("start_area") != "":
+        return False
+
+    if placed_by == PLACED_BY_FOLDER:
+        return stored.get("placed_by") != PLACED_BY_FOLDER
+
+    return not stored.get("placed_area")
+
+
+def with_area(name: str, area: str) -> str:
+    parts = name.split(SEPARATOR)
+    parts[1 if TICKET_KEY.fullmatch(parts[0]) else 0] = area
+
+    return SEPARATOR.join(parts)
+
+
+def record_placement(stored: dict[str, Any], area: str, placed_by: str) -> None:
+    stored.update(area=area, placed_area=area, placed_by=placed_by)
+
+    if stored.get("name") and name_area(stored["name"]) != area:
+        stored["name"] = with_area(stored["name"], area)
+        stored.pop("title_settled", None)
+        stored.pop("title_attempts", None)
+
+
+def placed(session_id: str, area: str, placed_by: str) -> str:
+    if not may_place(store(session_id).load(), placed_by):
         return ""
 
     with tab_lock():
         outcome = placed_tab(area)
 
     if outcome:
-        store(session_id).merge({"area": area, "placed_area": area})
+        store(session_id).update(lambda stored: record_placement(stored, area, placed_by))
 
     return outcome
 
@@ -671,6 +714,10 @@ def main(arguments: list[str]) -> int:
         on_cwd_change(event.read_event())
         return 0
 
-    print("usage: session-name.sh start|prompt|cwd < event | session-name.sh set <session-id> '<name>'", file=sys.stderr)
+    if arguments[:1] == ["edit"]:
+        on_edit(event.read_event())
+        return 0
+
+    print("usage: session-name.sh start|prompt|cwd|edit < event | session-name.sh set <session-id> '<name>'", file=sys.stderr)
 
     return USAGE_STATUS

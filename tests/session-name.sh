@@ -444,6 +444,11 @@ outside_ask="$(prompt outside-ask)"
 expect 'outside a repository the ask names no area' '^asked without an area$' \
   "$([[ "$outside_ask" == *additionalContext* && "$outside_ask" != *'area for this folder'* ]] && echo 'asked without an area')"
 
+edit_event() {
+  jq -nc --arg session "$1" --arg file "$2" --arg cwd "$event_cwd" '{session_id: $session, hook_event_name: "PostToolUse", cwd: $cwd, tool_name: "Edit", tool_input: {file_path: $file}}' \
+    | REX_BLOCK="$3" PATH="$stub_bin:$bare_bin" sh "$hook" edit
+}
+
 cwd_change() {
   jq -nc --arg session "$1" --arg old "$event_cwd" --arg new "$2" '{session_id: $session, hook_event_name: "CwdChanged", cwd: $new, old_cwd: $old, new_cwd: $new}' \
     | REX_BLOCK="$3" PATH="$stub_bin:$bare_bin" sh "$hook" cwd
@@ -590,8 +595,14 @@ expect 'the tab is renamed and stays, the area tabs move in and the emptied area
   $'^window rename window:w1 Investigation - checking the basket\nwindow move -s session:storefront-home window:h1 --to session:named --before window:w1\nsession kill session:storefront-home\nsession rename session:named Storefront$' \
   "$(cat "$rex_calls")"
 : >"$rex_calls"
-REX_STUB_SESSION=session:storefront-home REX_STUB_SESSIONS="$storefront_sessions" cwd_change named "$repositories/order-book" block:named
-expect 'a tab placed by its name stays when the agent enters another repository' '^$' "$(cat "$rex_calls")"
+REX_STUB_SESSION=session:named REX_STUB_LABEL=Storefront REX_STUB_SESSIONS="$area_sessions" edit_event named "$repositories/order-book/app/basket.php" block:named
+expect 'a tab placed by its name moves to the area of the first repository the agent edits' \
+  $'^window move -s session:named window:w1 --to session:home --focus$' "$(cat "$rex_calls")"
+expect 'its name then carries that area, set as the title at the next prompt' '"sessionTitle": "Order-Book - Investigation - checking the basket"' "$(prompt named)"
+: >"$rex_calls"
+REX_STUB_SESSION=session:home REX_STUB_SESSIONS="$storefront_sessions" edit_event named "$repositories/storefront-app/basket.php" block:named
+REX_STUB_SESSION=session:home REX_STUB_SESSIONS="$storefront_sessions" cwd_change named "$repositories/storefront-app" block:named
+expect 'a tab placed by the repository it edits stays there' '^$' "$(cat "$rex_calls")"
 
 REX_STUB_SESSION=session:ticket-name rex_start block:ticket-name ticket-name
 : >"$rex_calls"
