@@ -556,6 +556,36 @@ rex_start block:gone stale
 expect 'a block Rex no longer knows is left alone' $'^0\n.*Rex could not find' \
   "$(REX_STUB_WHOAMI=stale rex_name block:gone stale 'Billing - Bug fix - fixing rounding')"
 
+python3 -c 'import time; time.sleep(60)' --model haiku -n Orchestrator /orchestrate &
+launched_pid=$!
+: >"$rex_calls"
+CLAUDE_PID="$launched_pid" rex_start block:launched launched
+expect 'a session named at launch labels its Rex tab with that name' '^window rename window:w1 Orchestrator$' "$(cat "$rex_calls")"
+expect 'a session named at launch is never asked to name itself' '^$' "$(CLAUDE_PID="$launched_pid" prompt launched)"
+kill "$launched_pid"
+wait "$launched_pid" 2>/dev/null || true
+python3 -c 'import time; time.sleep(60)' --name=Night\ shift &
+launched_pid=$!
+: >"$rex_calls"
+CLAUDE_PID="$launched_pid" rex_start block:spaced spaced
+expect 'a launch name with spaces is kept whole' '^window rename window:w1 Night shift$' "$(cat "$rex_calls")"
+kill "$launched_pid"
+wait "$launched_pid" 2>/dev/null || true
+python3 -c 'import time; time.sleep(60)' --name Orchestrator &
+launched_pid=$!
+expect 'a session named at launch with a separate --name refuses another name' $'^1\n.*already named this session' \
+  "$(CLAUDE_PID="$launched_pid" name separate 'Billing - Bug fix - fixing rounding')"
+kill "$launched_pid"
+wait "$launched_pid" 2>/dev/null || true
+python3 -c 'import time; time.sleep(60)' -n '' /orchestrate &
+launched_pid=$!
+: >"$rex_calls"
+CLAUDE_PID="$launched_pid" rex_start block:empty empty
+expect 'an empty launch name labels nothing' '^$' "$(cat "$rex_calls")"
+expect 'an empty launch name still asks for a name' '"additionalContext"' "$(CLAUDE_PID="$launched_pid" prompt empty)"
+kill "$launched_pid"
+wait "$launched_pid" 2>/dev/null || true
+
 saved_label session:partial calm-reef 1
 REX_STUB_SESSION=session:partial rex_start block:partial partial
 expect 'a refused tab label is reported on its own' $'^0\n.*Labelled the Rex session "Order-Book", but Rex refused the tab label' \
