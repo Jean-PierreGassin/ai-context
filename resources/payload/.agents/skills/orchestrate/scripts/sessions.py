@@ -249,8 +249,12 @@ def transcript_folder(record: dict[str, Any]) -> str | None:
     session_id = command[command.index("--resume") + 1]
     transcript = next(iter(sorted(session_name.claude_config().glob("projects/*/" + glob.escape(session_id) + ".jsonl"))), None)
 
+    tail_bytes = 4_194_304
+
     try:
-        lines = transcript.read_text(errors="replace").splitlines() if transcript else []
+        with transcript.open("rb") if transcript else open(os.devnull, "rb") as reading:
+            reading.seek(max(0, reading.seek(0, os.SEEK_END) - tail_bytes))
+            lines = reading.read().decode(errors="replace").splitlines()
     except OSError:
         return None
 

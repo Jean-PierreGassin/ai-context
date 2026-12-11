@@ -1455,6 +1455,27 @@ print(json.dumps(answer))
         )
         self.assertEqual((in_pane.exists(), moved_into.exists(), left.exists()), (True, True, False))
 
+    def test_clean_asks_rex_again_for_each_track_after_earlier_teardowns(self) -> None:
+        _, first, first_head = self.merged_worktree("fix-1")
+        _, second, second_head = self.merged_worktree("fix-2")
+        self.finished_track("FIX-1", first, first_head)
+        self.finished_track("FIX-2", second, second_head)
+        before = self.scenario.read_text()
+        self.user_tab("Spike - LLM decider", "spike", second)
+        after = self.root / "scenario-after-teardown.json"
+        after.write_text(self.scenario.read_text())
+        self.scenario.write_text(before)
+        (self.config / "agents" / "orchestrate").write_text("teardown " + str(first) + " git worktree remove {path} && cp " + shlex.quote(str(after)) + " " + shlex.quote(str(self.scenario)) + "\n")
+
+        cleaned = self.run_script("cleanup.py", "clean")
+
+        self.assertEqual(
+            (cleaned.returncode, cleaned.stdout),
+            (1, "Billing | FIX-1 | cleaned, removed 1 checkout(s)\nBilling | FIX-2 needs you:\n  " + str(second) + ": tab Spike - LLM decider is still open there\n"),
+            cleaned.stderr,
+        )
+        self.assertEqual((first.exists(), second.exists()), (False, True))
+
     def test_clean_removes_nothing_while_rex_cannot_say_where_a_tab_works(self) -> None:
         _, worktree, head = self.merged_worktree("fix-1")
         self.finished_track("FIX-1", worktree, head)
