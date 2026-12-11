@@ -41,8 +41,8 @@ def own_pulls(account: str) -> str:
     return "is:pr is:open user:" + account
 
 
-def watching_line(account: str) -> str:
-    return 'intake github "' + own_pulls(account) + '"'
+def watching_lines(account: str) -> list[str]:
+    return ['intake github "' + own_pulls(account) + '"', "intake issues " + account]
 
 
 def watch_problem(account: str) -> str:
@@ -68,8 +68,8 @@ def live_repositories(account: str) -> list[str]:
 def starting_settings(account: str) -> str:
     live = ["category live-" + repository.partition("/")[2] + " L2 " + repository for repository in live_repositories(account)]
     lines = [
-        "# New pull requests in the repositories this account owns.",
-        watching_line(account),
+        "# New pull requests and issues in the repositories this account owns.",
+        *watching_lines(account),
         "",
         "# L1 is pushed without asking, L2 waits for the user to read it, L3 is the user's decision.",
         *live,
@@ -89,6 +89,7 @@ def explanation(account: str) -> list[str]:
 
     return [
         "set up: I watch for new pull requests in the GitHub repositories " + account + " owns",
+        "set up: I start work on a new issue you write there when it is for active work (the repository had a push in the last 30 days), and show you anyone else's first",
         "set up: an ordinary finished change is pushed as a Draft pull request without asking you",
         "set up: a change waits for you to read it first when it touches database migrations or CI workflows" + (", or when merging it deploys production (" + ", ".join(live) + ")" if live else ""),
         "set up: a change to an env file is always your decision",
@@ -102,13 +103,13 @@ def create_settings(account: str) -> None:
         settings.write(starting_settings(account))
 
 
-def add_setting(line: str) -> None:
+def add_settings(lines: list[str]) -> None:
     existing = settings_path().read_text(encoding="utf-8") if settings_path().exists() else ""
     separator = "\n" if existing and not existing.endswith("\n") else ""
     settings_path().parent.mkdir(parents=True, exist_ok=True)
 
     with open(settings_path(), "a", encoding="utf-8") as settings:
-        settings.write(separator + line + "\n")
+        settings.write(separator + "\n".join(lines) + "\n")
 
 
 def is_watching() -> bool:
@@ -121,7 +122,7 @@ def answers() -> state.JsonStore:
 
 def open_questions() -> list[str]:
     watch_question = [
-        "ask: Nothing tells me about new work yet. Shall I watch the open pull requests in the GitHub repositories you own?",
+        "ask: Nothing tells me about new work yet. Shall I watch the pull requests and issues in the GitHub repositories you own, and start on new issues you write for active work?",
         "  yes: setup.py watch",
         "  no: setup.py skip",
     ]
@@ -162,8 +163,8 @@ def watch() -> int:
         print("setup: " + problem, file=sys.stderr)
         return 1
 
-    add_setting(watching_line(account))
-    print(explanation(account)[0])
+    add_settings(watching_lines(account))
+    print("\n".join(explanation(account)[:2]))
 
     return 0
 
@@ -178,7 +179,7 @@ def skip() -> int:
 def main(arguments: list[str]) -> int:
     options = argparse.ArgumentParser(description="Set this machine up for the orchestrator and print what only the user can answer.")
     commands = options.add_subparsers(dest="command")
-    commands.add_parser("watch", help="watch the open pull requests in the repositories the signed-in GitHub account owns")
+    commands.add_parser("watch", help="watch the pull requests and issues in the repositories the signed-in GitHub account owns")
     commands.add_parser("skip", help="remember that the user does not want anything watched")
     chosen = options.parse_args(arguments)
 
