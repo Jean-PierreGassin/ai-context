@@ -237,6 +237,9 @@ REPLY_HEADER = "<!-- coderabbit-ai-generated:v1 -->\n\n<!-- This is an auto-gene
 REPLY_FOOTER = "\n\n> Note: CodeRabbit is an incremental review system and does not re-review already reviewed commits.\n\n</dd>\n</dl>\n</details>"
 ACTION_PERFORMED = REPLY_HEADER + "<summary>Action performed</summary>\n<dl>\n<dd>\n<br>\n\nReview triggered." + REPLY_FOOTER
 ALREADY_REVIEWED = REPLY_HEADER + "<summary>Action not completed</summary>\n<dl>\n<dd>\n<br>\n\nAlready reviewed the last commit." + REPLY_FOOTER
+REVIEW_FINISHED = REPLY_HEADER + "<summary>Action performed</summary>\n<dl>\n<dd>\n<br>\n\nReview finished." + REPLY_FOOTER
+UNTHROTTLED = "review-settle 0s\nreview-cooldown 0s\nreview-budget 1000\n"
+MINUTE = 60
 REPLY_RATE_LIMIT = (
     REPLY_HEADER + "<summary>Action not completed</summary>\n<dl>\n<dd>\n<br>\n\n"
     "Review rate limited. More included reviews will be available in 18 minutes." + REPLY_FOOTER
@@ -370,6 +373,9 @@ class WatchPrsTests(unittest.TestCase):
         with mock.patch.object(self.module.subprocess, "run", recording_run), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             status = self.module.main(list(arguments), clock=self.clock)
         return status, out.getvalue().splitlines(), err.getvalue()
+
+    def unthrottled(self) -> None:
+        (self.config / "agents" / "watch-pr").write_text(UNTHROTTLED)
 
     def posts(self) -> list[tuple[float, list[str]]]:
         return [(time, command) for time, command in self.calls if command[1:3] == ["pr", "comment"]]
@@ -740,8 +746,10 @@ class WatchPrsTests(unittest.TestCase):
             with self.subTest(label):
                 self.log.write_text("")
                 self.given({"example/app#12": [snapshot]})
-                status, lines, _ = self.watch("example/app#12", "--until-green", "--reset", "--timeout", "5m")
+                status, lines, err = self.watch("example/app#12", "--until-green", "--reset", "--timeout", "5m")
+                opener = snapshot["reviewThreads"]["nodes"][0]["comments"]["nodes"][0]["author"]["login"]
                 self.assertEqual((status, lines), (3, []))
+                self.assertIn(f"green is held by an unresolved thread by {opener} on src/export.py https://github.com/example/app/pull/12#RC1", err)
                 self.assertEqual(self.resolutions(), [])
 
     def test_a_bot_edit_in_a_thread_it_settled_is_not_an_event(self) -> None:
@@ -766,7 +774,9 @@ class WatchPrsTests(unittest.TestCase):
                 "example/app#12: review comment by alice on src/export.py https://github.com/example/app/pull/12#RC2",
             ],
         )
-        self.assertEqual(self.watch("example/app#12", "--until-green", "--timeout", "5m")[:2], (3, []))
+        status, lines, err = self.watch("example/app#12", "--until-green", "--timeout", "5m")
+        self.assertEqual((status, lines), (3, []))
+        self.assertIn("green is held by an unresolved thread by coderabbitai on src/export.py https://github.com/example/app/pull/12#RC1", err)
         self.assertEqual((self.resolutions(), self.resolutions("unresolveReviewThread")), (["T1"], ["T1"]))
 
     def test_a_refused_resolve_exits_2_without_green(self) -> None:
@@ -877,6 +887,7 @@ class WatchPrsTests(unittest.TestCase):
         self.assertEqual((status, lines, self.posts()), (3, [], []))
 
     def test_request_review_posts_the_trigger_once_per_head(self) -> None:
+        self.unthrottled()
         self.given({"example/app#12": [draft(head="aaa")]})
         first = self.watch("example/app#12", "--request-review", "--timeout", "5m")
         second = self.watch("example/app#12", "--request-review", "--timeout", "5m")
@@ -886,10 +897,14 @@ class WatchPrsTests(unittest.TestCase):
         self.assertEqual([command for _, command in self.posts()], [["gh", "pr", "comment", "12", "-R", "example/app", "--body", TRIGGER]])
         self.given({"example/app#12": [draft(head="bbb")]})
         self.watch("example/app#12", "--request-review", "--timeout", "5m")
+        self.assertEqual(len(self.posts()), 1)
+        self.given({"example/app#12": [draft(head="bbb", comments=[comment("C1", "coderabbitai", 60, REVIEW_FINISHED, bot=True)])]})
+        self.watch("example/app#12", "--request-review", "--timeout", "5m")
         self.assertEqual(len(self.posts()), 2)
         self.assert_only_triggers_posted()
 
     def test_a_refused_trigger_exits_2_and_is_tried_again_next_run(self) -> None:
+        self.unthrottled()
         self.given({"example/app#12": [draft()]}, refuse_comment=True)
         status, lines, err = self.watch("example/app#12", "--request-review", "--timeout", "5m")
         self.assertEqual((status, lines), (2, []))
@@ -900,6 +915,7 @@ class WatchPrsTests(unittest.TestCase):
         self.assertEqual(len(self.posts()), 2)
 
     def test_a_stalled_trigger_that_landed_is_kept(self) -> None:
+        self.unthrottled()
         landed = comment("C9", "me", 1, TRIGGER)
         self.given({"example/app#12": [[draft()], [draft(comments=[landed])]]}, stall_comments=1)
         with mock.patch.object(self.module, "GH_TIMEOUT_SECONDS", 0.3):
@@ -908,6 +924,7 @@ class WatchPrsTests(unittest.TestCase):
         self.assertEqual(len(self.posts()), 1)
 
     def test_a_stalled_trigger_that_did_not_land_is_retried_once(self) -> None:
+        self.unthrottled()
         self.given({"example/app#12": [draft()]}, stall_comments=1)
         with mock.patch.object(self.module, "GH_TIMEOUT_SECONDS", 0.3):
             status, lines, _ = self.watch("example/app#12", "--request-review", "--timeout", "5m")
@@ -918,6 +935,7 @@ class WatchPrsTests(unittest.TestCase):
         self.assert_only_triggers_posted()
 
     def test_a_trigger_stalling_twice_exits_2_and_releases_its_claim(self) -> None:
+        self.unthrottled()
         self.given({"example/app#12": [draft()]}, stall_comments=2)
         with mock.patch.object(self.module, "GH_TIMEOUT_SECONDS", 0.3):
             status, _, err = self.watch("example/app#12", "--request-review", "--timeout", "5m")
@@ -934,8 +952,256 @@ class WatchPrsTests(unittest.TestCase):
         self.assertEqual(status, 3)
         self.assertEqual(self.posts(), [])
 
+    def test_a_burst_of_pushes_requests_one_review_once_the_branch_settles(self) -> None:
+        checks = [check_run("lint")]
+        burst = [draft(head=head, checks=checks) for head in ("h1", "h2", "h3", "h4")]
+        answered = draft(head="h4", checks=checks, comments=[comment("C1", "coderabbitai", 31 * MINUTE, REVIEW_FINISHED, bot=True)])
+        self.given({"example/app#12": [burst, [answered]]})
+        status, lines, _ = self.watch("example/app#12", "--request-review", "--interval", "5m", "--max-interval", "5m", "--timeout", "1h")
+        expected = ["example/app#12: requested a review with @coderabbitai review on h4", "example/app#12: coderabbitai finished reviewing h4 with 0 findings"]
+        self.assertEqual((status, lines), (0, expected))
+        self.assertEqual([time - START for time, _ in self.posts()], [30 * MINUTE])
+
+    def test_request_review_waits_for_checks_to_finish(self) -> None:
+        running = draft(checks=[check_run("lint", status="IN_PROGRESS", conclusion=None)])
+        self.given({"example/app#12": [[running] * 5 + [draft(checks=[check_run("lint")])]]})
+        self.watch("example/app#12", "--request-review", "--interval", "5m", "--max-interval", "5m", "--timeout", "1h")
+        self.assertEqual([time - START for time, _ in self.posts()], [25 * MINUTE])
+
+    def test_a_new_head_waits_for_the_per_pr_cooldown(self) -> None:
+        finished = comment("C1", "coderabbitai", 20 * MINUTE, REVIEW_FINISHED, bot=True)
+        self.given({"example/app#12": [[draft(head="aaa")], [draft(head="aaa", comments=[finished]), draft(head="bbb", comments=[finished])]]})
+        options = ("example/app#12", "--request-review", "--interval", "5m", "--max-interval", "5m", "--timeout", "2h")
+        self.assertEqual(self.watch(*options)[1][-1], "example/app#12: coderabbitai finished reviewing aaa with 0 findings")
+        self.watch(*options)
+        self.assertEqual([time - START for time, _ in self.posts()], [15 * MINUTE, 75 * MINUTE])
+
+    def test_request_review_shares_an_hourly_budget_across_pull_requests(self) -> None:
+        (self.config / "agents" / "watch-pr").write_text("review-budget 1\n")
+        self.given({"example/app#12": [draft()], "example/app#13": [draft(number=13)]})
+        self.watch("example/app#12", "example/app#13", "--request-review", "--interval", "5m", "--max-interval", "5m", "--timeout", "2h")
+        self.assertEqual([(time - START, command[3]) for time, command in self.posts()], [(15 * MINUTE, "12"), (75 * MINUTE, "13")])
+
+    def test_a_rate_limit_on_any_pull_request_pauses_every_request(self) -> None:
+        limited = comment("C0", "coderabbitai", 0, CURRENT_RATE_LIMIT.replace("8 minutes", "40 minutes"), bot=True)
+        self.given({"example/app#12": [draft()], "example/app#13": [pull(number=13, comments=[limited])]})
+        self.watch("example/app#12", "example/app#13", "--request-review", "--interval", "5m", "--max-interval", "5m", "--timeout", "1h")
+        self.assertEqual([time - START for time, _ in self.posts()], [41 * MINUTE])
+
+    def test_a_rate_limit_on_someone_elses_pull_request_pauses_nothing(self) -> None:
+        limited = comment("C0", "coderabbitai", 0, CURRENT_RATE_LIMIT.replace("8 minutes", "40 minutes"), bot=True)
+        self.given({"example/app#12": [draft()], "example/app#13": [pull(number=13, author="alice", comments=[limited])]})
+        self.watch("example/app#12", "example/app#13", "--request-review", "--interval", "5m", "--max-interval", "5m", "--timeout", "1h")
+        self.assertEqual([time - START for time, _ in self.posts()], [15 * MINUTE])
+
+    def test_a_skipped_review_is_reported_once_and_never_requested_again(self) -> None:
+        skip_reply = REPLY_HEADER.removesuffix("<details>\n") + "\nReview skipped: 245 files exceed the limit of 150."
+        skipped = comment("C1", "coderabbitai", 16 * MINUTE, skip_reply, bot=True)
+        self.given({"example/app#12": [[draft(head="aaa")], [draft(head="aaa", comments=[skipped])]]})
+        status, lines, _ = self.watch("example/app#12", "--request-review", "--interval", "5m", "--max-interval", "5m", "--timeout", "1h")
+        self.assertEqual(status, 0)
+        self.assertEqual(lines[-1], "example/app#12: the reviewer skipped the review (https://github.com/example/app/pull/12#C1); not requesting it again on this pull request")
+        self.given({"example/app#12": [draft(head="bbb", comments=[skipped])]})
+        status, lines, _ = self.watch("example/app#12", "--request-review", "--interval", "5m", "--max-interval", "5m", "--timeout", "3h")
+        self.assertEqual((status, lines, len(self.posts())), (3, [], 1))
+
+    def test_a_skip_line_lost_to_a_failed_post_is_reported_next_run(self) -> None:
+        self.unthrottled()
+        skip_reply = REPLY_HEADER.removesuffix("<details>\n") + "\nReview skipped: 245 files exceed the limit of 150."
+        self.given({"example/app#12": [draft(head="aaa")]})
+        self.watch("example/app#12", "--request-review", "--timeout", "5m")
+        skipped = draft(head="aaa", comments=[comment("C1", "coderabbitai", 400, skip_reply, bot=True)])
+        self.given({"example/app#12": [skipped], "example/app#13": [draft(number=13)]}, refuse_comment=True)
+        self.assertEqual(self.watch("example/app#12", "example/app#13", "--request-review", "--timeout", "5m")[0], 2)
+        self.given({"example/app#12": [skipped]})
+        status, lines, _ = self.watch("example/app#12", "--request-review", "--timeout", "5m")
+        self.assertEqual((status, lines[-1:]), (0, ["example/app#12: the reviewer skipped the review (https://github.com/example/app/pull/12#C1); not requesting it again on this pull request"]))
+
+    def test_findings_are_held_until_the_review_finishes_then_reported_together(self) -> None:
+        acknowledged = comment("C1", "coderabbitai", 15 * MINUTE, ACTION_PERFORMED, bot=True)
+        finished = comment("C1", "coderabbitai", 15 * MINUTE, REVIEW_FINISHED, bot=True, updated=35 * MINUTE)
+        findings = review("R1", "coderabbitai", "COMMENTED", 25 * MINUTE, bot=True, body=ACTIONABLE_REVIEW, inline=1)
+        opened = thread("T1", [inline("RC1", "coderabbitai", 25 * MINUTE, "aaa")])
+        human = comment("C2", "alice", 30 * MINUTE)
+        reviewing = draft(comments=[acknowledged], reviews=[findings], threads=[opened])
+        asked = draft(comments=[acknowledged, human], reviews=[findings], threads=[opened])
+        done = draft(comments=[finished, human], reviews=[findings], threads=[opened])
+        self.given({"example/app#12": [[draft()], [reviewing, reviewing, asked, done]]})
+        options = ("example/app#12", "--request-review", "--interval", "5m", "--max-interval", "5m", "--timeout", "1h")
+        status, lines, _ = self.watch(*options)
+        self.assertEqual(status, 0)
+        self.assertEqual(
+            lines[1:],
+            [
+                "example/app#12: comment by alice https://github.com/example/app/pull/12#C2",
+                "example/app#12: coderabbitai is still reviewing aaa: push nothing until its review is in",
+            ],
+        )
+        status, lines, _ = self.watch(*options)
+        self.assertEqual(status, 0)
+        self.assertEqual(
+            lines,
+            [
+                "example/app#12: coderabbitai finished reviewing aaa with 2 findings: settle all of them, then push once",
+                "example/app#12: review (commented) by coderabbitai https://github.com/example/app/pull/12#R1",
+                "example/app#12: unresolved thread by coderabbitai on src/app.py https://github.com/example/app/pull/12#RC1",
+            ],
+        )
+
+    def test_green_waits_for_the_requested_review(self) -> None:
+        checks = [check_run("lint")]
+        finished = comment("C1", "coderabbitai", 20 * MINUTE, REVIEW_FINISHED, bot=True)
+        self.given({"example/app#12": [[draft(checks=checks)], [draft(checks=checks), draft(checks=checks, comments=[finished])]]})
+        status, lines, _ = self.watch("example/app#12", "--request-review", "--until-green", "--interval", "5m", "--max-interval", "5m", "--timeout", "1h")
+        self.assertEqual(status, 0)
+        self.assertEqual(lines[-1], "example/app#12: " + self.module.GREEN_DRAFT)
+        self.assertEqual([time - START for time, _ in self.posts()], [15 * MINUTE])
+        self.assertGreaterEqual(self.clock.now(), START + 20 * MINUTE)
+
+    def test_an_edited_draft_skip_summary_is_not_an_answer(self) -> None:
+        self.unthrottled()
+        draft_skipped = SUMMARY.replace("## Walkthrough", "## Review skipped\n\nDraft detected.")
+        summary = comment("C0", "coderabbitai", -3600, draft_skipped, bot=True, updated=60)
+        finished = comment("C1", "coderabbitai", 20, REVIEW_FINISHED, bot=True)
+        self.given({"example/app#12": [[draft(head="aaa")], [draft(head="bbb", comments=[summary, finished])]]})
+        status, lines, _ = self.watch("example/app#12", "--request-review", "--timeout", "5m")
+        self.assertEqual((status, len(self.posts())), (0, 2))
+        self.assertNotIn("skipped", " ".join(lines))
+
+    def test_a_summary_edited_to_cover_a_review_answers_the_request(self) -> None:
+        self.unthrottled()
+        checks = [check_run("lint")]
+        summary = comment("C0", "coderabbitai", -3600, reviewed_summary(BASE_SHA, REVIEWED_SHA), bot=True, updated=30)
+        self.given({"example/app#12": [[draft(head=REVIEWED_SHA, checks=checks)], [draft(head=REVIEWED_SHA, checks=checks, comments=[summary])]]})
+        status, lines, _ = self.watch("example/app#12", "--request-review", "--until-green", "--timeout", "30m")
+        self.assertEqual((status, lines[-1]), (0, "example/app#12: " + self.module.GREEN_DRAFT))
+
+    def test_a_clean_review_in_the_summary_is_reported_once_as_zero_findings(self) -> None:
+        self.unthrottled()
+        checks = [check_run("lint")]
+        summary = comment("C0", "coderabbitai", -3600, reviewed_summary(BASE_SHA, REVIEWED_SHA), bot=True, updated=30)
+        self.given({"example/app#12": [[draft(head=REVIEWED_SHA, checks=checks)], [draft(head=REVIEWED_SHA, checks=checks, comments=[summary])]]})
+        options = ("example/app#12", "--request-review", "--timeout", "30m")
+        status, lines, _ = self.watch(*options)
+        self.assertEqual((status, lines[1:]), (0, ["example/app#12: coderabbitai finished reviewing 1111111 with 0 findings"]))
+        self.assertEqual(self.watch(*options)[:2], (3, []))
+
+    def test_a_clean_review_and_green_are_reported_together(self) -> None:
+        self.unthrottled()
+        checks = [check_run("lint")]
+        summary = comment("C0", "coderabbitai", -3600, reviewed_summary(BASE_SHA, REVIEWED_SHA), bot=True, updated=30)
+        self.given({"example/app#12": [[draft(head=REVIEWED_SHA, checks=checks)], [draft(head=REVIEWED_SHA, checks=checks, comments=[summary])]]})
+        status, lines, _ = self.watch("example/app#12", "--request-review", "--until-green", "--timeout", "30m")
+        expected = ["example/app#12: coderabbitai finished reviewing 1111111 with 0 findings", "example/app#12: " + self.module.GREEN_DRAFT]
+        self.assertEqual((status, lines[1:]), (0, expected))
+
+    def test_a_head_the_summary_already_reviewed_is_not_requested(self) -> None:
+        self.unthrottled()
+        summary = comment("C0", "coderabbitai", -3600, reviewed_summary(BASE_SHA, REVIEWED_SHA), bot=True, updated=-60)
+        self.given({"example/app#12": [draft(head=REVIEWED_SHA, checks=[check_run("lint")], comments=[summary])]})
+        status, lines, _ = self.watch("example/app#12", "--request-review", "--until-green", "--timeout", "30m")
+        self.assertEqual((status, lines, self.posts()), (0, ["example/app#12: " + self.module.GREEN_DRAFT], []))
+
+    def test_a_finished_review_is_reported_once_per_request(self) -> None:
+        self.unthrottled()
+        checks = [check_run("lint")]
+        acknowledged = comment("C1", "coderabbitai", 1, ACTION_PERFORMED, bot=True)
+        summary = comment("C0", "coderabbitai", -3600, reviewed_summary(BASE_SHA, REVIEWED_SHA), bot=True, updated=30)
+        edited = comment("C0", "coderabbitai", -3600, reviewed_summary(BASE_SHA, REVIEWED_SHA), bot=True, updated=900)
+        self.given({"example/app#12": [[draft(head=REVIEWED_SHA, checks=checks)], [draft(head=REVIEWED_SHA, checks=checks, comments=[summary, acknowledged])]]})
+        options = ("example/app#12", "--request-review", "--timeout", "30m")
+        self.assertEqual(self.watch(*options)[1][-1], "example/app#12: coderabbitai finished reviewing 1111111 with 0 findings")
+        self.assertEqual(self.watch(*options, "--reset")[:2], (3, []))
+        self.given({"example/app#12": [draft(head=REVIEWED_SHA, checks=checks, comments=[edited, acknowledged])]})
+        self.assertEqual(self.watch(*options)[:2], (3, []))
+        self.assertEqual(len(self.posts()), 1)
+
+    def test_a_push_after_a_clean_review_is_not_held_as_still_reviewing(self) -> None:
+        self.unthrottled()
+        acknowledged = comment("C1", "coderabbitai", 1, ACTION_PERFORMED, bot=True)
+        summary = comment("C0", "coderabbitai", -3600, reviewed_summary(BASE_SHA, REVIEWED_SHA), bot=True, updated=30)
+        reviewed = draft(head=REVIEWED_SHA, checks=[check_run("lint")], comments=[summary, acknowledged])
+        pushed = draft(head=FIXED_SHA, checks=[check_run("lint", conclusion="FAILURE")], comments=[summary, acknowledged])
+        self.given({"example/app#12": [[draft(head=REVIEWED_SHA, checks=[check_run("lint")])], [reviewed, pushed]]})
+        options = ("example/app#12", "--request-review", "--timeout", "30m")
+        self.assertEqual(self.watch(*options)[1][-1], "example/app#12: coderabbitai finished reviewing 1111111 with 0 findings")
+        self.assertEqual(self.watch(*options)[1], ["example/app#12: check failed: lint (failure) https://ci.example/lint"])
+
+    def test_the_finished_line_names_the_head_that_was_reviewed(self) -> None:
+        self.unthrottled()
+        self.given({"example/app#12": [draft(head="aaa")]})
+        self.assertEqual(self.watch("example/app#12", "--request-review", "--timeout", "5m")[0], 3)
+        self.given({"example/app#12": [draft(head="bbb", comments=[comment("C1", "coderabbitai", 400, REVIEW_FINISHED, bot=True)])]})
+        status, lines, _ = self.watch("example/app#12", "--request-review", "--timeout", "5m")
+        self.assertEqual(status, 0)
+        self.assertEqual(lines[-1], "example/app#12: coderabbitai finished reviewing aaa with 0 findings")
+
+    def test_a_held_green_names_a_review_not_requested_yet(self) -> None:
+        checks = [check_run("lint", required=True), check_run("docs", status="IN_PROGRESS", conclusion=None)]
+        self.given({"example/app#12": [draft(checks=checks)]})
+        status, lines, err = self.watch("example/app#12", "--request-review", "--until-green", "--timeout", "1h")
+        self.assertEqual((status, lines, self.posts()), (3, [], []))
+        self.assertIn("example/app#12: green is held by a review of aaa not requested yet: its checks are still running", err)
+
+    def test_a_timeout_says_what_holds_green(self) -> None:
+        sonar = inline("RC1", "sonarqubecloud", -600, BASE_SHA, body="Remove this unused import.")
+        self.given({"example/app#12": [pull(head=REVIEWED_SHA, checks=[check_run("lint")], threads=[thread("T1", [sonar], path="src/export.py")])]})
+        status, lines, err = self.watch("example/app#12", "--until-green", "--timeout", "10m")
+        self.assertEqual((status, lines), (3, []))
+        held = "example/app#12: green is held by an unresolved thread by sonarqubecloud on src/export.py https://github.com/example/app/pull/12#RC1"
+        self.assertEqual(err.splitlines(), [held, "watch-prs: no event within 10m"])
+
+    def test_an_optional_failing_check_does_not_hold_green_forever(self) -> None:
+        checks = [check_run("lint", required=True), check_run("docs", conclusion="FAILURE")]
+        self.given({"example/app#12": [draft(checks=checks)]})
+        options = ("example/app#12", "--request-review", "--until-green", "--timeout", "1h")
+        self.assertEqual(self.watch(*options)[1], ["example/app#12: check failed: docs (failure) https://ci.example/docs"])
+        status, lines, _ = self.watch(*options)
+        self.assertEqual((status, lines, self.posts()), (0, ["example/app#12: " + self.module.GREEN_DRAFT], []))
+
+    def test_an_old_request_file_without_a_seen_time_still_settles(self) -> None:
+        state = self.state / "agents" / "watch-pr"
+        state.mkdir(parents=True)
+        (state / "example-app-12.json").write_text(json.dumps({"head": "aaa", "posted": None, "reposted": None, "reported": None}))
+        self.given({"example/app#12": [draft()]})
+        self.watch("example/app#12", "--request-review", "--interval", "5m", "--max-interval", "5m", "--timeout", "1h")
+        self.assertEqual([time - START for time, _ in self.posts()], [15 * MINUTE])
+
+    def test_a_request_answered_before_the_upgrade_is_not_reported_again(self) -> None:
+        state = self.state / "agents" / "watch-pr"
+        state.mkdir(parents=True)
+        (state / "example-app-12.json").write_text(json.dumps({"head": "aaa", "posted": START - MINUTE, "reposted": None, "reported": None}))
+        self.given({"example/app#12": [draft(comments=[comment("C1", "coderabbitai", 60, REVIEW_FINISHED, bot=True)])]})
+        status, lines, _ = self.watch("example/app#12", "--request-review", "--timeout", "5m")
+        self.assertNotIn("finished reviewing", " ".join(lines))
+
+    def test_a_finished_line_lost_to_a_failed_post_is_reported_next_run(self) -> None:
+        self.unthrottled()
+        self.given({"example/app#12": [draft(head="aaa")]})
+        self.watch("example/app#12", "--request-review", "--timeout", "5m")
+        pushed = draft(head="bbb", comments=[comment("C1", "coderabbitai", 400, REVIEW_FINISHED, bot=True)])
+        self.given({"example/app#12": [pushed]}, refuse_comment=True)
+        self.assertEqual(self.watch("example/app#12", "--request-review", "--timeout", "5m")[0], 2)
+        self.given({"example/app#12": [pushed]})
+        self.assertIn("example/app#12: coderabbitai finished reviewing aaa with 0 findings", self.watch("example/app#12", "--request-review", "--timeout", "5m")[1])
+
+    def test_still_reviewing_names_the_head_under_review(self) -> None:
+        self.unthrottled()
+        self.given({"example/app#12": [draft(head="aaa")]})
+        self.watch("example/app#12", "--request-review", "--timeout", "5m")
+        self.given({"example/app#12": [draft(head="bbb", checks=[check_run("lint", conclusion="FAILURE")])]})
+        status, lines, _ = self.watch("example/app#12", "--request-review", "--timeout", "5m")
+        self.assertEqual(lines[-1], "example/app#12: coderabbitai is still reviewing aaa: push nothing until its review is in")
+
+    def test_a_reviewer_reply_without_a_request_has_no_finished_header(self) -> None:
+        running = [check_run("lint", status="IN_PROGRESS", conclusion=None)]
+        answer = comment("C1", "coderabbitai", 30, "The export keeps rows with a null date on purpose.", bot=True)
+        self.given({"example/app#12": [[draft(checks=running), draft(checks=running, comments=[answer])]]})
+        status, lines, _ = self.watch("example/app#12", "--request-review", "--timeout", "1h")
+        self.assertEqual((status, lines, self.posts()), (0, ["example/app#12: comment by coderabbitai https://github.com/example/app/pull/12#C1"], []))
+
     def test_request_review_skips_a_repository_marked_unreviewed(self) -> None:
-        (self.config / "agents" / "watch-pr").write_text("unreviewed Example/App\n")
+        (self.config / "agents" / "watch-pr").write_text("unreviewed Example/App\n" + UNTHROTTLED)
         self.given({"example/app#12": [draft(checks=[check_run("lint")])], "example/other#13": [draft(number=13)]})
         status, lines, _ = self.watch("example/app#12", "example/other#13", "--request-review", "--until-green", "--timeout", "5m")
         self.assertEqual(status, 0)
@@ -944,6 +1210,7 @@ class WatchPrsTests(unittest.TestCase):
 
     def test_request_review_posts_the_first_configured_trigger(self) -> None:
         (self.config / "agents" / "review-triggers").write_text("# bots\n/review\n@coderabbitai review\n")
+        self.unthrottled()
         self.given({"example/app#12": [draft()]})
         self.watch("example/app#12", "--request-review", "--timeout", "5m")
         self.assertEqual([command[-1] for _, command in self.posts()], ["/review"])
@@ -984,6 +1251,7 @@ class WatchPrsTests(unittest.TestCase):
         self.assertEqual((status, len(self.posts())), (3, 1))
 
     def test_a_failed_landing_check_releases_the_claim_with_a_warning(self) -> None:
+        self.unthrottled()
         self.given({"example/app#12": [draft()]}, stall_comments=1)
         with mock.patch.object(self.module, "GH_TIMEOUT_SECONDS", 0.3), mock.patch.object(self.module.Reviewer, "landed", side_effect=self.module.WatchError("gh api graphql failed")):
             status, _, err = self.watch("example/app#12", "--request-review", "--timeout", "5m")
@@ -994,6 +1262,7 @@ class WatchPrsTests(unittest.TestCase):
         self.assertEqual(len(self.posts()), 2)
 
     def test_a_rate_limit_edited_into_an_old_comment_reposts_once_after_the_wait(self) -> None:
+        self.unthrottled()
         summary = comment("C0", "coderabbitai", -3600, SUMMARY, bot=True)
         limited = comment("C0", "coderabbitai", -3600, CURRENT_RATE_LIMIT, bot=True, updated=30)
         reviewed = draft(comments=[limited], reviews=[review("R1", "coderabbitai", "COMMENTED", 700, bot=True, body=ACTIONABLE_REVIEW, inline=1)])
@@ -1009,12 +1278,14 @@ class WatchPrsTests(unittest.TestCase):
                 "example/app#12: requested a review with @coderabbitai review on aaa",
                 "example/app#12: the reviewer is rate limited; requesting again in 9m",
                 "example/app#12: requested the review again after the rate limit",
+                "example/app#12: coderabbitai finished reviewing aaa with 1 finding: settle all of them, then push once",
                 "example/app#12: review (commented) by coderabbitai https://github.com/example/app/pull/12#R1",
             ],
         )
         self.assert_only_triggers_posted()
 
     def test_a_new_rate_limit_comment_is_absorbed_and_survives_a_restart(self) -> None:
+        self.unthrottled()
         notice = comment("C1", "coderabbitai", 20, OLD_RATE_LIMIT, bot=True)
         reply = comment("C2", "alice", 40)
         self.given({"example/app#12": [[draft()], [draft(comments=[notice]), draft(comments=[notice, reply])], [draft(comments=[notice, reply])]]})
@@ -1034,6 +1305,7 @@ class WatchPrsTests(unittest.TestCase):
         self.assert_only_triggers_posted()
 
     def test_a_second_rate_limit_is_reported_without_posting_again(self) -> None:
+        self.unthrottled()
         limited = comment("C0", "coderabbitai", 30, CURRENT_RATE_LIMIT, bot=True)
         limited_again = comment("C0", "coderabbitai", 30, CURRENT_RATE_LIMIT, bot=True, updated=1200)
         self.given({"example/app#12": [[draft()], [draft(comments=[limited])], [draft(comments=[limited]), draft(comments=[limited_again])]]})
@@ -1046,6 +1318,7 @@ class WatchPrsTests(unittest.TestCase):
         self.assertEqual(len(self.posts()), 2)
 
     def test_a_rate_limit_longer_than_the_timeout_never_reposts(self) -> None:
+        self.unthrottled()
         limited = comment("C0", "coderabbitai", 30, CURRENT_RATE_LIMIT, bot=True)
         self.given({"example/app#12": [[draft()], [draft(comments=[limited])]]})
         status, _, _ = self.watch("example/app#12", "--request-review", "--timeout", "5m")
