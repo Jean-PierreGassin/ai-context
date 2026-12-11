@@ -43,6 +43,7 @@ SET_ARGUMENT_COUNT = 3
 USAGE_STATUS = 2
 SEPARATOR = " - "
 NAME_ASSIGNMENT = "--name="
+ORCHESTRATOR = "Orchestrator"
 KERN_PROCARGS2 = (1, 49)
 ARGUMENT_COUNT_BYTES = 4
 TICKET_KEY = re.compile(r"[A-Z][A-Z0-9]+-[0-9]+")
@@ -254,16 +255,35 @@ def launch_name() -> str:
     return ""
 
 
-def label_launch_tab(session_id: str) -> None:
-    name = launch_name()
-
+def label_tab(session_id: str, name: str) -> None:
     if not name or not os.environ.get("REX_BLOCK") or not shutil.which("rex") or not terminal_owner(session_id):
         return
 
-    rex_window = str(rex_location().get("window_id") or "")
+    location = rex_location()
+    rex_window = str(location.get("window_id") or "")
 
     if rex_window:
         run_rex("window", "rename", rex_window, name)
+
+    if name == ORCHESTRATOR and may_label_session(location, name):
+        run_rex("session", "rename", str(location["session_id"]), name)
+
+
+def is_orchestrator(stored: dict[str, Any]) -> bool:
+    return bool(stored.get("orchestrator")) or launch_name() == ORCHESTRATOR
+
+
+def become_orchestrator(stored: dict[str, Any], session_id: str) -> None:
+    titles = custom_titles(stored["transcript"])
+    is_hook_title = bool(titles) and titles[-1] == stored.get("name")
+    stored["orchestrator"] = True
+
+    if stored.get("name") == ORCHESTRATOR or (named_by_user(session_id, stored["transcript"]) and not is_hook_title):
+        return
+
+    stored["name"] = ORCHESTRATOR
+    stored.pop("title_settled", None)
+    stored.pop("title_attempts", None)
 
 
 def ask(session_id: str, area: str) -> str:
@@ -344,7 +364,7 @@ def on_start(hook_event: dict[str, Any]) -> None:
     claim_terminal(session_id)
 
     if hook_event.get("source") != "compact":
-        label_launch_tab(session_id)
+        label_tab(session_id, launch_name())
 
     transcript_path = str(hook_event.get("transcript_path") or "")
     directory = event.working_directory(hook_event)
@@ -389,8 +409,17 @@ def on_prompt(hook_event: dict[str, Any]) -> None:
     if event.is_headless() or not session_id:
         return
 
+    orchestrate_command = re.compile(r"/orchestrate(\s|$)")
+    starts_orchestrator = bool(orchestrate_command.match(str(hook_event.get("prompt") or "")))
+
+    if starts_orchestrator:
+        label_tab(session_id, ORCHESTRATOR)
+
     def decide(stored: dict[str, Any]) -> dict[str, Any]:
         stored["transcript"] = str(hook_event.get("transcript_path") or stored.get("transcript") or "")
+
+        if starts_orchestrator:
+            become_orchestrator(stored, session_id)
 
         if stored.get("name"):
             return title_output(stored)
@@ -533,7 +562,9 @@ def place_by_folder(hook_event: dict[str, Any], directory: str) -> None:
     if event.is_headless() or not session_id or not os.environ.get("REX_BLOCK") or not shutil.which("rex") or not terminal_owner(session_id):
         return
 
-    if not may_place(store(session_id).load(), PlacedBy.FOLDER):
+    stored = store(session_id).load()
+
+    if is_orchestrator(stored) or not may_place(stored, PlacedBy.FOLDER):
         return
 
     area = area_for(directory)

@@ -112,8 +112,8 @@ hook_event() {
   local session="$1" event_name="$2" source="${3:-startup}"
   [[ -f "$(transcript "$session")" ]] || : >"$(transcript "$session")"
   jq -nc --arg session "$session" --arg transcript "$(transcript "$session")" --arg event "$event_name" --arg source "$source" \
-    --arg cwd "$event_cwd" \
-    '{session_id: $session, transcript_path: $transcript, hook_event_name: $event, source: $source, cwd: $cwd, prompt: "hello"}'
+    --arg cwd "$event_cwd" --arg prompt "${event_prompt:-hello}" \
+    '{session_id: $session, transcript_path: $transcript, hook_event_name: $event, source: $source, cwd: $cwd, prompt: $prompt}'
 }
 
 prompt() {
@@ -729,6 +729,63 @@ REX_STUB_SESSION=session:wanderer REX_STUB_WINDOWS=0 REX_STUB_SESSIONS="$tooling
 expect 'a lone agent that enters a listed folder outside any repository keeps its tab and takes in that area session' \
   $'^window move -s session:tooling-home window:h1 --to session:wanderer --before window:w1\nsession kill session:tooling-home\nsession rename session:wanderer Tooling$' "$(cat "$rex_calls")"
 rm "$areas_file"
+
+rex_prompt() {
+  REX_BLOCK="$1" hook_path="$stub_bin:$bare_bin" event_prompt="$3" prompt "$2"
+}
+
+python3 -c 'import time; time.sleep(60)' -n Orchestrator /orchestrate &
+launched_pid=$!
+saved_label session:launched-orchestrator calm-reef 1
+: >"$rex_calls"
+CLAUDE_PID="$launched_pid" REX_STUB_SESSION=session:launched-orchestrator rex_start block:launched-orchestrator launched-orchestrator
+expect 'an orchestrator named at launch labels its tab and its session' \
+  $'^window rename window:w1 Orchestrator\nsession rename session:launched-orchestrator Orchestrator$' "$(cat "$rex_calls")"
+: >"$rex_calls"
+CLAUDE_PID="$launched_pid" REX_STUB_SESSION=session:launched-orchestrator REX_STUB_WINDOWS=0 \
+  cwd_change launched-orchestrator "$repositories/order-book" block:launched-orchestrator
+expect 'an orchestrator named at launch is not placed by a folder it enters' '^$' "$(cat "$rex_calls")"
+kill "$launched_pid"
+wait "$launched_pid" 2>/dev/null || true
+
+python3 -c 'import time; time.sleep(60)' -n 'Night shift' &
+launched_pid=$!
+saved_label session:night calm-reef 1
+: >"$rex_calls"
+CLAUDE_PID="$launched_pid" REX_STUB_SESSION=session:night rex_start block:night night
+expect 'any other launch name labels only the tab' '^window rename window:w1 Night shift$' "$(cat "$rex_calls")"
+kill "$launched_pid"
+wait "$launched_pid" 2>/dev/null || true
+
+saved_label session:typed calm-reef 1
+REX_STUB_SESSION=session:typed rex_start block:typed typed
+: >"$rex_calls"
+typed_output="$(REX_STUB_SESSION=session:typed rex_prompt block:typed typed /orchestrate)"
+expect 'typing /orchestrate labels the tab and its session' \
+  $'^window rename window:w1 Orchestrator\nsession rename session:typed Orchestrator$' "$(cat "$rex_calls")"
+expect 'typing /orchestrate sets the session title instead of asking for a name' '"sessionTitle": "Orchestrator"[}][}]$' "$typed_output"
+record_title typed Orchestrator
+expect 'an orchestrator is never asked for a name later' '^$' "$(prompt typed)"
+expect 'an orchestrator refuses another name' $'^1\n.*already named "Orchestrator"' "$(name typed 'Tooling - Chore - coordinating sessions')"
+: >"$rex_calls"
+REX_STUB_SESSION=session:typed REX_STUB_LABEL=Orchestrator REX_STUB_WINDOWS=0 edit_event typed "$repositories/order-book/notes.md" block:typed
+expect 'an orchestrator is not placed by a file it edits' '^$' "$(cat "$rex_calls")"
+
+saved_label session:kept-label Website 0
+REX_STUB_SESSION=session:kept-label REX_STUB_LABEL=Website rex_start block:kept-label kept-label
+: >"$rex_calls"
+REX_STUB_SESSION=session:kept-label REX_STUB_LABEL=Website rex_prompt block:kept-label kept-label '/orchestrate check on Billing' >/dev/null
+expect 'an orchestrator keeps a session label the user chose' '^window rename window:w1 Orchestrator$' "$(cat "$rex_calls")"
+
+prompt converted >/dev/null
+name converted 'Billing - Bug fix - invoice rounding' >/dev/null
+prompt converted >/dev/null
+record_title converted 'Billing - Bug fix - invoice rounding'
+expect 'a session the hook named earlier takes the orchestrator title' '"sessionTitle": "Orchestrator"' "$(event_prompt=/orchestrate prompt converted)"
+
+record_title user-orchestrator 'My own title'
+expect 'an orchestrator keeps a title the user chose' '^$' "$(event_prompt=/orchestrate prompt user-orchestrator)"
+expect 'another command that starts the same way still asks for a name' '"additionalContext"' "$(event_prompt=/orchestrated prompt other-command)"
 
 if ((failures > 0)); then
   exit 1
