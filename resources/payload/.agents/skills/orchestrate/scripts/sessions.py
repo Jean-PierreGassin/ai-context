@@ -7,6 +7,7 @@ import os
 import pathlib
 import subprocess
 import sys
+import time
 from typing import Any
 
 INSTALL_ROOT_DEPTH = 4
@@ -123,6 +124,62 @@ def record_window(stored: dict[str, Any], area: str, window: dict[str, Any]) -> 
     stored["windows"] = [*(recorded for recorded in stored.get("windows", []) if recorded["window_id"] != window["window_id"]), window]
 
 
+def trust_prompt(session: str, block: str) -> tuple[str, int] | None:
+    heading = "Accessing workspace:"
+    choices = ("No, exit", "Yes, I trust this folder")
+    prompt_mark = "❯"
+    captured = session_name.run_rex("capture", "-s", session, "-b", block)
+    lines = [line.strip() for line in captured.stdout.splitlines()] if captured is not None and captured.returncode == 0 else []
+    shown = {line.removeprefix(prompt_mark).strip(): index for index, line in enumerate(lines)}
+    rows = [shown[choice] for choice in choices if choice in shown]
+    cursor = next((row for row in rows if lines[row].startswith(prompt_mark)), None)
+
+    if heading not in lines or len(rows) != len(choices) or cursor is None:
+        return None
+
+    after_heading = lines[lines.index(heading) + 1 :]
+    path_start = next((index for index, line in enumerate(after_heading) if line), len(after_heading))
+    path_end = next((index for index, line in enumerate(after_heading) if index > path_start and not line), len(after_heading))
+
+    return "".join(after_heading[path_start:path_end]), rows[-1] - cursor
+
+
+def still_starting(session: str, block: str) -> bool:
+    answer = status_answer(session, block)
+
+    return "records" in answer and all(isinstance(record, dict) and record.get("state") == "blocked" for record in answer["records"] or [])
+
+
+def accept_trust_prompt(session: str, window_id: str, folder: str) -> None:
+    poll_seconds = 0.3
+    default_wait_seconds = 30
+    deadline = time.monotonic() + float(os.environ.get("ORCHESTRATE_TRUST_WAIT_SECONDS") or default_wait_seconds)
+    block = next(iter((open_windows(session) or {}).get(window_id, [])), "")
+    moved = False
+
+    while block and time.monotonic() < deadline:
+        prompt = trust_prompt(session, block)
+
+        if prompt is not None and prompt[0] != folder:
+            return
+
+        if prompt == (folder, 0):
+            session_name.run_rex("send-key", "-s", session, "-b", block, "enter")
+            return
+
+        if prompt is None and not still_starting(session, block):
+            return
+
+        if prompt is not None and not moved:
+            moved = True
+            key = "down" if prompt[1] > 0 else "up"
+
+            for _ in range(abs(prompt[1])):
+                session_name.run_rex("send-key", "-s", session, "-b", block, key)
+
+        time.sleep(poll_seconds)
+
+
 def open_window(folder: str, label: str, track: str, command: list[str]) -> int:
     opened = subprocess.run(
         [sys.executable, str(AGENT_TAB), folder, label, "--", *command],
@@ -140,7 +197,8 @@ def open_window(folder: str, label: str, track: str, command: list[str]) -> int:
     area = session_name.area_for(folder) or label
     window = {"session_id": session, "window_id": window_id, "label": label, "folder": folder, "track": track}
     board.store(area).update(lambda stored: record_window(stored, area, window))
-    print(area, session, window_id)
+    print(area, session, window_id, flush=True)
+    accept_trust_prompt(session, window_id, folder)
 
     return 0
 
