@@ -86,6 +86,60 @@ class SkillScriptsTests(unittest.TestCase):
         self.assertEqual(bad.returncode, 1)
         self.assertEqual((repo / "app.py").read_text(), "VALUE = 2\n")
 
+    def test_to_board_moves_a_backlog_ticket_onto_its_board_with_the_configured_credentials(self) -> None:
+        backlog = {"WEB-7"}
+        posted: list[tuple[str, str, str]] = []
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def reply(self, body: dict) -> None:
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(json.dumps(body).encode())
+
+            def do_GET(self) -> None:
+                if self.path.startswith("/rest/agile/1.0/board?projectKeyOrId=WEB"):
+                    self.reply({"values": [{"id": 4, "name": "WEB board"}]})
+                    return
+                key = self.path.split("key%3D", 1)[1].split("&", 1)[0] if "key%3D" in self.path else ""
+                self.reply({"total": 1 if key in backlog else 0, "issues": []})
+
+            def do_POST(self) -> None:
+                body = self.rfile.read(int(self.headers["Content-Length"])).decode()
+                posted.append((self.path, body, self.headers["Authorization"]))
+                backlog.clear()
+                self.send_response(204)
+                self.end_headers()
+
+            def log_message(self, format: str, *args: object) -> None:
+                return
+
+        server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        config = self.tmp / "config" / "agents"
+        config.mkdir(parents=True)
+        (config / "write-ticket").write_text(f"jira-site http://127.0.0.1:{server.server_address[1]}\njira-email-command echo me@example.com\njira-token-command printf secret\n")
+        script = SKILLS_ROOT / "write-ticket" / "scripts" / "to-board.py"
+
+        try:
+            moved = run(["python3", str(script), "WEB-7"], cwd=self.tmp, env={"XDG_CONFIG_HOME": str(self.tmp / "config")})
+            again = run(["python3", str(script), "WEB-7"], cwd=self.tmp, env={"XDG_CONFIG_HOME": str(self.tmp / "config")})
+        finally:
+            server.shutdown()
+
+        self.assertEqual((moved.returncode, moved.stdout), (0, "moved WEB-7 from the backlog onto WEB board\n"), moved.stderr)
+        self.assertEqual(posted, [("/rest/agile/1.0/board/4/issue", '{"issues": ["WEB-7"]}', "Basic bWVAZXhhbXBsZS5jb206c2VjcmV0")])
+        self.assertEqual((again.returncode, again.stdout), (0, "WEB-7 is already on WEB board\n"))
+
+    def test_to_board_names_the_settings_it_needs(self) -> None:
+        script = SKILLS_ROOT / "write-ticket" / "scripts" / "to-board.py"
+
+        missing = run(["python3", str(script), "WEB-7"], cwd=self.tmp, env={"XDG_CONFIG_HOME": str(self.tmp / "empty")})
+
+        self.assertEqual(missing.returncode, 1)
+        self.assertIn("jira-site, jira-email-command and jira-token-command", missing.stderr)
+
     def test_verify_http_checks_status_body_and_appended_logs(self) -> None:
         log_file = self.tmp / "app.log"
         log_file.write_text("INFO old error-free boot\nERROR old historical error\n")
