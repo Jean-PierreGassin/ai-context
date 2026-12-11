@@ -206,6 +206,30 @@ printf 'export const ready = true;\n' >"$branch_project/legacy.ts"
 commit_all 'move the legacy line to another file'
 expect 'a handoff leaves a line moved unchanged to another file alone' 'Handoff checks passed on 2 changed file' "$(cd "$branch_project" && sh "$hook" handoff 2>&1 || true)"
 
+git -C "$branch_project" switch -q -c spaced-paste main
+printf 'export const other = 1;\n' >"$branch_project/spaced name.ts"
+commit_all 'add a file with a space'
+printf 'export const other = 1;\nexport const legacy = ready ? first : fallback ? second : third;\n' >"$branch_project/spaced name.ts"
+printf 'export const ready = true;\n' >"$branch_project/legacy.ts"
+commit_all 'move the legacy line to the spaced file'
+expect 'a line moved into a file with a space in its name is left alone' 'Handoff checks passed on 2 changed file' "$(cd "$branch_project" && sh "$hook" handoff 2>&1 || true)"
+
+paste_event() {
+  printf '{"session_id":"paste","tool_name":"Write","tool_use_id":"%s","cwd":"%s","tool_input":{"file_path":"%s/%s"}}' "$1" "$branch_project" "$branch_project" "$1"
+}
+
+git -C "$branch_project" switch -q -c edit-paste main
+printf 'edit * *.ts cat "$ADDED_LINES"; false\n' >"$XDG_CONFIG_HOME/agents/verify-changes"
+printf 'export const ready = true;\n' >"$branch_project/legacy.ts"
+run_hook before-tool "$(paste_event b.ts)" >/dev/null
+printf 'export const legacy = ready ? first : fallback ? second : third;\n' >"$branch_project/b.ts"
+expect 'an edit pasting a line cut from another file passes no added lines' '^$' "$(run_hook edit "$(paste_event b.ts)" | grep -o 'b.ts:[0-9]' || true)"
+run_hook before-tool "$(paste_event c.ts)" >/dev/null
+printf 'export const legacy = ready ? first : fallback ? second : third;\n' >"$branch_project/c.ts"
+expect 'a second copy of a cut line is passed as added' 'c.ts:1' "$(run_hook edit "$(paste_event c.ts)")"
+rm "$XDG_CONFIG_HOME/agents/verify-changes" "$branch_project/b.ts" "$branch_project/c.ts"
+git -C "$branch_project" checkout -q -- legacy.ts
+
 git -C "$branch_project" switch -q -c reported-once main
 printf 'export const once = ready ? first : fallback ? second : third;\n' >"$branch_project/once.ts"
 commit_all 'add once'

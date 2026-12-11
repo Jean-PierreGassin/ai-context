@@ -87,6 +87,8 @@ expect 'an edited baseline blocks' '"decision": "block".*phpstan-baseline.neon c
 expect 'a changed file rule shows its reason' '"decision": "block".*AGENTS.md changed: agent instructions change outside the task' "$(edit_file test AGENTS.md '# Agents\n')"
 
 edit_file test tests/CartTest.php '<?php\nit(1, function () {\n    expect($total)->toBe(3);\n    expect($count)->toBe(2);\n});\n' >/dev/null
+expect 'swapping two assertions is silent' '^$' "$(edit_file test tests/CartTest.php '<?php\nit(1, function () {\n    expect($count)->toBe(2);\n    expect($total)->toBe(3);\n});\n')"
+edit_file test tests/CartTest.php '<?php\nit(1, function () {\n    expect($total)->toBe(3);\n    expect($count)->toBe(2);\n});\n' >/dev/null
 expect 'a deleted assertion blocks' '"decision": "block".*tests/CartTest.php removes: expect\(\$count\)->toBe\(2\);' "$(edit_file test tests/CartTest.php '<?php\nit(1, function () {\n    expect($total)->toBe(3);\n});\n')"
 expect 'a reworded assertion is silent' '^$' "$(edit_file test tests/CartTest.php '<?php\nit(1, function () {\n    expect($total)->toBe(4);\n});\n')"
 expect 'a moved assertion is silent' '^$' "$(edit_file test tests/CartTest.php '<?php\nit(1, function () {\n    $cart = 1;\n\n    expect($total)->toBe(4);\n});\n')"

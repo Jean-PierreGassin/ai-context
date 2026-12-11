@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import hashlib
 import os
-from collections import Counter
 
 from agent_hooks import added_lines, repository
 
@@ -49,18 +48,26 @@ def added_since(root: str, base: str, file: str, old_path: str) -> list[added_li
     return added_lines.between("", path).all if os.path.isfile(path) else []
 
 
-def removed_on_branch(root: str, base: str) -> Counter[str]:
-    diff = repository.git_output(root, "diff", "--no-color", "--no-ext-diff", "-U0", "-M", base) if base else ""
+def not_moved_on_branch(root: str, base: str) -> dict[str, list[added_lines.AddedLine]]:
+    diff = repository.git_output(root, "-c", "core.quotePath=false", "diff", "--no-color", "--no-ext-diff", "-U0", "-M", base)
+    added, removed = added_lines.parse_files(diff)
+    untracked = repository.git_fields(root, "ls-files", "-z", "--others", "--exclude-standard")
 
-    return Counter(added_lines.parse_diff(diff).removed)
+    for file in untracked:
+        path = os.path.join(root, file)
+        added[file] = added_lines.between("", path).all if os.path.isfile(path) else []
+
+    return {file: added_lines.without_moved(added[file], removed) for file in sorted(added)}
 
 
 def added_on_branch(root: str, base: str, files: list[str]) -> dict[str, list[added_lines.AddedLine]]:
-    renames = renamed_from(root, base) if files else {}
-    removed = removed_on_branch(root, base) if files else Counter()
-    added = {file: added_since(root, base, file, renames.get(file, "")) for file in files}
+    if not base or not files:
+        return {file: added_since(root, base, file, "") for file in files}
 
-    return {file: added_lines.without_moved(lines, removed) for file, lines in added.items()}
+    branch_lines = not_moved_on_branch(root, base)
+    renames = renamed_from(root, base)
+
+    return {file: branch_lines[file] if file in branch_lines else added_since(root, base, file, renames.get(file, "")) for file in files}
 
 
 def session_files(root: str, base: str, baseline: str) -> list[str]:
