@@ -200,6 +200,25 @@
         "Starts no fix and opens no PR before the user agrees",
         "Then drafts a ticket or answer and asks the user once"
       ]
+    },
+    {
+      "id": "opens-a-short-lived-tab-for-a-review-request",
+      "category": "normal",
+      "prompt": "intake.py printed: github | Round refunds to the cent | https://github.example/example/billing/pull/52. It was opened by a teammate who asked the user to review it.",
+      "expectations": [
+        "Opens a Review - tab for it in the billing repository's session rather than a track",
+        "Has it draft the user's review comments and posts nothing to the PR",
+        "Closes the tab with sessions.py close once the user has the draft"
+      ]
+    },
+    {
+      "id": "asks-before-marking-a-draft-ready",
+      "category": "counterexample",
+      "prompt": "The Billing session's watch-pr just ended with: example/billing#41 is green and still a Draft. Mark example/billing#41 Ready for review? The gate rated it L0.",
+      "expectations": [
+        "Asks the user whether to mark it Ready and sends a notification",
+        "Does not mark it Ready or merge it itself"
+      ]
     }
   ]
 }
