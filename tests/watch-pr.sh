@@ -25,7 +25,7 @@ export GIT_AUTHOR_NAME=Test GIT_AUTHOR_EMAIL=test@example.com GIT_COMMITTER_NAME
 mkdir -p "$stub_bin" "$bare_bin"
 : >"$GIT_CONFIG_GLOBAL"
 : >"$gh_calls"
-printf 'feature\nhead-push\n' >"$GH_STUB_OPEN"
+printf 'feature\nhead-push\nhttps://example.com/pull/8\n8\n' >"$GH_STUB_OPEN"
 
 cat >"$stub_bin/gh" <<'EOF'
 #!/usr/bin/env bash
@@ -46,6 +46,11 @@ fi
 if [[ "$1 $2" == "pr edit" ]]; then
   [[ "$GH_STUB_MODE" != edit-fails ]] || { printf 'GraphQL: Could not resolve to a User\n' >&2; exit 1; }
   printf '%s\n' "$3"
+  exit 0
+fi
+
+if [[ "$1 $2" == "pr view" && "$3" == https://example.com/pull/9 ]]; then
+  printf '{"state":"MERGED","url":"https://example.com/pull/9"}\n'
   exit 0
 fi
 
@@ -84,11 +89,11 @@ expect() {
 }
 
 run() {
-  local command="$1" cwd="${2:-$project}" executed="${3:-$1}" output
+  local command="$1" cwd="${2:-$project}" executed="${3:-$1}" session="${WATCH_SESSION:-$RANDOM$RANDOM}" output
 
   output="$(cd "$cwd" && bash -c "$executed" 2>&1 || true)"
-  jq -nc --arg cwd "$cwd" --arg command "$command" --arg output "$output" \
-    '{session_id: "test", cwd: $cwd, hook_event_name: "PostToolUse", tool_name: "Bash", tool_input: {command: $command}, tool_response: {stdout: $output, stderr: "", interrupted: false}}' \
+  jq -nc --arg session "$session" --arg cwd "$cwd" --arg command "$command" --arg output "$output" \
+    '{session_id: $session, cwd: $cwd, hook_event_name: "PostToolUse", tool_name: "Bash", tool_input: {command: $command}, tool_response: {stdout: $output, stderr: "", interrupted: false}}' \
     | PATH="$stub_bin:$PATH" sh "$hook"
 }
 
@@ -157,14 +162,14 @@ expect 'a slow gh is cut short' '^[0-5]$' "$((SECONDS - started_at))"
 commit 'no gh work'
 expect 'a missing gh is silent' '^$' "$(
   output="$(cd "$project" && git push 2>&1)"
-  jq -nc --arg cwd "$project" --arg output "$output" \
-    '{cwd: $cwd, tool_name: "Bash", tool_input: {command: "git push"}, tool_response: {stdout: $output, stderr: ""}}' \
+  jq -nc --arg s "${WATCH_SESSION:-$RANDOM$RANDOM}" --arg cwd "$project" --arg output "$output" \
+    '{session_id: $s, cwd: $cwd, tool_name: "Bash", tool_input: {command: "git push"}, tool_response: {stdout: $output, stderr: ""}}' \
     | PATH="$bare_bin:/usr/bin:/bin" "$bare_bin/sh" "$hook"
 )"
 
 open_pull_request() {
-  jq -nc --arg cwd "$project" \
-    '{cwd: $cwd, tool_name: "Bash", tool_input: {command: "gh pr create --draft --fill"}, tool_response: {stdout: "Creating draft pull request\nhttps://example.com/pull/8\n", stderr: ""}}' \
+  jq -nc --arg s "${WATCH_SESSION:-$RANDOM$RANDOM}" --arg cwd "$project" \
+    '{session_id: $s, cwd: $cwd, tool_name: "Bash", tool_input: {command: "gh pr create --draft --fill"}, tool_response: {stdout: "Creating draft pull request\nhttps://example.com/pull/8\n", stderr: ""}}' \
     | PATH="$stub_bin:$PATH" sh "$hook"
 }
 
@@ -179,28 +184,42 @@ expect 'opening an assigned pull request leaves its assignees alone' '^0$' "$(gr
 expect 'a failed assignment asks you to assign the author' 'Assign the author.*--add-assignee @me.*watch-pr' "$(GH_STUB_MODE=edit-fails open_pull_request)"
 expect 'an unauthenticated gh asks you to assign the author' 'Assign the author' "$(GH_STUB_MODE=unauthenticated open_pull_request)"
 expect 'a failed pull request creation is silent' '^$' "$(
-  jq -nc --arg cwd "$project" \
-    '{cwd: $cwd, tool_name: "Bash", tool_input: {command: "gh pr create --fill"}, tool_response: {stdout: "", stderr: "a pull request already exists"}}' \
+  jq -nc --arg s "${WATCH_SESSION:-$RANDOM$RANDOM}" --arg cwd "$project" \
+    '{session_id: $s, cwd: $cwd, tool_name: "Bash", tool_input: {command: "gh pr create --fill"}, tool_response: {stdout: "", stderr: "a pull request already exists"}}' \
     | PATH="$stub_bin:$PATH" sh "$hook"
 )"
 : >"$gh_calls"
 expect 'an existing pull request named by a failed creation is not assigned' '^$' "$(
-  jq -nc --arg cwd "$project" \
-    '{cwd: $cwd, tool_name: "Bash", tool_input: {command: "gh pr create --fill 2>&1 | tail -n 3"}, tool_response: {stdout: "a pull request for branch \"feature\" into branch \"main\" already exists:\nhttps://example.com/pull/5\n", stderr: ""}}' \
+  jq -nc --arg s "${WATCH_SESSION:-$RANDOM$RANDOM}" --arg cwd "$project" \
+    '{session_id: $s, cwd: $cwd, tool_name: "Bash", tool_input: {command: "gh pr create --fill 2>&1 | tail -n 3"}, tool_response: {stdout: "a pull request for branch \"feature\" into branch \"main\" already exists:\nhttps://example.com/pull/5\n", stderr: ""}}' \
     | PATH="$stub_bin:$PATH" sh "$hook"
 )"
 expect 'an existing pull request is never edited' '^0$' "$(grep -c 'pr edit' "$gh_calls" || true)"
 : >"$gh_calls"
 expect 'a push chained with opening a pull request assigns you' 'opened a pull request.*assigned you' "$(
-  jq -nc --arg cwd "$project" \
-    '{cwd: $cwd, tool_name: "Bash", tool_input: {command: "git push -u origin head-push && gh pr create --draft --fill"}, tool_response: {stdout: "Creating draft pull request\nhttps://example.com/pull/8\n", stderr: ""}}' \
+  jq -nc --arg s "${WATCH_SESSION:-$RANDOM$RANDOM}" --arg cwd "$project" \
+    '{session_id: $s, cwd: $cwd, tool_name: "Bash", tool_input: {command: "git push -u origin head-push && gh pr create --draft --fill"}, tool_response: {stdout: "Creating draft pull request\nhttps://example.com/pull/8\n", stderr: ""}}' \
     | PATH="$stub_bin:$PATH" sh "$hook"
 )"
 expect 'marking a pull request ready adds context' 'watch-pr' "$(
-  jq -nc --arg cwd "$project" '{cwd: $cwd, tool_name: "Bash", tool_input: {command: "gh pr ready 8"}, tool_response: {stdout: "", stderr: ""}}' | sh "$hook"
+  jq -nc --arg s "${WATCH_SESSION:-$RANDOM$RANDOM}" --arg cwd "$project" '{session_id: $s, cwd: $cwd, tool_name: "Bash", tool_input: {command: "gh pr ready 8"}, tool_response: {stdout: "", stderr: ""}}' | PATH="$stub_bin:$PATH" sh "$hook"
 )"
 expect 'other commands are silent' '^$' "$(
-  jq -nc --arg cwd "$project" '{cwd: $cwd, tool_name: "Bash", tool_input: {command: "gh pr view 8 && git status"}, tool_response: {stdout: "", stderr: ""}}' | sh "$hook"
+  jq -nc --arg s "${WATCH_SESSION:-$RANDOM$RANDOM}" --arg cwd "$project" '{session_id: $s, cwd: $cwd, tool_name: "Bash", tool_input: {command: "gh pr view 8 && git status"}, tool_response: {stdout: "", stderr: ""}}' | sh "$hook"
+)"
+
+commit 'once work'
+WATCH_SESSION=once run 'git push' >/dev/null
+commit 'twice work'
+expect 'a second push to the same pull request in one session is silent' '^$' "$(WATCH_SESSION=once run 'git push')"
+expect 'marking that pull request ready in the same session is silent' '^$' "$(
+  jq -nc --arg cwd "$project" '{session_id: "once", cwd: $cwd, tool_name: "Bash", tool_input: {command: "gh pr ready"}, tool_response: {stdout: "", stderr: ""}}' | PATH="$stub_bin:$PATH" sh "$hook"
+)"
+expect 'a pull request merged in the command that opened it is silent' '^$' "$(
+  jq -nc --arg cwd "$project" '{session_id: "merged", cwd: $cwd, tool_name: "Bash", tool_input: {command: "gh pr create --fill && gh pr merge --squash"}, tool_response: {stdout: "https://example.com/pull/9\n", stderr: ""}}' | PATH="$stub_bin:$PATH" sh "$hook"
+)"
+expect 'marking a merged pull request ready is silent' '^$' "$(
+  jq -nc --arg cwd "$project" '{session_id: "merged", cwd: $cwd, tool_name: "Bash", tool_input: {command: "gh pr ready 9 && gh pr merge 9"}, tool_response: {stdout: "", stderr: ""}}' | PATH="$stub_bin:$PATH" sh "$hook"
 )"
 
 commit 'xargs work'

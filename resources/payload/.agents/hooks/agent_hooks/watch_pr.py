@@ -8,11 +8,13 @@ import subprocess
 from typing import Any
 
 from agent_hooks import event, gh, repository, shell
+from agent_hooks.reported_once import ReportedOnce
 
 GH_TIMEOUT_SECONDS = 3
 PULL_REQUEST_URL = re.compile(r"https://\S+/pull/\d+")
 ALREADY_EXISTS = "already exists"
 NO_BRANCH_PUSH_FLAGS = {"--tags", "--delete", "-d", "--dry-run", "-n", "--mirror", "--all", "--branches", "--prune"}
+FINISHED_STATES = ("MERGED", "CLOSED")
 WATCH = "Keep watching it for CI, conflicts and review feedback with the watch-pr skill until it is merged or closed."
 
 
@@ -69,9 +71,9 @@ def pushed_branches(directory: str, push_arguments: list[str]) -> list[str]:
     return [refspec_branch(directory, remote, refspec) for refspec in refspecs]
 
 
-def open_pull_request(directory: str, branch: str) -> str:
+def pull_request_view(directory: str, branch: str) -> dict[str, Any]:
     if not shutil.which("gh"):
-        return ""
+        return {}
 
     try:
         completed = subprocess.run(
@@ -86,11 +88,25 @@ def open_pull_request(directory: str, branch: str) -> str:
         )
         pull_request = json.loads(completed.stdout) if completed.returncode == 0 else {}
     except (OSError, subprocess.TimeoutExpired, ValueError):
-        return ""
+        return {}
 
-    is_open = isinstance(pull_request, dict) and pull_request.get("state") == "OPEN"
+    return pull_request if isinstance(pull_request, dict) else {}
 
-    return str(pull_request.get("url") or branch) if is_open else ""
+
+def open_pull_request(directory: str, branch: str) -> str:
+    pull_request = pull_request_view(directory, branch)
+
+    return str(pull_request.get("url") or branch) if pull_request.get("state") == "OPEN" else ""
+
+
+def current_branch(directory: str) -> str:
+    return short_branch(repository.git(directory, "symbolic-ref", "--quiet", "HEAD"))
+
+
+def ready_pull_request(command: shell.SimpleCommand, directory: str) -> str:
+    targets = [word for word in command.words[3:] if not word.startswith("-")]
+
+    return open_pull_request(directory, targets[0] if targets else current_branch(directory))
 
 
 def push_context(command: shell.SimpleCommand, working_directory: str) -> str:
@@ -110,7 +126,7 @@ def push_context(command: shell.SimpleCommand, working_directory: str) -> str:
         pull_request = open_pull_request(directory, branch) if branch else ""
 
         if pull_request:
-            return "You pushed to " + branch + ", which has an open pull request (" + pull_request + "). " + WATCH
+            return pull_request + "\0You pushed to " + branch + ", which has an open pull request (" + pull_request + "). " + WATCH
 
     return ""
 
@@ -136,14 +152,14 @@ def pull_request_context(command: shell.SimpleCommand, output: str, directory: s
     action = command.words[1:3]
     opened = action == ["pr", "create"] and ALREADY_EXISTS not in output
     created = PULL_REQUEST_URL.findall(output) if opened else []
+    is_finished = bool(created) and pull_request_view(directory, created[-1]).get("state") in FINISHED_STATES
 
     if created:
-        return "You opened a pull request. " + assignment(created[-1], directory) + WATCH
+        return "" if is_finished else created[-1] + "\0You opened a pull request. " + assignment(created[-1], directory) + WATCH
 
-    if action == ["pr", "ready"] and "--undo" not in command.words:
-        return "You marked the pull request ready for review. " + WATCH
+    ready = ready_pull_request(command, directory) if action == ["pr", "ready"] and "--undo" not in command.words else ""
 
-    return ""
+    return ready + "\0You marked the pull request ready for review. " + WATCH if ready else ""
 
 
 def context(hook_event: dict[str, Any]) -> str:
@@ -168,9 +184,10 @@ def context(hook_event: dict[str, Any]) -> str:
 
 
 def main(arguments: list[str]) -> int:
-    found = context(event.read_event())
+    hook_event = event.read_event()
+    pull_request, _, found = context(hook_event).partition("\0")
 
-    if found:
+    if found and ReportedOnce("watch-pr", event.session_name(hook_event)).is_first(pull_request):
         event.add_context("PostToolUse", found)
 
     return 0
