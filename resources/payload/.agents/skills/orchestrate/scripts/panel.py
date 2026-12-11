@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import datetime
 import importlib
+import json
 import os
 import pathlib
 import re
@@ -24,7 +25,7 @@ PANEL_LABEL = "Orchestrator board"
 PANEL_RATIO_PERCENT = "30"
 REFRESH_SECONDS = 5.0
 NO_TAB = "no tab"
-CLEAR_SCREEN = "\033[H\033[2J"
+CLEAR_SCREEN = "\033[H\033[2J\033[3J"
 RESET = "\033[0m"
 BOLD = "\033[1m"
 DIM = "\033[2m"
@@ -46,6 +47,8 @@ ELLIPSIS = "…"
 NEEDS_YOU = "needs you"
 DEFAULT_LABEL = re.compile(r"Window [0-9a-f]{8}")
 TITLE_METHOD = "title"
+CHAT_SHARE_FLOOR = 0.5
+RATIO_DECIMALS = 3
 DETAIL_SEPARATOR = " · "
 DETAIL_COLUMNS = ("AREA", "OWNER", "TICKET", "PR")
 USAGE = "usage: panel.py [--once] | panel.py open"
@@ -176,7 +179,9 @@ def table_lines(rows: list[dict[str, str]], width: int, colour: bool) -> list[st
 
     title = GAP.join(padded([fit(column, widths[column]) for column in columns], [widths[column] for column in columns])).rstrip()[:width]
 
-    return [DIM + title + RESET if colour else title, *(row_line(row, columns, widths, width, colour) for row in table[1:])]
+    shown = [{**row, "AREA": "" if index and row.get("AREA") == table[index].get("AREA") else row.get("AREA", "")} for index, row in enumerate(table[1:])]
+
+    return [DIM + title + RESET if colour else title, *(row_line(row, columns, widths, width, colour) for row in shown)]
 
 
 def header_line(rows: list[dict[str, str]], width: int, colour: bool) -> str:
@@ -184,7 +189,12 @@ def header_line(rows: list[dict[str, str]], width: int, colour: bool) -> str:
     parts = [("Board", BOLD), *counts, (datetime.datetime.now().strftime("%H:%M"), DIM)]
     plain = GAP.join(text for text, _ in parts)
 
-    return GAP.join(style + text + RESET for text, style in parts) if colour and len(plain) <= width else plain[:width]
+    if not colour or len(plain) > width:
+        return plain[:width]
+
+    spacing = " " * (width - len(plain) + len(GAP))
+
+    return GAP.join(style + text + RESET for text, style in parts[:-1]) + spacing + parts[-1][1] + parts[-1][0] + RESET
 
 
 def frame(width: int, colour: bool) -> list[str]:
@@ -194,11 +204,51 @@ def frame(width: int, colour: bool) -> list[str]:
     rows = [row for stored in boards for row in area_rows({**stored, "windows": [*stored.get("windows", []), *unrecorded.get(board.area_slug(stored.get("area", "")), [])]}, live)]
     rows.sort(key=lambda row: ROW_ORDER.index(row["state"]) if row["state"] in ROW_ORDER else len(ROW_ORDER))
 
-    return [header_line(rows, width, colour), "", *(table_lines(rows, width, colour) if rows else ["Nothing on the boards yet"[:width]])]
+    return [header_line(rows, width, colour), *(table_lines(rows, width, colour) if rows else ["Nothing on the boards yet"[:width]])]
 
 
 def pane_width() -> int:
     return shutil.get_terminal_size((sys.maxsize, 0)).columns
+
+
+def uses_colour() -> bool:
+    return sys.stdout.isatty() and not os.environ.get("NO_COLOR")
+
+
+def splits(node: dict[str, Any]) -> list[dict[str, Any]]:
+    split = node.get("split")
+
+    return [split, *splits(split.get("before") or {}), *splits(split.get("after") or {})] if split else []
+
+
+def shown_size(block: str) -> int:
+    size = session_name.rex_json("block", "call", "-b", block, "size")
+
+    return int(size.get("rows") or 0) if size.get("desired") else 0
+
+
+def fit_pane(shown_rows: int) -> None:
+    block = os.environ.get("REX_BLOCK", "")
+    view = session_name.rex_json("api", "call", "-s", block, "session.view") if block else {}
+    layouts = [layer.get("layout") or {} for window in view.get("windows") or [] for layer in window.get("layers") or []]
+    split = next((found for layout in layouts for found in splits(layout) if found.get("direction") == "vertical" and (found.get("after") or {}).get("block_id") == block and (found.get("before") or {}).get("block_id")), None)
+
+    if not split:
+        return
+
+    chat_block = split["before"]["block_id"]
+    chat_rows, pane_rows = (shown_size(measured) for measured in (chat_block, block))
+
+    if not chat_rows or not pane_rows or pane_rows == shown_rows:
+        return
+
+    wanted = round(max(split["ratio"] - (shown_rows - pane_rows) / (chat_rows + pane_rows), CHAT_SHARE_FLOOR), RATIO_DECIMALS)
+
+    if wanted == split["ratio"]:
+        return
+
+    resize = {"direction": "vertical", "before_block_id": chat_block, "after_block_id": block, "ratio": wanted}
+    session_name.run_rex("api", "call", "-s", block, "session.resize_pane", json.dumps(resize))
 
 
 def draw_forever() -> int:
@@ -206,7 +256,9 @@ def draw_forever() -> int:
 
     try:
         while True:
-            print(CLEAR_SCREEN + "\n".join(frame(pane_width(), sys.stdout.isatty())), end="", flush=True)
+            lines = frame(pane_width(), uses_colour())
+            print(CLEAR_SCREEN + "\n".join(lines), end="", flush=True)
+            fit_pane(len(lines))
             time.sleep(REFRESH_SECONDS)
     except KeyboardInterrupt:
         return 0
@@ -246,7 +298,7 @@ def main(arguments: list[str]) -> int:
         return open_panel()
 
     if arguments == ["--once"]:
-        print("\n".join(frame(pane_width(), sys.stdout.isatty())))
+        print("\n".join(frame(pane_width(), uses_colour())))
         return 0
 
     if arguments:

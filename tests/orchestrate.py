@@ -2,13 +2,16 @@
 """Tests for the orchestrate skill's boards and repository sessions, against a stubbed rex."""
 from __future__ import annotations
 
+import fcntl
 import json
 import os
 import pathlib
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
+import termios
 import time
 import unittest
 
@@ -125,6 +128,13 @@ elif arguments[:2] == ["block", "call"] and arguments[-1] == "program_status":
     stamp = scenario.get("stamps", {}).get(block, "")
     message = scenario.get("messages", {}).get(block, "")
     print(json.dumps({"records": [{"state": state, "app": "claude-code", "updated_at": stamp, "msg": message} for state in scenario["status"][block]]}))
+elif arguments[:2] == ["api", "call"] and arguments[4] == "session.view":
+    print(json.dumps(scenario.get("view", {})))
+elif arguments[:2] == ["api", "call"] and arguments[4] == "session.resize_pane":
+    pass
+elif arguments[:2] == ["block", "call"] and arguments[-1] == "size":
+    rows = scenario.get("rows", {}).get(option("-b"), 0)
+    print(json.dumps({"rows": rows, "desired": [] if option("-b") in scenario.get("unseen", []) else [{"rows": rows}]}))
 elif arguments[:2] == ["block", "call"] and arguments[-1] == "title":
     print(json.dumps({"title": scenario.get("titles", {}).get(option("-b"), "")}))
 else:
@@ -1066,13 +1076,12 @@ class OrchestrateTests(unittest.TestCase):
         self.assertEqual(
             frame.stdout.splitlines()[1:],
             [
-                "",
                 'STATE      AREA     TAB                   OWNER  TICKET   PR         NEXT',
                 '● blocked  Billing  Bug fix - rounding    agent  FIX-1    billing#4  done: tests pass',
-                '○ idle     Billing  Docs - glossary       you                        glossary drafted',
-                '◐ working  Billing  Feature - row labels  agent  Feature',
-                '◐ working  Billing  FIX-2                 you    FIX-2               needs you: pick a provider',
-                '– no tab   Billing  Card fees                    FIX-3               queued: waiting for a slot',
+                '○ idle              Docs - glossary       you                        glossary drafted',
+                '◐ working           Feature - row labels  agent  Feature',
+                '◐ working           FIX-2                 you    FIX-2               needs you: pick a provider',
+                '– no tab            Card fees                    FIX-3               queued: waiting for a slot',
             ],
         )
         self.assertEqual([window["window_id"] for window in self.board()["windows"]], ["window:first", "window:second", "window:gone"])
@@ -1085,7 +1094,6 @@ class OrchestrateTests(unittest.TestCase):
         self.assertEqual(
             frame.stdout.splitlines()[1:],
             [
-                "",
                 '● blocked  Bug fix - rounding',
                 '           Billing · agent · FIX-1 · billing#4 · done: tests pass',
                 '○ idle     Docs - glossary',
@@ -1125,6 +1133,47 @@ class OrchestrateTests(unittest.TestCase):
 
         self.assertEqual(drawing.returncode, 0, errors)
         self.assertIn("\033[31m● blocked\033[0m", frame)
+
+    def test_the_panel_leaves_colour_out_under_no_color(self) -> None:
+        self.open_tabs()
+        self.write_scenario(self.tabs_scenario(["blocked"], ["working"]))
+        reader, writer = os.openpty()
+
+        drawing = subprocess.Popen([sys.executable, str(self.scripts / "panel.py"), "--once"], env={**self.environment, "COLUMNS": "100", "NO_COLOR": "1"}, stdout=writer, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL, text=True)
+        os.close(writer)
+        frame = self.read_terminal(reader)
+        drawing.communicate(timeout=10)
+
+        self.assertIn("● blocked", frame)
+        self.assertNotIn("\033[", frame)
+
+    def test_the_panel_shrinks_its_pane_to_what_it_shows(self) -> None:
+        wanted = {"direction": "vertical", "before_block_id": "block:self", "after_block_id": "block:panel", "ratio": 0.889}
+
+        for unseen, resizes in (([], [wanted]), (["block:panel"], [])):
+            with self.subTest(unseen=unseen):
+                self.tearDown()
+                self.setUp()
+
+                resized = self.resizes_while_drawing(unseen)
+
+                self.assertEqual([json.loads(call.split("session.resize_pane ", 1)[1]) for call in resized], resizes, self.calls.read_text())
+
+    def resizes_while_drawing(self, unseen: list[str]) -> list[str]:
+        self.open_tabs()
+        split = {"direction": "vertical", "ratio": 0.5, "before": {"block_id": "block:self"}, "after": {"block_id": "block:panel"}}
+        self.write_scenario({**self.tabs_scenario(["blocked"], ["working"]), "view": {"windows": [{"layers": [{"layout": {"split": split}}]}]}, "rows": {"block:self": 18, "block:panel": 18}, "unseen": unseen})
+        reader, writer = os.openpty()
+        fcntl.ioctl(writer, termios.TIOCSWINSZ, struct.pack("HHHH", 20, 150, 0, 0))
+
+        drawing = subprocess.Popen([sys.executable, str(self.scripts / "panel.py")], env={**self.environment, "REX_BLOCK": "block:panel"}, stdout=writer, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL, text=True)
+        os.close(writer)
+        time.sleep(2)
+        drawing.terminate()
+        drawing.communicate(timeout=10)
+        self.read_terminal(reader)
+
+        return [call for call in self.calls.read_text().splitlines() if "session.resize_pane" in call]
 
     def test_the_panel_opens_once_beside_the_orchestrator(self) -> None:
         self.write_scenario({
