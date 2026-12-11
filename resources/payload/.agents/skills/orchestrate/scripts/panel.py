@@ -51,7 +51,6 @@ PROGRESS = ("DONE", "NOW", "NEXT")
 NEEDS = "NEEDS"
 FRAME_LINES_AROUND_ROWS = 6
 FEWEST_SLOTS = 6
-MOST_ROWS = 12
 MARGIN = " "
 AREA_WIDTH = 12
 MINUTES_PER_HOUR = 60
@@ -301,8 +300,9 @@ def listed_rows(rows: list[dict[str, str]]) -> list[dict[str, str]]:
 
 
 def item_lines(rows: list[dict[str, str]], width: int, colour: bool) -> list[str]:
+    most_rows = 12
     listed = listed_rows(rows)
-    shown = listed[:MOST_ROWS]
+    shown = listed[:most_rows]
 
     if not shown:
         return ["", dim_line("Nothing on the boards yet" if not rows else "Nothing open", width, colour)]
