@@ -1156,15 +1156,17 @@ print(json.dumps(answer))
         self.assertEqual((unknown.returncode, unknown.stderr), (1, "no retired tab Bug fix - invoice rounding on the Billing board\n"))
         self.assertEqual(status, "Billing | Bug fix - invoice rounding | no agent | FIX-1\nBilling | Feature - row labels | retired\n")
 
-    def trust_screen(self, folder: str, chosen: str) -> str:
+    def trust_screen(self, folder: str, chosen: int, repository: str) -> str:
         pane_width = 78
         wrapped_path = [" " + folder[start : start + pane_width] for start in range(0, len(folder), pane_width)]
-        choices = [" " + ("❯ " if choice == chosen else "  ") + choice for choice in ("No, exit", "Yes, I trust this folder")]
+        yes = "Yes, I trust this folder and its repository" if repository else "Yes, I trust this folder"
+        choices = [" " + ("❯ " if index == chosen else "  ") + choice for index, choice in enumerate(("No, exit", yes))]
         question = " Quick safety check: Is this a project you created or one you trust?"
+        repository_note = [" This folder is part of the repository at:", " " + repository, " Saying yes trusts that whole repository.", ""] if repository else []
 
-        return "\n".join(["─" * 80, " Accessing workspace:", "", *wrapped_path, "", question, "", " Security guide", "", *choices, "", " enter to confirm · esc to cancel", ""])
+        return "\n".join(["─" * 80, " Accessing workspace:", "", *wrapped_path, "", question, "", " Security guide", "", *repository_note, *choices, "", " enter to confirm · esc to cancel", ""])
 
-    def open_with_trust_prompt(self, shown_folder: str, environment: dict[str, str] | None = None) -> tuple[subprocess.CompletedProcess[str], pathlib.Path]:
+    def open_with_trust_prompt(self, shown_folder: str, *options: str, repository: str = "") -> tuple[subprocess.CompletedProcess[str], pathlib.Path]:
         folder = self.repository / "worktrees" / "a-worktree-whose-name-is-long-enough-to-wrap-in-the-prompt"
         folder.mkdir(parents=True)
         shown = shown_folder.replace("{folder}", str(folder))
@@ -1172,12 +1174,12 @@ print(json.dumps(answer))
             "sessions": [AREA_SESSION],
             "windows": {"session:area": []},
             "status": {"block:added": ["blocked"]} if shown else {"block:added": []},
-            "screens": {"block:added": self.trust_screen(shown, "No, exit")} if shown else {},
-            "screens_after_key": {"down": self.trust_screen(shown, "Yes, I trust this folder")},
+            "screens": {"block:added": self.trust_screen(shown, 0, repository)} if shown else {},
+            "screens_after_key": {"down": self.trust_screen(shown, 1, repository)},
         })
         opened = subprocess.run(
-            [sys.executable, str(self.scripts / "sessions.py"), "open", str(folder), "Feature - row labels", "--", "claude"],
-            env={**self.environment, **(environment or {})},
+            [sys.executable, str(self.scripts / "sessions.py"), "open", str(folder), "Feature - row labels", *options, "--", "claude"],
+            env=self.environment,
             capture_output=True,
             text=True,
             stdin=subprocess.DEVNULL,
@@ -1198,6 +1200,12 @@ print(json.dumps(answer))
         self.assertIn("capture -s session:area -b block:added", self.calls.read_text())
         self.assertEqual(self.keys_sent(), ["send-key -s session:area -b block:added down", "send-key -s session:area -b block:added enter"])
 
+    def test_open_accepts_the_trust_prompt_for_a_worktree_it_opened_and_its_repository(self) -> None:
+        opened, _ = self.open_with_trust_prompt("{folder}", repository=str(self.repository))
+
+        self.assertEqual(opened.returncode, 0, opened.stderr)
+        self.assertEqual(self.keys_sent(), ["send-key -s session:area -b block:added down", "send-key -s session:area -b block:added enter"])
+
     def test_open_leaves_a_trust_prompt_for_another_folder_alone(self) -> None:
         opened, _ = self.open_with_trust_prompt("{folder}-elsewhere")
 
@@ -1207,7 +1215,7 @@ print(json.dumps(answer))
 
     def test_open_stops_watching_after_a_bounded_wait_when_no_trust_prompt_appears(self) -> None:
         started = time.monotonic()
-        opened, _ = self.open_with_trust_prompt("", {"ORCHESTRATE_TRUST_WAIT_SECONDS": "1"})
+        opened, _ = self.open_with_trust_prompt("", "--trust-wait-seconds", "1")
         elapsed = time.monotonic() - started
 
         self.assertEqual((opened.returncode, opened.stdout), (0, "Billing session:area window:added\n"), opened.stderr)
