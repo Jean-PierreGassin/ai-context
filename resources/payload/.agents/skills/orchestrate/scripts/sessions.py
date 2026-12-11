@@ -439,6 +439,19 @@ def report_retired(stored: dict[str, Any], closed_count: int) -> None:
         print("watch " + pull_request)
 
 
+def close_opened(area: str, window: dict[str, Any], pushed_heads: frozenset[str] = frozenset()) -> list[str]:
+    local_work = checkouts.local_only_work(window["folder"], pushed_heads) if checkouts.is_linked_worktree(window["folder"]) else []
+    reasons = local_work or [reason for reason in [close_window(window)] if reason]
+
+    if reasons:
+        return reasons
+
+    board.store(area).update(lambda current: current.update(windows=[kept for kept in current.get("windows", []) if kept["window_id"] != window["window_id"]]))
+    remove_empty_sessions({window["session_id"]})
+
+    return []
+
+
 def close(area: str, label: str) -> int:
     stored = next(iter(board.load_all(area)), {})
     window = next((window for window in stored.get("windows", []) if window.get("label") == label and not window.get("adopted")), None)
@@ -460,19 +473,6 @@ def close(area: str, label: str) -> int:
     print("closed " + stored.get("area", area) + board.SEPARATOR + label)
 
     return 0
-
-
-def close_opened(area: str, window: dict[str, Any], pushed_heads: frozenset[str] = frozenset()) -> list[str]:
-    local_work = checkouts.local_only_work(window["folder"], pushed_heads) if checkouts.is_linked_worktree(window["folder"]) else []
-    reasons = local_work or [reason for reason in [close_window(window)] if reason]
-
-    if reasons:
-        return reasons
-
-    board.store(area).update(lambda current: current.update(windows=[kept for kept in current.get("windows", []) if kept["window_id"] != window["window_id"]]))
-    remove_empty_sessions({window["session_id"]})
-
-    return []
 
 
 def retire(area: str) -> int:
