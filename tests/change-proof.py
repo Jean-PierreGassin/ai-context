@@ -64,7 +64,7 @@ class ChangeProofTests(unittest.TestCase):
         return "checked\n" + ran.stdout + "\n## rounding\n"
 
     def test_running_the_changed_file_proves_only_the_clean_commit_it_ran_on(self) -> None:
-        for command in ("cat round.py", "python3 -m pytest round.py", "git log", "curl -s https://example.com"):
+        for command in ("cat round.py", "python3 -m pytest round.py", "git log", "curl -s https://example.com", "curl -s https://www.test.com/"):
             self.after_tool("Bash", {"command": command})
 
         self.assertEqual(self.proven(), set())
@@ -94,9 +94,11 @@ class ChangeProofTests(unittest.TestCase):
         (self.root / "config" / "agents").mkdir(parents=True)
         (self.root / "config" / "agents" / "verify-changes").write_text("evidence data-command \\bcurl .*ddev\\.site\n")
 
-        self.after_tool("Bash", {"command": "curl -s https://billing.ddev.site/invoices"})
-
-        self.assertEqual(self.proven(), {"runtime"})
+        for tool, asked in (("Bash", {"command": "curl -s https://billing.ddev.site/invoices"}), ("mcp__browser__navigate", {"url": "https://billing.ddev.site/invoices"})):
+            with self.subTest(tool=tool):
+                shutil.rmtree(self.state, ignore_errors=True)
+                self.after_tool(tool, asked)
+                self.assertEqual(self.proven(), {"runtime"})
 
     def test_opening_a_page_counts_only_for_the_local_app(self) -> None:
         self.after_tool("mcp__browser__navigate", {"url": "https://example.com/docs"})

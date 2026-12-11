@@ -59,7 +59,7 @@ def waiting_draft(track: dict[str, Any]) -> bool:
 
 
 def stuck_since(track: dict[str, Any]) -> datetime.datetime:
-    result = track.get("result") or {}
+    result = board.latest_report(track)
 
     if result.get("outcome") == "blocked" and result.get("at"):
         return datetime.datetime.strptime(result["at"], "%Y-%m-%dT%H:%M:%S%z")
@@ -69,7 +69,7 @@ def stuck_since(track: dict[str, Any]) -> datetime.datetime:
 
 def waiting_item(track: dict[str, Any], state_name: str, stale_hours: float) -> tuple[str, str] | None:
     said = board.progress(track)
-    result = track.get("result") or {}
+    result = board.latest_report(track)
     outcome, line = result.get("outcome", ""), board.cut(result.get("line", ""), board.PROGRESS_LIMITS["needs"])
     title = track.get("title") or track["id"]
 
@@ -104,7 +104,7 @@ def track_item(area: str, track: dict[str, Any], state_name: str, stale_hours: f
     if waiting:
         return brief_page.NEEDS_USER, brief_page.Item(*waiting, area, pull_requests)
 
-    is_finished = (track.get("result") or {}).get("outcome") == "done"
+    is_finished = board.latest_report(track).get("outcome") == "done"
     is_closed = state_name == sessions.CLOSED
     said = {**board.progress(track), "done": board.done_text(track)}
     current = ("done",) if is_finished else ("done", "next") if is_closed else ("done", "now", "next")

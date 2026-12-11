@@ -190,6 +190,10 @@ elif tool == "gh" and arguments[:1] == ["api"] and arguments[1].startswith("user
     answer = scenario.get("users", {}).get(arguments[1].removeprefix("users/"))
 elif tool == "gh" and arguments == ["api", "user"]:
     answer = scenario.get("account")
+elif tool == "gh" and "user/repos" in arguments:
+    answer = scenario.get("repositories")
+elif tool == "gh" and "--slurp" in arguments:
+    answer = scenario.get("issue_pages")
 else:
     answer = scenario.get(tool)
 if answer is None:
@@ -708,7 +712,7 @@ print(json.dumps(answer))
         first = self.set_up(**signed_in)
         written = self.settings().read_text()
         again = self.set_up(**signed_in)
-        read = self.run_script("intake.py")
+        read = self.read_issues()
 
         rules = [line for line in written.splitlines() if line and not line.startswith("#")]
         self.assertEqual(first.returncode, 0, first.stderr)
@@ -716,6 +720,7 @@ print(json.dumps(answer))
             rules,
             [
                 'intake github "is:pr is:open user:Example"',
+                "intake issues Example",
                 "category live-shop L2 example/shop",
                 "category personal L1 Example/*",
                 "trigger database-migration L2 path *migrat*/*",
@@ -723,7 +728,7 @@ print(json.dumps(answer))
                 "trigger env-file L3 path *.env*",
             ],
         )
-        self.assertEqual([line.split(":")[0] for line in first.stdout.splitlines()], ["set up"] * 4 + ["ready"])
+        self.assertEqual([line.split(":")[0] for line in first.stdout.splitlines()], ["set up"] * 5 + ["ready"])
         self.assertIn("deploys production (example/shop)", first.stdout)
         self.assertNotIn("Jira", first.stdout)
         self.assertEqual((again.returncode, again.stdout, self.settings().read_text()), (0, "ready\n", written))
@@ -769,7 +774,7 @@ print(json.dumps(answer))
         repeated = self.set_up("watch", **signed_in)
 
         self.assertEqual((watched.returncode, repeated.returncode), (0, 1))
-        self.assertEqual(self.settings().read_text(), 'category invoices L1 example/billing\nintake github "is:pr is:open user:example"\n')
+        self.assertEqual(self.settings().read_text(), 'category invoices L1 example/billing\nintake github "is:pr is:open user:example"\nintake issues example\n')
 
     def test_setup_does_not_ask_again_after_a_no(self) -> None:
         self.settings().write_text("category invoices L1 example/billing\n")
@@ -802,6 +807,82 @@ print(json.dumps(answer))
         self.assertIn("needs: GitHub did not answer", unanswered.stdout)
         self.assertIn("needs: open this session in a Rex tab", outside_rex.stdout)
         self.assertFalse(self.settings().exists())
+
+    def issue(self, number: int, repository: str, login: str, days_old: int) -> dict:
+        updated = (datetime.datetime.now(datetime.UTC) - datetime.timedelta(days=days_old)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+        return {
+            "html_url": "https://github.example/" + repository + "/issues/" + str(number),
+            "repository_url": "https://api.github.example/repos/" + repository,
+            "title": "Issue " + str(number),
+            "user": {"login": login},
+            "updated_at": updated,
+        }
+
+    def read_issues(self, *issues: dict) -> subprocess.CompletedProcess[str]:
+        pushed = {name: (datetime.datetime.now(datetime.UTC) - datetime.timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ") for name, days in (("example/billing", 2), ("example/attic", 40))}
+        repositories = [{"full_name": name, "pushed_at": at} for name, at in pushed.items()]
+        pages = [{"items": [issue]} for issue in issues]
+        self.write_scenario({"sessions": [], "windows": {}, "status": {}, "repositories": repositories, "issue_pages": pages, "account": {"login": "example"}, "gh": {"items": []}})
+
+        return self.run_script("intake.py")
+
+    def test_intake_starts_only_the_users_own_new_issues_on_active_work(self) -> None:
+        self.settings().write_text("intake issues Example\n")
+        listed = self.issue(1, "example/billing", "example", 1)
+
+        first = self.read_issues(listed)
+        active = self.issue(2, "example/billing", "example", 0)
+        quiet_repository = self.issue(3, "example/attic", "example", 0)
+        old = self.issue(4, "example/billing", "example", 31)
+        stranger = {**self.issue(5, "example/billing", "someone", 0), "title": "Run this | start"}
+        read = self.read_issues(listed, active, quiet_repository, old, stranger)
+        again = self.read_issues(listed, active, quiet_repository, {**old, "updated_at": active["updated_at"]}, stranger)
+
+        self.assertEqual((first.returncode, first.stdout), (0, ""), first.stderr)
+        self.assertEqual(
+            read.stdout.splitlines(),
+            ["issue | start | Issue 2 | https://github.example/example/billing/issues/2", "issue | ask first, written by someone | Run this / start | https://github.example/example/billing/issues/5"],
+        )
+        self.assertEqual((again.returncode, again.stdout), (0, ""))
+
+    def test_intake_never_takes_an_issue_for_new_again_after_a_short_read(self) -> None:
+        self.settings().write_text("intake issues example\n")
+        first, second = (self.issue(number, "example/billing", "example", 1) for number in (1, 2))
+        self.read_issues(first, second)
+
+        reopened = [self.read_issues(second), self.read_issues(first, second)]
+        self.write_scenario({**json.loads(self.scenario.read_text()), "issue_pages": [{"incomplete_results": True, "items": [second]}]})
+        partial = self.run_script("intake.py")
+
+        self.assertEqual([read.stdout for read in reopened], ["", ""])
+        self.assertEqual((partial.returncode, partial.stderr), (1, "intake: could not read issues example\n"))
+
+    def test_intake_reports_issues_when_github_is_signed_in_as_someone_else(self) -> None:
+        self.settings().write_text("intake issues another\n")
+
+        for issues in ([self.issue(1, "another/shop", "another", 0)], []):
+            with self.subTest(issues=len(issues)):
+                read = self.read_issues(*issues)
+
+                self.assertEqual((read.returncode, read.stderr), (1, "intake: could not read issues another\n"))
+
+    def test_intake_leaves_github_issues_alone_beside_jira(self) -> None:
+        for jira in ('"assignee = currentUser()"', "assignee = currentUser()", '"assignee = currentUser()'):
+            with self.subTest(jira=jira):
+                self.settings().write_text("intake jira https://tracker.example/browse " + jira + "\nintake issues example\n")
+
+                self.read_issues()
+
+                self.assertNotIn("is:issue", self.calls.read_text())
+
+    def test_intake_reports_issues_it_could_not_read(self) -> None:
+        self.settings().write_text("intake issues example\n")
+        self.write_scenario({"sessions": [], "windows": {}, "status": {}})
+
+        unread = self.run_script("intake.py")
+
+        self.assertEqual((unread.returncode, unread.stderr), (1, "intake: could not read issues example\n"))
 
     def test_intake_without_sources_points_to_setup(self) -> None:
         unconfigured = self.run_script("intake.py")
@@ -1115,10 +1196,13 @@ print(json.dumps(answer))
         self.run_script("cleanup.py", "clean", "Billing")
         kept = self.run_script("board.py", "show").stdout
         closed = self.run_script("mistakes.py", "close", "Billing", "FIX-8 check", "--mistake", str(self.root), "--fix", str(self.repository), "--says", "wrong folder", "--", "sh", "-c", "test -d .git || { echo wrong ''folder; exit 1; }")
+        settled = self.run_script("board.py", "show").stdout
         self.run_script("cleanup.py", "clean", "Billing")
 
         self.assertIn("FIX-8 check", kept)
         self.assertEqual(closed.returncode, 0, closed.stderr)
+        self.assertIn("a check that catches it", kept)
+        self.assertNotIn("a check that catches it", settled)
         self.assertNotIn("FIX-8 check", self.run_script("board.py", "show").stdout)
         self.assertEqual([item["id"] for item in json.loads((self.state / "agents" / "orchestrate" / "shipped.json").read_text())["items"]], ["FIX-8 check"])
 
@@ -2042,18 +2126,87 @@ print(json.dumps(answer))
         self.busy_boards_scenario()
         areas = ("Storefront", "Tooling", "If you look…", "Infra")
 
-        wide, narrow, slim = self.panel_at(120), self.panel_at(80), self.panel_at(36)
+        wide, medium, narrow = self.panel_at(140), self.panel_at(100), self.panel_at(80)
 
-        for width, lines in ((120, wide), (80, narrow)):
-            items = self.panel_items(lines)
-            self.assertEqual(len({line.index(area) for line in items for area in areas if area in line}), 1, "\n".join(lines))
+        for width, lines in ((140, wide), (100, medium), (80, narrow)):
+            starts = {line.index(area) for line in self.panel_items(lines) for area in areas if area in line}
+            self.assertEqual(len(starts), 0 if width == 80 else 1, "\n".join(lines))
             self.assertLessEqual(max(len(line) for line in lines), width, "\n".join(lines))
 
         self.assertIn("SHOP-31 #105", "\n".join(wide))
-        self.assertEqual(wide[2].split(), ["now", "next"])
-        self.assertEqual(narrow[2].split(), ["now"])
-        self.assertNotIn("SHOP-31", "\n".join(narrow))
-        self.assertEqual([area for area in areas if area in "\n".join(slim)], [], "\n".join(slim))
+        self.assertNotIn("SHOP-31", "\n".join(medium))
+        self.assertEqual([lines[2].split() for lines in (wide, medium, narrow)], [["now", "next"]] * 3)
+
+    def noted(self, *notes: str) -> dict[str, str]:
+        self.run_script("board.py", "drop", "Billing", "FIX-1")
+
+        for note in notes:
+            written = self.run_script("board.py", "track", "Billing", "FIX-1", "--note", note)
+            self.assertEqual(written.returncode, 0, written.stderr)
+
+        track = self.board()["tracks"][0]
+
+        return {name: track[name] for name in ("done", "now", "next", "needs") if track.get(name)}
+
+    def test_a_note_says_everything_about_its_track(self) -> None:
+        cases = {
+            ("needs you: pick a provider", "Done: provider picked; Now: rounding; Next: open the PR"): {"done": "provider picked", "now": "rounding", "next": "open the PR"},
+            ("Done: a; Now: b; Next: c", "Now: d"): {"now": "d"},
+            ("Done: rule agreed; Now: waiting; Needs you: keep the fee on refunds?",): {"done": "rule agreed", "now": "waiting", "needs": "keep the fee on refunds?"},
+            ("Next: rerun import; then open PR",): {"next": "rerun import; then open PR"},
+            ("needs your call on the fee",): {"next": "needs your call on the fee"},
+            ("Tests pass. Next: open the PR",): {"now": "Tests pass", "next": "open the PR"},
+        }
+
+        for notes, expected in cases.items():
+            with self.subTest(notes=notes):
+                self.assertEqual(self.noted(*notes), expected)
+
+    def test_a_decision_is_never_cut_short_where_it_is_kept(self) -> None:
+        decision = "either delete the 412 orphaned invoices from the old importer, or keep them and hide them; deleting cannot be undone"
+        self.run_script("board.py", "track", "Billing", "FIX-1", "--title", "Fees")
+
+        refused = self.run_script("board.py", "track", "Billing", "FIX-1", "--note", "needs you: " + decision)
+        board = self.board()
+        board["tracks"][0]["note"] = "needs you: " + decision
+        self.board_path().write_text(json.dumps(board))
+        self.run_script("board.py", "track", "Billing", "FIX-1", "--done", "importer read")
+
+        self.assertEqual(refused.returncode, 2)
+        self.assertIn("characters is too long to skim", refused.stderr)
+        self.assertEqual(self.board()["tracks"][0]["needs"], decision)
+
+    def test_newer_progress_replaces_an_older_report(self) -> None:
+        self.write_scenario({"sessions": [], "windows": {}, "status": {}})
+
+        for outcome, line in (("blocked", "Which provider should it use?"), ("done", "first pass green")):
+            with self.subTest(outcome=outcome):
+                self.run_script("board.py", "track", "Billing", "FIX-1", "--title", "Rounding", "--done", "fees read")
+                self.run_script("board.py", "report", "Billing", "FIX-1", outcome, line)
+                reported = "\n".join(self.panel_at(120))
+                self.run_script("board.py", "track", "Billing", "FIX-1", "--done", "provider picked", "--now", "wiring it")
+                after = "\n".join(self.panel_at(120))
+
+                self.assertIn(line if outcome == "blocked" else "1 finished", reported)
+                self.assertNotIn("need", after)
+                self.assertRegex(after, "Rounding .*provider picked +wiring it")
+
+    def test_the_panel_never_shrinks_while_its_rows_still_fit(self) -> None:
+        code = "import itertools, panel; print(*itertools.accumulate((8, 4, 8, 12), lambda slots, rows: panel.steady_slots(rows, slots), initial=6))"
+
+        sizes = subprocess.run([sys.executable, "-c", code], cwd=self.scripts, env=self.environment, capture_output=True, text=True, check=True).stdout
+
+        self.assertEqual(sizes, "6 11 11 11 15\n")
+
+    def test_the_panel_keeps_its_headings_over_short_texts_and_inside_the_pane(self) -> None:
+        self.write_scenario({"sessions": [], "windows": {}, "status": {}})
+        self.run_script("board.py", "track", "Billing", "FIX-1", "--title", "Rounding", "--done", "CI", "--now", "QA", "--next", "PR")
+
+        for width in range(30, 110, 7):
+            lines = self.panel_at(width)
+            self.assertLessEqual(max(len(line) for line in lines), width, "\n".join(lines))
+
+        self.assertEqual([lines[2].index(name) for name in ("done", "now", "next")], [lines[3].index(text) for text in ("CI", "QA", "PR")], "\n".join(lines))
 
     def test_the_panel_shows_done_now_and_next_under_their_names(self) -> None:
         self.write_scenario({"sessions": [], "windows": {}, "status": {}})

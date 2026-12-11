@@ -81,12 +81,12 @@ def track_cells(track: dict[str, Any] | None) -> dict[str, str]:
         return {}
 
     pull_requests = " ".join("#" + pull_request.rsplit("#", 1)[-1] for pull_request in track.get("pull_requests", []))
-    result = track.get("result") or {}
+    result = board.latest_report(track)
     changed = [stamp for stamp in (changed_seconds(track.get("updated_at")), changed_seconds(result.get("at"))) if stamp]
 
     progress = {name.upper(): text for name, text in board.progress(track).items()}
     line = result.get("line", "")
-    reported = {"DONE": board.cut(line, board.PROGRESS_LIMITS["done"])} if result.get("outcome") == "done" else {NEEDS: progress[NEEDS] or board.cut(line, board.PROGRESS_LIMITS["needs"])}
+    reported = {"DONE": board.cut(line, board.PROGRESS_LIMITS["done"])} if result.get("outcome") == "done" else {NEEDS: board.cut(progress[NEEDS] or line, board.PROGRESS_LIMITS["needs"])}
 
     return {"TICKET": track["id"], "TITLE": track.get("title", ""), "PR": pull_requests, **progress, **reported, "OUTCOME": result.get("outcome", ""), "CHANGED": str(max(changed, default=""))}
 
@@ -231,10 +231,11 @@ def column_widths(rows: list[dict[str, str]], width: int) -> dict[str, int]:
     title_floor = 28
     urgent_floor = 28
     reference_width = 12
-    dropped_first = ("DONE", "AGE", "REFERENCE", "NEXT", "AREA")
+    dropped_first = ("AGE", "REFERENCE", "DONE", "AREA", "NEXT")
     cells = [item_cells(row) for row in rows]
     caps = {"AREA": AREA_WIDTH, "REFERENCE": reference_width, "AGE": width, **dict.fromkeys(PROGRESS, board.PROGRESS_LIMITS["now"])}
     columns = {name: size for name, cap in caps.items() if (size := min(max(len(cell[name]) for cell in cells), cap))}
+    columns.update({name: max(size, len(name)) for name, size in columns.items() if name in PROGRESS})
     longest_title = max(len(cell["TITLE"]) for cell in cells)
     longest_urgent = max((len(urgent_text(row)) for row in rows if row_group(row) == URGENT), default=0)
     room = width - len(MARGIN) - len("● ")
@@ -282,7 +283,7 @@ def headings_line(widths: dict[str, int], colour: bool) -> str:
     parts = [(MARGIN + GAP, "")]
 
     for name, size in widths.items():
-        parts.append(((name.lower() if name in PROGRESS else "").ljust(size) + GAP, DIM))
+        parts.append((board.cut(name.lower() if name in PROGRESS else "", size).ljust(size) + GAP, DIM))
 
     return styled(parts, colour)
 
@@ -379,7 +380,7 @@ def steady_slots(needed: int, current: int) -> int:
     spare = 3
     roomy = max(needed + spare, FEWEST_SLOTS)
 
-    return roomy if needed > current or roomy + spare <= current else current
+    return roomy if needed > current else current
 
 
 def frame(width: int, colour: bool, current_slots: int = FEWEST_SLOTS, height: int = 0) -> tuple[list[str], int]:
