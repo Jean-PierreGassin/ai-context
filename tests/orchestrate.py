@@ -8,6 +8,7 @@ import os
 import pathlib
 import shlex
 import shutil
+import signal
 import struct
 import subprocess
 import sys
@@ -508,6 +509,10 @@ class OrchestrateTests(unittest.TestCase):
     def intake_until_read(self) -> subprocess.CompletedProcess[str]:
         started = self.run_script("intake.py")
         self.assertEqual((started.returncode, started.stdout), (0, ""), started.stderr)
+
+        return self.read_when_finished()
+
+    def read_when_finished(self) -> subprocess.CompletedProcess[str]:
         deadline = time.monotonic() + 10
 
         while time.monotonic() < deadline and not any(self.state.glob("agents/orchestrate/intake/runs/*/status")):
@@ -526,6 +531,10 @@ class OrchestrateTests(unittest.TestCase):
 
         self.assertEqual((first.returncode, first.stdout), (0, ""), first.stderr)
         self.assertEqual((later.returncode, later.stdout), (0, "production | NEW refund job gave up\n"), later.stderr)
+        intake_state = self.state / "agents" / "orchestrate" / "intake"
+        self.assertEqual(list(json.loads((intake_state / "intake-reads.json").read_text())), ["command production"])
+        self.assertLess(time.time() - json.loads((intake_state / "intake-reads.json").read_text())["command production"]["read_at"], 60)
+        self.assertEqual([(item["source"], item["line"]) for item in json.loads((intake_state / "intake-arrivals.json").read_text())["items"]], [("production", "production | NEW refund job gave up")])
 
     def test_intake_waits_for_a_command_source_to_be_due_again(self) -> None:
         self.command_source("60", "echo ran >> " + str(self.root / "runs.txt") + " && echo alert")
@@ -550,10 +559,33 @@ class OrchestrateTests(unittest.TestCase):
         (run / "started-at").write_text("0")
 
         died = self.run_script("intake.py")
-        again = self.intake_until_read()
+        again = self.read_when_finished()
 
         self.assertEqual((died.returncode, died.stderr), (1, "intake: could not read production: its last run stopped without finishing\n"))
         self.assertEqual((again.returncode, again.stderr), (0, ""))
+
+    def test_intake_stops_a_command_source_that_runs_too_long_and_starts_it_again(self) -> None:
+        self.command_source("60", "sleep 30")
+        self.run_script("intake.py")
+        run = next(self.state.glob("agents/orchestrate/intake/runs/*"))
+        hung = int((run / "running").read_text())
+        (run / "started-at").write_text("0")
+
+        stopped = self.run_script("intake.py")
+        time.sleep(0.5)
+
+        self.assertEqual((stopped.returncode, stopped.stderr), (1, "intake: could not read production: its last run took over 60 minutes, so it was stopped\n"))
+        self.assertNotEqual(subprocess.run(["ps", "-p", str(hung)], capture_output=True, check=False).returncode, 0)
+        restarted = int((run / "running").read_text())
+        self.addCleanup(os.killpg, restarted, signal.SIGTERM)
+        self.assertNotEqual(restarted, hung)
+
+    def test_intake_refuses_two_command_sources_with_one_name(self) -> None:
+        (self.config / "agents" / "orchestrate").write_text('intake command chat 0 "echo a"\nintake command Chat 0 "echo b"\n')
+
+        refused = self.run_script("intake.py")
+
+        self.assertEqual((refused.returncode, refused.stderr), (1, "intake: line 2: command source Chat is already named on an earlier line\n"))
 
     def test_intake_reports_a_source_it_could_not_read_and_keeps_the_rest(self) -> None:
         review = {"html_url": "https://github.example/example/billing/pull/4", "title": "Round invoices", "updated_at": "2026-12-01T00:00:00Z"}

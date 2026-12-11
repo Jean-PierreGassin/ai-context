@@ -6,6 +6,7 @@ import json
 import os
 import pathlib
 import shlex
+import signal
 import subprocess
 import sys
 import time
@@ -31,8 +32,9 @@ ARRIVALS_NAME = "intake-arrivals"
 ARRIVALS_KEPT_SECONDS = 7 * 24 * 60 * 60
 COMMAND_KIND = "command"
 SECONDS_PER_MINUTE = 60
+RUN_LIMIT_MINUTES = 60
 SOURCE_ARGUMENT_COUNTS = {"jira": 2, "github": 1, COMMAND_KIND: 3}
-SOURCE_USAGE = "intake lines are `intake jira <browse url> <jql>`, `intake github <search>` or `intake command <name> <every minutes> <command>`"
+SOURCE_USAGE = "intake lines are `intake jira <browse url> <jql>`, `intake github <search>` or `intake command <name> <every minutes> '<command>'`"
 USAGE = "usage: intake.py"
 USAGE_STATUS = 2
 
@@ -93,6 +95,10 @@ def run_directory(name: str) -> pathlib.Path:
 
 def start_command(directory: pathlib.Path, command: str) -> None:
     directory.mkdir(parents=True, exist_ok=True)
+
+    for leftover in ("status", "out", "err"):
+        (directory / leftover).unlink(missing_ok=True)
+
     (directory / "started-at").write_text(str(time.time()))
     output, errors, status = (shlex.quote(str(directory / name)) for name in ("out", "err", "status"))
     script = "(" + command + ") > " + output + " 2> " + errors + "; echo $? > " + status + ".tmp && mv " + status + ".tmp " + status
@@ -100,15 +106,20 @@ def start_command(directory: pathlib.Path, command: str) -> None:
     (directory / "running").write_text(str(started.pid))
 
 
-def is_alive(process_id: str) -> bool:
-    try:
-        os.kill(int(process_id), 0)
-    except (ValueError, ProcessLookupError):
+def is_our_run(directory: pathlib.Path, process_id: str) -> bool:
+    if not process_id.isdigit():
         return False
-    except PermissionError:
-        return True
 
-    return True
+    listed = subprocess.run(["ps", "-ww", "-o", "command=", "-p", process_id], capture_output=True, text=True, stdin=subprocess.DEVNULL, check=False)
+
+    return listed.returncode == 0 and str(directory) in listed.stdout
+
+
+def stop_run(process_id: str) -> None:
+    try:
+        os.killpg(int(process_id), signal.SIGTERM)
+    except ProcessLookupError:
+        pass
 
 
 def finished_reading(name: str, directory: pathlib.Path) -> Reading:
@@ -127,25 +138,42 @@ def finished_reading(name: str, directory: pathlib.Path) -> Reading:
     return Reading([(line, board.SEPARATOR.join([name, line])) for line in lines])
 
 
+def ended_run_problem(directory: pathlib.Path) -> str:
+    running = directory / "running"
+    process_id = running.read_text().strip()
+
+    if not is_our_run(directory, process_id):
+        return "its last run stopped without finishing"
+
+    if time.time() - float((directory / "started-at").read_text() or 0) < RUN_LIMIT_MINUTES * SECONDS_PER_MINUTE:
+        return ""
+
+    stop_run(process_id)
+
+    return "its last run took over " + str(RUN_LIMIT_MINUTES) + " minutes, so it was stopped"
+
+
 def command_reading(name: str, every_minutes: str, command: str) -> Reading:
     directory = run_directory(name)
 
     if (directory / "status").exists():
         return finished_reading(name, directory)
 
-    running = directory / "running"
+    if (directory / "running").exists():
+        problem = ended_run_problem(directory)
 
-    if running.exists() and not is_alive(running.read_text().strip()):
         if (directory / "status").exists():
             return finished_reading(name, directory)
 
-        running.unlink()
-        return Reading(None, "could not read " + name + ": its last run stopped without finishing")
+        if not problem:
+            return Reading(None)
+
+        start_command(directory, command)
+        return Reading(None, "could not read " + name + ": " + problem)
 
     started = directory / "started-at"
-    due = not started.exists() or time.time() - float(started.read_text() or 0) >= int(every_minutes) * SECONDS_PER_MINUTE
 
-    if due and not running.exists():
+    if not started.exists() or time.time() - float(started.read_text() or 0) >= int(every_minutes) * SECONDS_PER_MINUTE:
         start_command(directory, command)
 
     return Reading(None)
@@ -158,11 +186,19 @@ def words_of(line: str) -> list[str]:
         return []
 
 
+def repeated_names(parsed: list[tuple[int, list[str]]]) -> dict[int, str]:
+    command_lines = [(number, words[1]) for number, words in parsed if well_formed(words) and words[0] == COMMAND_KIND]
+
+    return {number: name for index, (number, name) in enumerate(command_lines) if board.area_slug(name) in {board.area_slug(earlier) for _, earlier in command_lines[:index]}}
+
+
 def sources() -> tuple[list[tuple[str, list[str]]], list[str]]:
     numbered = [(number, line) for number, line in enumerate(locations.config_lines(board.STATE_NAME), start=1) if line.split(maxsplit=1)[:1] == [INTAKE_KEYWORD]]
     parsed = [(number, words_of(line)[1:]) for number, line in numbered]
-    valid = [(words[0], words[1:]) for _, words in parsed if well_formed(words)]
+    repeated = repeated_names(parsed)
+    valid = [(words[0], words[1:]) for number, words in parsed if well_formed(words) and number not in repeated]
     invalid = ["line " + str(number) + ": " + SOURCE_USAGE for number, words in parsed if not well_formed(words)]
+    invalid += ["line " + str(number) + ": command source " + name + " is already named on an earlier line" for number, name in repeated.items()]
 
     return valid, invalid
 

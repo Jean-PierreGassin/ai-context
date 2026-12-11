@@ -45,7 +45,6 @@ ROW_ORDER = ("blocked", "error", "done", "idle", "working", sessions.RUNNING, se
 COUNTED = (("need you", "blocked", ("blocked", "error")), ("working", "working", ("working", sessions.RUNNING)), ("done", "done", ("done", "idle")))
 COLUMNS = ("STATE", "AREA", "TAB", "OWNER", "TICKET", "PR", "NEXT")
 GAP = "  "
-SECONDS_PER_MINUTE = 60
 MINUTES_PER_HOUR = 60
 UNKNOWN_WIDTH = sys.maxsize
 NEXT_FLOOR = 12
@@ -212,7 +211,7 @@ def row_rank(row: dict[str, str]) -> int:
 
 
 def age_text(seconds: float) -> str:
-    minutes = int(seconds // SECONDS_PER_MINUTE)
+    minutes = int(seconds // intake.SECONDS_PER_MINUTE)
 
     if minutes < 1:
         return "just now"
