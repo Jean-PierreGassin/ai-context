@@ -90,6 +90,20 @@ class ChangeProofTests(unittest.TestCase):
 
         self.assertEqual(self.proven(), {"runtime"})
 
+    def test_a_configured_command_counts_whatever_address_it_asks(self) -> None:
+        (self.root / "config" / "agents").mkdir(parents=True)
+        (self.root / "config" / "agents" / "verify-changes").write_text("evidence data-command \\bcurl .*ddev\\.site\n")
+
+        self.after_tool("Bash", {"command": "curl -s https://billing.ddev.site/invoices"})
+
+        self.assertEqual(self.proven(), {"runtime"})
+
+    def test_opening_a_page_counts_only_for_the_local_app(self) -> None:
+        self.after_tool("mcp__browser__navigate", {"url": "https://example.com/docs"})
+        self.assertEqual(self.proven(), set())
+        self.after_tool("mcp__browser__navigate", {"url": "http://localhost:8000/invoices"})
+        self.assertEqual(self.proven(), {"runtime"})
+
     def test_a_run_that_failed_or_has_not_finished_proves_nothing(self) -> None:
         unfinished: list[object] = ["Exit code 1", {"stdout": "", "interrupted": True}, {"stdout": "", "backgroundTaskId": "b1"}]
 

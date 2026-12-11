@@ -42,11 +42,17 @@ def roots_of(command: shell.SimpleCommand) -> set[str]:
     return {root for folder in folders if folder and os.path.isdir(folder) for root in [repository.toplevel(folder)] if root}
 
 
-def asks_elsewhere(words: list[str]) -> bool:
-    http_clients = {"curl", "wget", "xh", "http", "https"}
+def is_local(address: str) -> bool:
     local_address = re.compile(r"\b(?:localhost|127\.0\.0\.1|0\.0\.0\.0|[\w-]+\.(?:test|local|localhost))\b|\[::1\]")
 
-    return os.path.basename(words[0]) in http_clients and not any(local_address.search(word) for word in words[1:])
+    return bool(local_address.search(address))
+
+
+def asks_elsewhere(words: list[str], found_patterns: evidence.Patterns) -> bool:
+    http_clients = {"curl", "wget", "xh", "http", "https"}
+    request = " ".join(words)
+
+    return os.path.basename(words[0]) in http_clients and not is_local(request) and not found_patterns.data_commands.search(request)
 
 
 def roots_run(command: str, directory: str) -> Iterator[str]:
@@ -55,7 +61,7 @@ def roots_run(command: str, directory: str) -> Iterator[str]:
     for simple in shell.nested_commands(command, directory):
         words = evidence.unwrapped(simple.words)
 
-        if not words or os.path.basename(words[0]) in evidence.NOT_PRODUCING or asks_elsewhere(words):
+        if not words or os.path.basename(words[0]) in evidence.NOT_PRODUCING or asks_elsewhere(words, found_patterns):
             continue
 
         yield from (root for root in roots_of(simple) if evidence.is_runtime_command(words, found_patterns, set(changed_paths(root))))
@@ -100,7 +106,9 @@ def proven(hook_event: dict[str, Any]) -> Iterator[tuple[str, str]]:
     if root and shows_the_change(call, root):
         yield proof.committed_head(root), proof.VISUAL
 
-    if root and evidence.load_patterns().data_tools.search(call.name):
+    address = str(call.tool_input.get("url") or "")
+
+    if root and evidence.load_patterns().data_tools.search(call.name) and (not address or is_local(address)):
         yield proof.committed_head(root), proof.RUNTIME
 
 

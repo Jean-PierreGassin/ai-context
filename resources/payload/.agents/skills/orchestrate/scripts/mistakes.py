@@ -32,6 +32,9 @@ def record(options: argparse.Namespace) -> int:
 def check_problem(command: list[str], mistake: str, fix: str, says: str) -> str:
     check_timeout_seconds = 900
 
+    if says in " ".join(command):
+        return "--says repeats the check's own command, which it prints even when it cannot run"
+
     try:
         on_mistake, on_fix = (
             subprocess.run(command, cwd=folder, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", stdin=subprocess.DEVNULL, timeout=check_timeout_seconds, check=False)
@@ -46,6 +49,15 @@ def check_problem(command: list[str], mistake: str, fix: str, says: str) -> str:
     return "the check fails on the fix" if on_fix.returncode else ""
 
 
+def settle(stored: dict, track_id: str) -> None:
+    track = board.find_track(stored, track_id)
+
+    if any(track.get(field) for field in board.LIST_FIELDS):
+        del track[board.MISTAKE_FIELD]
+    else:
+        board.remove_track(stored, track_id)
+
+
 def close(options: argparse.Namespace) -> int:
     track = board.find_track(board.store(options.area).load(), options.track) if board.board_exists(options.area) else None
     is_open = bool(track and track.get(board.MISTAKE_FIELD))
@@ -55,7 +67,7 @@ def close(options: argparse.Namespace) -> int:
         print("mistakes: " + problem, file=sys.stderr)
         return 1
 
-    board.store(options.area).update(lambda stored: board.remove_track(stored, options.track))
+    board.store(options.area).update(lambda stored: settle(stored, options.track))
     print(options.track + " closed: the check catches the mistake and passes the fix")
 
     return 0

@@ -837,6 +837,7 @@ print(json.dumps(answer))
             name: self.run_script("mistakes.py", "close", "Billing", "FIX-7 check", *folders, *command)
             for name, command in {"blind": ["true"], "missing on the mistake": ["sh", "rate_check.sh"], "flags the fix too": ["sh", "flags.sh"], "no such command": ["no-such-check"]}.items()
         }
+        named = self.run_script("mistakes.py", "close", "Billing", "FIX-7 check", "--mistake", str(wrong), "--fix", str(fixed), "--says", "rate_check", "--", "sh", "rate_check.sh")
         still_open = self.run_script("board.py", "show").stdout
         closed = self.run_script("mistakes.py", "close", "Billing", "FIX-7 check", *folders, "sh", str(fixed / "rate_check.sh"))
         again = self.run_script("mistakes.py", "close", "Billing", "FIX-7 check", *folders, "true")
@@ -855,6 +856,7 @@ print(json.dumps(answer))
                 "no such command": (1, "mistakes: could not run no-such-check\n"),
             },
         )
+        self.assertEqual((named.returncode, named.stderr), (1, "mistakes: --says repeats the check's own command, which it prints even when it cannot run\n"))
         self.assertIn("FIX-7 check | ", still_open)
         self.assertEqual((closed.returncode, closed.stdout), (0, "FIX-7 check closed: the check catches the mistake and passes the fix\n"), closed.stderr)
         self.assertEqual((again.returncode, again.stderr), (1, "mistakes: no open mistake FIX-7 check on the Billing board\n"))
@@ -867,8 +869,14 @@ print(json.dumps(answer))
         self.write_scenario({"sessions": [], "windows": {}, "status": {}, "pull_requests": {"example/billing#9": {"state": "MERGED", "headRefOid": "1"}}})
 
         self.run_script("cleanup.py", "clean", "Billing")
+        kept = self.run_script("board.py", "show").stdout
+        closed = self.run_script("mistakes.py", "close", "Billing", "FIX-8 check", "--mistake", str(self.root), "--fix", str(self.repository), "--says", "wrong folder", "--", "sh", "-c", "test -d .git || { echo wrong ''folder; exit 1; }")
+        self.run_script("cleanup.py", "clean", "Billing")
 
-        self.assertIn("FIX-8 check", self.run_script("board.py", "show").stdout)
+        self.assertIn("FIX-8 check", kept)
+        self.assertEqual(closed.returncode, 0, closed.stderr)
+        self.assertNotIn("FIX-8 check", self.run_script("board.py", "show").stdout)
+        self.assertEqual([item["id"] for item in json.loads((self.state / "agents" / "orchestrate" / "shipped.json").read_text())["items"]], ["FIX-8 check"])
 
     def test_the_gate_refuses_two_categories_with_one_name(self) -> None:
         self.gate_rules("category invoices L1 example/billing\ncategory invoices L3 example/billing-api\n")
