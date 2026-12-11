@@ -655,10 +655,13 @@ print(json.dumps(answer))
         for kept in (self.state / "agents" / "orchestrate").rglob("*.json"):
             os.utime(kept, (long_ago, long_ago))
 
-        self.run_script("trust.py", "record", "invoices", "corrected", "FIX-1 export rounding")
+        self.run_script("board.py", "track", "Billing", "FIX-1", "--pr", "example/billing#4")
+        self.write_scenario({"sessions": [], "windows": {}, "status": {}, "pull_requests": {"example/billing#4": {"state": "MERGED", "headRefOid": "1"}}})
+        self.run_script("cleanup.py", "clean", "Billing")
         after = self.set_up()
 
         self.assertIn("no: setup.py skip", asked.stdout)
+        self.assertTrue((self.state / "agents" / "orchestrate" / "shipped.json").is_file())
         self.assertEqual((after.returncode, after.stdout), (0, "ready\n"))
         self.assertEqual(self.settings().read_text(), "category invoices L1 example/billing\n")
 
