@@ -231,7 +231,7 @@ def cleanup(area: str) -> int:
     for stored in board.load_all(area):
         area_name = stored.get("area", "")
 
-        for track in stored.get("tracks", []):
+        for track in (track for track in stored.get("tracks", []) if not track.get(board.MISTAKE_FIELD)):
             finished, unreadable = finished_pull_requests(track)
 
             if finished is None:

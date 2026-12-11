@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import importlib
+import itertools
 import json
 import os
 import pathlib
@@ -26,6 +27,7 @@ LIST_FIELDS = (*PATH_FIELDS, "pull_requests")
 TEXT_FIELDS = ("title", "note")
 OUTCOMES = ("done", "blocked", "failed")
 SEPARATOR = " | "
+MISTAKE_FIELD = "is_mistake"
 
 
 def boards_directory() -> pathlib.Path:
@@ -49,6 +51,13 @@ def load_all(area: str = "") -> list[dict[str, Any]]:
 
 def find_track(board: dict[str, Any], track_id: str) -> dict[str, Any] | None:
     return next((track for track in board.get("tracks", []) if track.get("id") == track_id), None)
+
+
+def free_mistake_id(board: dict[str, Any], track_id: str) -> str:
+    first = track_id + " check"
+    numbered = (first + " " + str(number) for number in itertools.count(2))
+
+    return next(candidate for candidate in itertools.chain([first], numbered) if find_track(board, candidate) is None)
 
 
 def merge_track(board: dict[str, Any], area: str, track_id: str, fields: dict[str, Any]) -> None:
@@ -148,8 +157,13 @@ def report_command(options: argparse.Namespace) -> int:
 
 def drop_command(options: argparse.Namespace) -> int:
     area_store = store(options.area)
+    track = find_track(area_store.load(), options.track)
 
-    if find_track(area_store.load(), options.track) and area_store.update(lambda board: remove_track(board, options.track)):
+    if track and track.get(MISTAKE_FIELD):
+        print(options.track + " stays on the board until mistakes.py close proves a check catches it", file=sys.stderr)
+        return 1
+
+    if track and area_store.update(lambda board: remove_track(board, options.track)):
         return 0
 
     print("no track " + options.track + " on the " + options.area + " board", file=sys.stderr)

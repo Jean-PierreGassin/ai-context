@@ -807,6 +807,10 @@ def could_not_run(root: pathlib.Path, context: dict[str, object]) -> list[str]:
     return diff_context.missing_dependencies(root) + lookup_failure
 
 
+def reviewed_commit(root: pathlib.Path, head: str | None, head_sha: str) -> str:
+    return "" if head is None and diff_context.git(root, "status", "--porcelain").stdout.strip() else head_sha
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Sort review findings into introduced, pre-existing and improved by the diff range.")
     parser.add_argument("base", nargs="?", help="Branch base ref (defaults to the detected trunk)")
@@ -835,7 +839,7 @@ def main(argv: list[str] | None = None) -> int:
     attributed = attribute(findings, review)
     judged_threads, unjudged_threads = judge_threads(context.get("threads", []), verdicts)
 
-    report: dict[str, object] = {"could_not_run": could_not_run(root, context), "base": base, "merge_base": merge_base, "head": arguments.head or "working tree"}
+    report: dict[str, object] = {"could_not_run": could_not_run(root, context), "base": base, "merge_base": merge_base, "head": arguments.head or "working tree", "head_commit": reviewed_commit(root, arguments.head, head_sha)}
     report.update({group: [finding for finding in attributed if GROUPS[finding["attribution"]] == group] for group in GROUPS.values()})
     report["unverified"] += unjudged_threads
     report["threads"] = judged_threads

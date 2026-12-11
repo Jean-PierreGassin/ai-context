@@ -499,7 +499,7 @@ print(json.dumps(answer))
 
         path, summary = briefed.stdout.splitlines()
         written = pathlib.Path(path).read_text()
-        self.assertEqual((briefed.returncode, summary), (0, "2 waiting on you, 2 stale, 2 in flight, 1 done, 0 shipped, 0 level changes"), briefed.stderr)
+        self.assertEqual((briefed.returncode, summary), (0, "2 waiting on you, 2 stale, 2 in flight, 1 done, 0 shipped"), briefed.stderr)
         self.assertTrue(pathlib.Path(path).is_relative_to(self.state))
         self.assertIn("<li>Billing | FIX-2 | Invoice &lt;rounding&gt; | tests fail on CI | stale: the session could not fix it</li>", written)
         self.assertIn("<li>Billing | FIX-6 | Invoice &lt;rounding&gt; | blocked</li>", written)
@@ -519,12 +519,11 @@ print(json.dumps(answer))
 
         self.assertNotIn("Feature - row labels", pathlib.Path(briefed.stdout.splitlines()[0]).read_text())
 
-    def test_the_brief_adds_what_shipped_moved_and_came_from_production(self) -> None:
+    def test_the_brief_adds_what_shipped_and_came_from_production(self) -> None:
         self.gate_rules('category invoices L1 example/billing\nintake command production 60 "echo"\nintake command done 60 "echo"\n')
-        self.run_script("trust.py", "record", "invoices", "corrected", "FIX-7 assumed the fee")
         orchestrate_state = self.state / "agents" / "orchestrate"
-        (orchestrate_state / "shipped.json").write_text(json.dumps({"items": [{"at": time.time(), "area": "Billing", "id": "FIX-9", "title": "Refund email", "pull_requests": ["example/billing#9 merged"]}, {"at": 0, "area": "Billing", "id": "FIX-1", "title": "Old", "pull_requests": []}]}))
         (orchestrate_state / "intake").mkdir(parents=True, exist_ok=True)
+        (orchestrate_state / "shipped.json").write_text(json.dumps({"items": [{"at": time.time(), "area": "Billing", "id": "FIX-9", "title": "Refund email", "pull_requests": ["example/billing#9 merged"]}, {"at": 0, "area": "Billing", "id": "FIX-1", "title": "Old", "pull_requests": []}]}))
         (orchestrate_state / "intake" / "intake-arrivals.json").write_text(json.dumps({"items": [{"at": time.time(), "source": "production", "line": "production | NEW refund job gave up | billing#9"}, {"at": time.time(), "source": "jira", "line": "jira | FIX-10 To Do | Export"}]}))
         self.run_script("board.py", "track", "Billing", "FIX-8", "--title", "Card fees", "--pr", "example/billing#8")
         self.run_script("board.py", "report", "Billing", "FIX-8", "done", "tests pass")
@@ -536,10 +535,9 @@ print(json.dumps(answer))
         briefed = self.run_script("brief.py")
 
         written = pathlib.Path(briefed.stdout.splitlines()[0]).read_text()
-        self.assertEqual(briefed.stdout.splitlines()[1], "0 waiting on you, 1 stale, 0 in flight, 0 done, 1 shipped, 1 level changes, 1 from production, 0 from done", briefed.stderr)
+        self.assertEqual(briefed.stdout.splitlines()[1], "0 waiting on you, 1 stale, 0 in flight, 0 done, 1 shipped, 1 from production, 0 from done", briefed.stderr)
         self.assertIn("<li>Billing | FIX-8 | Card fees | example/billing#8 | tests pass | stale: a green Draft with no decision for over a day</li>", written)
         self.assertIn("<h2>Shipped (1)</h2><ul><li>Billing | FIX-9 | Refund email | example/billing#9 merged</li></ul>", written)
-        self.assertIn("<h2>Level changes (1)</h2><ul><li>invoices L1 -&gt; L2: corrected: FIX-7 assumed the fee</li></ul>", written)
         self.assertIn("<h2>From production (1)</h2><ul><li>production | NEW refund job gave up | billing#9</li></ul>", written)
 
     def test_the_brief_counts_stuck_time_from_the_report_and_only_since_the_last_brief(self) -> None:
@@ -662,10 +660,13 @@ print(json.dumps(answer))
         for kept in (self.state / "agents" / "orchestrate").rglob("*.json"):
             os.utime(kept, (long_ago, long_ago))
 
-        self.run_script("trust.py", "record", "invoices", "corrected", "FIX-1 export rounding")
+        self.run_script("board.py", "track", "Billing", "FIX-1", "--pr", "example/billing#4")
+        self.write_scenario({"sessions": [], "windows": {}, "status": {}, "pull_requests": {"example/billing#4": {"state": "MERGED", "headRefOid": "1"}}})
+        self.run_script("cleanup.py", "clean", "Billing")
         after = self.set_up()
 
         self.assertIn("no: setup.py skip", asked.stdout)
+        self.assertTrue((self.state / "agents" / "orchestrate" / "shipped.json").is_file())
         self.assertEqual((after.returncode, after.stdout), (0, "ready\n"))
         self.assertEqual(self.settings().read_text(), "category invoices L1 example/billing\n")
 
@@ -929,7 +930,7 @@ print(json.dumps(answer))
         gated = self.run_script("gate.py", str(checkout))
 
         self.assertEqual(
-            (gated.returncode, gated.stdout),
+            (gated.returncode, gated.stdout.partition("proof missing")[0]),
             (
                 0,
                 "level L3: the user decides\n"
@@ -957,7 +958,7 @@ print(json.dumps(answer))
 
         gated = self.run_script("gate.py", str(checkout))
 
-        self.assertEqual(gated.stdout, "level L2: the user reads the diff\ncategory none matched, so L2\n")
+        self.assertEqual(gated.stdout.splitlines()[:-1], ["level L2: the user reads the diff", "category none matched, so L2"])
 
     def test_the_gate_diffs_against_the_base_it_is_given(self) -> None:
         self.gate_rules("trigger migrations L3 path database/migrations/*\n")
@@ -966,67 +967,118 @@ print(json.dumps(answer))
 
         gated = self.run_script("gate.py", str(checkout), "--base", "HEAD~1")
 
-        self.assertEqual(gated.stdout, "level L2: the user reads the diff\ncategory none matched, so L2\n")
+        self.assertEqual(gated.stdout.splitlines()[:-1], ["level L2: the user reads the diff", "category none matched, so L2"])
 
-    def test_trust_promotes_a_category_after_clean_deliveries_with_proof(self) -> None:
-        self.gate_rules("category invoices L2 example/billing\npromote-after 2\n")
-        checkout = self.gated_change({"app/Round.php": "return 1;\n"})
+    def record_proof(self, checkout: pathlib.Path, *kinds: str) -> None:
+        head = self.git_text(checkout, "rev-parse", "HEAD")
+        (self.state / "agents" / "verify-changes").mkdir(parents=True, exist_ok=True)
+        (self.state / "agents" / "verify-changes" / "proofs.json").write_text(json.dumps({head: dict.fromkeys(kinds, time.time())}))
 
-        unproven = self.run_script("trust.py", "record", "invoices", "clean", "FIX-1 merged untouched")
-        first = self.run_script("trust.py", "record", "invoices", "clean", "FIX-2 merged untouched", "--evidence", "suite and a run on real input")
-        second = self.run_script("trust.py", "record", "invoices", "clean", "FIX-3 merged untouched", "--evidence", "suite and a run on real input")
-        gated = self.run_script("gate.py", str(checkout))
+    def git_text(self, directory: pathlib.Path, *arguments: str) -> str:
+        return subprocess.run(["git", "-C", str(directory), *arguments], check=True, capture_output=True, text=True).stdout.strip()
 
-        self.assertEqual(unproven.stdout, "invoices stays L2: not counted, a clean delivery needs verification evidence\n")
-        self.assertEqual(first.stdout, "invoices stays L2: 1 of 2 clean deliveries toward L1\n")
-        self.assertEqual(second.stdout, "invoices moved L2 -> L1: 2 clean deliveries with proof\n")
-        self.assertEqual(gated.stdout, "level L1: the user checks the outcome against the ticket\ncategory invoices L1, moved from L2 by the trust ledger\n")
-
-    def test_trust_demotes_a_category_at_once_and_ignores_feedback_that_became_a_check(self) -> None:
+    def test_the_gate_names_the_proof_the_exact_commit_still_lacks(self) -> None:
         self.gate_rules("category invoices L1 example/billing\n")
-        self.run_script("trust.py", "record", "invoices", "clean", "FIX-1", "--evidence", "suite")
+        checkout = self.gated_change({"app/Round.php": "return 1;\n", "app/round.vue": "<p>1</p>\n"})
+        head = self.git_text(checkout, "rev-parse", "HEAD")
 
-        checked = self.run_script("trust.py", "record", "invoices", "check-added", "rounding rule is now a PHPStan check")
-        corrected = self.run_script("trust.py", "record", "invoices", "corrected", "assumed refunds keep the fee")
-        reverted = self.run_script("trust.py", "record", "invoices", "reverted", "FIX-4 broke invoices")
-        capped = self.run_script("trust.py", "record", "invoices", "post-merge-fix", "FIX-5 needed a follow-up")
-        shown = self.run_script("trust.py", "show")
+        unproven = self.run_script("gate.py", str(checkout))
+        self.record_proof(checkout, "handoff", "runtime", "visual", "review")
+        proven = self.run_script("gate.py", str(checkout))
+        (checkout / "app" / "Round.php").write_text("return 2;\n")
+        edited = self.run_script("gate.py", str(checkout))
+        self.git(checkout, "commit", "-qam", "more")
+        moved = self.run_script("gate.py", str(checkout))
 
-        self.assertEqual(checked.stdout, "invoices stays L1: not counted, the feedback is now a check\n")
-        self.assertEqual(corrected.stdout, "invoices moved L1 -> L2: corrected: assumed refunds keep the fee\n")
-        self.assertEqual(reverted.stdout, "invoices moved L2 -> L3: reverted: FIX-4 broke invoices\n")
-        self.assertEqual(capped.stdout, "invoices stays L3: post-merge-fix: FIX-5 needed a follow-up\n")
-        self.assertEqual(shown.stdout.splitlines()[0], "invoices L3 (L1 in config), 0 of 5 clean deliveries toward L2")
+        names = "handoff checks, the change seen running, a screenshot of the change, an independent code review"
+        self.assertEqual(unproven.stdout.splitlines()[-1], "proof missing for " + head[:12] + ": " + names)
+        self.assertEqual(proven.stdout.splitlines()[-1], "proof complete for " + head)
+        self.assertEqual(edited.stdout.splitlines()[-1], "proof missing: the checkout has uncommitted changes")
+        self.assertIn(": " + names, moved.stdout.splitlines()[-1])
 
-    def test_trust_never_lowers_a_hard_trigger_floor_and_logs_each_move(self) -> None:
-        self.gate_rules("category invoices L1 example/billing\npromote-after 1\ntrigger migrations L3 path database/migrations/*\n")
+    def test_proof_never_lowers_a_level_and_docs_need_no_run(self) -> None:
+        self.gate_rules("category invoices L1 example/billing\ntrigger migrations L3 path database/migrations/*\n")
         checkout = self.gated_change({"database/migrations/add_total.php": "up\n"})
+        self.record_proof(checkout, "handoff", "runtime", "review")
 
-        self.run_script("trust.py", "record", "invoices", "clean", "FIX-1", "--evidence", "suite")
+        migration = self.run_script("gate.py", str(checkout))
+
+        self.assertEqual(migration.stdout.splitlines()[0], "level L3: the user decides")
+        self.assertTrue(migration.stdout.splitlines()[-1].startswith("proof complete for "))
+
+    def test_the_gate_ignores_what_the_old_trust_ledger_left_behind(self) -> None:
+        self.gate_rules("category invoices L2 example/billing\npromote-after 2\n")
+        checkout = self.gated_change({"README.md": "notes\n"})
+        (self.state / "agents" / "orchestrate").mkdir(parents=True, exist_ok=True)
+        (self.state / "agents" / "orchestrate" / "trust.json").write_text(json.dumps({"categories": {"invoices": {"base": 2, "level": 0, "clean": 0}}, "moves": []}))
+
         gated = self.run_script("gate.py", str(checkout))
-        moves = json.loads((self.state / "agents" / "orchestrate" / "trust.json").read_text())["moves"]
 
-        self.assertEqual(gated.stdout.splitlines()[:2], ["level L3: the user decides", "category invoices L0, moved from L1 by the trust ledger"])
-        self.assertEqual([(move["category"], move["from"], move["to"]) for move in moves], [("invoices", 1, 0)])
-        self.assertLess(time.time() - moves[0]["at"], 60)
+        self.assertEqual((gated.returncode, gated.stderr), (0, ""))
+        self.assertEqual(gated.stdout.splitlines()[:2], ["level L2: the user reads the diff", "category invoices L2"])
+        self.assertTrue(gated.stdout.splitlines()[-1].endswith(": handoff checks, an independent code review"))
 
-    def test_trust_starts_again_from_a_level_the_user_changes_in_config(self) -> None:
-        self.gate_rules("category invoices L1 example/billing\n")
-        self.run_script("trust.py", "record", "invoices", "corrected", "FIX-1 assumed the fee")
-        self.gate_rules("category invoices L2 example/billing\n")
+    def test_a_mistake_stays_on_the_board_until_a_check_catches_it(self) -> None:
+        wrong, fixed = self.root / "wrong", self.root / "fixed"
 
-        shown = self.run_script("trust.py", "show")
+        for folder, rate in ((wrong, "0.1"), (fixed, "0.2")):
+            folder.mkdir()
+            (folder / "rate.txt").write_text(rate)
 
-        self.assertEqual(shown.stdout, "invoices L2, 0 of 5 clean deliveries toward L1\n")
+        (fixed / "rate_check.sh").write_text("grep -q 0.2 rate.txt || { echo old fee rate; exit 1; }\n")
+        (wrong / "flags.sh").write_text("echo old fee rate; exit 1\n")
+        (fixed / "flags.sh").write_text("echo old fee rate; exit 1\n")
+        folders = ["--mistake", str(wrong), "--fix", str(fixed), "--says", "old fee rate", "--"]
+        recorded = [self.run_script("mistakes.py", "record", "Billing", "FIX-7", what).stdout for what in ("assumed the old fee rate", "dropped the fee on refunds")]
+        shown = self.run_script("board.py", "show").stdout
+        dropped = self.run_script("board.py", "drop", "Billing", "FIX-7 check")
+        refused = {
+            name: self.run_script("mistakes.py", "close", "Billing", "FIX-7 check", *folders, *command)
+            for name, command in {"blind": ["true"], "missing on the mistake": ["sh", "rate_check.sh"], "flags the fix too": ["sh", "flags.sh"], "no such command": ["no-such-check"]}.items()
+        }
+        named = self.run_script("mistakes.py", "close", "Billing", "FIX-7 check", "--mistake", str(wrong), "--fix", str(fixed), "--says", "rate_check", "--", "sh", "rate_check.sh")
+        still_open = self.run_script("board.py", "show").stdout
+        closed = self.run_script("mistakes.py", "close", "Billing", "FIX-7 check", *folders, "sh", str(fixed / "rate_check.sh"))
+        again = self.run_script("mistakes.py", "close", "Billing", "FIX-7 check", *folders, "true")
+        left = self.run_script("board.py", "show").stdout
 
-    def test_trust_refuses_a_category_or_outcome_it_does_not_know(self) -> None:
-        self.gate_rules("category invoices L1 example/billing\n")
+        self.assertEqual(recorded, ["FIX-7 check\n", "FIX-7 check 2\n"])
+        self.assertIn("FIX-7 check | assumed the old fee rate", shown)
+        self.assertIn("FIX-7 check 2 | dropped the fee on refunds", shown)
+        self.assertEqual((dropped.returncode, dropped.stderr), (1, "FIX-7 check stays on the board until mistakes.py close proves a check catches it\n"))
+        self.assertEqual(
+            {name: (result.returncode, result.stderr) for name, result in refused.items()},
+            {
+                "blind": (1, "mistakes: the check does not fail on the mistake with: old fee rate\n"),
+                "missing on the mistake": (1, "mistakes: the check does not fail on the mistake with: old fee rate\n"),
+                "flags the fix too": (1, "mistakes: the check fails on the fix\n"),
+                "no such command": (1, "mistakes: could not run no-such-check\n"),
+            },
+        )
+        self.assertEqual((named.returncode, named.stderr), (1, "mistakes: --says repeats the check's own command, which it prints even when it cannot run\n"))
+        self.assertIn("FIX-7 check | ", still_open)
+        self.assertEqual((closed.returncode, closed.stdout), (0, "FIX-7 check closed: the check catches the mistake and passes the fix\n"), closed.stderr)
+        self.assertEqual((again.returncode, again.stderr), (1, "mistakes: no open mistake FIX-7 check on the Billing board\n"))
+        self.assertNotIn("FIX-7 check | ", left)
+        self.assertIn("FIX-7 check 2 | ", left)
 
-        unknown = self.run_script("trust.py", "record", "refunds", "clean", "FIX-1")
-        wrong = self.run_script("trust.py", "record", "invoices", "great", "FIX-1")
+    def test_cleanup_leaves_an_open_mistake_on_the_board(self) -> None:
+        self.run_script("mistakes.py", "record", "Billing", "FIX-8", "assumed the old fee rate")
+        self.run_script("board.py", "track", "Billing", "FIX-8 check", "--pr", "example/billing#9")
+        self.write_scenario({"sessions": [], "windows": {}, "status": {}, "pull_requests": {"example/billing#9": {"state": "MERGED", "headRefOid": "1"}}})
 
-        self.assertEqual((unknown.returncode, unknown.stderr), (1, "trust: no category refunds in the gate rules\n"))
-        self.assertEqual(wrong.returncode, 2)
+        self.run_script("cleanup.py", "clean", "Billing")
+        kept = self.run_script("board.py", "show").stdout
+        closed = self.run_script("mistakes.py", "close", "Billing", "FIX-8 check", "--mistake", str(self.root), "--fix", str(self.repository), "--says", "wrong folder", "--", "sh", "-c", "test -d .git || { echo wrong ''folder; exit 1; }")
+        settled = self.run_script("board.py", "show").stdout
+        self.run_script("cleanup.py", "clean", "Billing")
+
+        self.assertIn("FIX-8 check", kept)
+        self.assertEqual(closed.returncode, 0, closed.stderr)
+        self.assertIn("a check that catches it", kept)
+        self.assertNotIn("a check that catches it", settled)
+        self.assertNotIn("FIX-8 check", self.run_script("board.py", "show").stdout)
+        self.assertEqual([item["id"] for item in json.loads((self.state / "agents" / "orchestrate" / "shipped.json").read_text())["items"]], ["FIX-8 check"])
 
     def test_the_gate_refuses_two_categories_with_one_name(self) -> None:
         self.gate_rules("category invoices L1 example/billing\ncategory invoices L3 example/billing-api\n")
