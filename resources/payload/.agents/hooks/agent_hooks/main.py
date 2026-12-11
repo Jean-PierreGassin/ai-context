@@ -12,6 +12,7 @@ HOOK_MODULES = {
     "block-sed-in-place": "agent_hooks.block_sed_in_place",
     "block-shell-edits": "agent_hooks.block_shell_edits",
     "broad-delete": "agent_hooks.broad_delete",
+    "change-proof": "agent_hooks.change_proof",
     "explain-tool-errors": "agent_hooks.explain_tool_errors",
     "keep-cwd": "agent_hooks.keep_cwd",
     "merge-gate": "agent_hooks.merge_gate",

@@ -25,6 +25,7 @@ from agent_hooks import (
     handoff_passes,
     health,
     kept_findings,
+    proof,
     repository,
     ticket_state,
     tool_changes,
@@ -152,6 +153,7 @@ def run_handoff(config: Config) -> int:
         return 1
 
     handoff_passes.record(root, started_at)
+    proof.record(proof.committed_head(root), proof.HANDOFF)
     skipped_note = "; " + str(skipped_count) + " line(s) with style findings reported before were not checked again" if skipped_count else ""
     print("Handoff checks passed on " + str(len(files)) + " changed file(s)" + skipped_note + handoff_notes(root))
 

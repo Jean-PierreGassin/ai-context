@@ -17,7 +17,6 @@ board = importlib.import_module("board")
 sessions = importlib.import_module("sessions")
 cleanup = importlib.import_module("cleanup")
 intake = importlib.import_module("intake")
-trust = importlib.import_module("trust")
 state = importlib.import_module("agent_hooks.state")
 locations = importlib.import_module("agent_hooks.locations")
 
@@ -107,13 +106,11 @@ def recent(items: list[dict[str, Any]], since: float) -> list[dict[str, Any]]:
 def logged_sections(since: float) -> dict[str, list[str]]:
     source_section_prefix = "From "
     shipped = recent(state.JsonStore(board.STATE_NAME, cleanup.FINISHED_NAME).load().get("items", []), since)
-    moves = recent(trust.ledger_store().load().get("moves", []), since)
     arrivals = recent(state.JsonStore(board.STATE_NAME, intake.ARRIVALS_NAME, intake.intake_directory()).load().get("items", []), since)
     configured, _ = intake.sources()
     command_sources = [arguments[0] for kind, arguments in configured if kind == intake.COMMAND_KIND]
     sections = {
         "Shipped": [board.SEPARATOR.join(part for part in (item.get("area", ""), item.get("id", ""), item.get("title", ""), ", ".join(item.get("pull_requests", []))) if part) for item in shipped],
-        "Level changes": [move["category"] + " L" + str(move["from"]) + " -> L" + str(move["to"]) + ": " + move.get("reason", "") for move in moves],
     }
 
     sections.update({source_section_prefix + name: [item.get("line", "") for item in arrivals if item.get("source") == name] for name in command_sources})
@@ -122,7 +119,7 @@ def logged_sections(since: float) -> dict[str, list[str]]:
 
 
 def sorted_items(stale_hours: float) -> dict[str, list[str]]:
-    section_names = ("Waiting on you", "Stale", "In flight", "Done", "Shipped", "Level changes")
+    section_names = ("Waiting on you", "Stale", "In flight", "Done", "Shipped")
     stale_before = datetime.datetime.now().astimezone() - datetime.timedelta(hours=stale_hours)
     sections: dict[str, list[str]] = {name: [] for name in section_names}
 
