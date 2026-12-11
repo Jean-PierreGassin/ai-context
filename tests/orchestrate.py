@@ -6,7 +6,9 @@ import fcntl
 import json
 import os
 import pathlib
+import shlex
 import shutil
+import signal
 import struct
 import subprocess
 import sys
@@ -501,6 +503,90 @@ class OrchestrateTests(unittest.TestCase):
         self.assertIn("acli jira workitem search --jql assignee = currentUser() --fields key,summary,status --paginate --json\n", self.calls.read_text())
         self.assertIn("gh api -X GET search/issues -f q=review-requested:@me is:open -f sort=updated -f order=desc -f per_page=100\n", self.calls.read_text())
 
+    def command_source(self, every_minutes: str, command: str) -> None:
+        (self.config / "agents" / "orchestrate").write_text("intake command production " + every_minutes + " " + shlex.quote(command) + "\n")
+
+    def intake_until_read(self) -> subprocess.CompletedProcess[str]:
+        started = self.run_script("intake.py")
+        self.assertEqual((started.returncode, started.stdout), (0, ""), started.stderr)
+
+        return self.read_when_finished()
+
+    def read_when_finished(self) -> subprocess.CompletedProcess[str]:
+        deadline = time.monotonic() + 10
+
+        while time.monotonic() < deadline and not any(self.state.glob("agents/orchestrate/intake/runs/*/status")):
+            time.sleep(0.05)
+
+        return self.run_script("intake.py")
+
+    def test_intake_runs_a_command_source_in_the_background_and_reads_its_new_lines(self) -> None:
+        alerts = self.root / "alerts.txt"
+        alerts.write_text("SPIKE invoice export failed\n")
+        self.command_source("0", "cat " + str(alerts))
+
+        first = self.intake_until_read()
+        alerts.write_text("SPIKE invoice export failed\nNEW refund job gave up\n")
+        later = self.intake_until_read()
+
+        self.assertEqual((first.returncode, first.stdout), (0, ""), first.stderr)
+        self.assertEqual((later.returncode, later.stdout), (0, "production | NEW refund job gave up\n"), later.stderr)
+        intake_state = self.state / "agents" / "orchestrate" / "intake"
+        self.assertEqual(list(json.loads((intake_state / "intake-reads.json").read_text())), ["command production"])
+        self.assertLess(time.time() - json.loads((intake_state / "intake-reads.json").read_text())["command production"]["read_at"], 60)
+        self.assertEqual([(item["source"], item["line"]) for item in json.loads((intake_state / "intake-arrivals.json").read_text())["items"]], [("production", "production | NEW refund job gave up")])
+
+    def test_intake_waits_for_a_command_source_to_be_due_again(self) -> None:
+        self.command_source("60", "echo ran >> " + str(self.root / "runs.txt") + " && echo alert")
+
+        self.intake_until_read()
+        again = self.run_script("intake.py")
+
+        self.assertEqual(((self.root / "runs.txt").read_text(), again.returncode, again.stdout), ("ran\n", 0, ""))
+
+    def test_intake_reports_a_command_source_that_failed(self) -> None:
+        self.command_source("0", "echo token expired >&2; exit 4")
+
+        failed = self.intake_until_read()
+
+        self.assertEqual((failed.returncode, failed.stderr), (1, "intake: could not read production: token expired\n"))
+
+    def test_intake_starts_a_command_source_again_when_its_last_run_died(self) -> None:
+        self.command_source("60", "echo alert")
+        self.intake_until_read()
+        run = next(self.state.glob("agents/orchestrate/intake/runs/*"))
+        (run / "running").write_text("99999999")
+        (run / "started-at").write_text("0")
+
+        died = self.run_script("intake.py")
+        again = self.read_when_finished()
+
+        self.assertEqual((died.returncode, died.stderr), (1, "intake: could not read production: its last run stopped without finishing\n"))
+        self.assertEqual((again.returncode, again.stderr), (0, ""))
+
+    def test_intake_stops_a_command_source_that_runs_too_long_and_starts_it_again(self) -> None:
+        self.command_source("60", "sleep 30")
+        self.run_script("intake.py")
+        run = next(self.state.glob("agents/orchestrate/intake/runs/*"))
+        hung = int((run / "running").read_text())
+        (run / "started-at").write_text("0")
+
+        stopped = self.run_script("intake.py")
+        time.sleep(0.5)
+
+        self.assertEqual((stopped.returncode, stopped.stderr), (1, "intake: could not read production: its last run took over 60 minutes, so it was stopped\n"))
+        self.assertNotEqual(subprocess.run(["ps", "-p", str(hung)], capture_output=True, check=False).returncode, 0)
+        restarted = int((run / "running").read_text())
+        self.addCleanup(os.killpg, restarted, signal.SIGTERM)
+        self.assertNotEqual(restarted, hung)
+
+    def test_intake_refuses_two_command_sources_with_one_name(self) -> None:
+        (self.config / "agents" / "orchestrate").write_text('intake command chat 0 "echo a"\nintake command Chat 0 "echo b"\n')
+
+        refused = self.run_script("intake.py")
+
+        self.assertEqual((refused.returncode, refused.stderr), (1, "intake: line 2: command source Chat is already named on an earlier line\n"))
+
     def test_intake_reports_a_source_it_could_not_read_and_keeps_the_rest(self) -> None:
         review = {"html_url": "https://github.example/example/billing/pull/4", "title": "Round invoices", "updated_at": "2026-12-01T00:00:00Z"}
         self.intake_sources(None, {"items": [review]})
@@ -588,6 +674,74 @@ class OrchestrateTests(unittest.TestCase):
         gated = self.run_script("gate.py", str(checkout), "--base", "HEAD~1")
 
         self.assertEqual(gated.stdout, "level L2: the user reads the diff\ncategory none matched, so L2\n")
+
+    def test_trust_promotes_a_category_after_clean_deliveries_with_proof(self) -> None:
+        self.gate_rules("category invoices L2 example/billing\npromote-after 2\n")
+        checkout = self.gated_change({"app/Round.php": "return 1;\n"})
+
+        unproven = self.run_script("trust.py", "record", "invoices", "clean", "FIX-1 merged untouched")
+        first = self.run_script("trust.py", "record", "invoices", "clean", "FIX-2 merged untouched", "--evidence", "suite and a run on real input")
+        second = self.run_script("trust.py", "record", "invoices", "clean", "FIX-3 merged untouched", "--evidence", "suite and a run on real input")
+        gated = self.run_script("gate.py", str(checkout))
+
+        self.assertEqual(unproven.stdout, "invoices stays L2: not counted, a clean delivery needs verification evidence\n")
+        self.assertEqual(first.stdout, "invoices stays L2: 1 of 2 clean deliveries toward L1\n")
+        self.assertEqual(second.stdout, "invoices moved L2 -> L1: 2 clean deliveries with proof\n")
+        self.assertEqual(gated.stdout, "level L1: the user checks the outcome against the ticket\ncategory invoices L1, moved from L2 by the trust ledger\n")
+
+    def test_trust_demotes_a_category_at_once_and_ignores_feedback_that_became_a_check(self) -> None:
+        self.gate_rules("category invoices L1 example/billing\n")
+        self.run_script("trust.py", "record", "invoices", "clean", "FIX-1", "--evidence", "suite")
+
+        checked = self.run_script("trust.py", "record", "invoices", "check-added", "rounding rule is now a PHPStan check")
+        corrected = self.run_script("trust.py", "record", "invoices", "corrected", "assumed refunds keep the fee")
+        reverted = self.run_script("trust.py", "record", "invoices", "reverted", "FIX-4 broke invoices")
+        capped = self.run_script("trust.py", "record", "invoices", "post-merge-fix", "FIX-5 needed a follow-up")
+        shown = self.run_script("trust.py", "show")
+
+        self.assertEqual(checked.stdout, "invoices stays L1: not counted, the feedback is now a check\n")
+        self.assertEqual(corrected.stdout, "invoices moved L1 -> L2: corrected: assumed refunds keep the fee\n")
+        self.assertEqual(reverted.stdout, "invoices moved L2 -> L3: reverted: FIX-4 broke invoices\n")
+        self.assertEqual(capped.stdout, "invoices stays L3: post-merge-fix: FIX-5 needed a follow-up\n")
+        self.assertEqual(shown.stdout.splitlines()[0], "invoices L3 (L1 in config), 0 of 5 clean deliveries toward L2")
+
+    def test_trust_never_lowers_a_hard_trigger_floor_and_logs_each_move(self) -> None:
+        self.gate_rules("category invoices L1 example/billing\npromote-after 1\ntrigger migrations L3 path database/migrations/*\n")
+        checkout = self.gated_change({"database/migrations/add_total.php": "up\n"})
+
+        self.run_script("trust.py", "record", "invoices", "clean", "FIX-1", "--evidence", "suite")
+        gated = self.run_script("gate.py", str(checkout))
+        moves = json.loads((self.state / "agents" / "orchestrate" / "trust.json").read_text())["moves"]
+
+        self.assertEqual(gated.stdout.splitlines()[:2], ["level L3: the user decides", "category invoices L0, moved from L1 by the trust ledger"])
+        self.assertEqual([(move["category"], move["from"], move["to"]) for move in moves], [("invoices", 1, 0)])
+        self.assertLess(time.time() - moves[0]["at"], 60)
+
+    def test_trust_starts_again_from_a_level_the_user_changes_in_config(self) -> None:
+        self.gate_rules("category invoices L1 example/billing\n")
+        self.run_script("trust.py", "record", "invoices", "corrected", "FIX-1 assumed the fee")
+        self.gate_rules("category invoices L2 example/billing\n")
+
+        shown = self.run_script("trust.py", "show")
+
+        self.assertEqual(shown.stdout, "invoices L2, 0 of 5 clean deliveries toward L1\n")
+
+    def test_trust_refuses_a_category_or_outcome_it_does_not_know(self) -> None:
+        self.gate_rules("category invoices L1 example/billing\n")
+
+        unknown = self.run_script("trust.py", "record", "refunds", "clean", "FIX-1")
+        wrong = self.run_script("trust.py", "record", "invoices", "great", "FIX-1")
+
+        self.assertEqual((unknown.returncode, unknown.stderr), (1, "trust: no category refunds in the gate rules\n"))
+        self.assertEqual(wrong.returncode, 2)
+
+    def test_the_gate_refuses_two_categories_with_one_name(self) -> None:
+        self.gate_rules("category invoices L1 example/billing\ncategory invoices L3 example/billing-api\n")
+        checkout = self.gated_change({"README.md": "notes\n"})
+
+        gated = self.run_script("gate.py", str(checkout))
+
+        self.assertEqual((gated.returncode, gated.stderr.splitlines()[1:]), (1, ["line 2: category invoices is already named on an earlier line"]))
 
     def test_the_gate_refuses_rules_it_cannot_read_and_a_folder_it_cannot_diff(self) -> None:
         self.gate_rules("category invoices L7 example/billing\ntrigger money L2 line (\ntrigger secrets L3 path .env extra\ntrgger money L3 line fee\n")
@@ -1099,7 +1253,7 @@ class OrchestrateTests(unittest.TestCase):
         self.assertEqual(frame.returncode, 0, frame.stderr)
         self.assertTrue(frame.stdout.startswith("Board  ● 1 need you  ◐ 2 working  ✓ 1 done  "), frame.stdout)
         self.assertEqual(
-            frame.stdout.splitlines()[1:],
+            frame.stdout.splitlines()[1:-1],
             [
                 'STATE      AREA     TAB                   OWNER  TICKET   PR         NEXT',
                 '● blocked  Billing  Bug fix - rounding    agent  FIX-1    billing#4  done: tests pass',
@@ -1135,13 +1289,24 @@ class OrchestrateTests(unittest.TestCase):
 
         self.assertEqual(frame.stdout.splitlines()[5], "◐ working           FIX-2                 you    FIX-2               needs you: pick a pr…")
 
+    def test_the_panel_ends_with_what_the_orchestrator_watches(self) -> None:
+        self.panel_scenario()
+        (self.config / "agents" / "orchestrate").write_text('intake jira https://tracker.example/browse "assignee = currentUser()"\nintake command production 60 "echo alert"\nintake command chat 30 "echo hello"\n')
+        reads = self.state / "agents" / "orchestrate" / "intake" / "intake-reads.json"
+        reads.parent.mkdir(parents=True, exist_ok=True)
+        reads.write_text(json.dumps({"jira https://tracker.example/browse assignee = currentUser()": {"source": "jira", "read_at": time.time() - 150}, "command production": {"source": "production", "read_at": time.time()}}))
+
+        frame = self.run_script("panel.py", "--once")
+
+        self.assertEqual(frame.stdout.splitlines()[-1], "watching  jira 2m ago · production just now · chat not read yet · 1 PR")
+
     def test_the_panel_gives_each_tab_two_lines_when_the_table_does_not_fit(self) -> None:
         self.panel_scenario()
 
         frame = subprocess.run([sys.executable, str(self.scripts / "panel.py"), "--once"], env={**self.environment, "COLUMNS": "70"}, capture_output=True, text=True, check=False)
 
         self.assertEqual(
-            frame.stdout.splitlines()[1:],
+            frame.stdout.splitlines()[1:-1],
             [
                 '● blocked  Bug fix - rounding',
                 '           Billing · agent · FIX-1 · billing#4 · done: tests pass',

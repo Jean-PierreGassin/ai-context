@@ -9,6 +9,7 @@ import pathlib
 import re
 import subprocess
 import sys
+from typing import Any
 
 INSTALL_ROOT_DEPTH = 4
 SCRIPT_PATH = pathlib.Path(__file__).resolve()
@@ -20,12 +21,13 @@ board = importlib.import_module("board")
 locations = importlib.import_module("agent_hooks.locations")
 merge_gate = importlib.import_module("agent_hooks.merge_gate")
 patterns = importlib.import_module("agent_hooks.patterns")
+trust = importlib.import_module("trust")
 
 REVIEW_DEPTHS = ("the user sees the summary", "the user checks the outcome against the ticket", "the user reads the diff", "the user decides")
 UNMATCHED_LEVEL = 2
 FOLLOW_UP_SEPARATOR = " -- "
 RULE_KEYWORDS = ("category", "trigger")
-OTHER_KEYWORDS = ("teardown", "siblings", "intake")
+OTHER_KEYWORDS = ("teardown", "siblings", "intake", trust.PROMOTE_KEYWORD)
 TRUNK_CANDIDATES = ("origin/HEAD", "origin/main", "origin/master", "main", "master")
 EXCERPT_LENGTH = 80
 TRIGGER_KINDS = ("path", "line")
@@ -69,6 +71,8 @@ def parse_rules(lines: list[str]) -> tuple[list[Category], list[Trigger], list[s
 
         if problem:
             problems.append("line " + str(number) + ": " + problem)
+        elif isinstance(rule, Category) and rule.name in {category.name for category in categories}:
+            problems.append("line " + str(number) + ": category " + rule.name + " is already named on an earlier line")
         elif isinstance(rule, Category):
             categories.append(rule)
         else:
@@ -165,17 +169,26 @@ def trigger_hits(trigger: Trigger, files: list[str], added: list[tuple[str, str]
     return [name + ": " + text.strip()[:EXCERPT_LENGTH] for name, text in added if pattern.search(text)]
 
 
-def assessment(categories: list[Category], triggers: list[Trigger], repository: str, files: list[str], added: list[tuple[str, str]]) -> list[str]:
+def category_line(category: Category | None, level: int) -> str:
+    if not category:
+        return "category none matched, so L" + str(UNMATCHED_LEVEL)
+
+    moved = ", moved from L" + str(category.level) + " by the trust ledger" if level != category.level else ""
+
+    return "category " + category.name + " L" + str(level) + moved
+
+
+def assessment(categories: list[Category], triggers: list[Trigger], repository: str, files: list[str], added: list[tuple[str, str]], ledger: dict[str, Any]) -> list[str]:
     category = matching_category(categories, repository, files)
+    category_level = trust.effective_level(category.level, ledger.get("categories", {}).get(category.name, {})) if category else UNMATCHED_LEVEL
     hits = [(trigger, trigger_hits(trigger, files, added)) for trigger in triggers]
     fired = [(trigger, found) for trigger, found in hits if found]
-    level = max([category.level if category else UNMATCHED_LEVEL, *(trigger.floor for trigger, _ in fired)])
-    category_line = "category " + category.name + " L" + str(category.level) if category else "category none matched, so L" + str(UNMATCHED_LEVEL)
+    level = max([category_level, *(trigger.floor for trigger, _ in fired)])
     trigger_lines = ["trigger " + trigger.name + " L" + str(trigger.floor) + board.SEPARATOR + found[0] + (" (+" + str(len(found) - 1) + ")" if len(found) > 1 else "") for trigger, found in fired]
     team = ["team review: " + ", ".join(trigger.name for trigger, _ in fired)] if fired else []
     follow_ups = ["follow-up: " + trigger.follow_up for trigger, _ in fired if trigger.follow_up]
 
-    return ["level L" + str(level) + ": " + REVIEW_DEPTHS[level], category_line, *trigger_lines, *team, *follow_ups]
+    return ["level L" + str(level) + ": " + REVIEW_DEPTHS[level], category_line(category, category_level), *trigger_lines, *team, *follow_ups]
 
 
 def check(folder: str, base: str) -> int:
@@ -192,7 +205,7 @@ def check(folder: str, base: str) -> int:
         print("gate: could not diff " + folder + " against " + (chosen_base or "a trunk branch"), file=sys.stderr)
         return 1
 
-    print("\n".join(assessment(categories, triggers, repository_of(folder), *changed)))
+    print("\n".join(assessment(categories, triggers, repository_of(folder), *changed, trust.ledger_store().load())))
 
     return 0
 
