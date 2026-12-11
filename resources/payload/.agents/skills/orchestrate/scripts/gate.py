@@ -32,7 +32,8 @@ TRUNK_CANDIDATES = ("origin/HEAD", "origin/main", "origin/master", "main", "mast
 EXCERPT_LENGTH = 80
 TRIGGER_KINDS = ("path", "line")
 CATEGORY_USAGE = "category needs <name> <level L0-L3> <owner/repo glob> [<path glob>...]"
-TRIGGER_USAGE = "trigger needs <name> <floor L0-L3> path <glob>|line <regex> [-- <follow-up for the user>]"
+TRIGGER_USAGE = "trigger needs <name> <floor L0-L3> [in <owner/repo>] path <glob>|line <regex> [-- <follow-up for the user>]"
+REPOSITORY_SCOPE = "in"
 
 
 @dataclasses.dataclass(frozen=True)
@@ -50,6 +51,7 @@ class Trigger:
     kind: str
     pattern: str
     follow_up: str
+    repository: str
 
 
 def level_value(text: str) -> int | None:
@@ -107,12 +109,16 @@ def category_rule(words: list[str]) -> tuple[Category | None, str]:
 
 def trigger_rule(line: str) -> tuple[Trigger | None, str]:
     fixed_words = 5
-    words = line.split(maxsplit=fixed_words - 1)
+    scoped = line.split()[3:4] == [REPOSITORY_SCOPE]
+    scope_words = 2 if scoped else 0
+    words = line.split(maxsplit=fixed_words - 1 + scope_words)
 
-    if len(words) < fixed_words:
+    if len(words) < fixed_words + scope_words:
         return None, TRIGGER_USAGE
 
-    _, name, floor, kind, rest = words
+    _, name, floor = words[:3]
+    repository = words[4].lower() if scoped else ""
+    kind, rest = words[3 + scope_words:]
     pattern, _, follow_up = rest.partition(FOLLOW_UP_SEPARATOR)
 
     if level_value(floor) is None or kind not in TRIGGER_KINDS or (kind == "path" and len(pattern.split()) != 1):
@@ -121,7 +127,7 @@ def trigger_rule(line: str) -> tuple[Trigger | None, str]:
     if kind == "line" and not patterns.is_valid_pattern(pattern.strip()):
         return None, "trigger " + name + " has an invalid regex"
 
-    return Trigger(name, level_value(floor), kind, pattern.strip(), follow_up.strip()), ""
+    return Trigger(name, level_value(floor), kind, pattern.strip(), follow_up.strip(), repository), ""
 
 
 def git(folder: str, *arguments: str) -> subprocess.CompletedProcess[str]:
@@ -181,7 +187,7 @@ def category_line(category: Category | None, level: int) -> str:
 def assessment(categories: list[Category], triggers: list[Trigger], repository: str, files: list[str], added: list[tuple[str, str]], ledger: dict[str, Any]) -> list[str]:
     category = matching_category(categories, repository, files)
     category_level = trust.effective_level(category.level, ledger.get("categories", {}).get(category.name, {})) if category else UNMATCHED_LEVEL
-    hits = [(trigger, trigger_hits(trigger, files, added)) for trigger in triggers]
+    hits = [(trigger, trigger_hits(trigger, files, added)) for trigger in triggers if trigger.repository in ("", repository)]
     fired = [(trigger, found) for trigger, found in hits if found]
     level = max([category_level, *(trigger.floor for trigger, _ in fired)])
     trigger_lines = ["trigger " + trigger.name + " L" + str(trigger.floor) + board.SEPARATOR + found[0] + (" (+" + str(len(found) - 1) + ")" if len(found) > 1 else "") for trigger, found in fired]
