@@ -56,7 +56,7 @@ def waiting_draft(track: dict[str, Any]) -> bool:
 
 
 def stuck_since(track: dict[str, Any]) -> datetime.datetime:
-    result = track.get("result") or {}
+    result = board.latest_report(track)
 
     if result.get("outcome") == "blocked" and result.get("at"):
         return datetime.datetime.strptime(result["at"], "%Y-%m-%dT%H:%M:%S%z")
@@ -65,7 +65,7 @@ def stuck_since(track: dict[str, Any]) -> datetime.datetime:
 
 
 def section_of(track: dict[str, Any], state_name: str, stale_before: datetime.datetime, stale_hours: float) -> tuple[str, str]:
-    outcome = (track.get("result") or {}).get("outcome", "")
+    outcome = board.latest_report(track).get("outcome", "")
     hours = "{:g}".format(stale_hours) + "h"
 
     if outcome == "failed":
@@ -84,8 +84,8 @@ def section_of(track: dict[str, Any], state_name: str, stale_before: datetime.da
 
 
 def item_text(area: str, track: dict[str, Any], state_name: str, reason: str) -> str:
-    result_line = (track.get("result") or {}).get("line", "")
-    parts = [area, track["id"], track.get("title", ""), ", ".join(track.get("pull_requests", [])), track.get("note", ""), state_name, result_line, "stale: " + reason if reason else ""]
+    result_line = board.latest_report(track).get("line", "")
+    parts = [area, track["id"], track.get("title", ""), ", ".join(track.get("pull_requests", [])), board.progress_text(track), state_name, result_line, "stale: " + reason if reason else ""]
 
     return board.SEPARATOR.join(part for part in parts if part)
 

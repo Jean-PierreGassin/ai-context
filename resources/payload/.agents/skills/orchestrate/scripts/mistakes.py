@@ -15,7 +15,7 @@ board = importlib.import_module("board")
 
 
 def record(options: argparse.Namespace) -> int:
-    fields = {**{name: [] for name in board.LIST_FIELDS}, "title": options.what, "note": "Next: a check that catches it"}
+    fields = {**{name: [] for name in board.LIST_FIELDS}, "title": options.what, "next": "a check that catches it"}
 
     def add(stored: dict) -> str:
         track_id = board.free_mistake_id(stored, options.track)
@@ -54,7 +54,7 @@ def settle(stored: dict, track_id: str) -> None:
 
     if any(track.get(field) for field in board.LIST_FIELDS):
         del track[board.MISTAKE_FIELD]
-        track["note"] = ""
+        track.update(next="", note="")
     else:
         board.remove_track(stored, track_id)
 

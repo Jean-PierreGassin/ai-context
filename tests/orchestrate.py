@@ -329,7 +329,7 @@ print(json.dumps(answer))
         self.assertEqual(track["title"], "Invoice rounding")
         self.assertEqual(track["pull_requests"], ["example/billing#4", "example/billing#5"])
         self.assertEqual(track["scratch"], [str(self.root.resolve())])
-        self.assertEqual(track["note"], "green")
+        self.assertEqual((track["next"], "note" in track), ("green", False))
 
     def test_show_prints_one_line_per_track_for_every_area(self) -> None:
         self.run_script("board.py", "track", "Billing", "FIX-1", "--title", "Invoice rounding", "--pr", "example/billing#4", "--note", "waiting on CI")
@@ -338,8 +338,8 @@ print(json.dumps(answer))
         shown = self.run_script("board.py", "show")
         one_area = self.run_script("board.py", "show", "Billing")
 
-        self.assertEqual(shown.stdout, "Billing\n  FIX-1 | Invoice rounding | example/billing#4 | waiting on CI\nReports\n  Spike - exports | Export research\n")
-        self.assertEqual(one_area.stdout, "Billing\n  FIX-1 | Invoice rounding | example/billing#4 | waiting on CI\n")
+        self.assertEqual(shown.stdout, "Billing\n  FIX-1 | Invoice rounding | example/billing#4 | next: waiting on CI\nReports\n  Spike - exports | Export research\n")
+        self.assertEqual(one_area.stdout, "Billing\n  FIX-1 | Invoice rounding | example/billing#4 | next: waiting on CI\n")
 
     def test_an_area_is_found_whatever_its_case_or_spacing(self) -> None:
         self.run_script("board.py", "track", "billing", "FIX-1", "--title", "Invoice rounding")
@@ -1065,6 +1065,9 @@ print(json.dumps(answer))
     def test_cleanup_leaves_an_open_mistake_on_the_board(self) -> None:
         self.run_script("mistakes.py", "record", "Billing", "FIX-8", "assumed the old fee rate")
         self.run_script("board.py", "track", "Billing", "FIX-8 check", "--pr", "example/billing#9")
+        board = self.board()
+        board["tracks"][0].update(note="Next: a check that catches it", next="")
+        self.board_path().write_text(json.dumps(board))
         self.write_scenario({"sessions": [], "windows": {}, "status": {}, "pull_requests": {"example/billing#9": {"state": "MERGED", "headRefOid": "1"}}})
 
         self.run_script("cleanup.py", "clean", "Billing")
@@ -1854,9 +1857,9 @@ print(json.dumps(answer))
         self.write_scenario(scenario)
         self.run_script("board.py", "track", "Billing", "FIX-1", "--title", "Invoice rounding", "--pr", "example/billing#4")
         self.run_script("board.py", "report", "Billing", "FIX-1", "done", "tests pass")
-        self.run_script("board.py", "track", "Billing", "FIX-2", "--title", "Refund email", "--note", "needs you: pick a provider")
+        self.run_script("board.py", "track", "Billing", "FIX-2", "--title", "Refund email", "--needs", "Pick a refund email provider")
         self.run_script("board.py", "track", "Billing", "Feature", "--title", "Row labels")
-        self.run_script("board.py", "track", "Billing", "FIX-3", "--title", "Card fees", "--note", "queued: waiting for a slot")
+        self.run_script("board.py", "track", "Billing", "FIX-3", "--title", "Card fees", "--done", "rule agreed", "--next", "waiting for a slot")
         stored = self.board()
         stored["windows"].append({"session_id": "session:area", "window_id": "window:gone", "label": "Closed by the user", "folder": "", "track": "", "adopted": True})
         self.board_path().write_text(json.dumps(stored))
@@ -1920,28 +1923,27 @@ print(json.dumps(answer))
 
     def test_the_panel_gives_each_item_one_line_with_what_needs_you_first(self) -> None:
         self.busy_boards_scenario()
-        width = 80
+        width = 100
 
-        frame = subprocess.run([sys.executable, str(self.scripts / "panel.py"), "--once"], env={**self.environment, "COLUMNS": str(width)}, capture_output=True, text=True, check=False)
+        lines = self.panel_at(width)
 
-        self.assertEqual(frame.returncode, 0, frame.stderr)
-        lines = frame.stdout.splitlines()
-        self.assertTrue(lines[1].startswith(" Board  ● 3 need you  ◐ 6 working  – 2 queued"), frame.stdout)
+        self.assertTrue(lines[1].startswith(" Board  ● 3 need you  ◐ 6 working  ○ 1 idle  – 2 queued"), "\n".join(lines))
         self.assertEqual(
-            self.panel_items(lines),
+            self.panel_items(lines)[:8],
             [
-                " ● Bug fix - cart totals                Storefront  failed: tests fail on CI",
-                " ● Search tags - Log a suggested…       Storefront  needs you: new or existing…",
-                " ● Bug fix - review trigger hits the…   Tooling     needs you: throttle policy…",
-                " ◐ Investigation - slow checkout for…   Storefront  you",
-                " ◐ Feature - compact orchestrator…      Tooling     reading panel.py",
-                " ◐ Refactor - links-only images…        If you…     you",
-                " ◐ Chore - rotate deploy keys           Infra",
-                " ◐ Chore - bump runners                 Infra",
+                " ● Bug fix - cart totals               Storefront    needs you: tests fail on CI",
+                " ● Search tags - Log a suggested…      Storefront    needs you: new or existing API key for the…",
+                " ● Bug fix - review trigger hits the…  Tooling       needs you: throttle policy (settle and budget…",
+                " ◐ Investigation - slow checkout for…  Storefront    you",
+                " ◐ Feature - compact orchestrator…     Tooling       reading panel.py",
+                " ◐ Refactor - links-only images…       If you look…  you",
+                " ◐ Chore - rotate deploy keys          Infra",
+                " ◐ Chore - bump runners                Infra",
             ],
-            frame.stdout,
+            "\n".join(lines),
         )
-        self.assertEqual(lines[-6:], ["   +4 more", "", " ✓ 3 finished · ○ 1 of yours idle", " " + "─" * (width - 1), " watching  jira not read yet · 1 PR", ""])
+        self.assertIn(" – Bug fix - search ranking            Storefront    tab closed        waiting for a slot", lines, "\n".join(lines))
+        self.assertEqual(lines[-3:], ["", " ✓ 3 finished · ○ 1 of yours idle · watching jira not read yet", ""])
         self.assertLessEqual(max(len(line) for line in lines), width)
 
     def panel_at(self, width: int) -> list[str]:
@@ -1953,54 +1955,165 @@ print(json.dumps(answer))
     def panel_items(self, lines: list[str]) -> list[str]:
         return [line for line in lines if re.match(r" [●◐○–] \D", line)]
 
-    def test_the_panel_groups_items_under_a_heading_for_each_urgency(self) -> None:
-        self.panel_scenario()
-
-        frame = self.run_script("panel.py", "--once")
-
-        kinds = ["rule" if line.strip() and set(line.strip()) == {"─"} else line.strip().split("  ")[0] for line in frame.stdout.splitlines()]
-        self.assertEqual(
-            kinds,
-            ["", "Board", "rule", "", "needs you", "● Bug fix - rounding", "● Refund email", "", "working", "◐ Feature - row labels", "", "queued", "– Card fees", "", "○ 1 of yours idle", "rule", "watching", ""],
-            frame.stdout,
-        )
-        self.assertTrue(all(line.startswith(" ") for line in frame.stdout.splitlines() if line), frame.stdout)
-
-    def test_the_panel_lines_up_its_columns_and_drops_minor_ones_when_narrow(self) -> None:
-        self.busy_boards_scenario()
-        areas = ("Storefront", "Tooling", "If you…", "Infra")
-
-        wide, narrow = self.panel_at(100), self.panel_at(72)
-
-        for width, lines in ((100, wide), (72, narrow)):
-            items = self.panel_items(lines)
-            self.assertEqual(len({line.index(area) for line in items for area in areas if area in line}), 1, "\n".join(lines))
-            self.assertLessEqual(max(len(line) for line in lines), width, "\n".join(lines))
-        self.assertEqual(len({line.index(" now ") for line in self.panel_items(wide) if " now " in line}), 1, "\n".join(wide))
-        self.assertEqual(sum(" now " in line for line in self.panel_items(wide)), 3, "\n".join(wide))
-        self.assertIn("SHOP-31 #105", "\n".join(wide))
-        self.assertEqual([line for line in self.panel_items(narrow) if " now " in line or "SHOP-31" in line], [], "\n".join(narrow))
-
-    def test_the_panel_cuts_long_areas_titles_and_notes_to_their_columns(self) -> None:
-        self.busy_boards_scenario()
-
-        lines = self.panel_at(100)
-
-        refactor = next(line for line in lines if "Refactor" in line)
-        review = next(line for line in lines if "review trigger" in line)
-        self.assertIn("If you…", refactor, "\n".join(lines))
-        self.assertNotIn("hardening roadmap", refactor)
-        self.assertRegex(refactor, r"Refactor - [^…]*…\s{2,}If you…")
-        self.assertNotIn("wording of the rule", review)
-        self.assertTrue(review.endswith("…"), review)
-
-    def test_the_panel_gives_the_title_the_room_short_notes_leave(self) -> None:
+    def test_the_panel_drops_zero_counts_rules_and_gaps_between_groups(self) -> None:
         self.open_tabs()
         self.write_scenario(self.tabs_scenario(["working"], ["working"]))
 
-        lines = self.panel_at(40)
+        lines = self.panel_at(100)
 
-        self.assertEqual(self.panel_items(lines), [" ◐ Bug fix - invoice rounding", " ◐ Feature - row labels"], "\n".join(lines))
+        self.assertRegex(lines[1], r"^ Board  ◐ 2 working +\d\d:\d\d$")
+        self.assertEqual(len(self.panel_items(lines[3:5])), 2, "\n".join(lines))
+        self.assertNotIn("─", "".join(lines))
+        self.assertNotIn("quiet", "".join(lines))
+
+    def test_the_panel_keeps_its_height_as_tasks_come_and_go(self) -> None:
+        self.write_scenario({"sessions": [], "windows": {}, "status": {}})
+        heights = []
+
+        for number in range(1, 8):
+            heights.append(len(self.panel_at(100)))
+            self.run_script("board.py", "track", "Billing", "FIX-" + str(number), "--now", "rounding")
+
+        self.assertEqual(heights, [12] * 7)
+        self.assertEqual(len(self.panel_at(100)), 16)
+
+    def test_the_board_refuses_progress_too_long_to_skim(self) -> None:
+        refused = self.run_script("board.py", "track", "Billing", "FIX-1", "--now", "rounding every invoice line before the tax")
+        kept = self.run_script("board.py", "track", "Billing", "FIX-1", "--done", "rule agreed", "--now", "rounding lines", "--next", "open the PR", "--needs", "Keep the card fee on refunds?")
+        self.run_script("board.py", "track", "Billing", "FIX-1", "--now", "tests", "--needs", "")
+
+        self.assertEqual(refused.returncode, 2)
+        self.assertIn("argument --now: 42 characters is too long to skim, say it in 32 or fewer", refused.stderr)
+        self.assertEqual(kept.returncode, 0, kept.stderr)
+        self.assertEqual(self.run_script("board.py", "show").stdout, "Billing\n  FIX-1 | done: rule agreed; now: tests; next: open the PR\n")
+
+    def test_a_note_from_before_the_short_fields_still_reads(self) -> None:
+        self.write_scenario({"sessions": [], "windows": {}, "status": {}})
+        notes = {"FIX-1": "Done: rule agreed; Now: rounding; Next: open the PR", "FIX-2": "needs you: pick a provider", "FIX-3": "waiting for a slot on the build machine today"}
+        self.board_path().parent.mkdir(parents=True)
+        self.board_path().write_text(json.dumps({"area": "Billing", "tracks": [{"id": track_id, "note": note} for track_id, note in notes.items()]}))
+        self.run_script("board.py", "track", "Billing", "FIX-1", "--now", "tests")
+
+        shown = self.run_script("board.py", "show")
+
+        self.assertEqual(shown.stdout.splitlines()[1:], ["  FIX-1 | done: rule agreed; now: tests; next: open the PR", "  FIX-2 | needs you: pick a provider", "  FIX-3 | next: waiting for a slot on the build…"])
+
+    def test_the_panel_lines_up_its_columns_and_drops_minor_ones_when_narrow(self) -> None:
+        self.busy_boards_scenario()
+        areas = ("Storefront", "Tooling", "If you look…", "Infra")
+
+        wide, medium, narrow = self.panel_at(140), self.panel_at(100), self.panel_at(80)
+
+        for width, lines in ((140, wide), (100, medium), (80, narrow)):
+            starts = {line.index(area) for line in self.panel_items(lines) for area in areas if area in line}
+            self.assertEqual(len(starts), 0 if width == 80 else 1, "\n".join(lines))
+            self.assertLessEqual(max(len(line) for line in lines), width, "\n".join(lines))
+
+        self.assertIn("SHOP-31 #105", "\n".join(wide))
+        self.assertNotIn("SHOP-31", "\n".join(medium))
+        self.assertEqual([lines[2].split() for lines in (wide, medium, narrow)], [["now", "next"]] * 3)
+
+    def noted(self, *notes: str) -> dict[str, str]:
+        self.run_script("board.py", "drop", "Billing", "FIX-1")
+
+        for note in notes:
+            written = self.run_script("board.py", "track", "Billing", "FIX-1", "--note", note)
+            self.assertEqual(written.returncode, 0, written.stderr)
+
+        track = self.board()["tracks"][0]
+
+        return {name: track[name] for name in ("done", "now", "next", "needs") if track.get(name)}
+
+    def test_a_note_says_everything_about_its_track(self) -> None:
+        cases = {
+            ("needs you: pick a provider", "Done: provider picked; Now: rounding; Next: open the PR"): {"done": "provider picked", "now": "rounding", "next": "open the PR"},
+            ("Done: a; Now: b; Next: c", "Now: d"): {"now": "d"},
+            ("Done: rule agreed; Now: waiting; Needs you: keep the fee on refunds?",): {"done": "rule agreed", "now": "waiting", "needs": "keep the fee on refunds?"},
+            ("Next: rerun import; then open PR",): {"next": "rerun import; then open PR"},
+            ("needs your call on the fee",): {"next": "needs your call on the fee"},
+            ("Blocked on CI. Done: a; Now: b; Next: c",): {"done": "a", "now": "Blocked on CI; b", "next": "c"},
+            ("Tests pass. Next: open the PR",): {"now": "Tests pass", "next": "open the PR"},
+        }
+
+        for notes, expected in cases.items():
+            with self.subTest(notes=notes):
+                self.assertEqual(self.noted(*notes), expected)
+
+    def test_a_decision_is_never_cut_short_where_it_is_kept(self) -> None:
+        decision = "either delete the 412 orphaned invoices from the old importer, or keep them and hide them; deleting cannot be undone"
+        self.run_script("board.py", "track", "Billing", "FIX-1", "--title", "Fees")
+
+        refused = self.run_script("board.py", "track", "Billing", "FIX-1", "--note", "needs you: " + decision)
+        board = self.board()
+        board["tracks"][0]["note"] = "needs you: " + decision
+        self.board_path().write_text(json.dumps(board))
+        self.run_script("board.py", "track", "Billing", "FIX-1", "--done", "importer read")
+
+        self.assertEqual(refused.returncode, 2)
+        self.assertIn("characters is too long to skim", refused.stderr)
+        self.assertEqual(self.board()["tracks"][0]["needs"], decision)
+
+    def test_newer_progress_replaces_an_older_report(self) -> None:
+        self.write_scenario({"sessions": [], "windows": {}, "status": {}})
+
+        for outcome, line in (("blocked", "Which provider should it use?"), ("done", "first pass green")):
+            with self.subTest(outcome=outcome):
+                self.run_script("board.py", "track", "Billing", "FIX-1", "--title", "Rounding", "--done", "fees read")
+                self.run_script("board.py", "report", "Billing", "FIX-1", outcome, line)
+                reported = "\n".join(self.panel_at(120))
+                self.run_script("board.py", "track", "Billing", "FIX-1", "--done", "provider picked", "--now", "wiring it")
+                after = "\n".join(self.panel_at(120))
+
+                self.assertIn(line if outcome == "blocked" else "1 finished", reported)
+                self.assertNotIn("need", after)
+                self.assertRegex(after, "Rounding .*provider picked +wiring it")
+
+    def test_a_question_about_reported_work_leaves_the_report_standing(self) -> None:
+        self.write_scenario({"sessions": [], "windows": {}, "status": {}})
+        self.run_script("board.py", "track", "Billing", "FIX-1", "--title", "Rounding")
+        shown = []
+
+        for outcome in ("done", "blocked"):
+            self.run_script("board.py", "report", "Billing", "FIX-1", outcome, "tests pass")
+
+            for needs in ("Mark it Ready?", ""):
+                self.run_script("board.py", "track", "Billing", "FIX-1", "--needs", needs)
+                shown.append("\n".join(self.panel_at(120)))
+
+                if outcome == "blocked" and needs:
+                    page = pathlib.Path(self.run_script("brief.py").stdout.splitlines()[0]).read_text()
+
+        asked, answered, blocked, unblocked = shown
+        self.assertIn("needs you: Mark it Ready?", asked)
+        self.assertIn("1 finished", answered)
+        self.assertIn("needs you: Mark it Ready?", blocked)
+        self.assertNotIn("need", unblocked)
+        self.assertIn("<h2>Waiting on you (1)</h2>", page)
+
+    def test_the_panel_never_shrinks_while_its_rows_still_fit(self) -> None:
+        code = "import itertools, panel; print(*itertools.accumulate((8, 4, 8, 12), lambda slots, rows: panel.steady_slots(rows, slots), initial=6))"
+
+        sizes = subprocess.run([sys.executable, "-c", code], cwd=self.scripts, env=self.environment, capture_output=True, text=True, check=True).stdout
+
+        self.assertEqual(sizes, "6 11 11 11 15\n")
+
+    def test_the_panel_keeps_its_headings_over_short_texts_and_inside_the_pane(self) -> None:
+        self.write_scenario({"sessions": [], "windows": {}, "status": {}})
+        self.run_script("board.py", "track", "Billing", "FIX-1", "--title", "Rounding", "--done", "CI", "--now", "QA", "--next", "PR")
+
+        for width in range(30, 110, 7):
+            lines = self.panel_at(width)
+            self.assertLessEqual(max(len(line) for line in lines), width, "\n".join(lines))
+
+        self.assertEqual([lines[2].index(name) for name in ("done", "now", "next")], [lines[3].index(text) for text in ("CI", "QA", "PR")], "\n".join(lines))
+
+    def test_the_panel_shows_done_now_and_next_under_their_names(self) -> None:
+        self.write_scenario({"sessions": [], "windows": {}, "status": {}})
+        self.run_script("board.py", "track", "Billing", "FIX-1", "--title", "Rounding", "--done", "rule agreed", "--now", "rounding lines", "--next", "open the PR")
+
+        lines = self.panel_at(100)
+
+        self.assertEqual([lines[2].index(name) for name in ("done", "now", "next")], [lines[3].index(text) for text in ("rule agreed", "rounding lines", "open the PR")], "\n".join(lines))
 
     def test_the_panel_says_what_the_users_own_blocked_tab_waits_on(self) -> None:
         self.open_tabs()
@@ -2012,7 +2125,7 @@ print(json.dumps(answer))
 
         frame = self.run_script("panel.py", "--once")
 
-        self.assertEqual(self.panel_items(frame.stdout.splitlines())[0], " ● My spike                    Billing         Allow edit to config.py?", frame.stdout)
+        self.assertEqual(self.panel_items(frame.stdout.splitlines())[0], " ● My spike                    Billing         needs you: Allow edit to config.py?", frame.stdout)
 
     def test_the_panel_lists_a_tracked_tab_that_closed_without_reporting(self) -> None:
         self.open_tabs()
@@ -2023,7 +2136,7 @@ print(json.dumps(answer))
 
         frame = self.run_script("panel.py", "--once")
 
-        self.assertTrue(frame.stdout.splitlines()[1].startswith(" Board  ● 0 need you  ◐ 1 working  – 0 queued"), frame.stdout)
+        self.assertTrue(frame.stdout.splitlines()[1].startswith(" Board  ◐ 1 working  ○ 1 idle"), frame.stdout)
         self.assertIn(" – Invoice rounding      Billing  FIX-1  now  tab closed", frame.stdout.splitlines(), frame.stdout)
 
     def test_the_panel_keeps_every_line_within_a_narrow_coloured_pane(self) -> None:
@@ -2132,27 +2245,20 @@ print(json.dumps(answer))
 
         self.assertEqual(frame.returncode, 0, frame.stderr)
         lines = frame.stdout.splitlines()
-        rule = " " + "─" * (max(len(line) for line in lines[3:]) - 1)
         self.assertTrue(lines[1].startswith(" Board  ● 2 need you  ◐ 1 working  – 1 queued  "), frame.stdout)
         self.assertEqual(
             [lines[0], *lines[2:]],
             [
                 "",
-                rule,
-                "",
-                " needs you",
-                " ● Bug fix - rounding    Billing  FIX-1 #4  now  done: tests pass",
-                " ● Refund email          Billing  FIX-2     now  needs you: pick a provider",
-                "",
-                " working",
+                "                                                 done         next",
+                " ● Bug fix - rounding    Billing  FIX-1 #4  now  needs you: blocked",
+                " ● Refund email          Billing  FIX-2     now  needs you: Pick a refund email provider",
                 " ◐ Feature - row labels  Billing            now",
+                " – Card fees             Billing  FIX-3     now  rule agreed  waiting for a slot",
                 "",
-                " queued",
-                " – Card fees             Billing  FIX-3     now  queued: waiting for a slot",
+                "",
                 "",
                 " ○ 1 of yours idle",
-                rule,
-                " watching  1 PR",
                 "",
             ],
             frame.stdout,
@@ -2183,7 +2289,7 @@ print(json.dumps(answer))
 
         self.assertEqual(
             self.panel_items(frame.stdout.splitlines()),
-            [" ● Bug fix - rounding    done: tests pass", " ● Refund email          needs you: pick a…", " ◐ Feature - row labels", " – Card fees             queued: waiting for a…"],
+            [" ● Bug fix - rounding    needs you: blocked", " ● Refund email          needs you: Pick a refund…", " ◐ Feature - row labels", " – Card fees"],
             frame.stdout,
         )
 
@@ -2197,8 +2303,7 @@ print(json.dumps(answer))
         frame = self.run_script("panel.py", "--once")
 
         lines = frame.stdout.splitlines()
-        self.assertEqual([index for index, line in enumerate(lines[1:], 1) if not line and not lines[index - 1]], [], frame.stdout)
-        self.assertEqual(lines[-3:], [lines[2], " watching  jira 2m ago · github not read yet · production just now · chat not read yet · 1 PR", ""])
+        self.assertEqual(lines[-2:], [" ○ 1 of yours idle · watching jira 2m ago, github not read yet, production just now, chat not read yet", ""])
 
     def test_the_panel_fits_its_pane_and_stops_cleanly(self) -> None:
         self.open_tabs()
@@ -2211,7 +2316,7 @@ print(json.dumps(answer))
         drawing.terminate()
         _, errors = drawing.communicate(timeout=10)
 
-        self.assertEqual(max(len(line) for line in frame.stdout.splitlines()), 20, frame.stdout)
+        self.assertLessEqual(max(len(line) for line in frame.stdout.splitlines()), 20, frame.stdout)
         self.assertEqual((drawing.returncode, errors), (0, ""))
 
     def test_the_panel_redraws_at_once_when_its_pane_is_resized(self) -> None:
@@ -2244,8 +2349,7 @@ print(json.dumps(answer))
         _, errors = drawing.communicate(timeout=10)
 
         self.assertEqual(drawing.returncode, 0, errors)
-        self.assertIn(" \033[2mneeds you\033[0m\r\n \033[31m●\033[0m Bug fix - invoice rounding  \033[2mBilling\033[0m  \033[2mFIX-1\033[0m  \033[2mblocked\033[0m\r\n", frame)
-        self.assertIn(" \033[2m" + "─" * 99 + "\033[0m\r\n", frame)
+        self.assertIn(" \033[31m●\033[0m Bug fix - invoice rounding  \033[2mBilling\033[0m  \033[2mFIX-1\033[0m  \033[1m\033[31mneeds you: blocked\033[0m\r\n", frame)
 
     def test_the_panel_shows_a_tabs_ticket_before_its_track_is_recorded(self) -> None:
         self.open_tabs()
@@ -2267,8 +2371,8 @@ print(json.dumps(answer))
         _, errors = drawing.communicate(timeout=10)
 
         self.assertEqual(drawing.returncode, 0, errors)
-        self.assertIn(" \033[31m●\033[0m Bug fix - invoice rounding  \033[2mBilling\033[0m  \033[2mFIX-1\033[0m  \033[2mblocked\033[0m", frame)
-        self.assertLessEqual(max(len(re.sub(r"\033\[[0-9;]*m", "", line)) for line in frame.splitlines()), len(" ● Bug fix - invoice rounding  Billing  FIX-1  blocked"), frame)
+        self.assertIn(" \033[31m●\033[0m Bug fix - invoice rounding  \033[2mBilling\033[0m  \033[2mFIX-1\033[0m  \033[1m\033[31mneeds you: blocked\033[0m", frame)
+        self.assertLessEqual(max(len(re.sub(r"\033\[[0-9;]*m", "", line)) for line in frame.splitlines()), len(" ● Bug fix - invoice rounding  Billing  FIX-1  needs you: blocked"), frame)
 
     def test_the_panel_leaves_colour_out_under_no_color(self) -> None:
         self.open_tabs()
@@ -2280,11 +2384,11 @@ print(json.dumps(answer))
         frame = self.read_terminal(reader)
         drawing.communicate(timeout=10)
 
-        self.assertIn(" ● Bug fix - invoice rounding  Billing  FIX-1  blocked\r\n", frame)
+        self.assertIn(" ● Bug fix - invoice rounding  Billing  FIX-1  needs you: blocked\r\n", frame)
         self.assertNotIn("\033[", frame)
 
-    def test_the_panel_shrinks_its_pane_to_what_it_shows(self) -> None:
-        wanted = {"direction": "vertical", "before_block_id": "block:self", "after_block_id": "block:panel", "ratio": 0.722}
+    def test_the_panel_sizes_its_pane_to_its_steady_height(self) -> None:
+        wanted = {"direction": "vertical", "before_block_id": "block:self", "after_block_id": "block:panel", "ratio": 0.667}
 
         for unseen, resizes in (([], [wanted]), (["block:panel"], [])):
             with self.subTest(unseen=unseen):
@@ -2673,14 +2777,16 @@ print(json.dumps(answer))
 
         self.assertEqual((held.stdout, confirmed.stdout, again.stdout), ("", "Billing | Bug fix - invoice rounding | closed | FIX-1\n", ""))
 
-    def test_the_quiet_loop_puts_what_it_kept_quiet_on_the_board_pane(self) -> None:
+    def test_what_the_quiet_loop_keeps_quiet_stays_in_its_log_and_off_the_board(self) -> None:
         self.quiet_board()
         self.write_scenario(self.quiet_scenario())
         self.quiet_filter([("sessions", "Billing | FIX-9 - my work | done | user's tab")])
 
         shown = self.run_script("panel.py", "--once")
+        logged = json.loads((self.state / "agents" / "orchestrate" / "quiet-loop" / "log.json").read_text())["lines"]
 
-        self.assertIn("quiet  Billing | FIX-9 - my work | done | user's tab", shown.stdout)
+        self.assertEqual([entry["line"] for entry in logged], ["Billing | FIX-9 - my work | done | user's tab"])
+        self.assertNotIn("user's tab", shown.stdout)
 
     def test_the_quiet_loop_runs_until_its_deadline_and_prints_only_what_needs_someone(self) -> None:
         scenario = self.tabs_scenario(["blocked"], ["working"])

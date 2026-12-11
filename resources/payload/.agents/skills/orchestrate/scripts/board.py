@@ -10,6 +10,7 @@ import pathlib
 import re
 import sys
 import time
+from collections.abc import Callable
 from typing import Any
 
 INSTALL_ROOT_DEPTH = 4
@@ -24,7 +25,7 @@ BOARD_NAME = "board"
 NOT_SLUG = re.compile(r"[^a-z0-9]+")
 PATH_FIELDS = ("worktrees", "scratch")
 LIST_FIELDS = (*PATH_FIELDS, "pull_requests")
-TEXT_FIELDS = ("title", "note")
+PROGRESS_LIMITS = {"done": 32, "now": 32, "next": 32, "needs": 80}
 OUTCOMES = ("done", "blocked", "failed")
 SEPARATOR = " | "
 MISTAKE_FIELD = "is_mistake"
@@ -60,6 +61,13 @@ def free_mistake_id(board: dict[str, Any], track_id: str) -> str:
     return next(candidate for candidate in itertools.chain([first], numbered) if find_track(board, candidate) is None)
 
 
+def answers_report(track: dict[str, Any], said: dict[str, str]) -> bool:
+    outcome = (track.get("result") or {}).get("outcome")
+    has_moved_on = any(text for name, text in said.items() if name != "needs")
+
+    return bool(outcome) and (has_moved_on or (outcome != "done" and said.get("needs") == ""))
+
+
 def merge_track(board: dict[str, Any], area: str, track_id: str, fields: dict[str, Any]) -> None:
     board.setdefault("area", area)
     track = find_track(board, track_id)
@@ -71,7 +79,14 @@ def merge_track(board: dict[str, Any], area: str, track_id: str, fields: dict[st
     for name in LIST_FIELDS:
         track[name] = list(dict.fromkeys(track.get(name, []) + fields[name]))
 
-    track.update({name: fields[name] for name in TEXT_FIELDS if fields[name]})
+    said = {name: fields[name] for name in PROGRESS_LIMITS if fields.get(name) is not None}
+
+    if said:
+        track.update({**progress(track), **said})
+        track.pop("note", None)
+        track.update({"result": {**track["result"], "is_answered": True}} if answers_report(track, said) else {})
+
+    track.update({"title": fields["title"]} if fields["title"] else {})
     track["updated_at"] = time.strftime("%Y-%m-%dT%H:%M:%S%z")
 
 
@@ -86,12 +101,60 @@ def remove_track(board: dict[str, Any], track_id: str) -> bool:
     return True
 
 
+def cut(text: str, limit: int) -> str:
+    ellipsis = "…"
+    trailing = " ,;:·-("
+
+    if len(text) <= limit:
+        return text
+
+    if limit < 1:
+        return ""
+
+    kept = text[: limit - 1]
+    space = kept.rfind(" ")
+    words = kept if text[limit - 1] == " " or space < len(kept) // 2 else kept[:space]
+
+    return words.rstrip(trailing) + ellipsis
+
+
+def from_note(note: str) -> dict[str, str]:
+    label = re.compile(r"(?:^|(?<=[;.\n]))\s*(done|now|next|needs you)(?::\s*|(?<=you)\s+)", re.IGNORECASE)
+    unlabelled, *labelled = label.split(note)
+    parts = {name.lower().removesuffix(" you"): text for name, text in zip(labelled[::2], labelled[1::2])}
+    spare = ("now", "done", "next") if parts else ("next",)
+    unnamed = next((name for name in spare if name not in parts), spare[0])
+    leading = re.sub(r"^queued:\s*", "", unlabelled).strip(" .;")
+    parts[unnamed] = "; ".join(text for text in (leading, parts.get(unnamed, "")) if text)
+    said = {name: " ".join(parts.get(name, "").split()).strip(" ;") for name in PROGRESS_LIMITS}
+
+    return {name: (text if name == "needs" else cut(text.rstrip("."), PROGRESS_LIMITS[name])) for name, text in said.items()}
+
+
+def progress(track: dict[str, Any]) -> dict[str, str]:
+    stored = {name: track.get(name, "") for name in PROGRESS_LIMITS}
+
+    return stored if any(stored.values()) or not track.get("note") else {**stored, **from_note(track["note"])}
+
+
+def latest_report(track: dict[str, Any]) -> dict[str, Any]:
+    result = track.get("result") or {}
+
+    return {} if result.get("is_answered") else result
+
+
+def progress_text(track: dict[str, Any]) -> str:
+    labels = {"needs": "needs you"}
+
+    return "; ".join(labels.get(name, name) + ": " + text for name, text in progress(track).items() if text)
+
+
 def result_text(result: dict[str, Any]) -> str:
     return result["outcome"] + ": " + result["line"] if result else ""
 
 
 def track_line(track: dict[str, Any]) -> str:
-    parts = [track["id"], track.get("title", ""), ", ".join(track.get("pull_requests", [])), track.get("note", ""), result_text(track.get("result") or {})]
+    parts = [track["id"], track.get("title", ""), ", ".join(track.get("pull_requests", [])), progress_text(track), result_text(track.get("result") or {})]
 
     return "  " + SEPARATOR.join(part for part in parts if part)
 
@@ -122,8 +185,9 @@ def show(area: str) -> int:
 
 
 def track_command(options: argparse.Namespace) -> int:
-    fields = {name: getattr(options, name) for name in (*LIST_FIELDS, *TEXT_FIELDS)}
+    fields = {name: getattr(options, name) for name in (*LIST_FIELDS, "title", *PROGRESS_LIMITS)}
     fields.update({name: [os.path.realpath(path) for path in fields[name]] for name in PATH_FIELDS})
+    fields.update(from_note(options.note) if options.note else {})
     store(options.area).update(lambda board: merge_track(board, options.area, options.track, fields))
 
     return 0
@@ -178,6 +242,24 @@ def area_name(area: str) -> str:
     return area
 
 
+def few_words(limit: int) -> Callable[[str], str]:
+    def check(text: str) -> str:
+        words = " ".join(text.split())
+
+        if len(words) > limit:
+            raise argparse.ArgumentTypeError(str(len(words)) + " characters is too long to skim, say it in " + str(limit) + " or fewer")
+
+        return words
+
+    return check
+
+
+def short_note(note: str) -> str:
+    few_words(PROGRESS_LIMITS["needs"])(from_note(note)["needs"])
+
+    return note
+
+
 def parser() -> argparse.ArgumentParser:
     commands = argparse.ArgumentParser(description="Keep the orchestrator's per-area boards.")
     subcommands = commands.add_subparsers(dest="command", required=True)
@@ -185,7 +267,11 @@ def parser() -> argparse.ArgumentParser:
     track.add_argument("area", type=area_name)
     track.add_argument("track")
     track.add_argument("--title", default="")
-    track.add_argument("--note", default="")
+    track.add_argument("--done", type=few_words(PROGRESS_LIMITS["done"]), help="what is finished, in a few words")
+    track.add_argument("--now", type=few_words(PROGRESS_LIMITS["now"]), help="what is happening, in a few words")
+    track.add_argument("--next", type=few_words(PROGRESS_LIMITS["next"]), help="what comes after, in a few words")
+    track.add_argument("--needs", type=few_words(PROGRESS_LIMITS["needs"]), help="the decision only the user can make; pass '' once they made it")
+    track.add_argument("--note", type=short_note, default="", help=argparse.SUPPRESS)
     track.add_argument("--worktree", dest="worktrees", action="append", default=[])
     track.add_argument("--scratch", action="append", default=[])
     track.add_argument("--pr", dest="pull_requests", action="append", default=[])
