@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import contextlib
+import ctypes
 import fcntl
 import fnmatch
 import json
@@ -36,6 +37,10 @@ JOB_ID_LENGTH = 8
 SET_ARGUMENT_COUNT = 3
 USAGE_STATUS = 2
 SEPARATOR = " - "
+NAME_OPTIONS = ("-n", "--name")
+NAME_ASSIGNMENT = "--name="
+KERN_PROCARGS2 = (1, 49)
+ARGUMENT_COUNT_BYTES = 4
 TICKET_KEY = re.compile(r"[A-Z][A-Z0-9]+-[0-9]+")
 CAPITAL = re.compile(r"[A-Z]")
 SLUG = re.compile(r"[a-z0-9]+(-[a-z0-9]+)+")
@@ -200,7 +205,58 @@ def load_job(session_id: str) -> dict[str, Any]:
 
 
 def named_by_user(session_id: str, transcript_path: str) -> bool:
-    return load_job(session_id).get("nameSource") == "user" or bool(custom_titles(transcript_path))
+    return load_job(session_id).get("nameSource") == "user" or bool(custom_titles(transcript_path)) or bool(launch_name())
+
+
+def process_arguments(pid: int) -> list[str]:
+    command_line = pathlib.Path("/proc") / str(pid) / "cmdline"
+
+    if command_line.is_file():
+        return command_line.read_bytes().decode(errors="replace").split("\0")[:-1]
+
+    try:
+        sysctl = ctypes.CDLL(None).sysctl
+        query = (ctypes.c_int * len(KERN_PROCARGS2 + (pid,)))(*KERN_PROCARGS2, pid)
+        size = ctypes.c_size_t(0)
+        found = sysctl(query, len(query), None, ctypes.byref(size), None, 0) == 0
+        buffer = ctypes.create_string_buffer(size.value)
+        found = found and sysctl(query, len(query), buffer, ctypes.byref(size), None, 0) == 0
+    except (OSError, AttributeError):
+        return []
+
+    if not found:
+        return []
+
+    count = int.from_bytes(buffer.raw[:ARGUMENT_COUNT_BYTES], sys.byteorder)
+    _, _, after_executable = buffer.raw[ARGUMENT_COUNT_BYTES:size.value].partition(b"\0")
+    words = [word for word in after_executable.split(b"\0") if word]
+
+    return [word.decode(errors="replace") for word in words[:count]]
+
+
+def launch_name() -> str:
+    arguments = process_arguments(owner_pid())
+
+    for index, argument in enumerate(arguments[1:], start=1):
+        if argument in NAME_OPTIONS and index + 1 < len(arguments):
+            return arguments[index + 1].strip()
+
+        if argument.startswith(NAME_ASSIGNMENT):
+            return argument.removeprefix(NAME_ASSIGNMENT).strip()
+
+    return ""
+
+
+def label_launch_tab(session_id: str) -> None:
+    name = launch_name()
+
+    if not name or not os.environ.get("REX_BLOCK") or not shutil.which("rex") or not terminal_owner(session_id):
+        return
+
+    rex_window = str(rex_location().get("window_id") or "")
+
+    if rex_window:
+        run_rex("window", "rename", rex_window, name)
 
 
 def ask(session_id: str, area: str) -> str:
@@ -279,6 +335,7 @@ def on_start(hook_event: dict[str, Any]) -> None:
         return
 
     claim_terminal(session_id)
+    label_launch_tab(session_id)
     transcript_path = str(hook_event.get("transcript_path") or "")
     directory = event.working_directory(hook_event)
 
