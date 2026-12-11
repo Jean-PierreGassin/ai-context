@@ -1999,18 +1999,87 @@ print(json.dumps(answer))
         self.busy_boards_scenario()
         areas = ("Storefront", "Tooling", "If you look…", "Infra")
 
-        wide, narrow, slim = self.panel_at(120), self.panel_at(80), self.panel_at(36)
+        wide, medium, narrow = self.panel_at(140), self.panel_at(100), self.panel_at(80)
 
-        for width, lines in ((120, wide), (80, narrow)):
-            items = self.panel_items(lines)
-            self.assertEqual(len({line.index(area) for line in items for area in areas if area in line}), 1, "\n".join(lines))
+        for width, lines in ((140, wide), (100, medium), (80, narrow)):
+            starts = {line.index(area) for line in self.panel_items(lines) for area in areas if area in line}
+            self.assertEqual(len(starts), 0 if width == 80 else 1, "\n".join(lines))
             self.assertLessEqual(max(len(line) for line in lines), width, "\n".join(lines))
 
         self.assertIn("SHOP-31 #105", "\n".join(wide))
-        self.assertEqual(wide[2].split(), ["now", "next"])
-        self.assertEqual(narrow[2].split(), ["now"])
-        self.assertNotIn("SHOP-31", "\n".join(narrow))
-        self.assertEqual([area for area in areas if area in "\n".join(slim)], [], "\n".join(slim))
+        self.assertNotIn("SHOP-31", "\n".join(medium))
+        self.assertEqual([lines[2].split() for lines in (wide, medium, narrow)], [["now", "next"]] * 3)
+
+    def noted(self, *notes: str) -> dict[str, str]:
+        self.run_script("board.py", "drop", "Billing", "FIX-1")
+
+        for note in notes:
+            written = self.run_script("board.py", "track", "Billing", "FIX-1", "--note", note)
+            self.assertEqual(written.returncode, 0, written.stderr)
+
+        track = self.board()["tracks"][0]
+
+        return {name: track[name] for name in ("done", "now", "next", "needs") if track.get(name)}
+
+    def test_a_note_says_everything_about_its_track(self) -> None:
+        cases = {
+            ("needs you: pick a provider", "Done: provider picked; Now: rounding; Next: open the PR"): {"done": "provider picked", "now": "rounding", "next": "open the PR"},
+            ("Done: a; Now: b; Next: c", "Now: d"): {"now": "d"},
+            ("Done: rule agreed; Now: waiting; Needs you: keep the fee on refunds?",): {"done": "rule agreed", "now": "waiting", "needs": "keep the fee on refunds?"},
+            ("Next: rerun import; then open PR",): {"next": "rerun import; then open PR"},
+            ("needs your call on the fee",): {"next": "needs your call on the fee"},
+            ("Tests pass. Next: open the PR",): {"now": "Tests pass", "next": "open the PR"},
+        }
+
+        for notes, expected in cases.items():
+            with self.subTest(notes=notes):
+                self.assertEqual(self.noted(*notes), expected)
+
+    def test_a_decision_is_never_cut_short_where_it_is_kept(self) -> None:
+        decision = "either delete the 412 orphaned invoices from the old importer, or keep them and hide them; deleting cannot be undone"
+        self.run_script("board.py", "track", "Billing", "FIX-1", "--title", "Fees")
+
+        refused = self.run_script("board.py", "track", "Billing", "FIX-1", "--note", "needs you: " + decision)
+        board = self.board()
+        board["tracks"][0]["note"] = "needs you: " + decision
+        self.board_path().write_text(json.dumps(board))
+        self.run_script("board.py", "track", "Billing", "FIX-1", "--done", "importer read")
+
+        self.assertEqual(refused.returncode, 2)
+        self.assertIn("characters is too long to skim", refused.stderr)
+        self.assertEqual(self.board()["tracks"][0]["needs"], decision)
+
+    def test_newer_progress_replaces_an_older_report(self) -> None:
+        self.write_scenario({"sessions": [], "windows": {}, "status": {}})
+
+        for outcome, line in (("blocked", "Which provider should it use?"), ("done", "first pass green")):
+            with self.subTest(outcome=outcome):
+                self.run_script("board.py", "track", "Billing", "FIX-1", "--title", "Rounding", "--done", "fees read")
+                self.run_script("board.py", "report", "Billing", "FIX-1", outcome, line)
+                reported = "\n".join(self.panel_at(120))
+                self.run_script("board.py", "track", "Billing", "FIX-1", "--done", "provider picked", "--now", "wiring it")
+                after = "\n".join(self.panel_at(120))
+
+                self.assertIn(line if outcome == "blocked" else "1 finished", reported)
+                self.assertNotIn("need", after)
+                self.assertRegex(after, "Rounding .*provider picked +wiring it")
+
+    def test_the_panel_never_shrinks_while_its_rows_still_fit(self) -> None:
+        code = "import itertools, panel; print(*itertools.accumulate((8, 4, 8, 12), lambda slots, rows: panel.steady_slots(rows, slots), initial=6))"
+
+        sizes = subprocess.run([sys.executable, "-c", code], cwd=self.scripts, env=self.environment, capture_output=True, text=True, check=True).stdout
+
+        self.assertEqual(sizes, "6 11 11 11 15\n")
+
+    def test_the_panel_keeps_its_headings_over_short_texts_and_inside_the_pane(self) -> None:
+        self.write_scenario({"sessions": [], "windows": {}, "status": {}})
+        self.run_script("board.py", "track", "Billing", "FIX-1", "--title", "Rounding", "--done", "CI", "--now", "QA", "--next", "PR")
+
+        for width in range(30, 110, 7):
+            lines = self.panel_at(width)
+            self.assertLessEqual(max(len(line) for line in lines), width, "\n".join(lines))
+
+        self.assertEqual([lines[2].index(name) for name in ("done", "now", "next")], [lines[3].index(text) for text in ("CI", "QA", "PR")], "\n".join(lines))
 
     def test_the_panel_shows_done_now_and_next_under_their_names(self) -> None:
         self.write_scenario({"sessions": [], "windows": {}, "status": {}})

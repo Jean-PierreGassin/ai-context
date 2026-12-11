@@ -77,6 +77,7 @@ def merge_track(board: dict[str, Any], area: str, track_id: str, fields: dict[st
     if said:
         track.update({**progress(track), **said})
         track.pop("note", None)
+        track.update({"result": {**track["result"], "is_answered": True}} if track.get("result") else {})
 
     track.update({"title": fields["title"]} if fields["title"] else {})
     track["updated_at"] = time.strftime("%Y-%m-%dT%H:%M:%S%z")
@@ -111,17 +112,26 @@ def cut(text: str, limit: int) -> str:
 
 
 def from_note(note: str) -> dict[str, str]:
-    needs = re.match(r"needs you:?\s*(.+)", note, re.IGNORECASE | re.DOTALL)
-    parts = {name.lower(): text.strip() for name, text in re.findall(r"\b(done|now|next):\s*([^;]+)", note, re.IGNORECASE)}
-    found = {"needs": needs[1]} if needs else parts or {"next": re.sub(r"^queued:\s*", "", note)}
+    label = re.compile(r"(?:^|(?<=[;.\n]))\s*(done|now|next|needs you)(?::\s*|(?<=you)\s+)", re.IGNORECASE)
+    unlabelled, *labelled = label.split(note)
+    parts = {name.lower().removesuffix(" you"): text for name, text in zip(labelled[::2], labelled[1::2])}
+    spare = ("now", "done", "next") if parts else ("next",)
+    parts.setdefault(next((name for name in spare if name not in parts), spare[-1]), re.sub(r"^queued:\s*", "", unlabelled))
+    said = {name: " ".join(parts.get(name, "").split()).strip(" ;") for name in PROGRESS_LIMITS}
 
-    return {name: cut(" ".join(text.split()), PROGRESS_LIMITS[name]) for name, text in found.items()}
+    return {name: (text if name == "needs" else cut(text.rstrip("."), PROGRESS_LIMITS[name])) for name, text in said.items()}
 
 
 def progress(track: dict[str, Any]) -> dict[str, str]:
     stored = {name: track.get(name, "") for name in PROGRESS_LIMITS}
 
     return stored if any(stored.values()) or not track.get("note") else {**stored, **from_note(track["note"])}
+
+
+def latest_report(track: dict[str, Any]) -> dict[str, Any]:
+    result = track.get("result") or {}
+
+    return {} if result.get("is_answered") else result
 
 
 def progress_text(track: dict[str, Any]) -> str:
@@ -235,6 +245,12 @@ def few_words(limit: int) -> Callable[[str], str]:
     return check
 
 
+def short_note(note: str) -> str:
+    few_words(PROGRESS_LIMITS["needs"])(from_note(note)["needs"])
+
+    return note
+
+
 def parser() -> argparse.ArgumentParser:
     commands = argparse.ArgumentParser(description="Keep the orchestrator's per-area boards.")
     subcommands = commands.add_subparsers(dest="command", required=True)
@@ -246,7 +262,7 @@ def parser() -> argparse.ArgumentParser:
     track.add_argument("--now", type=few_words(PROGRESS_LIMITS["now"]), help="what is happening, in a few words")
     track.add_argument("--next", type=few_words(PROGRESS_LIMITS["next"]), help="what comes after, in a few words")
     track.add_argument("--needs", type=few_words(PROGRESS_LIMITS["needs"]), help="the decision only the user can make; pass '' once they made it")
-    track.add_argument("--note", default="", help=argparse.SUPPRESS)
+    track.add_argument("--note", type=short_note, default="", help=argparse.SUPPRESS)
     track.add_argument("--worktree", dest="worktrees", action="append", default=[])
     track.add_argument("--scratch", action="append", default=[])
     track.add_argument("--pr", dest="pull_requests", action="append", default=[])
