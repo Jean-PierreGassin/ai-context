@@ -6,6 +6,8 @@ import pathlib
 import sys
 import tomllib
 
+sys.path.insert(0, str(pathlib.Path(__file__).parent / "home" / "tools"))
+
 from changes import git, merge_base, root_of, try_git
 
 LIMITS = "limits.toml"

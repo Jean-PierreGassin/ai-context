@@ -1,0 +1,76 @@
+from __future__ import annotations
+
+import json
+import pathlib
+import shutil
+import subprocess
+import sys
+import tempfile
+
+ONLY_READS = f'"{sys.executable}" -B "{pathlib.Path(__file__).with_name("read_only.py")}"'
+
+
+def strict_object(properties: dict) -> dict:
+    return {"type": "object", "properties": properties, "required": [*properties], "additionalProperties": False}
+
+
+def run(command: list[str], folder: str, text: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(command, cwd=folder, input=text, capture_output=True, text=True, check=False)
+
+
+def ask_claude(folder: str, text: str, schema: dict, budget: float) -> str:
+    hook = {"matcher": ".*", "hooks": [{"type": "command", "command": ONLY_READS, "onFailure": "block"}]}
+    command = ["claude", "-p", "--no-session-persistence", "--permission-mode", "dontAsk", "--output-format", "json"]
+    command += ["--setting-sources", "user", "--settings", json.dumps({"hooks": {"PreToolUse": [hook]}})]
+    command += ["--json-schema", json.dumps(schema), "--max-budget-usd", str(budget)]
+    result = run(command, folder, text)
+
+    return json.dumps(json.loads(result.stdout).get("structured_output")) if result.returncode == 0 else ""
+
+
+def ask_codex(folder: str, text: str, schema: dict, pictures: list[str]) -> str:
+    hook = f'[{{matcher=".*",hooks=[{{type="command",command={json.dumps(ONLY_READS)}}}]}}]'
+
+    with tempfile.TemporaryDirectory() as scratch:
+        shape, answer = pathlib.Path(scratch, "schema.json"), pathlib.Path(scratch, "answer.json")
+        shape.write_text(json.dumps(schema))
+        command = [
+            "codex",
+            "exec",
+            "--ephemeral",
+            "--skip-git-repo-check",
+            "--cd",
+            scratch,
+            "--sandbox",
+            "workspace-write",
+        ]
+        command += ["-c", "sandbox_workspace_write.network_access=true", "-c", f"hooks.PreToolUse={hook}"]
+        command += [
+            "--dangerously-bypass-hook-trust",
+            "--output-schema",
+            str(shape),
+            "--output-last-message",
+            str(answer),
+        ]
+        command += [word for picture in pictures for word in ("--image", picture)]
+        run([*command, "-"], folder, f"Work in {folder}.\n\n{text}")
+
+        return answer.read_text() if answer.is_file() else ""
+
+
+def ask(folder: str, text: str, schema: dict, pictures: list[str] | None = None, budget: float = 5) -> dict:
+    if shutil.which("claude"):
+        answer = ask_claude(folder, text, schema, budget)
+    elif shutil.which("codex"):
+        answer = ask_codex(folder, text, schema, pictures or [])
+    else:
+        raise SystemExit("Neither claude nor codex is installed here, so nothing was run.")
+
+    return json.loads(answer or "null") or {}
+
+
+def work(folder: str, text: str, budget: float) -> str:
+    claude = ["claude", "-p", "--permission-mode", "auto", "--max-budget-usd", str(budget)]
+    codex = ["codex", "exec", "--sandbox", "workspace-write", "-c", "sandbox_workspace_write.network_access=true", "-"]
+
+    return run(claude if shutil.which("claude") else codex, folder, text).stdout.strip()

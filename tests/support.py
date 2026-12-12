@@ -1,0 +1,69 @@
+from __future__ import annotations
+
+import os
+import pathlib
+import subprocess
+import sys
+import tempfile
+import unittest
+
+TOOLS = pathlib.Path(__file__).parents[1] / "home" / "tools"
+sys.path.insert(0, str(TOOLS))
+
+
+class ToolTest(unittest.TestCase):
+    def setUp(self) -> None:
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = pathlib.Path(folder.name).resolve()
+        self.home = self.folder / "home"
+        self.settings = self.home / ".config" / "agents"
+        self.state = self.home / ".local" / "state" / "agents"
+        self.programs = self.folder / "bin"
+        self.programs.mkdir()
+        self.settings.mkdir(parents=True)
+        kept = {name: value for name, value in os.environ.items() if not name.startswith(("GIT_", "XDG_"))}
+        roles = [f"GIT_{role}" for role in ("AUTHOR", "COMMITTER")]
+        identity = {f"{role}_{key}": "t@example.com" for role in roles for key in ("NAME", "EMAIL")}
+        python = pathlib.Path(sys.executable).parent
+        self.environment = kept | identity | {"HOME": str(self.home), "PATH": f"{self.programs}:{python}:/usr/bin:/bin"}
+        self.repo = self.folder / "thing"
+        self.git("init", "-q", "-b", "main", str(self.repo), at=self.folder)
+        self.commit({"app.txt": "one\n"}, "start")
+        self.git("init", "-q", "--bare", str(self.folder / "owner" / "thing.git"), at=self.folder)
+        self.git("remote", "add", "origin", str(self.folder / "owner" / "thing.git"))
+        self.git("push", "-q", "origin", "main")
+        self.git("remote", "set-head", "origin", "main")
+        self.git("switch", "-q", "-c", "feature")
+
+    def git(self, *arguments: str, at: pathlib.Path | None = None) -> str:
+        command = ["git", "-C", str(at or self.repo), *arguments]
+        done = subprocess.run(command, env=self.environment, capture_output=True, text=True, check=True)
+
+        return done.stdout.strip()
+
+    def write(self, files: dict[str, str], root: pathlib.Path | None = None) -> None:
+        for name, text in files.items():
+            path = (root or self.repo) / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text)
+
+    def commit(self, files: dict[str, str], message: str = "change") -> str:
+        self.write(files)
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", message)
+
+        return self.git("rev-parse", "HEAD")
+
+    def program(self, name: str, body: str) -> None:
+        path = self.programs / name
+        path.write_text(f"#!/bin/sh\n{body}\n")
+        path.chmod(0o755)
+
+    def tool(self, name: str, *arguments: str, text: str = "") -> subprocess.CompletedProcess[str]:
+        script = TOOLS / f"{name}.py" if name != "bloat" else TOOLS.parents[1] / "bloat.py"
+        command = [sys.executable, "-B", str(script), *arguments]
+
+        return subprocess.run(
+            command, cwd=self.repo, env=self.environment, input=text, capture_output=True, text=True, check=False
+        )

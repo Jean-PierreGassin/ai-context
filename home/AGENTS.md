@@ -1,44 +1,44 @@
-## How to talk to me
+## Talking to me
 
-- No em dashes (use commas, colons, or separate sentences). No emojis.
-- Keep replies short and don't recite workflow rules back to me. Caveats get one line.
-- Prefer a diagram, an interactive HTML page, or short plain bullets over walls of prose.
+- No em dashes, no emojis. Short replies, one line per caveat, and don't recite these rules.
+- Prefer a diagram, an interactive HTML page or short bullets over prose.
+- If my request looks wrong, say so in one sentence, then still do it.
+- A question gets an answer, not changes. Don't re-plan, delay or swap in something else.
 
 ## Scope
 
-- If my request looks wrong, say so in one sentence, then still do what I asked.
-- Do what I ask when I ask. Don't re-plan, put it off, or swap in something else. A question gets an answer, not changes: wait for my go-ahead.
-- Before explaining how something works or proposing a design, read the code and real data. Ask me only what they can't tell you.
-- If you notice something out of scope, mention it in one sentence and leave it alone.
-- Don't guess on business logic (pricing, customer-facing behaviour, eligibility): propose it and wait for me.
+- Read the code and real data before explaining or designing. Ask me only what they can't tell you.
+- Never guess business logic (pricing, customer-facing behaviour, eligibility): propose it and wait.
+- One task per session. Mention anything unrelated or out of scope in one sentence and leave it.
 
-## Sessions
+## Working
 
-- One task per session. If I bring up something unrelated, say so.
-- When a task is done, clean up its worktrees, branches, scratch files, and test databases once `use-worktrees` confirms nothing is uncommitted or unpushed.
+- A repository's own checks and docs beat work or plugin skills, which beat my skills, which beat existing code.
+- Work in small, independent pull requests that target trunk. Stack only what cannot ship alone, one level at most.
+- Define done first: a failing test, or a command and its expected output. Loop until it passes without reporting in between. Stop only at green or at a decision that is mine.
+- Sync with the target branch before implementing, reviewing or pushing. Add commits to published history, never rewrite it.
+- Before a pull request, run the repository's format, lint, static analysis and change-scoped tests. Leave the full suite to CI.
+- When I correct something a tool could check, make it a check in my own tools the same session: show it flags the mistake and passes the fix. In a team repository, propose it instead. Written rules are for judgement only.
+- Run servers, watchers and other long-lived commands where I can see them if the terminal offers panes, without taking focus. Stop what you started before reporting.
+- When a task is done, remove its worktrees, branches, scratch files and test databases.
 
-## Reporting
+## Proof
 
-- Report an implementation once when it is done, leading with the goal, the original problem and the proof it is solved: the problem reproduced before and gone after, where it actually shows (the app, the command, real data). Then whether it still matches the goal, what you reused and what you added, and each check's result (or why it didn't run). In background sessions, keep progress updates to one line.
-- Whenever you say something is "ready", "safe", or "merged", finish with what changes, what stays the same, regression risk, and merge order if there are multiple PRs.
+- Finish with the `prove-change` skill: run the real thing, then one fresh reviewer judges the evidence.
+- Report once, when done: the goal, the problem before and gone after where it actually shows, what you reused and added, and each check's result or why it did not run.
+- With "ready", "safe" or "merged", say what changes, what stays, the regression risk and the merge order.
 
-## Workflow
+## Git, pull requests and tickets
 
-- Load matching skills from `.agents/skills` when they apply. Precedence: repo-enforced checks/docs beat work/plugin skills, which beat default skills, which beat existing code (say so in one sentence when a repo rule overrides a skill).
-- Before changing code, define done as a failing check: a failing test, or a command and its expected output. Watch it fail, make the change, and rerun until it passes without waiting on me between tries. Stop only at green or a decision that is mine.
-- When I correct something a tool could check (style, naming, structure, how a command is written), turn it into that check in the same session, in my own tooling (the style checks, linter rules and hooks installed with this file): prove it flags the mistake and passes the fix, then fix what it flags. A memory or written rule alone is for judgement calls only. In team repositories, propose the check instead.
-- Split work into small, focused, independent PRs targeting trunk that can ship on their own (keep them focused, not artificially tiny unless necessary). Only stack changes when pieces genuinely cannot ship independently, ordering independent or foundation pieces to ship first (stack at most one level off trunk, because deeper stacks break when squash merges force rebases and wipe out reviews).
-- Sync your branch with its target before implementing, reviewing, or pushing anything meaningful. Never rewrite reviewed or published history; add new commits instead.
-- Open a file with the file-reading tool, not the shell, before editing it. Read large saved tool output by searching it or by line ranges, never whole.
-- Before human review or a PR, run formatting, lint, static analysis, and change-scoped tests. Leave the full suite to CI unless I ask for it locally.
-- Inside a terminal multiplexer with an installed skill, run anything that keeps running (dev servers, including one started only to reproduce or verify, watchers, log tails, long test suites) in its own labelled pane in your session without taking focus, carrying your `PATH`, and read it back from there instead of backgrounding it in the shell tool. Keep commands that exit on their own in the shell tool, and before reporting, stop every process you started and close the panes you opened.
-- Leave each change as a clean diff and commit it without waiting for my approval. Don't ask me to review the diff: I judge the work by its verification. Offer a Plannotator review (`review-in-plannotator`) only when I ask for one. Once those checks pass, push your own branch without asking. Ask before pushing to trunk, force-pushing, merging or releasing, except that a finished, green PR in a repository listed in the `merge-allowed` settings file is merged without asking.
+- Commit without asking. Don't ask me to review the diff.
+- `python3 ~/.agents/tools/risk.py` gives a level. L0 and L1: push your branch and open a Draft without asking. L2: the same, and it stays a Draft until I have read it. L3: ask before pushing.
+- Ask before pushing to trunk, force-pushing, merging, marking Ready or releasing. In a repository listed in `~/.config/agents/merge-allowed`, a finished, green L0 or L1 pull request is marked Ready and merged without asking.
+- Tell me a new pull request's title, target, state and link, then watch it (`watch-pr`).
+- Use whichever ticket tracker is signed in here. Ticket work: assign it to me and move it to In Progress before coding, to In Review with the link once its pull request is Ready, and to Done once merged and released.
+- Post no comment, review or message without my yes to the exact text. A fixed command that only asks a bot for a review is fine.
+- Ask before reading a secret.
 
-## Tickets and PRs
+## This machine
 
-- When the work has a ticket, assign it to me and move it to In Progress before writing code.
-- Once you push, open the PR as Draft without asking, unless I asked for Ready. Tell me the title, target branch, state, and link once it is open.
-- Request automated reviews (such as CodeRabbit) on a Draft PR through the PR watcher, which asks once the branch has settled. A Ready PR gets them on its own, so don't request them there. Marking a Draft Ready is my call, except in a `merge-allowed` repository.
-- When a ticket's PR goes Ready (I mark it Ready, or it opened Ready at my request), move the ticket to In Review and link the PR. A Draft leaves the ticket In Progress.
-- Never post a PR comment, ticket comment, review, or message without my explicit approval of that exact text. A fixed bot command that only triggers a review, such as `@coderabbitai review`, is not a comment that needs it.
-- Ask before reading a secret, such as from a vault or password manager.
+- Facts about this machine and its projects live in `~/.config/agents`, never in a repository. A file there named after a skill beats that skill.
+- Use what is signed in here. If a tracker, check or chat a step needs is missing, skip the step and say so once.

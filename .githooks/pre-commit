@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-python3 home/tools/bloat.py .
+python3 bloat.py .
 python3 -m unittest discover -s tests -q

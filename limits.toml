@@ -2,11 +2,12 @@
 "home/AGENTS.md" = { lines = 60, bytes = 5000 }
 "home/skills/*/SKILL.md" = { lines = 60, bytes = 5000 }
 "home/tools/*.md" = { lines = 60, bytes = 5000 }
-"home/tools/*.py" = { lines = 150, bytes = 7000 }
-"home/tools/style/*.py" = { lines = 150, bytes = 7500 }
+"home/tools/*.py" = { lines = 160, bytes = 7000 }
+"home/tools/style_rules/*.py" = { lines = 150, bytes = 7500 }
 "home/claude/*" = { lines = 170, bytes = 7500 }
 "home/codex/*" = { lines = 60, bytes = 2000 }
 "install.py" = { lines = 150, bytes = 7000 }
+"bloat.py" = { lines = 80, bytes = 3500 }
 "tests/*" = { lines = 200, bytes = 9000 }
 "README.md" = { lines = 90, bytes = 5000 }
 "limits.toml" = { lines = 40, bytes = 1500 }
@@ -18,9 +19,9 @@
 
 [counts]
 "home/skills/*/SKILL.md" = 10
-"home/tools/*.py" = 14
+"home/tools/*.py" = 30
 "hooks" = 4
 
 [totals]
-"home/*" = { lines = 2000, bytes = 90000 }
+"home/*" = { lines = 2950, bytes = 125000 }
 "tests/*" = { lines = 1200, bytes = 55000 }

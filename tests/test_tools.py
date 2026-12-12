@@ -1,0 +1,145 @@
+from __future__ import annotations
+
+import json
+import unittest
+
+from support import ToolTest
+
+
+class RiskTest(ToolTest):
+    def test_the_first_matching_category_and_the_highest_trigger_decide(self) -> None:
+        rules = [
+            "category docs L0 owner/* *.txt",
+            "category ours L1 owner/*",
+            "trigger limits L3 path limits.toml -- tell the owner",
+            r"trigger unsafe L2 line unsafe \{",
+        ]
+        self.write({"risk": "\n".join(rules)}, self.settings)
+
+        for files, wanted in (
+            ({"app.txt": "two\n"}, "L0: "),
+            ({"run.rs": "safe\n"}, "L1: "),
+            ({"run.rs": "unsafe {\n"}, "L2: "),
+            ({"limits.toml": "\n"}, "L3: "),
+        ):
+            with self.subTest(wanted):
+                self.git("checkout", "-q", "-B", "feature", "main")
+                self.commit(files)
+                self.assertTrue(self.tool("risk").stdout.startswith(wanted))
+
+        self.assertIn("follow-up: tell the owner", self.tool("risk").stdout)
+
+    def test_without_settings_the_user_reads_the_diff(self) -> None:
+        self.commit({"app.txt": "two\n"})
+
+        self.assertTrue(self.tool("risk").stdout.startswith("L2: "))
+
+
+class RecipeTest(ToolTest):
+    def test_it_prints_the_recipe_of_this_project(self) -> None:
+        missing = self.tool("recipe")
+        self.assertEqual(1, missing.returncode)
+        self.assertIn("owner-thing.md\n\nNo recipe yet.", missing.stdout)
+
+        self.write({"verify/owner-thing.md": "Start: make run\n"}, self.settings)
+        self.assertIn("Start: make run", self.tool("recipe").stdout)
+
+        self.write({"verify/owner-thing.md": "step\n" * 61}, self.settings)
+        self.assertEqual(1, self.tool("recipe").returncode)
+
+
+class ProveTestsTest(ToolTest):
+    def test_a_test_that_passes_without_the_change_proves_nothing(self) -> None:
+        self.commit({"app.txt": "two\n", "tests/test_app.sh": "grep -q two app.txt\n", "tests/test_any.sh": "true\n"})
+        command = ("sh", "tests/test_app.sh")
+
+        self.assertIn("proven: the tests fail", self.tool("prove_tests", *command).stdout)
+        self.assertIn("not proven", self.tool("prove_tests", "sh", "tests/test_any.sh").stdout)
+        self.assertEqual("", self.git("status", "--porcelain"))
+
+
+class RemoveWorktreeTest(ToolTest):
+    def setUp(self) -> None:
+        super().setUp()
+        self.program("gh", "exit 1")
+        self.tree = self.folder / "tree"
+        self.git("worktree", "add", "-q", "-b", "side", str(self.tree), "main")
+
+    def test_it_keeps_work_that_exists_nowhere_else(self) -> None:
+        self.write({"new.txt": "x\n"}, self.tree)
+        self.assertIn("uncommitted", self.tool("remove_worktree", str(self.tree)).stdout)
+
+        self.git("add", "-A", at=self.tree)
+        self.git("commit", "-qm", "x", at=self.tree)
+        self.assertIn("on no remote", self.tool("remove_worktree", str(self.tree)).stdout)
+        self.assertIn("main checkout", self.tool("remove_worktree", str(self.repo)).stdout)
+
+    def test_it_removes_pushed_and_squash_merged_work(self) -> None:
+        self.write({"new.txt": "x\n"}, self.tree)
+        self.git("add", "-A", at=self.tree)
+        self.git("commit", "-qm", "x", at=self.tree)
+        self.program("gh", f"echo {self.git('rev-parse', 'HEAD', at=self.tree)}")
+
+        self.assertIn("removed", self.tool("remove_worktree", str(self.tree)).stdout)
+        self.assertFalse(self.tree.exists())
+        self.assertEqual("", self.git("branch", "--list", "side"))
+
+
+class WatchPrTest(ToolTest):
+    def answer(self, comments: list[dict], **changes: object) -> None:
+        view = {"author": {"login": "me"}, "state": "OPEN", "mergeable": "MERGEABLE", "headRefOid": "a" * 40}
+        view |= {"statusCheckRollup": [{"name": "lint", "conclusion": "SUCCESS"}], **changes}
+        self.write({"view.json": json.dumps(view), "comments.json": json.dumps(comments)}, self.folder)
+        cases = f"issues/*) cat {self.folder}/comments.json;; repos/*) echo '[]';; *) cat {self.folder}/view.json;;"
+        self.program("gh", f'case "$2" in repos/owner/thing/{cases} esac')
+
+    def test_each_event_is_told_once(self) -> None:
+        comment = {"user": {"login": "bot"}, "html_url": "link", "updated_at": "now", "body": "Look"}
+        self.answer([comment, comment | {"user": {"login": "me"}}])
+        first = self.tool("watch_pr", "owner/thing", "3").stdout
+        self.assertEqual("feedback from bot: link now\ngreen on aaaaaaa\n", first)
+
+        failed = {"name": "unit", "conclusion": "FAILURE", "detailsUrl": "log"}
+        self.answer([comment], statusCheckRollup=[failed], mergeable="CONFLICTING")
+        second = self.tool("watch_pr", "owner/thing", "3").stdout
+        self.assertEqual("check failed on aaaaaaa: unit log\nconflict on aaaaaaa\n", second)
+
+        self.answer([comment], state="MERGED")
+        self.assertEqual("merged\n", self.tool("watch_pr", "owner/thing", "3").stdout)
+
+    def test_without_access_it_says_so(self) -> None:
+        self.program("gh", "echo 'not logged in' >&2; exit 4")
+
+        self.assertIn("not logged in", self.tool("watch_pr", "owner/thing", "3").stderr)
+
+
+class BloatTest(ToolTest):
+    def setUp(self) -> None:
+        super().setUp()
+        rules = '[files]\n"*.txt" = { lines = 3, bytes = 40 }\n"limits.toml" = { lines = 20, bytes = 900 }\n'
+        self.limits = rules + '[counts]\n"*.txt" = 2\n[totals]\n"*.txt" = { lines = 5, bytes = 70 }\n'
+        self.git("switch", "-q", "main")
+        self.commit({"limits.toml": self.limits})
+        self.git("push", "-q", "origin", "main")
+        self.git("switch", "-q", "-C", "feature")
+
+    def test_every_way_past_the_caps_is_caught(self) -> None:
+        self.assertEqual("within limits\n", self.tool("bloat").stdout)
+
+        for files, wanted in (
+            ({"app.txt": "a\n" * 4}, "app.txt: 4 lines, the cap is 3"),
+            ({"app.txt": "a; " * 20}, "app.txt: 60 bytes, the cap is 40"),
+            ({"b.txt": "a\na\n", "c.txt": "a\n"}, "3 of *.txt, the cap is 2"),
+            ({"app.txt": "a\na\na\n", "b.txt": "a\na\na\n"}, "total *.txt: 6 lines, the cap is 5"),
+            ({"notes.md": "a\n"}, "notes.md: no cap"),
+            ({"limits.toml": self.limits.replace("lines = 3", "lines = 9"), "app.txt": "a\n" * 4}, "app.txt: 4 lines"),
+            ({"limits.toml": self.limits.replace("lines = 3", "lines = 9"), "app.txt": "b\n"}, "of its own"),
+        ):
+            with self.subTest(wanted):
+                self.git("reset", "-q", "--hard", "main")
+                self.commit(files)
+                self.assertIn(wanted, self.tool("bloat").stdout)
+
+
+if __name__ == "__main__":
+    unittest.main()
