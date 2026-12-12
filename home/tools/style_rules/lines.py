@@ -12,9 +12,6 @@ ANNOTATION = re.compile(
     r"@(?:param|var|return|phpstan|psalm|template|extends|implements|use|mixin|property|method|throws)\b"
 )
 
-SCREAMING_CONSTANT = re.compile(r"\s*(?:export\s+)?const\s+[A-Z][A-Z0-9_]+\s*[=:]")
-TYPE_ALIAS = re.compile(r"\s*(?:export\s+)?type\s+\w")
-
 
 def prose_lines(first: int, docblock: str) -> Iterator[int]:
     is_annotation = False
@@ -75,17 +72,21 @@ def several_ternaries(file: SourceFile) -> Iterator[Hit]:
         bound_values = bound if file.path.endswith(".vue") else []
         expressions = [code, *(re.sub(STRING, lambda quoted: blanked(quoted[0]), value) for value in bound_values)]
 
-        if not TYPE_ALIAS.match(code) and any(ternaries_in(expression) > 1 for expression in expressions):
+        if not re.match(r"\s*(?:export\s+)?type\s+\w", code) and any(
+            ternaries_in(expression) > 1 for expression in expressions
+        ):
             yield number, "more than one ternary on a line (use a guard, a lookup or a named variable)"
 
 
 def screaming_constants(file: SourceFile) -> Iterator[Hit]:
     globs = [line.split()[1].lower() for line in setting("style-check") if re.match(r"camel-case-constants\s+\S", line)]
-    names = (repository(file.repo), repository(file.repo).split("/")[-1]) if globs else ()
+    name = repository(file.repo) if globs else ""
 
-    if not file.path.endswith(SCRIPT_FILES) or not any(fnmatch.filter(names, glob) for glob in globs):
+    if not file.path.endswith(SCRIPT_FILES) or not any(
+        fnmatch.filter((name, name.split("/")[-1]), glob) for glob in globs
+    ):
         return
 
     for number, code in file.added_in(file.lexed.code):
-        if SCREAMING_CONSTANT.match(code):
+        if re.match(r"\s*(?:export\s+)?const\s+[A-Z][A-Z0-9_]+\s*[=:]", code):
             yield number, "SCREAMING_SNAKE_CASE constant (use camelCase)"

@@ -105,16 +105,8 @@ def needs_yes(command: Command, switched_to: str, new_tags: list[str]) -> str:
         return "This can release."
 
     closing_note = re.fullmatch("(pr|issue) (close|reopen)", action) and value_of(words, "-c", "--comment")
-    is_comment = closing_note or (
-        action in {"pr comment", "issue comment"} and not is_bot_request(value_of(words, "-b", "--body"))
-    )
+    is_comment = action in {"pr comment", "issue comment"} and not is_bot_request(value_of(words, "-b", "--body"))
+    asks_person = action == "pr review" or any(word.startswith("--add-reviewer") for word in words)
+    is_post = closing_note or is_comment or asks_person or posts_through_api(words)
 
-    if (
-        is_comment
-        or action == "pr review"
-        or any(word.startswith("--add-reviewer") for word in words)
-        or posts_through_api(words)
-    ):
-        return "This posts as the user, who approves the exact text first."
-
-    return ""
+    return "This posts as the user, who approves the exact text first." if is_post else ""

@@ -12,8 +12,8 @@ MAXIMUM_FUNCTION_LINES = 50
 MAXIMUM_RETURNS = 3
 
 
-def functions_in(file: SourceFile) -> list[Block]:
-    return [block for block in file.blocks if block.kind == "function"]
+def functions_in(file: SourceFile, suffix: str = "") -> list[Block]:
+    return [block for block in file.blocks if block.kind == "function" and file.path.endswith(suffix)]
 
 
 def deep_nesting(file: SourceFile) -> Iterator[Hit]:
@@ -44,7 +44,7 @@ def else_after_exit(file: SourceFile) -> Iterator[Hit]:
 
 
 def many_returns(file: SourceFile) -> Iterator[Hit]:
-    functions = functions_in(file) if file.path.endswith(".php") else []
+    functions = functions_in(file, ".php")
     returns = [found.start() for found in re.finditer(r"(?<![$>\w])return\b", file.lexed.code)]
     owners = [[block for block in functions if block.opening < start < block.closing][-1:] for start in returns]
 
@@ -54,8 +54,9 @@ def many_returns(file: SourceFile) -> Iterator[Hit]:
 
 
 def logs_in_execute(file: SourceFile) -> Iterator[Hit]:
-    functions = functions_in(file) if file.path.endswith("Action.php") else []
-    executes = [block for block in functions if re.search(r"\bfunction execute\s*\(", block.header)]
+    executes = [
+        block for block in functions_in(file, "Action.php") if re.search(r"\bfunction execute\s*\(", block.header)
+    ]
 
     for number, line in file.added_in(file.lexed.code):
         if re.search(r"\bLog::", line) and any(block.first <= number <= block.last for block in executes):
