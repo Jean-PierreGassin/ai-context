@@ -10,8 +10,6 @@ import risk
 import style
 from changes import changed_files, merge_base, repository, root_of, try_git
 
-MAXIMUM_ROUNDS = 3
-
 
 def report(verdict: str, problems: list[str]) -> int:
     most = 30
@@ -23,13 +21,11 @@ def report(verdict: str, problems: list[str]) -> int:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Have one fresh reviewer judge a committed change by its evidence.")
-    parser.add_argument("evidence", type=pathlib.Path, help="folder with goal.md, run.txt and what the change needs")
+    parser = argparse.ArgumentParser(description="Have a fresh reviewer judge a committed change.")
+    parser.add_argument("evidence", type=pathlib.Path, help="folder with goal.md, run.txt and more")
     parser.add_argument("repo", nargs="?", default=".")
     parser.add_argument("base", nargs="?", default="")
-    parser.add_argument(
-        "--after-person", action="store_true", help="the user decided to go on after three failed rounds"
-    )
+    parser.add_argument("--after-person", action="store_true", help="the user said to go on after failed rounds")
     options = parser.parse_args()
     root, folder = root_of(options.repo), options.evidence.resolve()
     name, branch = repository(root), try_git(root, "branch", "--show-current")
@@ -40,11 +36,8 @@ def main() -> int:
     if options.after_person:
         records.save({**record, "verdict": "reopened"})
 
-    if records.failed_rounds(name, branch) >= MAXIMUM_ROUNDS:
-        return report(
-            "stopped",
-            [f"{MAXIMUM_ROUNDS} rounds failed. Show the user the problems. If they say go on, add --after-person."],
-        )
+    if records.failed_rounds(name, branch) > 2:
+        return report("stopped", ["Three rounds failed. Show the user. If they say go on, add --after-person."])
 
     if try_git(root, "status", "--porcelain"):
         return report("not run", ["Commit everything first: the result belongs to one exact commit."])
@@ -58,10 +51,10 @@ def main() -> int:
         return report("not run", missing)
 
     lost, kept = records.lost_recipe_lines(name, record["recipe"]), style.kept(root)
-    verdict, problems = reviewer.review(root, base, folder, lost, kept)
-    records.save({**record, "verdict": verdict})
+    answer = reviewer.review(root, base, folder, lost, kept)
+    records.save({**record, "verdict": answer["verdict"], "changes_data": answer["changes_data"]})
 
-    return report(verdict, problems)
+    return report(answer["verdict"], [*answer["problems"], *(f"unsure: {note}" for note in answer["unsure"])])
 
 
 if __name__ == "__main__":

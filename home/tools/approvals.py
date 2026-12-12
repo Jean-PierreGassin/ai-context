@@ -93,7 +93,7 @@ def needs_yes(command: Command, switched_to: str, new_tags: list[str]) -> str:
     action = action_of(command)
 
     if action in ("pr create", "pr new") and not {"--draft", "-d"} & set(words):
-        return "This opens a Ready pull request, which is the user's call. Open it as a Draft."
+        return "Opening it Ready is the user's call. Open a Draft."
 
     if re.fullmatch("repo (delete|archive|rename)", action) or value_of(words, "-X", "--method").upper() == "DELETE":
         return "This removes or renames something on GitHub."

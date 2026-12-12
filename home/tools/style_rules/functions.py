@@ -5,7 +5,7 @@ from style_rules.blocks import Block
 from style_rules.lexer import collapsed
 from style_rules.patterns import MODEL
 from style_rules.source import SCRIPT_FILES, Hit, SourceFile
-from style_rules.values import is_filled_later, numbers_to_name, uses_of
+from style_rules.values import INLINE, is_filled_later, numbers_to_name, uses_of
 
 MAXIMUM_CONTROL_DEPTH = 3
 MAXIMUM_FUNCTION_LINES = 50
@@ -120,4 +120,4 @@ def single_use_locals(file: SourceFile) -> Iterator[Hit]:
         is_beside = re.match(r"\s*", statement)[0] == indent and not re.search(repeated, statement)
 
         if len(uses) == len((line, *after)) == 2 and is_beside and not is_changed:
-            yield number, f"variable {name} is used once (put its value inline where it is used)"
+            yield number, f"variable {name} is used once ({INLINE})"

@@ -2,7 +2,7 @@ from support import GuardCase
 
 
 class LeaksTest(GuardCase):
-    def test_a_push_to_a_public_repository_keeps_secrets_and_private_terms_in(self) -> None:
+    def test_a_public_push_keeps_secrets_in(self) -> None:
         self.write({"public-denylist": "acme corp\n"}, self.settings)
         self.program("gh", "echo PUBLIC")
         self.commit({"notes.txt": "for Acme Corp\n", ".env": "KEY=1\n", "key.txt": "ghp_" + "a" * 36 + "\n"})
@@ -32,9 +32,9 @@ class LeaksTest(GuardCase):
         self.program("gh", "echo PRIVATE")
         self.assertEqual("pass", self.decide("git push -u origin feature")[0])
 
-    def test_private_terms_are_found_wherever_the_text_comes_from(self) -> None:
+    def test_private_terms_are_found_in_any_text(self) -> None:
         self.write({"public-denylist": "acme corp\n"}, self.settings)
-        self.program("gh", 'case "$*" in *acme/private*) echo PRIVATE;; *) echo PUBLIC;; esac')
+        self.program("gh", 'case "$*" in "pr view"*) ;; *acme/private*) echo PRIVATE;; *) echo PUBLIC;; esac')
 
         self.git("init", "-q", str(self.folder / "new"))
         self.write({"key.txt": "ghp_" + "a" * 36}, self.folder / "new")
@@ -52,11 +52,19 @@ class LeaksTest(GuardCase):
             with self.subTest(command):
                 self.assertIn("Acme Corp", self.decide(command)[1])
 
+    def test_a_push_typed_by_hand_is_checked(self) -> None:
+        self.program("gh", "echo PUBLIC")
+        line = f"refs/heads/feature {self.commit({'notes.txt': 'for Acme Corp'})} refs/heads/feature {'0' * 40}\n"
+        self.assertEqual(0, self.tool("leaks", "origin", text=line).returncode)
+        self.write({"public-denylist": "acme corp\n"}, self.settings)
+        self.assertIn("the private term Acme Corp", self.tool("leaks", "origin", text=line).stderr)
+        self.assertEqual("", self.tool("leaks", "origin", text=f"(delete) {'0' * 40} refs/heads/a x\n").stderr)
+
     def test_taking_a_private_term_out_can_be_pushed(self) -> None:
         self.program("gh", "echo PUBLIC")
         self.commit({"notes.txt": "for Acme Corp\n"})
         self.git("push", "-q", "origin", "feature")
         self.write({"public-denylist": "acme corp\n"}, self.settings)
-        self.commit({"notes.txt": "for a customer\n"})
+        self.commit({"notes.txt": "\n"})
 
         self.assertEqual("pass", self.decide("git push origin feature")[0])

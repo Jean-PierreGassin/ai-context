@@ -4,6 +4,8 @@ import shutil
 from datetime import UTC, datetime
 from pathlib import Path
 
+from home.codex import top_level_keys as codex
+
 SOURCE = Path(__file__).resolve().parent / "home"
 MANIFEST = ".local/state/ai-context/manifest.json"
 SNAPSHOTS = ".local/state/ai-context/minimal-snapshots"
@@ -40,7 +42,7 @@ def write_files(root, files):
 
 def read_document(path):
     try:
-        return path.read_bytes().decode() if path.suffix == ".toml" else json.loads(path.read_bytes())
+        return codex.read(path) if path.suffix == ".toml" else json.loads(path.read_bytes())
     except ValueError as error:
         raise SystemExit(f"{path} is not valid JSON or text: {error}. Nothing was changed.") from error
 
@@ -48,11 +50,11 @@ def read_document(path):
 def source_files():
     files = dict.fromkeys((".agents/AGENTS.md", ".codex/AGENTS.md"), read_file(SOURCE / "AGENTS.md"))
     files[".claude/CLAUDE.md"] = (b"@~/.agents/AGENTS.md\n", 0o644)
-    folders = {".agents/skills": "skills", ".claude/skills": "skills", ".agents/tools": "tools", ".claude": "claude"}
+    folders = {".agents/skills": "skills", ".claude/skills": "skills", ".agents/tools": "tools"}
     for target, folder in folders.items():
         paths = [path for path in sorted((SOURCE / folder).rglob("*")) if "__pycache__" not in path.parts]
         files |= {f"{target}/{path.relative_to(SOURCE / folder)}": read_file(path) for path in paths if path.is_file()}
-    del files[SETTINGS]
+    files[".agents/claude/statusline.sh"] = read_file(SOURCE / "claude/statusline.sh")
     return files
 
 
@@ -89,18 +91,19 @@ def undo_old_installer(home, documents):
             for group in groups:
                 group["hooks"] = [hook for hook in group["hooks"] if ".agents/hooks/" not in hook.get("command", "")]
             unmerge(hooks, {event: [group for group in groups if not group["hooks"]]}, {})
-    files = [*owned["owned_skill_paths"], *owned["installed_file_hashes"], str(record.relative_to(home))]
-    return {"files": files, "ours": {SETTINGS: {"permissions": owned["owned_permissions"]}}, "before": {}}
+    files = {*owned["owned_skill_paths"], *owned["installed_file_hashes"], str(record.relative_to(home))}
+    ours = {SETTINGS: {"permissions": owned["owned_permissions"]}}
+    return {"files": sorted(files - {".claude/statusline.sh"}), "ours": ours, "before": {}}
 
 
 def update(home, files):
     documents = {path: read_document(home / path) for path in (*MERGED, MANIFEST) if (home / path).exists()}
     previous = documents.pop(MANIFEST, None) or undo_old_installer(home, documents)
     unmerge(documents, previous["ours"], previous["before"])
-    paths = [path for path in MERGED if files and (path != CONFIG or CONFIG not in documents)]
-    ours = {path: read_document(SOURCE / path[1:]) for path in paths}
-    shared = [path for path in paths if path in documents]
-    replaced = {path: {key: documents[path][key] for key in ours[path] if key in documents[path]} for path in shared}
+    ours = {path: read_document(SOURCE / path[1:]) for path in MERGED if files}
+    if files and "statusLine" in documents.get(SETTINGS, {}):
+        ours[SETTINGS].pop("statusLine", None)
+    replaced = {path: {key: old[key] for key in ours[path] if key in old} for path, old in documents.items() if ours}
     before = read_targets(home, [*MERGED, MANIFEST, *previous["files"], *files])
     found = {path: before[path][0].decode() for path in files if before[path] and path not in previous["files"]}
     theirs = previous.get("theirs", {}) | found
@@ -108,7 +111,7 @@ def update(home, files):
     manifest = {MANIFEST: {"files": [*files], "ours": ours, "before": replaced, "theirs": kept}} if files else {}
     after = dict.fromkeys(before) | {path: (text.encode(), 0o644) for path, text in theirs.items()} | files
     for path, document in (merge(documents, ours) | manifest).items():
-        text = document if path == CONFIG else json.dumps(document, indent=2, ensure_ascii=False) + "\n"
+        text = codex.write(home / path, document) if path == CONFIG else json.dumps(document, indent=2) + "\n"
         after[path] = (text.encode(), before[path][1] if before[path] else 0o600)
     changes = {path: content for path, content in after.items() if content != before[path]}
     if not changes:
@@ -121,8 +124,7 @@ def update(home, files):
     for old in sorted(saved.parent.iterdir())[:-kept]:
         shutil.rmtree(old)
     write_files(home, changes)
-    added, removed = [before[path] for path in changes].count(None), [*changes.values()].count(None)
-    print(f"Added {added}, changed {len(changes) - added - removed}, removed {removed} files.")
+    print(f"Added, changed or removed {len(changes)} files.")
 
 
 def rollback(home):

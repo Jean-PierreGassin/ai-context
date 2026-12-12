@@ -10,4 +10,4 @@ Look at, in this order:
 4. Releases and approvals waiting for their yes.
 5. Chat messages that ask them something and have no answer.
 
-Report only what needs them to act or decide, each with the next step. Leave out finished work, news and anything an agent is already handling. Return no fixes.
+Report only what they must act on or decide, each with the next step. Leave out finished work, news and what an agent already handles. Return no fixes.

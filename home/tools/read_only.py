@@ -124,7 +124,7 @@ def is_allowed(event: dict) -> bool:
 def main() -> None:
     event = json.load(sys.stdin)
     decision = "allow" if is_allowed(event) else "deny"
-    print(hook_answer(decision, "This run only reads. Put what should happen in `message` or `fixes`."))
+    print(hook_answer(permissionDecision=decision, permissionDecisionReason="Only read. Use `message` or `fixes`."))
 
 
 if __name__ == "__main__":

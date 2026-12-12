@@ -46,18 +46,15 @@ def decide(command_line: str, directory: str) -> tuple[str, str]:
 
     for command in shell.commands(command_line, directory):
         if hook_skips.skips_hooks(command):
-            return (
-                "deny",
-                "Commit hooks are the gate. Run without skipping them; if one fails for another reason, ask the user.",
-            )
+            return "deny", "Commit hooks are the gate. Run without skipping them, and ask the user if one is broken."
 
         branch = earlier.branches.get(root_of(approvals.git_parts(command)[0]), "") if earlier.branches else ""
-        merge, merge_reason = merges.decide(command)
+        merge, merge_reason = merges.decide(command, branch, bool(earlier.committed))
         refusals = (
             deletes.problem(command),
-            merge_reason if merge == "deny" else "",
             git_refusal(command, command_line, earlier) if command.name == "git" else "",
             leaks.problem(command, command_line, earlier.committed, branch),
+            merge_reason if merge == "deny" else "",
         )
 
         if refusal := next(filter(None, refusals), ""):
@@ -75,13 +72,16 @@ def main(agent: str) -> None:
     command_line = event.get("tool_input", {}).get("command") or ""
     decision, reason = decide(command_line, event.get("cwd") or os.getcwd())
 
+    if event["tool_name"].startswith("mcp__"):
+        decision, reason = "deny", "Use gh or glab, so the final check is read."
+
     if not decision:
         return
 
     if decision == "ask" and agent == "codex":
         decision, reason = "deny", f"{reason} Give the user the exact command to run themselves."
 
-    print(hook_answer(decision, reason))
+    print(hook_answer(permissionDecision=decision, permissionDecisionReason=reason))
 
 
 if __name__ == "__main__":

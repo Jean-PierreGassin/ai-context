@@ -56,7 +56,7 @@ def draft(fix: dict, budget: float) -> str:
     try_git(root, "worktree", "add", "-b", branch, str(folder), try_git(root, "rev-parse", "origin/HEAD") or "HEAD")
 
     if not folder.is_dir():
-        return f"Could not draft this, a worktree for {branch} cannot be made in {root}: {fix['task']}"
+        return f"Could not draft this, no worktree for {branch}: {fix['task']}"
 
     task = (
         "Fix this and open one Draft pull request. Check the cause yourself first, and stop if it is not real. "
@@ -68,10 +68,10 @@ def draft(fix: dict, budget: float) -> str:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Run one unattended job in a fresh, read-only session.")
+    parser = argparse.ArgumentParser(description="Run one unattended, read-only job.")
     parser.add_argument("job", choices=sorted(path.stem for path in JOBS.glob("*.md") if path.stem != "rules"))
-    parser.add_argument("--draft", action="store_true", help="also let a second session draft the fix it found")
-    parser.add_argument("--budget", type=float, default=2.0, help="most dollars each session may spend")
+    parser.add_argument("--draft", action="store_true", help="let a second session draft the fix")
+    parser.add_argument("--budget", type=float, default=2.0, help="most dollars per session")
     options = parser.parse_args()
     path = STATE / "jobs" / f"{options.job}.json"
     memory = json.loads(path.read_text()) if path.is_file() else {}

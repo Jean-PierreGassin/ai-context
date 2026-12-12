@@ -12,7 +12,7 @@ def ask_github(*arguments: str) -> dict | list:
     try:
         found = subprocess.run(["gh", *arguments], capture_output=True, text=True, check=True)
     except FileNotFoundError:
-        raise SystemExit("gh is not installed, so this pull request cannot be watched here.") from None
+        raise SystemExit("gh is not installed, so this cannot be watched.") from None
     except subprocess.CalledProcessError as error:
         raise SystemExit(f"gh could not read the pull request: {error.stderr.strip()}") from None
 
@@ -57,7 +57,7 @@ def events(pull_request: dict) -> set[str]:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Wait for the next thing to act on in a pull request, then print it.")
+    parser = argparse.ArgumentParser(description="Print the next thing to act on in a pull request.")
     parser.add_argument("repo", help="owner/name")
     parser.add_argument("number")
     options = parser.parse_args()

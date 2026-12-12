@@ -8,6 +8,8 @@ from style_rules.source import BRACE_FILES, SCRIPT_FILES, Hit, SourceFile
 CONFIG_PATH = re.compile(r"(^|/)(config|migrations|database|fixtures|seeders|factories)/|\.config\.\w+$")
 LIST_NAME = re.compile(r"(?:new\s+)?[\w$.:>-]+\(|[\w$'\" ]+(?:=>|[:=])\s*(?=[\[({])")
 
+INLINE = "put its value inline where it is used"
+
 
 def is_mostly_numbers(code: str) -> bool:
     items = re.findall(r"[^\s,()\[\]{};][^,()\[\]{};]*", LIST_NAME.sub("(", code))
@@ -109,4 +111,8 @@ def single_use_constants(file: SourceFile) -> Iterator[Hit]:
         uses = [offset for offset in uses_of(file, defined[1]) if file.line_at(offset) != number]
 
         if len(uses) == 1 and is_in_function(file, uses[0]) and not is_known_elsewhere(file, defined[1]):
-            yield number, f"constant {defined[1]} is used once (put its value inline where it is used)"
+            value = re.split(r";|\n(?=[^\s)\]}])", file.logic[file.logic.index(code) :], maxsplit=1)[0]
+            advice = (
+                "make it a local variable there, its number needs a name" if numbers_to_name(file, value) else INLINE
+            )
+            yield number, f"constant {defined[1]} is used once ({advice})"

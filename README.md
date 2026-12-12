@@ -10,11 +10,15 @@ python3 install.py uninstall
 
 It needs Python 3.12, Git, and `claude` or `codex`. `gh` adds pull requests, and `jq` the status line. Codex asks once whether to trust the hook.
 
+It sets only what the harness needs. Your model, plugins and other choices stay, and so does a status line you already have. Three keys go into Codex's config: it works in a sandbox and asks a reviewer, not you, for anything outside it.
+
+Claude Code may not read or edit `.env` files with its own tools, but a shell command still can while its sandbox is off.
+
 ## How a change gets finished
 
 ```text
 write-code -> commit -> prove-change -> Draft pull request -> watch-pr
-                |            |
+                |            |          (refused until that commit passed)
      formatters, linters,    the project's recipe, evidence from a real run,
      style rules, hooks      then one fresh reviewer who sees only that
 ```
@@ -24,8 +28,8 @@ write-code -> commit -> prove-change -> Draft pull request -> watch-pr
 | Path | For |
 |---|---|
 | `home/AGENTS.md` | The rules every session reads |
-| `home/skills/` | How to do ten kinds of work, loaded when one applies |
-| `home/claude/`, `home/codex/` | Settings, the status line and the one hook |
+| `home/skills/` | How to do eleven kinds of work, loaded when one applies |
+| `home/claude/`, `home/codex/` | Permissions, approval rules, the status line and the one hook |
 | `home/tools/guard.py` | That hook. Refuses damage and asks before shared or public actions, using `shell`, `quoting`, `github`, `hook_skips`, `deletes`, `approvals`, `merges`, `leaks` and `commit` |
 | `home/tools/style.py`, `style_rules/` | House style on changed lines |
 | `home/tools/recipe.py` | Prints how to check this project |
@@ -47,7 +51,7 @@ Everything in `~/.config/agents` is optional, stays on the machine, and is never
 | `risk` | `category <name> L1 <repository glob> [path globs]` and `trigger <name> L3 path\|line <pattern> [-- follow-up]`. The first category that matches any changed file counts, then the highest trigger |
 | `merge-allowed` | Repositories where finished, green work is merged without asking |
 | `release` | What a merge does in each repository: `auto` or `tag` |
-| `public-denylist` | Patterns that must never reach a public repository |
+| `public-denylist` | Patterns that must never reach a public repository. To check pushes typed by hand too, run `python3 ~/.agents/tools/leaks.py "$1"` from a `pre-push` hook |
 | `style-check` | `camel-case-constants <repository glob>`, where script constants are camelCase |
 | `sources` | Where the jobs look. The first job run writes it from what it finds |
 | `<skill name>` | Rules that beat that skill here |

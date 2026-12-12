@@ -17,7 +17,7 @@ def rows_for(file: SourceFile, table: str) -> Iterator[list[str]]:
     for row in table.replace("NESTED", NESTED).replace("MODEL", MODEL).strip().split("\n"):
         scope, *columns = re.split(r"\s{2,}", row.strip())
 
-        if re.search(scope, file.path):
+        if re.search(scope.replace("PHP", r"(?<!\.blade)\.php"), file.path):
             yield columns
 
 
@@ -28,21 +28,19 @@ def line_patterns(file: SourceFile) -> Iterator[Hit]:
     for text, message, pattern in rows_for(
         file,
         r"""
-        \.php$  code  chain with more than one link on a line  \??->\w+\(NESTED\)\??->
-        \.php$  code  chain with more than one link on a line  (?:\$\w+|\))(?:\??->\w+){2,}\s*\(
-        \.php$  code  chain with more than one link on a line  \b(?:[A-Z]\w*|self|static)::(?!query\(\)|factory\()\w+\(NESTED\)\??->\w+
+        \.php$  code  chain with more than one link on a line  \??->\w+\(NESTED\)\??->|(?:\$\w+|\))(?:\??->\w+){2,}\s*\(|\b(?:[A-Z]\w*|self|static)::(?!query\(\)|factory\()\w+\(NESTED\)\??->\w+
         \.php$  code  new inside an argument list (hoist it unless it is the sole, simple argument)  ,\s*new\s|(?<![\w\\])(?!(?:and|array|case|catch|echo|else|elseif|fn|for|foreach|function|if|include|list|match|or|print|require|return|switch|throw|use|while|xor|yield)\b|\d)[\w\\]+\s*\((?:[^()]|\(NESTED\)|\((?!NESTED\))|\((?=[^()]*\bnew\s))*?\b(?!(?<=\w\()new\s+[\w\\]+(?:\(\s*(?:[\w$:>.-]|'[^']*'|"[^"]*")*\s*\))?\s*\))new\s
         \.php$  code  forceFill (use update([...]))  ->forceFill\(
         \.php$  code  array_merge into itself (collect the pieces, merge once after the loop)  (\$[\w>-]+)\s*=\s*array_merge\(\s*\1\s*,
         \.php$  short  call broken after its first argument (one argument per line)  \(\s*[^\s(,][^(]*,$
         \.php$  short  several arguments on one line of a broken call  ^(?!.*=>)[^,()\[\]{}]*,.+,$
-        (?<!\.blade)\.php$  code  ternary (use ??, match or a guard)  \?:|(?:^|\s)\?\s
-        (?<!\.blade)\.php$  code  concatenation (interpolate)  ["']\s*\.\s*\$|\$\w+(?:\??->\w+|\[[^\]]*\])*\s*\.\s*["']
-        (?<!\.blade)\.php$  code  generic name (name what it holds)  ^\s*\$(?:data|result|item|value|handler|manager)\s*=(?![=>])
-        (?<!\.blade)\.php$  code  final on an Eloquent model (models stay extendable)  \bfinal\b.*MODEL
-        (?<!\.blade)\.php$  code  in_array or array_search without strict: true  \b(?:in_array|array_search)\((?!NESTED(?:strict:|,\s*true\s*\)))NESTED\)
-        (?<!\.blade)\.php$  code  json_decode or json_encode without JSON_THROW_ON_ERROR  \bjson_(?:de|en)code\((?!NESTEDJSON_THROW_ON_ERROR)NESTED\)
-        (?<!\.blade)\.php$  code  boolean name without is/has/can/should/was/will (name the yes-or-no question)  \bbool\s+\$(?!(?:is|has|can|should|was|will)(?:[A-Z0-9_]|\b))\w+
+        PHP$  code  ternary (use ??, match or a guard)  \?:|(?:^|\s)\?\s
+        PHP$  code  concatenation (interpolate)  ["']\s*\.\s*\$|\$\w+(?:\??->\w+|\[[^\]]*\])*\s*\.\s*["']
+        PHP$  code  generic name (name what it holds)  ^\s*\$(?:data|result|item|value|handler|manager)\s*=(?![=>])
+        PHP$  code  final on an Eloquent model (models stay extendable)  \bfinal\b.*MODEL
+        PHP$  code  in_array or array_search without strict: true  \b(?:in_array|array_search)\((?!NESTED(?:strict:|,\s*true\s*\)))NESTED\)
+        PHP$  code  json_decode or json_encode without JSON_THROW_ON_ERROR  \bjson_(?:de|en)code\((?!NESTEDJSON_THROW_ON_ERROR)NESTED\)
+        PHP$  code  boolean name without is/has/can/should/was/will (name the yes-or-no question)  \bbool\s+\$(?!(?:is|has|can|should|was|will)(?:[A-Z0-9_]|\b))\w+
         Test\.php$  code  Mockery::on (use withArgs() or Mockery::capture())  \bMockery::on\(
         Test\.php$  code  setTestNow (use freezeTime() and travel())  \bsetTestNow\(
         Test\.php$  text  hardcoded path in a request (use route())  \b(?:get|post|put|patch|delete|options)(?:Json)?\(\s*['"]/[^'"]
@@ -59,7 +57,7 @@ def spanning_patterns(file: SourceFile) -> Iterator[Hit]:
         r"""
         \.php$  control block without a blank line above it  (?<!<\?ph)[^\s{:][ \t]*\n(?P<at>[ \t]*(?:if|foreach|for|while|switch|try|do)\b\s*[({])
         \.php$  memoised pipeline (resolve it in a named method, keep ??= on one line)  (?P<at>\?\?=)[^\n]*\n\s*->
-        (?<!\.blade)\.php$  throwable parameter (pass the message or what the callee needs)  \bfunction\s+(?!(?:failed|report|render|shouldReport|shouldntReport|renderForConsole|prepareException|convertExceptionToResponse|unauthenticated|invalid|invalidJson|context)\b)\w+\s*\((?:[^()]|\(NESTED\))*?(?:(?<=\()|[,|])\s*\??\\?(?:[\w\\]*\\)?(?:Throwable|\w*Exception|Error|TypeError|ValueError|ArgumentCountError)\s+(?P<at>\$)
+        PHP$  throwable parameter (pass the message or what the callee needs)  \bfunction\s+(?!(?:failed|report|render|shouldReport|shouldntReport|renderForConsole|prepareException|convertExceptionToResponse|unauthenticated|invalid|invalidJson|context)\b)\w+\s*\((?:[^()]|\(NESTED\))*?(?:(?<=\()|[,|])\s*\??\\?(?:[\w\\]*\\)?(?:Throwable|\w*Exception|Error|TypeError|ValueError|ArgumentCountError)\s+(?P<at>\$)
         Action\.php$  more than 2 Actions injected (move the orchestration to the caller)  (?P<at>\bfunction\s+__construct\s*\((?:NESTED\b\w+Action\s+\$){3}NESTED\))
         Test\.php$  helper or dataset above a test (move it below the last test)  ^(?P<at>function\s+\w|dataset\()(?=[\s\S]*^(?:it|test|describe)\()
         """,
@@ -76,7 +74,7 @@ def new_file_patterns(file: SourceFile) -> Iterator[Hit]:
         file,
         r"""
         (?:^|/)(?i:utils|services|common|helpers)/[^/]+$  new file in a utils/services/common/helpers folder (put it with its feature)  (?!)
-        (?<!\.blade)\.php$  new file without declare(strict_types=1)  \A(?!<\?php)|declare\s*\(\s*strict_types\s*=\s*1\s*\)
+        PHP$  new file without declare(strict_types=1)  \A(?!<\?php)|declare\s*\(\s*strict_types\s*=\s*1\s*\)
         \.(?:sh|bash)$  new shell script without set -euo pipefail  ^\s*set\s+-(?=[A-Za-z]*e)(?=[A-Za-z]*u)[A-Za-z]*(?:o|\s+-o)\s+pipefail\b
         \.vue$  template before script (put <script setup> first)  \A(?!(?:(?!^<script)[\s\S])*^<template[\s\S]*^<script)
         """,

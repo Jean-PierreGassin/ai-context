@@ -1,66 +1,38 @@
 import contextlib
 import io
-import pathlib
-import subprocess
-import sys
-import tempfile
-import unittest
 from unittest import mock
-
-sys.path.insert(0, str(pathlib.Path(__file__).parents[1] / "home" / "tools"))
 
 import changes
 import style
+from support import ToolTest
 
 LONG_BODY = "".join(f"  run{number}()\n" for number in range(60))
+PHP = "<?php\n\ndeclare(strict_types=1);\n\nclass A\n{{\n{}    function a()\n    {{\n        {}\n    }}\n}}\n"
 
 
-class Repository:
-    def __init__(self, folder: str) -> None:
-        self.root = pathlib.Path(folder) / "shop"
-        self.root.mkdir()
-        (self.root / "known.md").write_text("KNOWN\n")
-        self.git("init", "-q", "-b", "main")
-        self.git("remote", "add", "origin", "https://example.com/me/shop.git")
-        self.commit()
-
-    def git(self, *arguments: str) -> None:
-        command = ["git", "-C", str(self.root), "-c", "user.name=test", "-c", "user.email=test@example.com"]
-        subprocess.run([*command, "-c", "core.hooksPath=/dev/null", *arguments], check=True)
-
-    def commit(self) -> None:
-        self.git("add", "-A")
-        self.git("commit", "-q", "-m", "files")
-
-    def write(self, name: str, source: str) -> pathlib.Path:
-        path = self.root / name
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(source)
-
-        return path
-
-    def found(self, name: str, source: str) -> list[str]:
-        path = self.write(name, source)
-        lines = dict(enumerate(source.splitlines(), 1))
-        found = style.findings(str(self.root), {name: lines})
-        path.unlink()
-
-        return [f"{finding.line} {finding.message}" for finding in found]
-
-
-class StyleCase(unittest.TestCase):
+class StyleCase(ToolTest):
     def setUp(self) -> None:
-        folder = tempfile.TemporaryDirectory()
-        self.addCleanup(folder.cleanup)
-        self.repository = Repository(folder.name)
-        settings = mock.patch.object(changes, "SETTINGS", pathlib.Path(folder.name))
+        super().setUp()
+        self.ship({"known.md": "KNOWN\n"})
+        settings = mock.patch.object(changes, "SETTINGS", self.settings)
         settings.start()
         self.addCleanup(settings.stop)
+
+    def ship(self, files: dict[str, str]) -> None:
+        self.commit(files)
+        self.git("push", "-q", "origin", "HEAD:main")
+
+    def found(self, name: str, source: str) -> list[str]:
+        self.write({name: source})
+        found = style.findings(str(self.repo), {name: dict(enumerate(source.splitlines(), 1))})
+        (self.repo / name).unlink()
+
+        return [f"{finding.line} {finding.message}" for finding in found]
 
     def check(self, *cases: tuple[str, str, str | None]) -> None:
         for name, source, expected in cases:
             with self.subTest(name=name, source=source[:80]):
-                found = self.repository.found(name, source)
+                found = self.found(name, source)
                 is_found = any(finding.startswith(expected) for finding in found) if expected else not found
                 self.assertTrue(is_found, f"expected {expected}, got {found}")
 
@@ -145,42 +117,67 @@ class RulesTest(StyleCase):
                 None,
             ),
             ("a.ts", "function a(b) {\n  const c = b.end;\n  while (b.at < c) {\n    b.go();\n  }\n}\n", None),
-            ("a.py", "LIMIT = 3\ndef a():\n    return LIMIT\n", "1 constant LIMIT is used once"),
             ("a.py", "TOP = 3\nSEEN: list[str] = []\ndef a():\n    SEEN.append(TOP + TOP)\n", None),
             ("a.py", "KNOWN = 3\nTOP = 3\ndef a(\n    b=TOP,\n):\n    return KNOWN\n", None),
-            ("a.ts", "const AGE = 9;\nexport const b = (c) => c > AGE;\n", "1 constant AGE"),
             ("a.ts", "const AGE = 9;\nexport const b = { c: () => 1, d: AGE };\n", None),
         )
 
-    def test_screaming_constants_need_the_setting(self) -> None:
+    def test_one_fix_leaves_no_finding(self) -> None:
+        inline, local = "its value inline where it is used", "a local variable there, its number needs a name"
+
+        for name, source, advice, fixed in (
+            (
+                "a.py",
+                "MAX = 45\ndef a(b):\n    return b > MAX\n",
+                local,
+                "def a(b):\n    most = 45\n    return b > most\n",
+            ),
+            ("a.py", "NAME = 'x'\ndef a(b):\n    return b + NAME\n", inline, "def a(b):\n    return b + 'x'\n"),
+            (
+                "a.ts",
+                "const MAX = 4500;\nfunction a() {\n  go(MAX);\n}\n",
+                local,
+                "function a() {\n  const most = 4500;\n  go(most);\n}\n",
+            ),
+            (
+                "A.php",
+                PHP.format("    const int MAX = 4500;\n\n", "go(self::MAX);"),
+                local,
+                PHP.format("", "$most = 4500;\n\n        go($most);"),
+            ),
+        ):
+            with self.subTest(source):
+                self.assertIn(f"{advice})", str(self.found(name, source)))
+                self.assertEqual([], self.found(name, fixed))
+
+    def test_screaming_constants(self) -> None:
         case = ("a.ts", "export const RETRY_MS = 300;\n")
-        self.assertEqual(self.repository.found(*case), [])
-        (changes.SETTINGS / "style-check").write_text("camel-case-constants sho*\n")
-        self.assertEqual(self.repository.found(*case), ["1 SCREAMING_SNAKE_CASE constant (use camelCase)"])
+        self.assertEqual(self.found(*case), [])
+        self.write({"style-check": "camel-case-constants thi*\n"}, self.settings)
+        self.assertEqual(self.found(*case), ["1 SCREAMING_SNAKE_CASE constant (use camelCase)"])
 
 
 class CommandTest(StyleCase):
     def run_command(self) -> tuple[int, str]:
         with contextlib.redirect_stdout(io.StringIO()) as output:
-            status = style.main([str(self.repository.root)])
+            status = style.main([str(self.repo)])
 
         return status, output.getvalue()
 
     def test_only_added_lines_count(self) -> None:
-        self.repository.write("a.sh", "echo a # old\n")
-        self.repository.commit()
+        self.ship({"a.sh": "echo a # old\n"})
         self.assertEqual(self.run_command(), (0, "no findings\n"))
-        self.repository.write("a.sh", "echo a # old\necho b # c\n")
+        self.write({"a.sh": "echo a # old\necho b # c\n"})
         status, output = self.run_command()
         self.assertEqual(status, 1)
         self.assertRegex(output, r"\A[0-9a-f]{8} a\.sh:2 comment or docblock prose: echo b # c\n\Z")
 
-    def test_a_kept_finding_needs_a_reason_and_survives_a_shift(self) -> None:
-        self.repository.write("a.py", "a = 1  # one\n")
+    def test_a_kept_finding_needs_a_reason(self) -> None:
+        self.write({"a.py": "a = 1  # one\n"})
         identity = self.run_command()[1].split()[0]
-        kept = self.repository.root / ".git" / "agents-kept"
+        kept = self.repo / ".git" / "agents-kept"
         kept.write_text(f"{identity}\n")
         self.assertEqual(self.run_command()[0], 1)
         kept.write_text(f"{identity} the API needs it\n")
-        self.repository.write("a.py", "b = 1\na = 1  # one\n")
+        self.write({"a.py": "b = 1\na = 1  # one\n"})
         self.assertEqual(self.run_command()[0], 0)

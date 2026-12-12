@@ -12,8 +12,11 @@ class FinalCheckTest(ToolTest):
         self.write({"goal.md": "Say two.\n"}, self.evidence)
         self.reviewer("pass")
 
-    def reviewer(self, verdict: str, *problems: str) -> None:
-        result = json.dumps({"structured_output": {"verdict": verdict, "seen": [], "problems": problems, "unsure": []}})
+    def answer(self, verdict: str, *problems: str, changes_data: bool = False) -> dict:
+        return {"changes_data": changes_data, "verdict": verdict, "seen": [], "problems": problems, "unsure": []}
+
+    def reviewer(self, verdict: str, *problems: str, changes_data: bool = False) -> None:
+        result = json.dumps({"structured_output": self.answer(verdict, *problems, changes_data=changes_data)})
         self.program("claude", f"cat > {self.folder}/asked.txt\necho '{result}'")
 
     def check(self, *arguments: str) -> tuple[int, str]:
@@ -36,18 +39,16 @@ class FinalCheckTest(ToolTest):
         self.assertIn("final check missing", self.tool("risk").stdout)
         self.assertIn("run.txt is older than the commit", self.check()[1])
 
-    def test_uncommitted_work_is_not_judged(self) -> None:
+    def test_untidy_work_is_not_judged(self) -> None:
         self.change({"app.txt": "two\n"})
         self.write({"app.txt": "three\n"})
 
         self.assertIn("Commit everything first", self.check()[1])
 
-    def test_open_style_findings_come_first(self) -> None:
-        self.change({"a.ts": "const total = 1; // count\n"})
-
+        self.change({"a.ts": "const a = 1; // b\n"})
         self.assertIn("a.ts:1 comment", self.check()[1])
 
-    def test_visible_changes_need_a_picture_and_its_target(self) -> None:
+    def test_visible_changes_need_pictures(self) -> None:
         self.change({"page.css": "p { color: red }\n"})
         self.assertIn("add result.png and the agreed target.png", self.check()[1])
 
@@ -57,7 +58,7 @@ class FinalCheckTest(ToolTest):
         self.write({"target.md": "A red paragraph.\n"}, self.evidence)
         self.assertEqual(0, self.check()[0])
 
-    def test_data_changes_need_every_difference_approved(self) -> None:
+    def test_data_changes_need_approval(self) -> None:
         self.write({"verify/owner-thing.md": "Data files: totals/*\n"}, self.settings)
         self.change({"totals/sum.py": "print(2)\n"})
         self.assertIn("Data changed: add old", self.check()[1])
@@ -68,7 +69,15 @@ class FinalCheckTest(ToolTest):
         self.write({"approved.txt": "out.txt: -b 1\nout.txt: +b 2\n"}, self.evidence)
         self.assertEqual(0, self.check()[0])
 
-    def test_three_failed_rounds_stop_until_the_user_decides(self) -> None:
+    def test_a_changed_calculation_needs_a_comparison(self) -> None:
+        self.change({"app.txt": "two\n"})
+        self.reviewer("pass", changes_data=True)
+        self.assertIn("It changes data or a calculation: add old/, new/", self.check()[1])
+        self.write({"old/out.txt": "1\n", "new/out.txt": "1\n", "input.txt": "x.csv\n"}, self.evidence)
+        self.assertEqual(0, self.check()[0])
+        self.assertIn('"changes_data": true', max((self.state / "final-check").iterdir()).read_text())
+
+    def test_three_failed_rounds_stop(self) -> None:
         self.change({"app.txt": "two\n"})
         self.reviewer("pass", "It prints one.")
 
@@ -79,7 +88,7 @@ class FinalCheckTest(ToolTest):
         self.reviewer("pass")
         self.assertEqual(0, self.check("--after-person")[0])
 
-    def test_the_reviewer_sees_lost_recipe_lines_and_kept_findings(self) -> None:
+    def test_the_reviewer_sees_what_was_waved_through(self) -> None:
         self.write({"verify/owner-thing.md": "Run it.\nCompare the totals.\n"}, self.settings)
         self.change({"app.txt": "two\n"})
         self.check()
@@ -94,15 +103,13 @@ class FinalCheckTest(ToolTest):
     def test_no_answer_is_not_a_pass(self) -> None:
         self.change({"app.txt": "two\n"})
         self.program("claude", "exit 1")
-        done = self.tool("final_check", str(self.evidence))
-
-        self.assertIn("no answer", done.stderr)
+        self.assertIn("no answer", self.tool("final_check", str(self.evidence)).stderr)
         self.assertIn("final check missing", self.tool("risk").stdout)
 
-    def test_codex_is_asked_when_claude_cannot_answer(self) -> None:
+    def test_codex_is_asked_next(self) -> None:
         self.change({"app.txt": "two\n"})
         self.program("claude", "echo 'Not logged in'; exit 1")
-        answer = json.dumps({"verdict": "pass", "seen": [], "problems": [], "unsure": []})
+        answer = json.dumps(self.answer("pass"))
         find_output = 'while [ "$1" != --output-last-message ]; do shift; done'
         self.program("codex", f"{find_output}\necho '{answer}' > \"$2\"")
 

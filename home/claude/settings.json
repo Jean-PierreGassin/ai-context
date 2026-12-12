@@ -1,59 +1,26 @@
 {
-  "attribution": {
-    "commit": "",
-    "pr": "",
-    "sessionUrl": false
-  },
+  "attribution": {"commit": "", "pr": "", "sessionUrl": false},
   "permissions": {
     "allow": ["EnterWorktree", "Bash(git push:*)", "Bash(gh pr create:*)", "Bash(gh pr merge:*)"],
-    "deny": ["Edit(**/.env)"],
+    "deny": [
+      "Edit(**/.env)", "Read(**/.env)", "Read(**/.env.local)", "Read(**/.env.*.local)",
+      "Read(**/.env.production)", "Read(**/.env.staging)", "Read(**/.env.development)"
+    ],
     "ask": ["mcp__*__*send*", "mcp__*__*schedule_message*"],
     "defaultMode": "auto"
   },
   "autoMode": {
     "allow": [
       "$defaults",
-      "Committing in the working repository, and pushing the current branch to its own remote when it is not the default branch, without asking.",
-      "Opening a Draft pull request for that branch without asking.",
+      "Committing, and pushing the current branch to its own remote when it is not the default branch.",
+      "Opening a Draft pull request for that branch.",
       "Merging a pull request when the user asked for it, or when its repository is listed in ~/.config/agents/merge-allowed.",
       "Removing git worktrees and their branches once their commits are pushed or merged."
     ]
   },
-  "hooks": {
-    "PreToolUse": [
-      {
-        "matcher": "Bash|Monitor|PowerShell",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "python3 -B \"$HOME/.agents/tools/guard.py\" claude",
-            "timeout": 60,
-            "onFailure": "block"
-          }
-        ]
-      }
-    ]
-  },
-  "statusLine": {
-    "type": "command",
-    "command": "bash \"$HOME/.claude/statusline.sh\""
-  },
-  "enabledPlugins": {
-    "php-lsp@claude-plugins-official": true,
-    "skill-creator@claude-plugins-official": true,
-    "typescript-lsp@claude-plugins-official": true
-  },
-  "model": "opus",
-  "effortLevel": "medium",
-  "outputStyle": "Concise",
-  "autoCompactEnabled": true,
-  "autoCompactWindow": 400000,
-  "disableClaudeAiConnectors": true,
-  "disableAgentView": true,
-  "syncClaudeAiPlugins": false,
-  "preferredNotifChannel": "notifications_disabled",
-  "remoteControlAtStartup": true,
-  "inputNeededNotifEnabled": true,
-  "agentPushNotifEnabled": false,
-  "autoConnectIde": true
+  "hooks": {"PreToolUse": [{
+    "matcher": "^(Bash|Monitor|PowerShell|mcp__.*(create|update|merge|ready).*(pull|merge)_request.*)$",
+    "hooks": [{"type": "command", "command": "python3 -B \"$HOME/.agents/tools/guard.py\" claude", "timeout": 60, "onFailure": "block"}]
+  }]},
+  "statusLine": {"type": "command", "command": "bash \"$HOME/.agents/claude/statusline.sh\""}
 }

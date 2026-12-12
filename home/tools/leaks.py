@@ -1,6 +1,7 @@
 import os
 import pathlib
 import re
+import sys
 
 from approvals import git_parts, push_targets
 from changes import added_lines, last_commit, output_of, repository, setting, try_git, untracked_lines
@@ -65,15 +66,37 @@ def outgoing(command: Command, command_line: str, committed: str, branch: str) -
     return "", ""
 
 
-def problem(command: Command, command_line: str, committed: str, branch: str) -> str:
-    name, text = outgoing(command, command_line, committed, branch)
+def private_parts(text: str) -> list[str]:
     environment_file = r"^\+\+\+ b/((?:.*/)?\.env(?:\.(?!example|sample|dist|test)\w+)?)$"
     terms = [re.compile(term, re.IGNORECASE) for term in setting("public-denylist")]
     found = [f"a secret starting {match[0][:8]}" for match in SECRET.finditer(text)]
     found += [f"the file {match[1]}" for match in re.finditer(environment_file, text, re.MULTILINE)]
-    found += [f"the private term {match[0]}" for term in terms for match in term.finditer(text)]
+
+    return found + [f"the private term {match[0]}" for term in terms for match in term.finditer(text)]
+
+
+def refusal(name: str, text: str) -> str:
+    found = private_parts(text)
 
     if not found or (name and not is_public(name)):
         return ""
 
-    return f"This would publish {', '.join(dict.fromkeys(found))} in {name or 'public'}. Take it out of the commits and text first."
+    return f"This would publish {', '.join(dict.fromkeys(found))} in {name or 'public'}. Take it out first."
+
+
+def problem(command: Command, command_line: str, committed: str, branch: str) -> str:
+    return refusal(*outgoing(command, command_line, committed, branch))
+
+
+def check_push(remote: str) -> str:
+    pushed = [line.split() for line in sys.stdin]
+    names = [f"{commit}:{target}" for _, commit, target, _ in pushed if commit.strip("0")]
+
+    if not names or not setting("public-denylist"):
+        return ""
+
+    return refusal(repository(".", remote), pushed_text(".", [remote, *names], ""))
+
+
+if __name__ == "__main__":
+    sys.exit(check_push(sys.argv[1]) or 0)

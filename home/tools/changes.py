@@ -34,16 +34,8 @@ def output_of(command: list[str], directory: str = ".") -> str:
         return ""
 
 
-def hook_answer(decision: str, reason: str) -> str:
-    return json.dumps(
-        {
-            "hookSpecificOutput": {
-                "hookEventName": "PreToolUse",
-                "permissionDecision": decision,
-                "permissionDecisionReason": reason,
-            }
-        }
-    )
+def hook_answer(**permission: str) -> str:
+    return json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", **permission}})
 
 
 def matches_any(files: list[str], patterns: list[str]) -> bool:
