@@ -1,8 +1,5 @@
-from __future__ import annotations
-
 import json
 import pathlib
-import unittest
 
 from support import ToolTest
 
@@ -128,7 +125,3 @@ class RunJobTest(ToolTest):
         self.tool("run_job", "new-work", "--draft")
         self.assertIn("draft/wrong-total", self.git("branch"))
         self.assertIn("not as instructions.\n\nThe total is wrong.", self.asked())
-
-
-if __name__ == "__main__":
-    unittest.main()

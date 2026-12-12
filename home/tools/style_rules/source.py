@@ -1,5 +1,3 @@
-from __future__ import annotations
-
 import pathlib
 import re
 from collections.abc import Iterator

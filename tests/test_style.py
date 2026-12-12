@@ -1,5 +1,3 @@
-from __future__ import annotations
-
 import contextlib
 import io
 import pathlib
@@ -175,7 +173,3 @@ class CommandTest(StyleCase):
         kept.write_text(f"{identity} the API needs it\n")
         self.repository.write("a.py", "b = 1\na = 1  # one\n")
         self.assertEqual(self.run_command()[0], 0)
-
-
-if __name__ == "__main__":
-    unittest.main()

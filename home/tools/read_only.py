@@ -1,5 +1,3 @@
-from __future__ import annotations
-
 import itertools
 import json
 import os
@@ -95,7 +93,7 @@ def is_allowed(event: dict) -> bool:
     name, given = event["tool_name"], event.get("tool_input", {})
     command_line = given.get("command") or ""
 
-    if SECRET.search(f"{command_line} {given.get('file_path', '')} {given.get('path', '')}"):
+    if SECRET.search(f"{command_line} {given.get('file_path', '')} {given.get('path', '')}".strip()):
         return False
 
     if name.startswith("mcp__"):

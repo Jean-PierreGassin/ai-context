@@ -1,5 +1,3 @@
-from __future__ import annotations
-
 import json
 import pathlib
 import shutil
@@ -59,14 +57,13 @@ def ask_codex(folder: str, text: str, schema: dict, pictures: list[str]) -> str:
 
 
 def ask(folder: str, text: str, schema: dict, pictures: list[str] | None = None, budget: float = 5) -> dict:
-    if shutil.which("claude"):
-        answer = ask_claude(folder, text, schema, budget)
-    elif shutil.which("codex"):
-        answer = ask_codex(folder, text, schema, pictures or [])
-    else:
-        raise SystemExit("Neither claude nor codex is installed here, so nothing was run.")
+    asking = {
+        "claude": lambda: ask_claude(folder, text, schema, budget),
+        "codex": lambda: ask_codex(folder, text, schema, pictures or []),
+    }
+    answers = (ask_agent() for program, ask_agent in asking.items() if shutil.which(program))
 
-    return json.loads(answer or "null") or {}
+    return next((json.loads(answer) for answer in answers if answer and answer != "null"), {})
 
 
 def work(folder: str, text: str, budget: float) -> str:

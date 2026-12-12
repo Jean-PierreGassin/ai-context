@@ -1,5 +1,3 @@
-from __future__ import annotations
-
 import pathlib
 import re
 
@@ -22,7 +20,8 @@ def is_public(name: str) -> bool:
 
 def pushed_text(directory: str, arguments: list[str], commits_first: bool) -> str:
     names = [word for word in arguments if not word.startswith("-")][1:]
-    sources = [*filter(None, (name.lstrip("+").partition(":")[0] for name in names))] or ["HEAD"]
+    named = [name.lstrip("+").partition(":")[0] for name in names]
+    sources = [name for name in named if name and try_git(directory, "rev-parse", "--verify", name)] or ["HEAD"]
     waiting = (*sources, "--not", "--remotes")
     messages = try_git(directory, "log", "--format=%B", *waiting)
     diff = try_git(directory, "log", "-p", "-U0", "--format=", *waiting)
@@ -34,7 +33,8 @@ def pushed_text(directory: str, arguments: list[str], commits_first: bool) -> st
 
 def posted_text(command: Command, command_line: str) -> str:
     longest_path = 1000
-    paths = [pathlib.Path(resolve(command.directory, word)) for word in command.words[1:] if len(word) < longest_path]
+    words = re.split(r"[\s=\"'()`]+", command_line)
+    paths = [pathlib.Path(resolve(command.directory, word)) for word in words if len(word) < longest_path]
 
     return "\n".join([command_line, *(path.read_text(errors="replace") for path in paths if path.is_file())])
 

@@ -3,7 +3,7 @@ name: write-pr
 description: Draft, open and edit pull requests. Use when writing a title, body or review focus, or changing a pull request's state.
 ---
 
-1. Sync with the target. If the branch mixes unrelated changes, offer a split.
+1. If the branch mixes unrelated changes, offer a split.
 2. Finish `prove-change` on the last commit.
 3. If workflows request people by path or by a bot's risk rating, read them first. Should this change summon reviewers, report why and wait for the user.
 4. Open it as a Draft assigned to the user, unless they asked for Ready. Then start `watch-pr`.

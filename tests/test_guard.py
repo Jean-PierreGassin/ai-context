@@ -1,7 +1,4 @@
-from __future__ import annotations
-
 import json
-import unittest
 
 from support import ToolTest
 
@@ -21,6 +18,8 @@ DECISIONS = {
         'D="$HOME"; rm -rf "$D"',
         "cd ~/code && rm -rf thing",
         "rm -rf ../..",
+        "cat <(rm -rf ~)",
+        'cd "$(git rev-parse --show-toplevel)" && git commit --no-verify -m x',
         "find ~ -delete",
     ],
     "ask": [
@@ -29,6 +28,8 @@ DECISIONS = {
         "git push --force-with-lease",
         "git push origin +feature",
         "git push --tags",
+        "git switch main && git merge feature && git push",
+        "gh pr comment 3 -b '@alice review'",
         "git push --all origin",
         "git push origin v1.2.3",
         "gh pr merge 3",
@@ -109,6 +110,7 @@ class GuardTest(ToolTest):
 
         self.write({"final-check/2.json": json.dumps({"commit": head, "verdict": "pass", "level": "L2"})}, self.state)
         self.assertEqual("ask", self.decide("gh pr merge 3 --squash")[0])
+        self.assertEqual("ask", self.decide("gh pr ready 3")[0])
 
     def test_a_push_to_a_public_repository_keeps_secrets_and_private_terms_in(self) -> None:
         self.write({"public-denylist": "acme corp\n"}, self.settings)
@@ -122,14 +124,18 @@ class GuardTest(ToolTest):
         self.assertIn("a secret starting ghp_aaaa", reason)
 
         self.write({"secret.txt": "ghp_" + "b" * 36}, self.folder)
-        self.assertIn("ghp_bbbb", self.decide(f"gh gist create {self.folder}/secret.txt")[1])
+
+        for command in ("gh gist create {}", "gh pr edit 3 --body-file={}", 'gh pr edit 3 --body "$(cat {})"'):
+            self.assertIn("ghp_bbbb", self.decide(command.format(self.folder / "secret.txt"))[1])
+
+        self.assertIn("ghp_aaaa", self.decide("git switch -c fix && git push -u origin fix")[1])
 
         self.program("gh", "echo PRIVATE")
         self.assertEqual("pass", self.decide("git push -u origin feature")[0])
 
     def test_a_commit_runs_the_configured_checks_on_the_files_in_it(self) -> None:
         self.write(
-            {"commit": "lint owner/* *.txt grep -L forbidden $FILES | grep . && ! grep -n forbidden $FILES\n"},
+            {"commit": "lint Owner/* *.txt grep -L forbidden $FILES | grep . && ! grep -n forbidden $FILES\n"},
             self.settings,
         )
         self.write({"app.txt": "forbidden\n"})
@@ -156,6 +162,13 @@ class GuardTest(ToolTest):
         self.assertEqual("pass", self.decide("git commit -am x")[0])
         self.assertEqual("pass", self.decide("git add b.ts && git commit -m x")[0])
         self.assertEqual("deny", self.decide("git add -A && git commit -m x")[0])
+        self.assertEqual("deny", self.decide("git commit -m x a.ts")[0])
+        self.assertEqual("pass", self.decide("git commit --allow-empty -m x")[0])
+
+        self.write({"sub/c.ts": "const total = 1; // count\n"})
+        self.assertEqual("deny", self.decide("cd sub && git add c.ts && git commit -m x")[0])
+        top = 'cd "$(git rev-parse --show-toplevel)"'
+        self.assertEqual("deny", self.decide(f"{top} && git add a.ts && git commit -m x")[0])
 
     def test_a_kept_finding_lets_the_commit_through(self) -> None:
         self.write({"a.ts": "const total = 1; // count\n"})
@@ -166,7 +179,3 @@ class GuardTest(ToolTest):
         finding = reason.splitlines()[1].split()[0]
         self.write({"agents-kept": f"{finding} the licence asks for it\n"}, self.repo / ".git")
         self.assertEqual("pass", self.decide("git commit -m x")[0])
-
-
-if __name__ == "__main__":
-    unittest.main()

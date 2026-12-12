@@ -30,6 +30,7 @@ Add `-2`, `-3` to the picture names for more than one.
 
 `python3 ~/.agents/tools/final_check.py <evidence folder>`
 
+- For a stacked branch, add `. <the branch it stacks on>`, here and to `risk.py`.
 - It belongs to one commit, so a new commit needs a new run.
 - On a fail, fix every instance of that kind of problem, not only the one named.
 - After three failed rounds it stops: show the user the problems. Only if they say go on, run it once with `--after-person`.

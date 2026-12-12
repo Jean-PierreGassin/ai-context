@@ -1,9 +1,6 @@
-from __future__ import annotations
-
 import json
 import os
 import pathlib
-import unittest
 
 from support import ToolTest
 
@@ -103,15 +100,11 @@ class FinalCheckTest(ToolTest):
         self.assertIn("no answer", done.stderr)
         self.assertIn("final check missing", self.tool("risk").stdout)
 
-    def test_codex_is_asked_when_claude_is_missing(self) -> None:
+    def test_codex_is_asked_when_claude_cannot_answer(self) -> None:
         self.change({"app.txt": "two\n"})
-        os.remove(self.programs / "claude")
+        self.program("claude", "echo 'Not logged in'; exit 1")
         answer = json.dumps({"verdict": "pass", "seen": [], "problems": [], "unsure": []})
         find_output = 'while [ "$1" != --output-last-message ]; do shift; done'
         self.program("codex", f"{find_output}\necho '{answer}' > \"$2\"")
 
         self.assertEqual(0, self.check()[0])
-
-
-if __name__ == "__main__":
-    unittest.main()

@@ -1,5 +1,3 @@
-from __future__ import annotations
-
 import fnmatch
 import pathlib
 import re
@@ -9,11 +7,13 @@ import subprocess
 import style
 from changes import added_lines, git, repository, root_of, setting, try_git, untracked_lines
 
+Added = tuple[str, list[str]]
 
-def files_in(root: str, added: list[list[str]], stages_all: bool) -> list[str]:
+
+def files_in(root: str, added: list[Added], stages_all: bool) -> list[str]:
     listed = git(root, "diff", "--name-only", "--cached", "HEAD").splitlines()
     listed += git(root, "diff", "--name-only", "HEAD").splitlines() if stages_all else []
-    dry_runs = [try_git(root, "add", "--dry-run", *arguments) for arguments in added]
+    dry_runs = [try_git(directory, "add", "--dry-run", *arguments) for directory, arguments in added if arguments]
     listed += [name for dry_run in dry_runs for name in re.findall(r"^add '(.+)'$", dry_run, re.MULTILINE)]
 
     return [path for path in dict.fromkeys(listed) if (pathlib.Path(root) / path).is_file()]
@@ -27,7 +27,7 @@ def configured(phase: str, repo: str, files: list[str]) -> list[tuple[str, list[
         line_phase, repository_glob, path_glob, command = line.split(maxsplit=3)
         paths = [path for path in files if fnmatch.fnmatch(path, path_glob)]
 
-        if line_phase == phase and paths and fnmatch.fnmatch(name, repository_glob):
+        if line_phase == phase and paths and fnmatch.fnmatch(name, repository_glob.lower()):
             matches.append((command, paths))
 
     return matches
@@ -40,24 +40,28 @@ def run(command: str, root: str, files: list[str]) -> str:
     return "" if result.returncode == 0 else f"{command}\n{(result.stdout + result.stderr).strip()}"
 
 
-def format_files(root: str, files: list[str]) -> None:
+def format_files(root: str, files: list[str]) -> list[str]:
     unstaged, staged = (set(git(root, "diff", "--name-only", *how).splitlines()) for how in ([], ["--cached"]))
 
+    failures = []
+
     for command, paths in configured("format", root, [file for file in files if not {file} & unstaged & staged]):
-        run(command, root, paths)
+        failures.append(run(command, root, paths))
         ready = [path for path in paths if path in staged]
         git(root, "add", "--", *ready) if ready else None
 
+    return failures
 
-def problems(repo: str, added: list[list[str]], stages_all: bool) -> list[str]:
+
+def problems(repo: str, added: list[Added], stages_all: bool) -> list[str]:
     root = root_of(repo)
 
     if not root or not try_git(root, "rev-parse", "HEAD") or try_git(root, "rev-parse", "-q", "--verify", "MERGE_HEAD"):
         return []
 
     files = files_in(root, added, stages_all)
-    format_files(root, files)
-    found = [run(command, root, paths) for command, paths in configured("lint", root, files)]
+    found = format_files(root, files)
+    found += [run(command, root, paths) for command, paths in configured("lint", root, files)]
     lines = added_lines(root, "HEAD") | untracked_lines(root)
     findings = style.open_findings(root, {path: lines[path] for path in files if path in lines})
 

@@ -1,5 +1,3 @@
-from __future__ import annotations
-
 import fnmatch
 import os
 import pathlib
@@ -21,7 +19,7 @@ def git(repo: str, *arguments: str) -> str:
 def try_git(repo: str, *arguments: str) -> str:
     try:
         return git(repo, *arguments).strip()
-    except (subprocess.CalledProcessError, OSError):
+    except (subprocess.CalledProcessError, OSError, ValueError):
         return ""
 
 

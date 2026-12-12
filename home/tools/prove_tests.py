@@ -1,11 +1,9 @@
-from __future__ import annotations
-
 import pathlib
 import re
 import subprocess
 import sys
 
-from changes import changed_files, merge_base, root_of
+from changes import changed_files, git, merge_base, root_of
 
 
 def is_test(path: str) -> bool:
@@ -25,10 +23,11 @@ def put(path: pathlib.Path, content: bytes | None, mode: int = 0o644) -> None:
     path.chmod(mode)
 
 
-def at_commit(root: str, commit: str, path: str) -> bytes | None:
+def at_commit(root: str, commit: str, path: str) -> tuple[bytes | None, int]:
     shown = subprocess.run(["git", "-C", root, "show", f"{commit}:{path}"], capture_output=True, check=False)
+    is_program = git(root, "ls-tree", commit, "--", path).startswith("100755")
 
-    return shown.stdout if shown.returncode == 0 else None
+    return shown.stdout if shown.returncode == 0 else None, 0o755 if is_program else 0o644
 
 
 def main(test_command: list[str]) -> int:
@@ -43,9 +42,13 @@ def main(test_command: list[str]) -> int:
         print("usage: prove_tests.py <test command>, on a branch that changes more than tests")
         return 2
 
+    if subprocess.run(test_command, check=False).returncode != 0:
+        print("not proven: the tests fail with the change too")
+        return 1
+
     try:
         for path, file in files.items():
-            put(file, at_commit(root, base, path))
+            put(file, *at_commit(root, base, path))
 
         result = subprocess.run(test_command, check=False)
     finally:

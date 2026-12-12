@@ -1,15 +1,15 @@
-from __future__ import annotations
-
 import os
 import re
 import shlex
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 
+from changes import root_of
+
 UNKNOWN = "\0"
 PUNCTUATION = ";&|()<>\n"
 HEREDOC = re.compile(r"<<-?[ \t]*(['\"]?)(\w+)\1([^\n]*)\n.*?^[ \t]*\2[ \t]*$", re.DOTALL | re.MULTILINE)
-SUBSTITUTION = re.compile(r"\$\(([^()]*)\)|`([^`]*)`")
+SUBSTITUTION = re.compile(r"[$<>]\(([^()]*)\)|`([^`]*)`")
 ASSIGNMENT = re.compile(r"([A-Za-z_]\w*)=(.*)", re.DOTALL)
 VARIABLE = re.compile(r"\$(?:(\w+)|\{(\w+)(?::?[-?+=]([^}]*))?\})")
 KEYWORDS = {"{", "}", "!", "if", "then", "else", "elif", "fi", "do", "done", "while", "until"}
@@ -98,8 +98,10 @@ def commands(text: str, directory: str, variables: dict[str, str] | None = None)
     text = HEREDOC.sub(r"\3", text.replace("\\\n", " "))
 
     while found := SUBSTITUTION.search(text):
-        yield from commands(found[1] or found[2] or "", directory, dict(variables))
-        text = text[: found.start()] + UNKNOWN + text[found.end() :]
+        inner = (found[1] or found[2] or "").strip()
+        yield from commands(inner, directory, dict(variables))
+        result = root_of(directory) if inner == "git rev-parse --show-toplevel" else UNKNOWN
+        text = text[: found.start()] + result + text[found.end() :]
 
     outer, exported = [], {}
 
@@ -116,7 +118,7 @@ def commands(text: str, directory: str, variables: dict[str, str] | None = None)
             exported |= assigned if command.name == "export" else {}
         elif command.name in ("for", "read"):
             variables.update({name: UNKNOWN for name in words[1:] if name.isidentifier()})
-        elif command.name == "cd":
+        elif command.name == "cd" and UNKNOWN not in words[-1]:
             directory = resolve(directory, words[-1] if len(words) > 1 else "~")
         elif command.name in SHELLS | {"eval"} and (script := script_of(words)):
             yield from commands(script, directory, variables)

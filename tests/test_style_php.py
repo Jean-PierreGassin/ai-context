@@ -1,5 +1,3 @@
-from __future__ import annotations
-
 import test_style
 
 HEADER = "<?php\n\ndeclare(strict_types=1);\n\n"

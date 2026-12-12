@@ -1,6 +1,6 @@
 # ai-context
 
-One small set of rules, skills and checks for Claude Code and Codex. Install it on any machine: it looks at what is signed in there and adapts. Nothing about a person, company or project is in this repository.
+One small set of rules, skills and checks for Claude Code and Codex. Install it on any machine: it looks at what is signed in there and adapts. Nothing about a company, a project or a machine is in this repository.
 
 ```sh
 python3 install.py install     # copy it into place, keeping other tools' settings

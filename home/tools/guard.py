@@ -1,5 +1,3 @@
-from __future__ import annotations
-
 import json
 import os
 import re
@@ -13,17 +11,10 @@ import merges
 import shell
 
 
-def commit_problem(command: shell.Command, added: list[list[str]]) -> str:
-    directory, subcommand, arguments = approvals.git_parts(command) if command.name == "git" else ("", "", [])
-
-    if subcommand == "add":
-        added.append(arguments)
-
-    if subcommand != "commit" or not os.path.isdir(directory):
-        return ""
-
-    stages_all = any(re.match(r"-[a-z]*a|--all", word) for word in arguments)
-    found = commit.problems(directory, added, stages_all)
+def commit_problem(directory: str, arguments: list[str], added: list[commit.Added]) -> str:
+    stages_all = any(re.fullmatch(r"-[a-zA-Z]*a[a-zA-Z]*|--all", word) for word in arguments)
+    named = [word for word in arguments if not word.startswith("-") and os.path.exists(shell.resolve(directory, word))]
+    found = commit.problems(directory, [*added, (directory, named)], stages_all) if os.path.isdir(directory) else []
     keep = "Fix each, or keep one by adding `<id> <reason>` to the file `git rev-parse --git-path agents-kept` names."
 
     return "\n".join([keep, *found]) if found else ""
@@ -31,7 +22,8 @@ def commit_problem(command: shell.Command, added: list[list[str]]) -> str:
 
 def decide(command_line: str, directory: str) -> tuple[str, str]:
     questions: list[str] = []
-    added: list[list[str]] = []
+    added: list[commit.Added] = []
+    switched_to = ""
 
     for command in shell.commands(command_line, directory):
         if approvals.skips_hooks(command):
@@ -40,18 +32,21 @@ def decide(command_line: str, directory: str) -> tuple[str, str]:
                 "Commit hooks are the gate. Run without skipping them; if one fails for another reason, ask the user.",
             )
 
+        directory, subcommand, arguments = approvals.git_parts(command) if command.name == "git" else ("", "", [])
+        added += [(directory, arguments)] if subcommand == "add" else []
+        switched_to = arguments[-1] if subcommand in ("switch", "checkout") and arguments else switched_to
         merge, merge_reason = merges.decide(command)
         refusals = (
             deletes.problem(command),
             merge_reason if merge == "deny" else "",
             leaks.problem(command, command_line),
-            commit_problem(command, added),
+            commit_problem(directory, arguments, added) if subcommand == "commit" else "",
         )
 
         if refusal := next(filter(None, refusals), ""):
             return "deny", refusal
 
-        questions += [merge_reason if merge == "ask" else "", approvals.needs_yes(command)]
+        questions += [merge_reason if merge == "ask" else "", approvals.needs_yes(command, switched_to)]
 
     question = next(filter(None, questions), "")
 
@@ -74,4 +69,4 @@ def main(agent: str) -> None:
 
 
 if __name__ == "__main__":
-    main(sys.argv[1] if len(sys.argv) > 1 else "claude")
+    main(sys.argv[1])

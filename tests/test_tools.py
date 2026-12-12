@@ -1,7 +1,4 @@
-from __future__ import annotations
-
 import json
-import unittest
 
 from support import ToolTest
 
@@ -55,6 +52,7 @@ class ProveTestsTest(ToolTest):
 
         self.assertIn("proven: the tests fail", self.tool("prove_tests", *command).stdout)
         self.assertIn("not proven", self.tool("prove_tests", "sh", "tests/test_any.sh").stdout)
+        self.assertIn("fail with the change too", self.tool("prove_tests", "sh", "missing.sh").stdout)
         self.assertEqual("", self.git("status", "--porcelain"))
 
 
@@ -139,7 +137,3 @@ class BloatTest(ToolTest):
                 self.git("reset", "-q", "--hard", "main")
                 self.commit(files)
                 self.assertIn(wanted, self.tool("bloat").stdout)
-
-
-if __name__ == "__main__":
-    unittest.main()

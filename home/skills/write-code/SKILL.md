@@ -3,7 +3,7 @@ name: write-code
 description: Write, edit or refactor code. Use for implementation, bug fixes and refactors.
 ---
 
-1. Read the project's instructions and the code next to the change. They beat this skill.
+1. Read the project's instructions and the code next to the change.
 2. Write the failing check first (`write-tests`, or a command and its expected output) and see it fail for the right reason.
 3. Make the smallest change that can ship alone, then loop until the check passes. Never loosen the check.
 4. Commit (`git-commit`). The commit runs the style rules: fix each finding, or keep it with a true reason.
