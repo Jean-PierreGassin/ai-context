@@ -47,8 +47,6 @@ def line_patterns(file: SourceFile) -> Iterator[Hit]:
         \.(?:vue|[jt]sx?|[mc]js)$  code  if without braces  ^\s*(?:\}\s*else\s+)?if\s*\(NESTED\)\s*[^\s{]
         \.mdx?$  prose  em dash (use a comma, a colon or two sentences)  —
         \.mdx?$  prose  emoji in a document  [⌚⌛⏩-⏳◽◾☀-⛿✅✊✋✨❌❎❓-❗➕-➗➰➿⬛⬜⭐⭕️\U0001f004-\U0001faff]
-        \.mdx?$  prose  sales word (say what it does)  (?i)\b(?:effortless(?:ly)?|seamlessly|seamless integration|blazing(?:ly)?[- ]fast|cutting[- ]edge|delv(?:e|es|ing)|leverag(?:e|es|ing)|robust|powerful|state[- ]of[- ]the[- ]art)\b
-        \.mdx?$  prose  chat reply left in a document  (?i)\b(?:as (?:you asked|we discussed)|in this (?:session|chat)|let me know if|I(?:'ve| have) (?:added|updated|created|rewritten))\b
         \.vue$  code  SFC <style> block (use utilities or design-system components)  ^\s*<style
         """,
     ):

@@ -1,25 +1,31 @@
 # ai-context
 
-Shared working rules, skills and automated checks for AI coding agents, installed once per machine and used in every project.
+ai-context gives AI coding agents one set of working rules, and stops them from opening a pull request until they have shown that the change works.
 
-Coding agents are quick to say a change is done. Here they have to show it: each change is run for real, judged by an independent reviewer, and held back from a pull request until that exact commit passes. Anything specific to a machine or a project stays outside this repository.
+It is for developers who let agents commit, push and open pull requests, and who want to read results instead of watching every step. You install it once per computer, and every project uses it.
 
-## Features
+This is what an agent sees when it tries to skip the proof:
 
-- **Rules:** one short `AGENTS.md` on scope, proof, Git and approvals.
-- **Skills:** twelve guides for planning, coding, testing, documentation, reviews, pull requests and tickets, loaded only when they apply.
-- **Guard:** refuses destructive commands, skipped Git hooks and leaked secrets, and asks before anything shared or public.
-- **Style checks:** formatters, linters and house rules run on the changed lines of every commit an agent makes.
-- **Final check:** an independent reviewer sees only the goal, the diff and the evidence, and its verdict belongs to one commit.
-- **Jobs:** optional read-only runs that triage new work, check production or write a short brief.
+```text
+$ gh pr create --draft
+deny: This commit has no passing final check.
+      Run: python3 ~/.agents/tools/final_check.py <evidence folder>
+      (prove-change says what goes in it).
+```
 
-## Requirements
+To pass, the agent runs the change for real and saves what happened. A second model session, which did not write the code, then compares that evidence with your request. The result counts for that one commit.
 
-- Python 3.12 and Git
-- At least one supported agent, see [Compatibility](#compatibility)
-- Optional: `gh` for pull requests
+## What you get
 
-## Quick start
+- **Rules:** one page on scope, proof, Git and when to ask you.
+- **Skills:** twelve short guides, for work such as planning, testing, writing documentation and reviewing. An agent loads one when it needs it.
+- **A guard:** it refuses commands that destroy work, skip Git hooks or leak secrets. It asks you before anything public or shared.
+- **Style checks:** your formatters, your linters and a set of house rules check the lines that each commit changes.
+- **Jobs:** read-only runs that sort new work, check production or write a short brief. You start or schedule them yourself.
+
+## Install
+
+You need Python 3.12, Git and an agent from the [list below](#supported-agents). Pull requests also need `gh`, signed in.
 
 ```sh
 git clone https://github.com/Jean-PierreGassin/ai-context.git
@@ -27,59 +33,49 @@ cd ai-context
 python3 install.py install
 ```
 
-Start a new agent session in any project. It now follows the rules and picks up the skills by itself.
+Start a new agent session in any project. The rules, skills and guard are active.
 
-The installer adds to your existing settings and keeps your model and plugins. Where both set the same option, such as the sandbox or approval mode, this project's value wins until you uninstall. It also lets the final check run without asking. `python3 install.py rollback` undoes the last install, and `python3 install.py uninstall` takes out what it installed and puts your own values back.
+The installer keeps your model, plugins and other settings. If you already set an option that it needs, such as the sandbox or approval mode, its value replaces yours until you uninstall. It also lets the final check run without asking you.
 
-## Configuration
+To undo the last install, run `python3 install.py rollback`. To remove everything and get your own values back, run `python3 install.py uninstall`.
 
-Settings are optional files in `~/.config/agents`. An install never changes them.
+## Fit it to your projects
 
-| File | Purpose |
+It works without settings: finished work then waits for you as a draft pull request, and nothing is merged or released. To change that, add files to `~/.config/agents`. An install never touches them.
+
+| File | What it decides |
 |---|---|
-| `verify/<owner>-<name>.md` | How to run and check a project, written the first time an agent works it out |
-| `commit` | `format` or `lint`, a repository glob, a path glob and a command with `$FILES` |
-| `risk` | How much say you want, L0 (none) to L3 (you decide): `category <name> L1 <repository glob> [path globs]`, first match wins, then the highest `trigger <name> L3 path\|line <pattern> [-- follow-up]` |
-| `merge-allowed` | Repositories where finished, low-risk work is merged without asking |
-| `release` | What releases each repository: `auto` (a merge) or `tag` |
-| `public-denylist` | Patterns that must never reach a public repository. For pushes you type, call `python3 ~/.agents/tools/leaks.py "$1"` in a `pre-push` hook |
-| `style-check` | `camel-case-constants <repository glob>` for camelCase script constants |
-| `sources` | Where the jobs look. The first run writes it |
-| `<skill name>` | Local rules that override that skill |
+| `verify/<owner>-<name>.md` | How to run and check a project. The first agent to work it out writes it |
+| `commit` | What runs on a commit: `format` or `lint`, a repository glob, a path glob, then a command with `$FILES` |
+| `risk` | How much you want to see, from `L0` (a summary) to `L3` (you decide). `category <name> L1 <repository glob> [path globs]`: the first match counts. `trigger <name> L3 path\|line <pattern> [-- follow-up]` can raise it |
+| `merge-allowed` | Repositories where finished `L0` and `L1` work merges without asking |
+| `release` | What releases a repository: `auto` (a merge) or `tag` |
+| `public-denylist` | Patterns that must never reach a public repository. To cover pushes you type, run `python3 ~/.agents/tools/leaks.py "$1"` in a `pre-push` hook |
+| `style-check` | `camel-case-constants <repository glob>`, for camelCase script constants |
+| `sources` | Where the jobs look. The first job writes it |
+| `<skill name>` | Your own rules, which win over that skill |
 
-Run a job with `python3 ~/.agents/tools/run_job.py brief`, `production-check` or `new-work`. It only reads, and prints what needs you. `--draft` lets a second session open one Draft fix. None runs on its own: add the command to a scheduler.
+To run a job, use `python3 ~/.agents/tools/run_job.py` with `brief`, `production-check` or `new-work`.
 
-## How it works
+## Supported agents
 
-```text
-write code -> commit -> prove the change -> draft pull request -> watch it
-                |              |
-     style checks run    real run, evidence,
-     on changed lines    independent review
-```
-
-The reviewer is a separate model session, started with the first supported agent on the machine that answers. The diff and the evidence go to that agent's provider, which may not be the one you work with: [Compatibility](#compatibility) gives the order. With no settings at all, work ends as a draft pull request for you to read. Nothing is merged or released.
-
-## Compatibility
-
-Rules and skills are plain Markdown in the open `AGENTS.md` and `SKILL.md` formats, and the checks are command-line Python.
-
-| Agent | Rules and skills | Guard | Final check reviewer |
+| Agent | Rules and skills | Guard | Reviews the evidence |
 |---|---|---|---|
-| Claude Code | Installed | Installed | Asked first |
-| Codex | Installed | Installed, asks once to be trusted | Asked when the first gives no answer |
-| Other agents | Point them at `~/.agents/AGENTS.md` and `~/.agents/skills` | Not connected | Uses one of the two above |
+| Claude Code | Yes | Yes | First choice |
+| Codex | Yes | Yes, after you trust it once | If the first gives no answer |
+| Others | Point them at `~/.agents/AGENTS.md` and `~/.agents/skills` | No | No |
 
-The guard reads commands that go through an agent. It does not see what you type yourself, and shell commands can still read `.env` files. It is no replacement for a sandbox.
+The rules and skills are plain Markdown, so any agent that reads `AGENTS.md` and `SKILL.md` files can follow them. Without the guard, nothing enforces them.
 
-## Development
+## Know the limits
 
-```sh
-git config core.hooksPath .githooks
-python3 -m unittest discover -s tests
-```
+- The review sends your diff and evidence to the reviewing agent's provider, which may not be the one you work with.
+- The guard sees only commands that go through an agent. It is not a sandbox, and a shell command can still read a `.env` file.
+- The rules are opinionated. They come from one developer's way of working, with small pull requests on GitHub.
 
-What gets installed lives in `home/`. `limits.toml` caps the size of every file, so the setup stays small. Raising a cap takes a pull request of its own.
+## Contributing
+
+Everything that gets installed is in `home/`. Run the tests with `python3 -m unittest discover -s tests`, and turn on the commit hook with `git config core.hooksPath .githooks`. Each file has a size cap in `limits.toml`, which keeps the project small. Raise a cap in a pull request of its own.
 
 ## License
 

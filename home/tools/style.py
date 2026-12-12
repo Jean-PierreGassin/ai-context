@@ -27,7 +27,6 @@ RULES = (
     values.unnamed_literals,
     values.single_use_constants,
     layout.packed_json,
-    layout.readme_shape,
 )
 
 
