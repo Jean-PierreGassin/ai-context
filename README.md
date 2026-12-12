@@ -37,7 +37,7 @@ Start a new agent session in any project. The rules, skills and guard are active
 
 The installer keeps your model, plugins and other settings. If you already set an option that it needs, such as the sandbox or approval mode, its value replaces yours until you uninstall. It also lets the final check run without asking you.
 
-To undo the last install, run `python3 install.py rollback`. To remove everything and get your own values back, run `python3 install.py uninstall`.
+To undo the last install, run `python3 install.py rollback`. To remove it and get your own values back, run `python3 install.py uninstall`.
 
 ## Fit it to your projects
 
