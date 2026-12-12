@@ -13,8 +13,7 @@ class FinalCheckTest(ToolTest):
         self.reviewer("pass")
 
     def reviewer(self, verdict: str, *problems: str) -> None:
-        answer = {"verdict": verdict, "seen": [], "problems": problems, "unsure": []}
-        result = json.dumps({"structured_output": answer})
+        result = json.dumps({"structured_output": {"verdict": verdict, "seen": [], "problems": problems, "unsure": []}})
         self.program("claude", f"cat > {self.folder}/asked.txt\necho '{result}'")
 
     def check(self, *arguments: str) -> tuple[int, str]:

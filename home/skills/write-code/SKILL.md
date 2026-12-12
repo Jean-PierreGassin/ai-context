@@ -18,6 +18,7 @@ description: Write, edit or refactor code. Use for implementation, bug fixes and
 - No forwarding methods and no moves that change nothing.
 - Variants of one concept share a shape.
 - Guard clauses first.
+- A value used once goes inline, without a name.
 - Group a step's short assignments, put blank lines between steps, and never pad to align.
 - Use domain words. Name collections by meaning (`acceptedInvoices`) and put units in names (`timeoutSeconds`).
 - Reuse existing constants, enums, columns, tables and settings. Add one only when none can serve.

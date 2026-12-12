@@ -6,23 +6,14 @@ from itertools import accumulate
 
 from style_rules.lexer import collapsed
 
-BLOCK_WORD = re.compile(
-    r"(?:async\s+)?(?:(?P<continuation>else|elseif|elif|elsif|catch|except|finally|rescue|ensure)"
-    r"|(?P<control>if|for|foreach|while|do|switch|match|try|loop|select|when|guard|unless|until)"
-    r"|(?P<container>class|interface|trait|enum|struct|impl|namespace|object|module|type|extension|protocol|union))\b"
-)
-ASSIGNED_CONTROL = re.compile(r"(?:=|=>|return|\()\s*(?:match|switch|when)\b")
 FUNCTION = re.compile(
     r".*\b(?:function|fn|func|fun)\b|.*=>$|.*\)\s*(?:(?::|->)\s*[^{};=]+?)?\s*(?:throws\s+[\w.,\s]+)?$"
 )
 CASE_LABEL = re.compile(r"\s*(?:(?:case\b[^:]*|default)\s*:(?!:)\s*)+")
 ELSE = re.compile(r"else|elif|elsif")
-FOLLOWING_ELSE = re.compile(r"\}\s*(?=else(?:if)?\b)")
 EXIT = re.compile(r"(?:return|throw|raise|continue|break|exit|sys\.exit|die|panic!?|next(?!\())\b")
 
 CONTINUES_PREVIOUS = r"\s*(?:\??->|\??\.|&&|\|\||[-+*/:?])"
-CONTINUES_NEXT = r"(?:[-=]>|[,(\[*/=.?|&]|(?<!\+)\+|(?<!-)-)$"
-STATEMENT_BREAK = re.compile(rf";|\n(?!{CONTINUES_PREVIOUS})")
 
 
 @dataclass(eq=False)
@@ -44,10 +35,17 @@ class Block:
 
 
 def kind_of(header: str, function: re.Pattern[str]) -> str:
-    if word := BLOCK_WORD.match(header):
+    word = re.match(
+        r"(?:async\s+)?(?:(?P<continuation>else|elseif|elif|elsif|catch|except|finally|rescue|ensure)"
+        r"|(?P<control>if|for|foreach|while|do|switch|match|try|loop|select|when|guard|unless|until)|(?P<container>class"
+        r"|interface|trait|enum|struct|impl|namespace|object|module|type|extension|protocol|union))\b",
+        header,
+    )
+
+    if word:
         return word.lastgroup
 
-    if ASSIGNED_CONTROL.search(header):
+    if re.search(r"(?:=|=>|return|\()\s*(?:match|switch|when)\b", header):
         return "control"
 
     return "function" if function.match(header) else "other"
@@ -69,7 +67,9 @@ def header_in(text: str) -> str:
 
     while lines:
         is_balanced = all(statement.count(left) >= statement.count(right) for left, right in ("()", "[]"))
-        is_continued = re.match(CONTINUES_PREVIOUS, statement) or re.search(CONTINUES_NEXT, lines[-1].rstrip())
+        is_continued = re.match(CONTINUES_PREVIOUS, statement) or re.search(
+            r"(?:[-=]>|[,(\[*/=.?|&]|(?<!\+)\+|(?<!-)-)$", lines[-1].rstrip()
+        )
 
         if statement.strip() and is_balanced and not is_continued:
             break
@@ -83,7 +83,7 @@ def header_in(text: str) -> str:
 
 
 def last_statement(body: str) -> str:
-    return STATEMENT_BREAK.split(collapsed(body).rstrip("; \n\t"))[-1].strip()
+    return re.split(rf";|\n(?!{CONTINUES_PREVIOUS})", collapsed(body).rstrip("; \n\t"))[-1].strip()
 
 
 def brace_blocks(code: str) -> list[Block]:
@@ -104,7 +104,7 @@ def brace_blocks(code: str) -> list[Block]:
         elif mark[0] == "}" and current:
             current.closing, current.last = position, line_of[position]
 
-            if following := FOLLOWING_ELSE.match(code, position):
+            if following := re.compile(r"\}\s*(?=else(?:if)?\b)").match(code, position):
                 current.else_line = line_of[following.end()]
                 statement = last_statement(code[current.opening + 1 : position])
                 current.exits = every_branch_exits(current, blocks, statement)

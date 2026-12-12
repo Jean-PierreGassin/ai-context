@@ -19,9 +19,9 @@ def run(command: list[str], folder: str, text: str) -> subprocess.CompletedProce
 
 
 def ask_claude(folder: str, text: str, schema: dict, budget: float) -> str:
-    hook = {"matcher": ".*", "hooks": [{"type": "command", "command": ONLY_READS, "onFailure": "block"}]}
+    hooks = [{"matcher": ".*", "hooks": [{"type": "command", "command": ONLY_READS, "onFailure": "block"}]}]
     command = ["claude", "-p", "--no-session-persistence", "--permission-mode", "dontAsk", "--output-format", "json"]
-    command += ["--setting-sources", "user", "--settings", json.dumps({"hooks": {"PreToolUse": [hook]}})]
+    command += ["--setting-sources", "user", "--settings", json.dumps({"hooks": {"PreToolUse": hooks}})]
     command += ["--json-schema", json.dumps(schema), "--max-budget-usd", str(budget)]
     result = run(command, folder, text)
 
@@ -34,24 +34,10 @@ def ask_codex(folder: str, text: str, schema: dict, pictures: list[str]) -> str:
     with tempfile.TemporaryDirectory() as scratch:
         shape, answer = pathlib.Path(scratch, "schema.json"), pathlib.Path(scratch, "answer.json")
         shape.write_text(json.dumps(schema))
-        command = [
-            "codex",
-            "exec",
-            "--ephemeral",
-            "--skip-git-repo-check",
-            "--cd",
-            scratch,
-            "--sandbox",
-            "workspace-write",
-        ]
+        command = ["codex", "exec", "--ephemeral", "--skip-git-repo-check", "--cd", scratch]
+        command += ["--sandbox", "workspace-write", "--dangerously-bypass-hook-trust"]
         command += ["-c", "sandbox_workspace_write.network_access=true", "-c", f"hooks.PreToolUse={hook}"]
-        command += [
-            "--dangerously-bypass-hook-trust",
-            "--output-schema",
-            str(shape),
-            "--output-last-message",
-            str(answer),
-        ]
+        command += ["--output-schema", str(shape), "--output-last-message", str(answer)]
         command += [word for picture in pictures for word in ("--image", picture)]
         run([*command, "-"], folder, f"Work in {folder}.\n\n{text}")
 
@@ -70,9 +56,9 @@ def ask(folder: str, text: str, schema: dict, pictures: list[str] | None = None,
 
 def work(folder: str, text: str, budget: float) -> str:
     git_folder = try_git(folder, "rev-parse", "--path-format=absolute", "--git-common-dir")
-    with_network = ["-c", "sandbox_workspace_write.network_access=true"]
     claude = ["claude", "-p", "--permission-mode", "auto", "--max-budget-usd", str(budget)]
-    codex = ["codex", "exec", "--sandbox", "workspace-write", *with_network, "--add-dir", git_folder, "-"]
+    codex = ["codex", "exec", "--sandbox", "workspace-write", "--add-dir", git_folder]
+    codex += ["-c", "sandbox_workspace_write.network_access=true", "-"]
 
     results = (run(command, folder, text) for command in (claude, codex) if shutil.which(command[0]))
 

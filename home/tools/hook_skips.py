@@ -29,7 +29,6 @@ def skips_hooks(command: Command) -> bool:
         return False
 
     directory, subcommand, arguments = git_parts(command)
-    hooked = {"commit", "push", "pull", "merge", "am", "rebase", "cherry-pick", "revert"}
     takes_value = {"-m", "--message", "-F", "--file", "-C", "-c", "--author", "--date", "--trailer", "-t", "--template"}
     flags = [word for before, word in itertools.pairwise(["", *arguments]) if before not in takes_value]
     has_short_flag = subcommand == "commit" and any(re.match(r"-[aeqsvzp]*n", flag) for flag in flags)
@@ -40,4 +39,7 @@ def skips_hooks(command: Command) -> bool:
     if subcommand == "config":
         return turns_hooks_off_for_good(directory, arguments)
 
-    return subcommand in hooked and bool("--no-verify" in flags or has_short_flag or turns_hooks_off or skips_manager)
+    if subcommand not in {"commit", "push", "pull", "merge", "am", "rebase", "cherry-pick", "revert"}:
+        return False
+
+    return "--no-verify" in flags or has_short_flag or turns_hooks_off or skips_manager

@@ -45,7 +45,7 @@ def pushed_to_shared_branch(command: Command, switched_to: str, new_tags: list[s
     _, names = push_targets(arguments)
     branch = switched_to or try_git(directory, "branch", "--show-current")
     destinations = {name.lstrip("+").rpartition(":")[2].removeprefix("refs/heads/") for name in names}
-    destinations = {name for name in destinations if UNKNOWN not in name}
+    destinations = {branch if name in ("HEAD", "@") else name for name in destinations if UNKNOWN not in name}
     parts = [part for word in arguments for part in word.split(":")]
     tags = [*try_git(directory, "tag", "--list").split(), *new_tags]
     trunk = try_git(directory, "symbolic-ref", "--short", "refs/remotes/origin/HEAD").removeprefix("origin/")
@@ -58,19 +58,21 @@ def pushed_to_shared_branch(command: Command, switched_to: str, new_tags: list[s
     ):
         return "Pushing a tag can release."
 
-    is_trunk = {branch if name in ("HEAD", "@") else name for name in destinations or {branch}} & {
-        "main",
-        "master",
-        trunk or "main",
-    }
+    if (destinations or {branch}) & {"main", "master", trunk or "main"}:
+        return "This pushes straight to the main branch."
 
-    return "This pushes straight to the main branch." if is_trunk else ""
+    return ""
 
 
 def posts_through_api(words: list[str]) -> bool:
-    shared = r"/(comments|reviews|requested_reviewers|merge|merges|releases|dispatches)\b|/pulls( |$)|mutation.*(merge|comment|reply|Review\b|\bbody:)"
+    posts = re.search(
+        r"/(comments|reviews|requested_reviewers|merge|merges|releases|dispatches)\b|/pulls( |$)"
+        r"|mutation.*(merge|comment|reply|Review\b|\bbody:)",
+        " ".join(words),
+        re.DOTALL | re.IGNORECASE,
+    )
 
-    return writes_through_api(words) and bool(re.search(shared, " ".join(words), re.DOTALL | re.IGNORECASE))
+    return bool(posts) and writes_through_api(words)
 
 
 def needs_yes(command: Command, switched_to: str, new_tags: list[str]) -> str:
@@ -93,10 +95,7 @@ def needs_yes(command: Command, switched_to: str, new_tags: list[str]) -> str:
     if action in ("pr create", "pr new") and not {"--draft", "-d"} & set(words):
         return "This opens a Ready pull request, which is the user's call. Open it as a Draft."
 
-    if (
-        action in ("repo delete", "repo archive", "repo rename")
-        or value_of(words, "-X", "--method").upper() == "DELETE"
-    ):
+    if re.fullmatch("repo (delete|archive|rename)", action) or value_of(words, "-X", "--method").upper() == "DELETE":
         return "This removes or renames something on GitHub."
 
     if action in ("repo create", "repo edit") and re.search(r"--public|--visibility.public", " ".join(words)):
@@ -105,9 +104,7 @@ def needs_yes(command: Command, switched_to: str, new_tags: list[str]) -> str:
     if action in {"release create", "release edit", "release delete", "release upload", "workflow run"}:
         return "This can release."
 
-    closing_note = action in {"pr close", "pr reopen", "issue close", "issue reopen"} and value_of(
-        words, "-c", "--comment"
-    )
+    closing_note = re.fullmatch("(pr|issue) (close|reopen)", action) and value_of(words, "-c", "--comment")
     is_comment = closing_note or (
         action in {"pr comment", "issue comment"} and not is_bot_request(value_of(words, "-b", "--body"))
     )

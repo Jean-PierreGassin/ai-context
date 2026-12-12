@@ -9,7 +9,7 @@ import urllib.parse
 
 import shell
 from approvals import git_parts
-from changes import SETTINGS, checkouts, setting, try_git
+from changes import SETTINGS, checkouts, hook_answer, setting, try_git
 from github import action_of
 
 SECRET = re.compile(
@@ -63,12 +63,12 @@ def is_plain_request(words: list[str]) -> bool:
 
 def is_known_command(name: str) -> bool:
     sources = " ".join(setting("sources"))
-    system_folders = ("/bin", "/usr/bin", "/sbin", "/usr/sbin")
     folder = str(pathlib.Path(shutil.which(name) or "/bin/none").parent)
 
-    return (
-        bool(re.search(rf"(^|[^\w-]){re.escape(name)}($|[^\w-])", sources)) if sources else folder not in system_folders
-    )
+    if sources:
+        return bool(re.search(rf"(^|[^\w-]){re.escape(name)}($|[^\w-])", sources))
+
+    return folder not in ("/bin", "/usr/bin", "/sbin", "/usr/sbin")
 
 
 def is_read(command: shell.Command) -> bool:
@@ -105,9 +105,9 @@ def is_allowed(event: dict) -> bool:
     name, given = event["tool_name"], event.get("tool_input", {})
     command_line = given.get("command") or ""
 
-    if SECRET.search(
-        f"{command_line} {given.get('file_path', '')} {given.get('path', '')} {given.get('glob', '')}".strip()
-    ):
+    places = " ".join(str(given.get(key, "")) for key in ("file_path", "path", "glob"))
+
+    if SECRET.search(f"{command_line} {places}".strip()):
         return False
 
     if name.startswith("mcp__"):
@@ -124,9 +124,7 @@ def is_allowed(event: dict) -> bool:
 def main() -> None:
     event = json.load(sys.stdin)
     decision = "allow" if is_allowed(event) else "deny"
-    reason = "This run only reads. Put what should happen in `message` or `fixes`."
-    output = {"hookEventName": "PreToolUse", "permissionDecision": decision, "permissionDecisionReason": reason}
-    print(json.dumps({"hookSpecificOutput": output}))
+    print(hook_answer(decision, "This run only reads. Put what should happen in `message` or `fixes`."))
 
 
 if __name__ == "__main__":

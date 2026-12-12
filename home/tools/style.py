@@ -23,6 +23,7 @@ RULES = (
     functions.many_returns,
     functions.logs_in_execute,
     functions.counters_on_models,
+    functions.single_use_locals,
     values.unnamed_literals,
     values.single_use_constants,
 )

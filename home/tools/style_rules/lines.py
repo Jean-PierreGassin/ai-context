@@ -8,22 +8,12 @@ from style_rules.source import SCRIPT_FILES, Hit, SourceFile
 
 MAXIMUM_LINE_LENGTH = 120
 
-TOOL_DIRECTIVES = (
-    "eslint @ts- prettier-ignore istanbul @vite-ignore shellcheck yaml-language-server noqa type: pragma fmt: go: "
-    "+build Output: nolint NOLINT clang-format swift-tools-version swiftlint ktlint rubocop frozen_string_literal "
-    "stylelint @phpstan @psalm phpcs @codeCoverageIgnore @formatter"
-)
-DIRECTIVES = (*TOOL_DIRECTIVES.split(), "/ <reference", "Unordered output:")
-COMMENT_MARKER = re.compile(r"(?:<!--|//|/\*+|#|--)\s*")
 ANNOTATION = re.compile(
     r"@(?:param|var|return|phpstan|psalm|template|extends|implements|use|mixin|property|method|throws)\b"
 )
-GENERATED_TAG = re.compile(r"\s*\*\s*@(?:method|property(?:-read|-write)?|mixin)\b")
 
 SCREAMING_CONSTANT = re.compile(r"\s*(?:export\s+)?const\s+[A-Z][A-Z0-9_]+\s*[=:]")
-QUESTION_MARK_LOOKALIKE = re.compile(r"\?\?=?|\?\.|\?(?=:)|(?<=[\w\])])\?(?=\()")
 TYPE_ALIAS = re.compile(r"\s*(?:export\s+)?type\s+\w")
-BOUND_ATTRIBUTE = re.compile(r"\s(?::|@|v-[\w-]+:?)[\w.:-]*=\"([^\"]*)\"")
 
 
 def prose_lines(first: int, docblock: str) -> Iterator[int]:
@@ -40,7 +30,13 @@ def prose_lines(first: int, docblock: str) -> Iterator[int]:
 def comments(file: SourceFile) -> Iterator[Hit]:
     for first, comment in file.lexed.comments:
         is_docblock = file.path.endswith(".php") and comment.startswith("/**")
-        is_directive = COMMENT_MARKER.sub("", comment, count=1).startswith(DIRECTIVES)
+        is_directive = re.match(
+            r"(?:<!--|//|/\*+|#|--)\s*(?:eslint|@ts-|prettier-ignore|istanbul|@vite-ignore|shellcheck|yaml-language-server"
+            r"|noqa|type:|pragma|fmt:|go:|\+build|Output:|nolint|NOLINT|clang-format|swift-tools-version|swiftlint|ktlint"
+            r"|rubocop|frozen_string_literal|stylelint|@phpstan|@psalm|phpcs|@codeCoverageIgnore|@formatter|/ <reference"
+            r"|Unordered output:)",
+            comment,
+        )
         numbers = prose_lines(first, comment) if is_docblock else [first]
 
         if not is_directive:
@@ -63,19 +59,20 @@ def long_lines(file: SourceFile) -> Iterator[Hit]:
         is_string_body = not codes[number - 1].strip() and number not in commented
         is_too_long = len(re.sub(STRING, '""', line)) > MAXIMUM_LINE_LENGTH
 
-        if is_too_long and not is_string_body and not GENERATED_TAG.match(line):
+        if is_too_long and not is_string_body and not re.match(r"\s*\*\s*@(?:method|property|mixin)\b", line):
             yield number, "line over 120"
 
 
 def ternaries_in(expression: str) -> int:
-    plain = QUESTION_MARK_LOOKALIKE.sub("", expression)
+    plain = re.sub(r"\?\?=?|\?\.|\?(?=:)|(?<=[\w\])])\?(?=\()", "", expression)
 
     return min(plain.count("?"), plain.count(":"))
 
 
 def several_ternaries(file: SourceFile) -> Iterator[Hit]:
     for number, code in file.added_in(file.lexed.code) if file.path.endswith(SCRIPT_FILES) else ():
-        bound_values = BOUND_ATTRIBUTE.findall(file.lines[number - 1]) if file.path.endswith(".vue") else []
+        bound = re.findall(r"\s(?::|@|v-[\w-]+:?)[\w.:-]*=\"([^\"]*)\"", file.lines[number - 1])
+        bound_values = bound if file.path.endswith(".vue") else []
         expressions = [code, *(re.sub(STRING, lambda quoted: blanked(quoted[0]), value) for value in bound_values)]
 
         if not TYPE_ALIAS.match(code) and any(ternaries_in(expression) > 1 for expression in expressions):

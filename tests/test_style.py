@@ -12,78 +12,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).parents[1] / "home" / "tools"))
 import changes
 import style
 
-Case = tuple[str, str, str | None]
 LONG_BODY = "".join(f"  run{number}()\n" for number in range(60))
-
-COMMENTS: list[Case] = [
-    ("a.ts", "const a = 1; // per hour\n", "1 comment"),
-    ("a.ts", "/* eslint-disable x */\n// @ts-expect-error y\nconst link = 'https://a.b//c';\n", None),
-    ("a.ts", "const notes = `\n// not a comment\n`;\n", None),
-    ("A.vue", "<template>\n  <!-- the list -->\n</template>\n", "2 comment"),
-    ("a.py", "total = 1  # count\n", "1 comment"),
-    ("a.py", 'def run():\n    """Run.\n\n    # Heading\n    """\n    return 1  # noqa: X\n', None),
-    ("a.sh", "#!/bin/sh\nset -euo pipefail\n# start\n", "3 comment"),
-    ("a.sh", "#!/bin/sh\nset -euo pipefail\ncat <<EOF\n# Title\nEOF\necho '# no'\n", None),
-    ("a.rs", "/// Parses.\npub fn parse<'a>(text: &'a str) {}\n", "1 comment"),
-    ("a.go", "//go:build linux\n\npackage main\n", None),
-    ("a.go", "// Code generated. DO NOT EDIT.\npackage main // x\n", None),
-    ("a.yml", "up: 1 # start\n", "1 comment"),
-    ("a.css", "/* red */\n", "1 comment"),
-    ("a.lua", "local a = 1 -- one\n", "1 comment"),
-    ("a.json", '{"comment": "// not code"}\n', None),
-]
-SCRIPTS: list[Case] = [
-    ("a.ts", "if (items.length === 0) return 0;\n", "1 if without braces"),
-    ("a.ts", "if (ready(one)) {\n  go();\n}\n", None),
-    ("a.ts", 'const size = wide ? "a" : high ? "b" : "c";\n', "1 more than one ternary"),
-    ("a.ts", 'const a = /^https?:/.test(b) ? "y" : c?.d ?? "n";\ntype P = { t?: string; c?: () => void };\n', None),
-    ("A.vue", "<template>\n  <p :class=\"a ? 'on' : b ? 'm' : 'off'\" />\n</template>\n", "2 more than one ternary"),
-    ("A.vue", "<style scoped>\n</style>\n", "1 SFC <style> block"),
-    ("A.vue", "<template>\n</template>\n\n<script setup>\n</script>\n", "1 template before script"),
-    ("A.vue", "<script setup>\n</script>\n\n<template>\n</template>\n", None),
-    ("a.sh", "#!/bin/sh\necho a\n", "1 new shell script"),
-    ("src/utils/dates.ts", "export const today = 1;\n", "1 new file in a utils"),
-    ("services/billing/invoice.ts", "export const total = 1;\n", None),
-]
-NESTED_PYTHON = (
-    "def price(items):\n  for item in items:\n    if item:\n      while item:\n        {}:\n          run()\n"
-)
-NESTED_GO = (
-    "func a() {\n\tleft--\n\tfor b {\n\t\tif c {\n\t\t\tif d {\n\t\t\t\tif e {\n\t\t\t\t}\n\t\t\t}\n\t\t}\n\t}\n}\n"
-)
-SHAPES: list[Case] = [
-    ("a.py", NESTED_PYTHON.format("if item"), "5 nested over 3"),
-    ("a.py", NESTED_PYTHON.format("with item"), None),
-    ("a.go", NESTED_GO, "6 nested over 3"),
-    ("a.ts", f"export function build() {{\n{LONG_BODY}}}\n", "1 function over 50"),
-    ("a.py", f"def build():\n{LONG_BODY}", "1 function over 50"),
-    ("a.sh", f"set -euo pipefail\nbuild() {{\n{LONG_BODY}}}\n", "2 function over 50"),
-    ("a.ts", "if (a) {\n  return 1;\n} else if (b) {\n  go();\n}\n", "3 else after"),
-    ("a.ts", "if (a) {\n  for (const b of c) {\n    return b;\n  }\n} else {\n  go();\n}\n", None),
-    ("a.go", "if a {\n\treturn 0\n} else {\n\treturn 1\n}\n", "3 else after"),
-    ("a.py", "if a:\n    b()\nelif c:\n    raise ValueError(\n        c,\n    )\nelse:\n    d()\n", None),
-    ("a.py", "if a:\n    raise ValueError(\n        c,\n    )\nelse:\n    d()\n", "5 else after"),
-    ("a.sh", "set -euo pipefail\nif a; then\n  exit 1\nelse\n  b\nfi\n", "4 else after"),
-]
-LITERALS: list[Case] = [
-    ("a.ts", "setTimeout(run, 1500);\n", "1 unnamed literal 1500"),
-    ("a.py", "total += item * 37\n", "1 unnamed literal 37"),
-    ("a.ts", "run({ timeout: 45 });\nlet limit = 45;\nlet half = width * 0.35 + 12;\n", None),
-    ("a.ts", "mix(a, 0.5);\nfill(a, 255, 0.0);\nblend(a, 1.0, 100);\n", None),
-    ("a.ts", "draw.rect(12, 40, 8, 16);\nrows = [\n  [12, 4, 'grass', 9],\n  14, -3,\n];\n", None),
-    ("a.ts", "clamp(value, 3, 37);\n", "1 unnamed literal 3"),
-    ("tests/a.ts", "setTimeout(run, 1500);\n", None),
-    ("config/a.ts", "setTimeout(run, 1500);\n", None),
-]
-CONSTANTS: list[Case] = [
-    ("a.py", "LIMIT = 3\n\n\ndef a():\n    return LIMIT\n", "1 constant LIMIT is used once"),
-    ("a.py", "LIMIT = 3\n\n\ndef a():\n    return LIMIT + LIMIT\n", None),
-    ("a.py", "LIMIT = 3\n\n\ndef a(\n    b=LIMIT,\n):\n    return b\n", None),
-    ("a.py", "SEEN: list[str] = []\n\n\ndef a(b):\n    SEEN.append(b)\n", None),
-    ("a.py", "KNOWN = 3\n\n\ndef a():\n    return KNOWN\n", None),
-    ("a.ts", "const AGE = 9;\nexport const isOld = (age: number) => age > AGE;\n", "1 constant AGE is used once"),
-    ("a.ts", "const AGE = 9;\nexport const ages = { one: () => 1, two: AGE };\n", None),
-]
 
 
 class Repository:
@@ -96,8 +25,8 @@ class Repository:
         self.commit()
 
     def git(self, *arguments: str) -> None:
-        identity = ("-c", "user.name=test", "-c", "user.email=test@example.com", "-c", "core.hooksPath=/dev/null")
-        subprocess.run(["git", "-C", str(self.root), *identity, *arguments], check=True)
+        command = ["git", "-C", str(self.root), "-c", "user.name=test", "-c", "user.email=test@example.com"]
+        subprocess.run([*command, "-c", "core.hooksPath=/dev/null", *arguments], check=True)
 
     def commit(self) -> None:
         self.git("add", "-A")
@@ -128,7 +57,7 @@ class StyleCase(unittest.TestCase):
         settings.start()
         self.addCleanup(settings.stop)
 
-    def check(self, cases: list[Case]) -> None:
+    def check(self, *cases: tuple[str, str, str | None]) -> None:
         for name, source, expected in cases:
             with self.subTest(name=name, source=source[:80]):
                 found = self.repository.found(name, source)
@@ -137,9 +66,91 @@ class StyleCase(unittest.TestCase):
 
 
 class RulesTest(StyleCase):
-    def test_rules(self) -> None:
-        for cases in (COMMENTS, SCRIPTS, SHAPES, LITERALS, CONSTANTS):
-            self.check(cases)
+    def test_comments(self) -> None:
+        self.check(
+            ("a.ts", "const a = 1; // b\n", "1 comment"),
+            ("a.ts", "/* eslint-disable x */\n// @ts-ignore\nconst a = 'http://b';\nconst c = `\n// no\n`;\n", None),
+            ("A.vue", "<template>\n  <!-- a -->\n</template>\n", "2 comment"),
+            ("a.py", "a = 1  # b\n", "1 comment"),
+            ("a.py", 'def run():\n    """Run.\n\n    # A\n    """\n    return 1  # noqa: X\n', None),
+            ("a.sh", "#!/bin/sh\nset -euo pipefail\n# a\n", "3 comment"),
+            ("a.sh", "set -euo pipefail\ncat <<EOF\n# A\nEOF\necho '# no'\n", None),
+            ("a.rs", "/// A.\nfn parse<'a>(text: &'a str) {}\n", "1 comment"),
+            ("a.go", "//go:build linux\n\npackage main\n", None),
+            ("a.go", "// DO NOT EDIT.\npackage main // x\n", None),
+            ("a.yml", "a: 1 # b\n", "1 comment"),
+            ("a.css", "/* red */\n", "1 comment"),
+            ("a.lua", "local a = 1 -- b\n", "1 comment"),
+            ("a.json", '{"a": "// no"}\n', None),
+        )
+
+    def test_scripts(self) -> None:
+        self.check(
+            ("a.ts", "if (a.length === 0) return 0;\n", "1 if without"),
+            ("a.ts", "if (go(a)) {\n  go();\n}\n", None),
+            ("a.ts", 'const a = b ? "c" : d ? "e" : "f";\n', "1 more than one"),
+            ("a.ts", 'const a = /^https?:/.test(b) ? "y" : c?.d ?? "n";\ntype P = { t?: T; c?: () => D };\n', None),
+            ("A.vue", "<template>\n  <p :class=\"a ? 'on' : b ? 'm' : 'off'\" />\n</template>\n", "2 more than one"),
+            ("A.vue", "<style scoped>\n</style>\n", "1 SFC <style>"),
+            ("A.vue", "<template>\n</template>\n\n<script setup>\n</script>\n", "1 template before"),
+            ("A.vue", "<script setup>\n</script>\n\n<template>\n</template>\n", None),
+            ("a.sh", "#!/bin/sh\necho a\n", "1 new shell"),
+            ("src/utils/a.ts", "export const a = 1;\n", "1 new file in"),
+            ("services/a/b.ts", "export const a = 1;\n", None),
+        )
+
+    def test_shapes(self) -> None:
+        nested = "def a(b):\n  for c in b:\n    if c:\n      while c:\n        {}:\n          run()\n"
+        self.check(
+            ("a.py", nested.format("if item"), "5 nested"),
+            ("a.py", nested.format("with item"), None),
+            ("a.go", "func a() {\n\tb--\n\tfor c {\n\tif d {\n\tif e {\n\tif f {\n\t}\n\t}\n\t}\n\t}\n}\n", "6 nested"),
+            ("a.ts", f"function a() {{\n{LONG_BODY}}}\n", "1 function"),
+            ("a.py", f"def a():\n{LONG_BODY}", "1 function"),
+            ("a.sh", f"set -euo pipefail\na() {{\n{LONG_BODY}}}\n", "2 function"),
+            ("a.ts", "if (a) {\n  return 1;\n} else if (b) {\n  go();\n}\n", "3 else"),
+            ("a.ts", "if (a) {\n  for (const b of c) {\n    return b;\n  }\n} else {\n  go();\n}\n", None),
+            ("a.go", "if a {\n\treturn 0\n} else {\n\treturn 1\n}\n", "3 else"),
+            ("a.py", "if a:\n    b()\nelif c:\n    raise B(\n        c,\n    )\nelse:\n    d()\n", None),
+            ("a.py", "if a:\n    raise B(\n        c,\n    )\nelse:\n    d()\n", "5 else"),
+            ("a.sh", "set -euo pipefail\nif a; then\n  exit 1\nelse\n  b\nfi\n", "4 else"),
+        )
+
+    def test_unnamed_literals(self) -> None:
+        self.check(
+            ("a.ts", "go(1500);\n", "1 unnamed literal 1500"),
+            ("a.py", "a += b * 37\n", "1 unnamed literal 37"),
+            (
+                "a.ts",
+                "go({ a: 45 });\nlet b = 45;\nb = c * 0.35 + 12;\ngo(a, 0.5, b, 255);\ngo(0.0, b, 100, a, 1.0);\n",
+                None,
+            ),
+            ("a.ts", "go(12, 40, 8, 16);\nrows = [\n  [12, 4, 'grass', 9],\n  14, -3,\n];\n", None),
+            ("a.ts", "go(a, 3, 37);\n", "1 unnamed literal 3"),
+            ("tests/a.ts", "go(1500);\n", None),
+            ("config/a.ts", "go(1500);\n", None),
+        )
+
+    def test_names_used_once(self) -> None:
+        self.check(
+            ("a.py", "def a():\n    b = 'x'\n    run()\n    return b\n", "2 variable b is used once (put its value"),
+            ("a.py", "def a(b):\n    c = b.size\n    run(\n        c,\n    )\n", "2 variable c"),
+            ("a.py", "def a(b):\n    c = b.size\n    b.grow()\n    d, e = b\n    return c + e\n", None),
+            ("a.py", "def a(b):\n    c = 'x'\n    for d in b:\n        run(c)\n", None),
+            ("a.py", "def a(b):\n    c = 45\n    d = 'x'\n    if b:\n        d = 'y'\n    return run(c, d)\n", None),
+            ("a.ts", "function a(b) {\n  const c = b.up && !b.d;\n  if (c) {\n    run();\n  }\n}\n", "2 variable c"),
+            (
+                "a.ts",
+                "function a(b) {\n  const { c } = b;\n  const d = [];\n  d.add(c);\n  const e = b;\n  go(() => e);\n}\n",
+                None,
+            ),
+            ("a.ts", "function a(b) {\n  const c = b.end;\n  while (b.at < c) {\n    b.go();\n  }\n}\n", None),
+            ("a.py", "LIMIT = 3\ndef a():\n    return LIMIT\n", "1 constant LIMIT is used once"),
+            ("a.py", "TOP = 3\nSEEN: list[str] = []\ndef a():\n    SEEN.append(TOP + TOP)\n", None),
+            ("a.py", "KNOWN = 3\nTOP = 3\ndef a(\n    b=TOP,\n):\n    return KNOWN\n", None),
+            ("a.ts", "const AGE = 9;\nexport const b = (c) => c > AGE;\n", "1 constant AGE"),
+            ("a.ts", "const AGE = 9;\nexport const b = { c: () => 1, d: AGE };\n", None),
+        )
 
     def test_screaming_constants_need_the_setting(self) -> None:
         case = ("a.ts", "export const RETRY_MS = 300;\n")
@@ -159,10 +170,10 @@ class CommandTest(StyleCase):
         self.repository.write("a.sh", "echo a # old\n")
         self.repository.commit()
         self.assertEqual(self.run_command(), (0, "no findings\n"))
-        self.repository.write("a.sh", "echo a # old\necho b # new\n")
+        self.repository.write("a.sh", "echo a # old\necho b # c\n")
         status, output = self.run_command()
         self.assertEqual(status, 1)
-        self.assertRegex(output, r"\A[0-9a-f]{8} a\.sh:2 comment or docblock prose: echo b # new\n\Z")
+        self.assertRegex(output, r"\A[0-9a-f]{8} a\.sh:2 comment or docblock prose: echo b # c\n\Z")
 
     def test_a_kept_finding_needs_a_reason_and_survives_a_shift(self) -> None:
         self.repository.write("a.py", "a = 1  # one\n")

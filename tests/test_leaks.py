@@ -1,13 +1,5 @@
 from support import GuardCase
 
-POSTS = [
-    "gh pr create --draft --title x --body 'Acme Corp, see https://github.com/acme/private/pull/3'",
-    "gh api repos/me/public/issues -f title=x -f body='Acme Corp'",
-    "git commit --allow-empty -m 'for Acme Corp' && git push -u origin feature",
-    "git push origin 'HEAD:for-Acme Corp'",
-    "gh pr merge 3 --subject 'for Acme Corp'",
-]
-
 
 class LeaksTest(GuardCase):
     def test_a_push_to_a_public_repository_keeps_secrets_and_private_terms_in(self) -> None:
@@ -50,7 +42,13 @@ class LeaksTest(GuardCase):
         self.assertIn("ghp_", self.decide(f"{first} && git push -u origin main")[1])
         self.assertIn("ghp_", self.decide(f"{first} && gh repo create a/b --public --source . --push")[1])
 
-        for command in POSTS:
+        for command in (
+            "gh pr create --draft --title x --body 'Acme Corp, see https://github.com/acme/private/pull/3'",
+            "gh api repos/me/public/issues -f title=x -f body='Acme Corp'",
+            "git commit --allow-empty -m 'for Acme Corp' && git push -u origin feature",
+            "git push origin 'HEAD:for-Acme Corp'",
+            "gh pr merge 3 --subject 'for Acme Corp'",
+        ):
             with self.subTest(command):
                 self.assertIn("Acme Corp", self.decide(command)[1])
 

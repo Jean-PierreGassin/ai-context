@@ -5,9 +5,9 @@ from changes import git, merge_base, output_of, root_of, try_git
 
 
 def merged_head(root: str, branch: str) -> str:
-    only_merged = 'select(.state=="MERGED").headRefOid'
-
-    return output_of(["gh", "pr", "view", branch, "--json", "state,headRefOid", "--jq", only_merged], root)
+    return output_of(
+        ["gh", "pr", "view", branch, "--json", "state,headRefOid", "--jq", 'select(.state=="MERGED").headRefOid'], root
+    )
 
 
 def reason_to_keep(root: str, branch: str) -> str:

@@ -1,4 +1,5 @@
 import fnmatch
+import json
 import os
 import pathlib
 import re
@@ -13,9 +14,10 @@ HUNK = re.compile(r"^@@ -\S+ \+(\d+)")
 def git(repo: str, *arguments: str) -> str:
     plain_output = ("core.quotePath=false", "color.ui=false", "diff.noprefix=false", "diff.mnemonicPrefix=false")
     settings = [part for setting in plain_output for part in ("-c", setting)]
-    command = ["git", "-C", repo, *settings, *arguments]
 
-    return subprocess.run(command, capture_output=True, text=True, errors="replace", check=True).stdout
+    return subprocess.run(
+        ["git", "-C", repo, *settings, *arguments], capture_output=True, text=True, errors="replace", check=True
+    ).stdout
 
 
 def try_git(repo: str, *arguments: str) -> str:
@@ -32,15 +34,27 @@ def output_of(command: list[str], directory: str = ".") -> str:
         return ""
 
 
+def hook_answer(decision: str, reason: str) -> str:
+    return json.dumps(
+        {
+            "hookSpecificOutput": {
+                "hookEventName": "PreToolUse",
+                "permissionDecision": decision,
+                "permissionDecisionReason": reason,
+            }
+        }
+    )
+
+
 def matches_any(files: list[str], patterns: list[str]) -> bool:
     return any(fnmatch.fnmatch(file, pattern) for file in files for pattern in patterns)
 
 
 def is_test(path: str) -> bool:
-    folders = r"(^|/)([Tt]ests?|__tests__|[Ss]pecs?)/"
-    names = r"(^|/)test_[^/]*$|(Tests?\.\w+|_test\.\w+|_spec\.rb|\.(test|spec)\.\w+)$"
-
-    return bool(re.search(f"{folders}|{names}", path))
+    return bool(
+        re.search(r"(^|/)(([Tt]ests?|__tests__|[Ss]pecs?)/|test_[^/]*$)", path)
+        or re.search(r"(Tests?\.\w+|_test\.\w+|_spec\.rb|\.(test|spec)\.\w+)$", path)
+    )
 
 
 def root_of(repo: str) -> str:
@@ -48,9 +62,7 @@ def root_of(repo: str) -> str:
 
 
 def last_commit(repo: str) -> str:
-    empty_tree = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
-
-    return try_git(repo, "rev-parse", "-q", "--verify", "HEAD") or empty_tree
+    return try_git(repo, "rev-parse", "-q", "--verify", "HEAD") or "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 
 
 def merge_base(repo: str, base: str = "") -> str:
@@ -97,8 +109,7 @@ def changed_files(repo: str, base: str) -> list[str]:
 
 
 def added_lines(repo: str, base: str) -> dict[str, dict[int, str]]:
-    prefixes = ("--src-prefix=a/", "--dst-prefix=b/")
-    diff = git(repo, "diff", "--no-ext-diff", "--no-color", *prefixes, "-U0", base)
+    diff = git(repo, "diff", "--no-ext-diff", "--no-color", "--src-prefix=a/", "--dst-prefix=b/", "-U0", base)
     added: dict[str, dict[int, str]] = {}
     path, number, in_header = "", 0, False
 

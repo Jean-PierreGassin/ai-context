@@ -163,7 +163,6 @@ class InstallTest(unittest.TestCase):
         self.assertEqual((self.home / ".agents/AGENTS.md").read_text(), "rules 10")
 
     def test_first_install_replaces_the_old_installer(self):
-        record = ".local/state/ai-context/global/abc/ownership.json"
         owned = {
             "owned_skill_paths": [".agents/skills/old/SKILL.md"],
             "installed_file_hashes": {".agents/hooks/old.sh": "1"},
@@ -174,8 +173,9 @@ class InstallTest(unittest.TestCase):
             "autoMode": {"allow": ["old"], "environment": ["kept"]},
             "hooks": {"Stop": [{"hooks": [OLD_HOOK]}], "PreToolUse": [{"hooks": [OLD_HOOK, *OTHER_GROUP["hooks"]]}]},
         }
-        old_files = {".agents/skills/old/SKILL.md": "old", ".agents/hooks/old.sh": "old"}
-        write_files(self.home, {record: json.dumps(owned), SETTINGS: json.dumps(settings), **old_files})
+        write_files(self.home, {".agents/skills/old/SKILL.md": "old", ".agents/hooks/old.sh": "old"})
+        write_files(self.home, {".local/state/ai-context/global/abc/ownership.json": json.dumps(owned)})
+        write_files(self.home, {SETTINGS: json.dumps(settings)})
         original = read_tree(self.home)
         self.run_command("install")
         self.assertFalse((self.home / ".agents/hooks").exists())

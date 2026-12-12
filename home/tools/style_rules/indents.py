@@ -6,7 +6,6 @@ from typing import NamedTuple
 from style_rules.blocks import ELSE, Block, every_branch_exits, kind_of
 
 FUNCTION = re.compile(r"(?:async\s+)?(?:def|function)\b|[\w:.-]+\s*\(\)\s*\{")
-BLOCK_END = re.compile(r"\}|(?:end|fi|done|esac)\b")
 
 
 class Statement(NamedTuple):
@@ -50,7 +49,7 @@ def indented_blocks(code: str, is_python: bool) -> list[Block]:
 
         if following.indent == indent and ELSE.match(following.text):
             block.else_line = following.line
-        elif following.indent == indent and BLOCK_END.match(following.text):
+        elif following.indent == indent and re.match(r"\}|(?:end|fi|done|esac)\b", following.text):
             block.last = following.line
 
         outermost = min(statement.indent for statement in body)

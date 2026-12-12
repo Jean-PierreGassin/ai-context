@@ -11,16 +11,15 @@ JOBS = pathlib.Path(__file__).parent / "jobs"
 
 
 def schema() -> dict:
-    texts = {"type": "array", "items": {"type": "string"}}
-    bookmark = {"source": {"type": "string"}, "read_until": {"type": "string"}}
-    fix = {"checkout": {"type": "string"}, "name": {"type": "string"}, "task": {"type": "string"}}
+    text = {"type": "string"}
+    texts = {"type": "array", "items": text}
     properties = {
-        "message": {"type": "string"},
+        "message": text,
         "unreachable": texts,
         "sources": texts,
         "reported": texts,
-        "bookmarks": {"type": "array", "items": headless.strict_object(bookmark)},
-        "fixes": {"type": "array", "items": headless.strict_object(fix)},
+        "bookmarks": {"type": "array", "items": headless.strict_object({"source": text, "read_until": text})},
+        "fixes": {"type": "array", "items": headless.strict_object({"checkout": text, "name": text, "task": text})},
     }
 
     return headless.strict_object(properties)

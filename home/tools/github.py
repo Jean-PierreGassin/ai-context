@@ -24,14 +24,13 @@ def value_of(words: list[str], *options: str) -> str:
 
 
 def plain_words(command: Command) -> list[str]:
-    short = {"-A", "-B", "-F", "-H", "-R", "-X", "-b", "-c", "-f", "-q", "-t"}
-    about_text = {"--author-email", "--body", "--body-file", "--comment", "--subject", "--title"}
-    about_place = {"--base", "--head", "--match-head-commit", "--repo"}
-    about_request = {"--field", "--header", "--input", "--jq", "--method", "--raw-field"}
-    takes_value = short | about_text | about_place | about_request
+    takes_value = re.compile(
+        r"-[ABFHRXbcfqt]|--(author-email|body|body-file|comment|subject|title|base|head|match-head-commit|repo"
+        r"|field|header|input|jq|method|raw-field)"
+    )
     pairs = itertools.pairwise(command.words)
 
-    return [word for before, word in pairs if not word.startswith("-") and before not in takes_value]
+    return [word for before, word in pairs if not word.startswith("-") and not takes_value.fullmatch(before)]
 
 
 def action_of(command: Command) -> str:

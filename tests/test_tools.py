@@ -53,9 +53,8 @@ class RecipeTest(ToolTest):
 class ProveTestsTest(ToolTest):
     def test_a_test_that_passes_without_the_change_proves_nothing(self) -> None:
         self.commit({"app.txt": "two\n", "tests/test_app.sh": "grep -q two app.txt\n", "tests/test_any.sh": "true\n"})
-        command = ("sh", "tests/test_app.sh")
 
-        self.assertIn("proven: the tests fail", self.tool("prove_tests", *command).stdout)
+        self.assertIn("proven: the tests fail", self.tool("prove_tests", "sh", "tests/test_app.sh").stdout)
         self.assertIn("not proven", self.tool("prove_tests", "sh", "tests/test_any.sh").stdout)
         self.assertIn("fail with the change too", self.tool("prove_tests", "sh", "missing.sh").stdout)
         self.assertEqual("", self.git("status", "--porcelain"))
@@ -119,8 +118,8 @@ class WatchPrTest(ToolTest):
 class BloatTest(ToolTest):
     def setUp(self) -> None:
         super().setUp()
-        rules = '[files]\n"*.txt" = { lines = 3, bytes = 40 }\n"limits.toml" = { lines = 20, bytes = 900 }\n'
-        self.limits = rules + '[counts]\n"*.txt" = 2\n[totals]\n"*.txt" = { lines = 5, bytes = 70 }\n'
+        self.limits = '[files]\n"*.txt" = { lines = 3, bytes = 40 }\n"limits.toml" = { lines = 20, bytes = 900 }\n'
+        self.limits += '[counts]\n"*.txt" = 2\n[totals]\n"*.txt" = { lines = 5, bytes = 70 }\n'
         self.git("switch", "-q", "main")
         self.commit({"limits.toml": self.limits})
         self.git("push", "-q", "origin", "main")

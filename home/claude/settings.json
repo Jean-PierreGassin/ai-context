@@ -5,19 +5,9 @@
     "sessionUrl": false
   },
   "permissions": {
-    "allow": [
-      "EnterWorktree",
-      "Bash(git push:*)",
-      "Bash(gh pr create:*)",
-      "Bash(gh pr merge:*)"
-    ],
-    "deny": [
-      "Edit(**/.env)"
-    ],
-    "ask": [
-      "mcp__*__*send*",
-      "mcp__*__*schedule_message*"
-    ],
+    "allow": ["EnterWorktree", "Bash(git push:*)", "Bash(gh pr create:*)", "Bash(gh pr merge:*)"],
+    "deny": ["Edit(**/.env)"],
+    "ask": ["mcp__*__*send*", "mcp__*__*schedule_message*"],
     "defaultMode": "auto"
   },
   "autoMode": {

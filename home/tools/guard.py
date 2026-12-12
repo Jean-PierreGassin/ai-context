@@ -10,7 +10,7 @@ import hook_skips
 import leaks
 import merges
 import shell
-from changes import root_of
+from changes import hook_answer, root_of
 
 
 @dataclass
@@ -81,8 +81,7 @@ def main(agent: str) -> None:
     if decision == "ask" and agent == "codex":
         decision, reason = "deny", f"{reason} Give the user the exact command to run themselves."
 
-    output = {"hookEventName": "PreToolUse", "permissionDecision": decision, "permissionDecisionReason": reason}
-    print(json.dumps({"hookSpecificOutput": output}))
+    print(hook_answer(decision, reason))
 
 
 if __name__ == "__main__":

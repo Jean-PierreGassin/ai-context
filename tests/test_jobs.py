@@ -92,8 +92,8 @@ class ReadOnlyTest(ToolTest):
 
 class RunJobTest(ToolTest):
     def answer(self, **changes: object) -> None:
-        answer = {"message": "", "unreachable": [], "sources": [], "reported": [], "bookmarks": [], "fixes": []}
-        result = json.dumps({"structured_output": answer | changes})
+        lists = {key: [] for key in ("unreachable", "sources", "reported", "bookmarks", "fixes")}
+        result = json.dumps({"structured_output": {"message": "", **lists, **changes}})
         self.program("claude", f"cat >> {self.folder}/asked.txt\necho '{result}'")
 
     def asked(self) -> str:

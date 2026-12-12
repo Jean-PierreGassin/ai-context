@@ -38,7 +38,6 @@ TOKENS = {
     for extensions, comments, strings in SYNTAXES
     for extension in extensions.split()
 }
-BALANCED_BRACKETS = re.compile(r"\([^()\[\]{}]*\)|\[[^()\[\]{}]*\]|\{[^()\[\]{}]*\}")
 
 
 class Lexed(NamedTuple):
@@ -52,13 +51,14 @@ def blanked(text: str) -> str:
 
 
 def blanked_string(text: str) -> str:
-    is_quoted = text[0] in "'\"`" and text[0] == text[-1] and "\n" not in text
+    if text[0] in "'\"`" and text[0] == text[-1] and "\n" not in text:
+        return text[0] + blanked(text[1:-1]) + text[-1]
 
-    return text[0] + blanked(text[1:-1]) + text[-1] if is_quoted else blanked(text)
+    return blanked(text)
 
 
 def collapsed(text: str) -> str:
-    while (shorter := BALANCED_BRACKETS.sub("_", text)) != text:
+    while (shorter := re.sub(r"\([^()\[\]{}]*\)|\[[^()\[\]{}]*\]|\{[^()\[\]{}]*\}", "_", text)) != text:
         text = shorter
 
     return text
