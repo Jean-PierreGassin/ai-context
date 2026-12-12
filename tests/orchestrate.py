@@ -479,6 +479,14 @@ print(json.dumps(answer))
         self.assertNotIn("Traceback", shown.stderr + status.stderr)
         self.assertFalse((self.state / "agents" / "orchestrate").exists())
 
+    def latest_brief(self) -> pathlib.Path:
+        return max((self.state / "agents" / "orchestrate" / "briefs").glob("brief-*.html"))
+
+    def written_brief(self) -> pathlib.Path:
+        self.run_script("brief.py")
+
+        return self.latest_brief()
+
     def brief_sections(self, written: str) -> dict[str, list[str]]:
         plain = re.sub(r'<span class="hide">(.*?)</span>', r"\1", written)
         sections = re.findall(r"<section[^>]*>\s*<h2>(.*?)</h2>(.*?)</section>", plain, re.DOTALL)
@@ -515,10 +523,8 @@ print(json.dumps(answer))
         briefed = self.run_script("brief.py", "--once-a-day", "--stale-hours", "1")
         again = self.run_script("brief.py", "--once-a-day")
 
-        path, summary = briefed.stdout.splitlines()
-        written = pathlib.Path(path).read_text()
-        self.assertEqual((briefed.returncode, summary), (0, "3 need you, 4 in progress"), briefed.stderr)
-        self.assertTrue(pathlib.Path(path).is_relative_to(self.state))
+        written = self.latest_brief().read_text()
+        self.assertEqual((briefed.returncode, briefed.stdout), (0, "3 need you, 4 in progress\nopened in the browser\n"), briefed.stderr)
         self.assertEqual(
             self.brief_sections(written),
             {
@@ -535,7 +541,7 @@ print(json.dumps(answer))
                 ],
             },
         )
-        self.assertEqual((again.returncode, again.stdout), (3, path + "\n"))
+        self.assertEqual((again.returncode, again.stdout), (3, "today's brief was already written\n"))
 
     def test_the_brief_leaves_out_a_tab_the_user_closed(self) -> None:
         self.open_tabs()
@@ -546,7 +552,7 @@ print(json.dumps(answer))
 
         briefed = self.run_script("brief.py")
 
-        self.assertNotIn("Feature - row labels", pathlib.Path(briefed.stdout.splitlines()[0]).read_text())
+        self.assertNotIn("Feature - row labels", self.latest_brief().read_text())
 
     def test_the_brief_never_shows_stopped_work_as_running(self) -> None:
         self.open_tabs()
@@ -563,7 +569,7 @@ print(json.dumps(answer))
 
         self.write_scenario({"sessions": [AREA_SESSION], "windows": {"session:area": []}, "status": {}})
 
-        sections = self.brief_sections(pathlib.Path(self.run_script("brief.py").stdout.splitlines()[0]).read_text())
+        sections = self.brief_sections(self.written_brief().read_text())
 
         short_line = "all tests pass on fix/rounding and the fees match and the fees match and the…"
         self.assertEqual(sections["Needs you"], [short_line + " | Stuck | Billing"])
@@ -591,7 +597,7 @@ print(json.dumps(answer))
                 self.run_script("board.py", "report", "Billing", "FIX-1", outcome, "all tests pass")
                 self.run_script("board.py", "track", "Billing", "FIX-1", *progress)
 
-                page = pathlib.Path(self.run_script("brief.py").stdout.splitlines()[0]).read_text()
+                page = self.written_brief().read_text()
 
                 self.assertEqual(self.brief_sections(page), expected)
 
@@ -603,10 +609,10 @@ print(json.dumps(answer))
             self.run_script("board.py", "track", "Billing", "FIX-1", *progress)
 
         self.run_script("board.py", "track", "Billing", "FIX-1", "--needs", "")
-        again = pathlib.Path(self.run_script("brief.py").stdout.splitlines()[0]).read_text()
+        again = self.written_brief().read_text()
         self.run_script("board.py", "track", "Billing", "FIX-1", "--done", "")
         self.run_script("board.py", "track", "Billing", "FIX-1", "--now", "Redoing the fix")
-        withdrawn = pathlib.Path(self.run_script("brief.py").stdout.splitlines()[0]).read_text()
+        withdrawn = self.written_brief().read_text()
 
         self.assertEqual(self.brief_sections(again), {"In progress": ["Rounding | Billing | Done: second pass"]})
         self.assertEqual(self.brief_sections(withdrawn), {"In progress": ["Rounding | Billing | Now: Redoing the fix"]})
@@ -620,7 +626,7 @@ print(json.dumps(answer))
 
         briefed = self.run_script("brief.py")
 
-        self.assertEqual(self.brief_sections(pathlib.Path(briefed.stdout.splitlines()[0]).read_text()), {"Needs you": ["Bug fix - invoice rounding | Your tab is waiting for an answer | Billing"]})
+        self.assertEqual(self.brief_sections(self.latest_brief().read_text()), {"Needs you": ["Bug fix - invoice rounding | Your tab is waiting for an answer | Billing"]})
 
     def test_the_brief_adds_what_merged_and_came_from_production(self) -> None:
         self.gate_rules('category invoices L1 example/billing\nintake command production 60 "echo"\nintake command done 60 "echo"\n')
@@ -637,8 +643,8 @@ print(json.dumps(answer))
 
         briefed = self.run_script("brief.py")
 
-        written = pathlib.Path(briefed.stdout.splitlines()[0]).read_text()
-        self.assertEqual(briefed.stdout.splitlines()[1], "1 needs you, 1 merged, 1 from production", briefed.stderr)
+        written = self.latest_brief().read_text()
+        self.assertEqual(briefed.stdout.splitlines()[0], "1 needs you, 1 merged, 1 from production", briefed.stderr)
         self.assertEqual(
             self.brief_sections(written),
             {
@@ -673,7 +679,7 @@ print(json.dumps(answer))
 
         briefed = self.run_script("brief.py")
 
-        written = pathlib.Path(briefed.stdout.splitlines()[0]).read_text()
+        written = self.latest_brief().read_text()
         sections = self.brief_sections(written)
         self.assertEqual(sections["Needs you"], ["needs the fee rule | Fees | billing #1", "needs the fee rule | Fees, stuck for over 4h | billing #2"])
         self.assertEqual(sections["In progress"], ["Fees | billing #3", "Fees | billing #4"])
@@ -682,8 +688,8 @@ print(json.dumps(answer))
     def test_an_empty_day_shows_the_date_and_all_clear(self) -> None:
         briefed = self.run_script("brief.py")
 
-        path, summary = briefed.stdout.splitlines()
-        written = pathlib.Path(path).read_text()
+        summary = briefed.stdout.splitlines()[0]
+        written = self.latest_brief().read_text()
         today = datetime.date.today()
         self.assertEqual(summary, "all clear")
         self.assertIn("<h1>" + today.strftime("%A") + " <span>" + str(today.day) + today.strftime(" %B") + "</span></h1>", written)
@@ -693,7 +699,7 @@ print(json.dumps(answer))
     def test_the_brief_is_one_file_that_asks_for_nothing_else(self) -> None:
         self.run_script("board.py", "track", "Billing", "FIX-1", "--title", "Fees", "--now", "rounding lines")
 
-        written = pathlib.Path(self.run_script("brief.py").stdout.splitlines()[0]).read_text()
+        written = self.written_brief().read_text()
 
         self.assertEqual(re.findall(r"<(?:link|script|img|iframe)\b|url\(|@import|\$\w+", written), [])
 
@@ -704,7 +710,7 @@ print(json.dumps(answer))
         self.environment["REX_BLOCK"] = "block:own"
 
         briefed = self.run_script("brief.py", "--once-a-day")
-        path = briefed.stdout.splitlines()[0]
+        path = str(self.latest_brief())
         opened = self.opened_pages()
         again = self.run_script("brief.py", "--once-a-day")
 
@@ -718,7 +724,7 @@ print(json.dumps(answer))
 
         briefed = self.run_script("brief.py")
 
-        self.assertIn("open " + briefed.stdout.splitlines()[0], self.calls.read_text().splitlines())
+        self.assertIn("open " + str(self.latest_brief()), self.calls.read_text().splitlines())
         self.assertEqual(self.opened_pages(), [])
 
     def test_a_brief_that_cannot_open_is_still_written(self) -> None:
@@ -728,8 +734,8 @@ print(json.dumps(answer))
         briefed = self.run_script("brief.py")
 
         self.assertEqual(briefed.returncode, 0)
-        self.assertTrue(pathlib.Path(briefed.stdout.splitlines()[0]).exists())
-        self.assertIn("could not open the page", briefed.stderr)
+        self.assertEqual(briefed.stdout, "all clear\n")
+        self.assertEqual(briefed.stderr, "brief: could not open the page in a browser; give the user its path: " + str(self.latest_brief()) + "\n")
 
     def settings(self) -> pathlib.Path:
         return self.config / "agents" / "orchestrate"
@@ -2243,7 +2249,7 @@ print(json.dumps(answer))
                 shown.append("\n".join(self.panel_at(120)))
 
                 if outcome == "blocked" and needs:
-                    page = pathlib.Path(self.run_script("brief.py").stdout.splitlines()[0]).read_text()
+                    page = self.written_brief().read_text()
 
         asked, answered, blocked, unblocked = shown
         self.assertIn("needs you: Mark it Ready?", asked)
@@ -2590,7 +2596,9 @@ print(json.dumps(answer))
         again = self.run_script("panel.py", "open")
 
         self.assertEqual((opened.returncode, again.returncode), (0, 0), opened.stderr)
-        self.assertEqual(sum(1 for call in self.calls.read_text().splitlines() if call.startswith("split ")), 1)
+        splits = [call for call in self.calls.read_text().splitlines() if call.startswith("split ")]
+        self.assertEqual(len(splits), 1)
+        self.assertIn("--env XDG_CONFIG_HOME --env XDG_STATE_HOME", splits[0])
         self.assertIn("--focus=false", self.calls.read_text())
         self.assertIn("--split below", self.calls.read_text())
 

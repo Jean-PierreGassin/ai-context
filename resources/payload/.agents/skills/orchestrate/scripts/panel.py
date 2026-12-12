@@ -492,7 +492,8 @@ def open_panel() -> int:
         return 0
 
     anchor = ["-b", os.environ["REX_BLOCK"]] if os.environ.get("REX_BLOCK") else []
-    command = ["split", "-s", session, "-w", window, *anchor, "--split", "below", "--focus=false", "--ratio", panel_ratio_percent, "--label", PANEL_LABEL, "--", sys.executable, str(SCRIPT_PATH)]
+    moved_folders = [part for name in ("XDG_CONFIG_HOME", "XDG_STATE_HOME") if os.environ.get(name) for part in ("--env", name)]
+    command = ["split", "-s", session, "-w", window, *anchor, *moved_folders, "--split", "below", "--focus=false", "--ratio", panel_ratio_percent, "--label", PANEL_LABEL, "--", sys.executable, str(SCRIPT_PATH)]
     opened = session_name.run_rex(*command)
 
     if opened is None or opened.returncode != 0:

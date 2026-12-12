@@ -216,16 +216,16 @@ def open_in_browser(path: pathlib.Path) -> bool:
 def main(arguments: list[str]) -> int:
     default_stale_hours = 4.0
     already_briefed_status = 3
-    options = argparse.ArgumentParser(description="Write the brief page from every board, open it in the browser, and print its path and a one-line summary.")
+    options = argparse.ArgumentParser(description="Write the brief page from every board, open it in the browser, and print a one-line summary.")
     options.add_argument("--stale-hours", type=float, default=default_stale_hours, help="hours without an update before a track counts as stale")
-    options.add_argument("--once-a-day", action="store_true", help="print today's brief and exit 3 if one was already written today")
+    options.add_argument("--once-a-day", action="store_true", help="write nothing and exit 3 if one was already written today")
     chosen = options.parse_args(arguments)
     made_at = datetime.datetime.now().astimezone()
     briefs = briefs_directory()
     written_today = written_on(made_at)
 
     if chosen.once_a_day and written_today:
-        print(written_today[-1])
+        print("today's brief was already written")
         return already_briefed_status
 
     earlier = sorted(briefs.glob("brief-*.html"))
@@ -235,11 +235,12 @@ def main(arguments: list[str]) -> int:
     contents = brief_page.page(sections, made_at)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(contents, encoding="utf-8")
-    print(path)
     print(summary(sections))
 
-    if not open_in_browser(path):
-        print("brief: could not open the page in a browser; give the user its path", file=sys.stderr)
+    if open_in_browser(path):
+        print("opened in the browser")
+    else:
+        print("brief: could not open the page in a browser; give the user its path: " + str(path), file=sys.stderr)
 
     return 0
 
