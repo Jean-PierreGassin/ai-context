@@ -41,6 +41,11 @@ class RecipeTest(ToolTest):
         self.write({"verify/owner-thing.md": "Start: make run\n"}, self.settings)
         self.assertIn("Start: make run", self.tool("recipe").stdout)
 
+        self.write({"verify/owner-thing.md": "- `Data files:` `totals/*`, `fees/*`\n"}, self.settings)
+        self.commit({"totals/a.txt": "1\n"})
+        self.write({"goal.md": "x", "run.txt": "x"}, self.folder)
+        self.assertIn("Data changed: add old", self.tool("final_check", str(self.folder)).stdout)
+
         self.write({"verify/owner-thing.md": "step\n" * 61}, self.settings)
         self.assertEqual(1, self.tool("recipe").returncode)
 

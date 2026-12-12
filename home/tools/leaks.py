@@ -3,7 +3,7 @@ import re
 
 from approvals import git_parts
 from changes import added_lines, output_of, repository, setting, try_git, untracked_lines
-from github import action_of, target_repository
+from github import action_of, target_repository, writes_through_api
 from shell import Command, resolve
 
 SECRET = re.compile(
@@ -18,17 +18,22 @@ def is_public(name: str) -> bool:
     return visibility.upper() not in {"PRIVATE", "INTERNAL"}
 
 
-def pushed_text(directory: str, arguments: list[str], commits_first: bool) -> str:
+def committed_text(directory: str, command_line: str, files: list[str]) -> str:
+    lines = added_lines(directory, "HEAD") | untracked_lines(directory)
+    added = [line for path in files for line in [f"+++ b/{path}", *lines.get(path, {}).values()]]
+
+    return "\n".join([command_line, *added, ""])
+
+
+def pushed_text(directory: str, arguments: list[str]) -> str:
     names = [word for word in arguments if not word.startswith("-")][1:]
     named = [name.lstrip("+").partition(":")[0] for name in names]
     sources = [name for name in named if name and try_git(directory, "rev-parse", "--verify", name)] or ["HEAD"]
     waiting = (*sources, "--not", "--remotes")
     messages = try_git(directory, "log", "--format=%B", *waiting)
     diff = try_git(directory, "log", "-p", "-U0", "--format=", *waiting)
-    added = [line for line in diff.splitlines() if line.startswith("+")]
-    uncommitted = added_lines(directory, "HEAD") | untracked_lines(directory) if commits_first else {}
 
-    return "\n".join([messages, *added, *(line for lines in uncommitted.values() for line in lines.values())])
+    return "\n".join([messages, *(line for line in diff.splitlines() if line.startswith("+"))])
 
 
 def posted_text(command: Command, command_line: str) -> str:
@@ -39,23 +44,25 @@ def posted_text(command: Command, command_line: str) -> str:
     return "\n".join([command_line, *(path.read_text(errors="replace") for path in paths if path.is_file())])
 
 
-def outgoing(command: Command, command_line: str) -> tuple[str, str]:
+def outgoing(command: Command, command_line: str, committed: str) -> tuple[str, str]:
     directory, subcommand, arguments = git_parts(command) if command.name == "git" else ("", "", [])
 
     if subcommand == "push":
-        return repository(directory), pushed_text(directory, arguments, "commit" in command_line)
+        return repository(directory), committed + pushed_text(directory, arguments)
 
     if action_of(command) == "gist create":
         return "", posted_text(command, command_line)
 
-    if action_of(command).endswith((" create", " edit", " comment", " review")):
+    is_api_write = action_of(command).startswith("api ") and writes_through_api(command.words)
+
+    if is_api_write or action_of(command).endswith((" create", " edit", " comment", " review")):
         return target_repository(command), posted_text(command, command_line)
 
     return "", ""
 
 
-def problem(command: Command, command_line: str) -> str:
-    name, text = outgoing(command, command_line)
+def problem(command: Command, command_line: str, committed: str) -> str:
+    name, text = outgoing(command, command_line, committed)
     environment_file = r"^\+\+\+ b/((?:.*/)?\.env(?:\.(?!example|sample|dist|test)\w+)?)$"
     terms = [re.compile(term, re.IGNORECASE) for term in setting("public-denylist")]
     found = [f"a secret starting {match[0][:8]}" for match in SECRET.finditer(text)]

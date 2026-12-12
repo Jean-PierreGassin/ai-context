@@ -19,9 +19,9 @@
 
 [counts]
 "home/skills/*/SKILL.md" = 10
-"home/tools/*.py" = 30
+"home/tools/*.py" = 31
 "hooks" = 4
 
 [totals]
-"home/*" = { lines = 3000, bytes = 125000 }
+"home/*" = { lines = 3050, bytes = 130000 }
 "tests/*" = { lines = 1200, bytes = 55000 }

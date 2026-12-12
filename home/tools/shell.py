@@ -1,14 +1,12 @@
 import os
 import re
-import shlex
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 
 from changes import root_of
+from quoting import PUNCTUATION, hide_literals, show_literals, tokens
 
 UNKNOWN = "\0"
-PUNCTUATION = ";&|()<>\n"
-HEREDOC = re.compile(r"<<-?[ \t]*(['\"]?)(\w+)\1([^\n]*)\n.*?^[ \t]*\2[ \t]*$", re.DOTALL | re.MULTILINE)
 SUBSTITUTION = re.compile(r"[$<>]\(([^()]*)\)|`([^`]*)`")
 ASSIGNMENT = re.compile(r"([A-Za-z_]\w*)=(.*)", re.DOTALL)
 VARIABLE = re.compile(r"\$(?:(\w+)|\{(\w+)(?::?[-?+=]([^}]*))?\})")
@@ -26,19 +24,6 @@ class Command:
     @property
     def name(self) -> str:
         return os.path.basename(self.words[0]) if self.words else ""
-
-
-def tokens(text: str) -> list[str]:
-    for source in (text, re.sub(r"(^|\s)#[^\n]*", r"\1", text)):
-        lexer = shlex.shlex(source, posix=True, punctuation_chars=PUNCTUATION)
-        lexer.whitespace, lexer.whitespace_split, lexer.commenters = " \t\r", True, ""
-
-        try:
-            return list(lexer)
-        except ValueError:
-            continue
-
-    return text.split()
 
 
 def expand(word: str, variables: dict[str, str]) -> str:
@@ -95,7 +80,7 @@ def unwrap(words: list[str], variables: dict[str, str]) -> tuple[list[str], dict
 
 def commands(text: str, directory: str, variables: dict[str, str] | None = None) -> Iterator[Command]:
     variables = {} if variables is None else variables
-    text = HEREDOC.sub(r"\3", text.replace("\\\n", " "))
+    text = hide_literals(text)
 
     while found := SUBSTITUTION.search(text):
         inner = (found[1] or found[2] or "").strip()
@@ -107,7 +92,7 @@ def commands(text: str, directory: str, variables: dict[str, str] | None = None)
 
     for operator, raw_words in split_words(text):
         words, environment = unwrap(raw_words, variables)
-        words = [expand(word, variables) for word in words]
+        words = [show_literals(expand(word, variables)) for word in words]
         command = Command(words, directory, exported | environment)
 
         if not words:

@@ -26,7 +26,7 @@ write-code -> commit -> prove-change -> Draft pull request -> watch-pr
 | `home/AGENTS.md` | The rules every session reads |
 | `home/skills/` | How to do ten kinds of work, loaded when one applies |
 | `home/claude/`, `home/codex/` | Settings, the status line and the one hook |
-| `home/tools/guard.py` | That hook. Refuses damage and asks before shared or public actions, using `shell`, `github`, `deletes`, `approvals`, `merges`, `leaks` and `commit` |
+| `home/tools/guard.py` | That hook. Refuses damage and asks before shared or public actions, using `shell`, `quoting`, `github`, `deletes`, `approvals`, `merges`, `leaks` and `commit` |
 | `home/tools/style.py`, `style_rules/` | House style on changed lines |
 | `home/tools/recipe.py` | Prints how to check this project |
 | `home/tools/final_check.py` | Wants evidence (`evidence`), asks the reviewer (`reviewer`, `headless`), records the verdict per commit (`records`) |
@@ -44,7 +44,7 @@ Everything in `~/.config/agents` is optional, stays on the machine, and is never
 |---|---|
 | `verify/<owner>-<name>.md` | A project's recipe, written by the first agent that had to work it out |
 | `commit` | `format` or `lint`, then a repository glob, a path glob and a command with `$FILES` |
-| `risk` | `category <name> L1 <repository glob> [path globs]` and `trigger <name> L3 path\|line <pattern> [-- follow-up]` |
+| `risk` | `category <name> L1 <repository glob> [path globs]` and `trigger <name> L3 path\|line <pattern> [-- follow-up]`. The first category that matches any changed file counts, then the highest trigger |
 | `merge-allowed` | Repositories where finished, green work is merged without asking |
 | `release` | What a merge does in each repository: `auto` or `tag` |
 | `public-denylist` | Patterns that must never reach a public repository |

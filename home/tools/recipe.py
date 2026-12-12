@@ -19,9 +19,9 @@ def read(repo: str) -> str:
 
 
 def globs(text: str, kind: str) -> list[str]:
-    line = re.search(rf"^{kind} files: (.+)$", text, re.MULTILINE | re.IGNORECASE)
+    line = re.search(rf"^[-*` ]*{kind} files:[` ]*(.+)$", text, re.MULTILINE | re.IGNORECASE)
 
-    return line[1].split() if line else []
+    return [word.strip("`,") for word in line[1].split()] if line else []
 
 
 def is_too_long(text: str) -> bool:

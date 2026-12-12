@@ -82,9 +82,9 @@ def main() -> int:
         SETTINGS.mkdir(parents=True, exist_ok=True)
         (SETTINGS / "sources").write_text("\n".join(answer["sources"]) + "\n")
 
-    drafts = [draft(fix, options.budget) for fix in answer["fixes"][:1] if options.draft]
+    fixes = [draft(fix, options.budget) if options.draft else fix["task"] for fix in answer["fixes"][:1]]
     failures = [f"Could not read {source}" for source in answer["unreachable"]]
-    print("\n".join(filter(None, [answer["message"], *drafts, *failures])))
+    print("\n".join(filter(None, [answer["message"], *fixes, *failures])))
     remember(path, memory, answer)
 
     return 1 if failures else 0

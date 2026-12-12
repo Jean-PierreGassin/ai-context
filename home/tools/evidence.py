@@ -26,8 +26,8 @@ def unapproved(folder: pathlib.Path) -> list[str]:
 
 
 def missing_data(folder: pathlib.Path) -> list[str]:
-    parts = {"old": "output before the change", "new": "output after it", "input.txt": "which real input both used"}
-    missing = [f"Data changed: add {name}, the {what}." for name, what in parts.items() if not (folder / name).exists()]
+    parts = {"old": "the output before the change", "new": "the output after it", "input.txt": "naming the real input"}
+    missing = [f"Data changed: add {name}, {what}." for name, what in parts.items() if not (folder / name).exists()]
 
     return missing or [f"Not in approved.txt: {line}" for line in unapproved(folder)]
 

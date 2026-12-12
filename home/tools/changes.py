@@ -34,6 +34,13 @@ def matches_any(files: list[str], patterns: list[str]) -> bool:
     return any(fnmatch.fnmatch(file, pattern) for file in files for pattern in patterns)
 
 
+def is_test(path: str) -> bool:
+    folders = r"(^|/)(tests?|__tests__|specs?)/"
+    names = r"(^|/)test_[^/]*$|(Test\.php|_test\.\w+|_spec\.rb|\.(test|spec)\.\w+)$"
+
+    return bool(re.search(f"{folders}|{names}", path))
+
+
 def root_of(repo: str) -> str:
     return try_git(repo, "rev-parse", "--show-toplevel")
 

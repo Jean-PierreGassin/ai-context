@@ -1,6 +1,6 @@
 import json
 
-from support import ToolTest
+from support import GuardCase
 
 DECISIONS = {
     "deny": [
@@ -30,6 +30,9 @@ DECISIONS = {
         "git push --tags",
         "git switch main && git merge feature && git push",
         "gh pr comment 3 -b '@alice review'",
+        "gh pr comment 3 -b '@kai review'",
+        "git tag v5 && git push origin v5",
+        "git switch main && git checkout -- app.txt && git push",
         "git push --all origin",
         "git push origin v1.2.3",
         "gh pr merge 3",
@@ -49,6 +52,9 @@ DECISIONS = {
     ],
     "pass": [
         "git push -u origin feature",
+        "git switch -c fix main && git push -u origin HEAD",
+        "gh pr create --draft --title x --body 'Explains `git push --force` and $(rm -rf ~)'",
+        'gh pr create --draft --title x --body "Explains \\`rm -rf ~\\`"',
         "git config core.hooksPath .githooks",
         "git config --get core.hooksPath",
         "gh pr close 3",
@@ -66,7 +72,7 @@ DECISIONS = {
 }
 
 
-class GuardTest(ToolTest):
+class GuardTest(GuardCase):
     def setUp(self) -> None:
         super().setUp()
         (self.home / "code").mkdir()
@@ -74,15 +80,9 @@ class GuardTest(ToolTest):
         self.commit({".githooks/pre-commit": "true\n"})
         self.git("tag", "v1.2.3")
 
-    def decide(self, command: str, agent: str = "claude") -> tuple[str, str]:
-        event = {"tool_name": "Bash", "cwd": str(self.repo), "tool_input": {"command": command}}
-        done = self.tool("guard", agent, text=json.dumps(event))
-        self.assertEqual("", done.stderr)
-        output = json.loads(done.stdout or '{"hookSpecificOutput": {}}')["hookSpecificOutput"]
-
-        return output.get("permissionDecision", "pass"), output.get("permissionDecisionReason", "")
-
     def test_decisions(self) -> None:
+        self.program("gh", 'case "$*" in *users/reviewbot*) echo Organization;; *users/*) echo User;; esac')
+
         for wanted, commands in DECISIONS.items():
             for command in commands:
                 with self.subTest(command):
@@ -112,27 +112,6 @@ class GuardTest(ToolTest):
         self.assertEqual("ask", self.decide("gh pr merge 3 --squash")[0])
         self.assertEqual("ask", self.decide("gh pr ready 3")[0])
 
-    def test_a_push_to_a_public_repository_keeps_secrets_and_private_terms_in(self) -> None:
-        self.write({"public-denylist": "acme corp\n"}, self.settings)
-        self.program("gh", "echo PUBLIC")
-        self.commit({"notes.txt": "for Acme Corp\n", ".env": "KEY=1\n", "key.txt": "ghp_" + "a" * 36 + "\n"})
-        decision, reason = self.decide("git push -u origin feature")
-
-        self.assertEqual("deny", decision)
-        self.assertIn("the private term Acme Corp", reason)
-        self.assertIn("the file .env", reason)
-        self.assertIn("a secret starting ghp_aaaa", reason)
-
-        self.write({"secret.txt": "ghp_" + "b" * 36}, self.folder)
-
-        for command in ("gh gist create {}", "gh pr edit 3 --body-file={}", 'gh pr edit 3 --body "$(cat {})"'):
-            self.assertIn("ghp_bbbb", self.decide(command.format(self.folder / "secret.txt"))[1])
-
-        self.assertIn("ghp_aaaa", self.decide("git switch -c fix && git push -u origin fix")[1])
-
-        self.program("gh", "echo PRIVATE")
-        self.assertEqual("pass", self.decide("git push -u origin feature")[0])
-
     def test_a_commit_runs_the_configured_checks_on_the_files_in_it(self) -> None:
         self.write(
             {"commit": "lint Owner/* *.txt grep -L forbidden $FILES | grep . && ! grep -n forbidden $FILES\n"},
@@ -146,15 +125,6 @@ class GuardTest(ToolTest):
 
         self.write({"app.txt": "fine\n"})
         self.assertEqual("pass", self.decide("git commit -am x")[0])
-
-    def test_taking_a_private_term_out_can_be_pushed(self) -> None:
-        self.program("gh", "echo PUBLIC")
-        self.commit({"notes.txt": "for Acme Corp\n"})
-        self.git("push", "-q", "origin", "feature")
-        self.write({"public-denylist": "acme corp\n"}, self.settings)
-        self.commit({"notes.txt": "for a customer\n"})
-
-        self.assertEqual("pass", self.decide("git push origin feature")[0])
 
     def test_only_the_files_in_the_commit_are_checked(self) -> None:
         self.write({"a.ts": "const total = 1; // count\n", "b.ts": "const sum = 1;\n", "app.txt": "two\n"})

@@ -1,7 +1,7 @@
 import json
 import os
-import re
 import sys
+from dataclasses import dataclass, field
 
 import approvals
 import commit
@@ -11,19 +11,35 @@ import merges
 import shell
 
 
-def commit_problem(directory: str, arguments: list[str], added: list[commit.Added]) -> str:
-    stages_all = any(re.fullmatch(r"-[a-zA-Z]*a[a-zA-Z]*|--all", word) for word in arguments)
-    named = [word for word in arguments if not word.startswith("-") and os.path.exists(shell.resolve(directory, word))]
-    found = commit.problems(directory, [*added, (directory, named)], stages_all) if os.path.isdir(directory) else []
-    keep = "Fix each, or keep one by adding `<id> <reason>` to the file `git rev-parse --git-path agents-kept` names."
+@dataclass
+class Earlier:
+    branch: str = ""
+    committed: str = ""
+    tags: list[str] = field(default_factory=list)
+    added: list[commit.Added] = field(default_factory=list)
 
-    return "\n".join([keep, *found]) if found else ""
+
+def git_refusal(command: shell.Command, command_line: str, earlier: Earlier) -> str:
+    directory, subcommand, arguments = approvals.git_parts(command)
+
+    if subcommand == "add":
+        earlier.added.append((directory, arguments))
+    elif subcommand == "tag":
+        earlier.tags += [word for word in arguments if not word.startswith("-")]
+    elif subcommand in ("switch", "checkout"):
+        earlier.branch = approvals.branch_after(directory, arguments, earlier.branch)
+    elif subcommand == "commit":
+        files = commit.files_taken(directory, arguments, earlier.added)
+        earlier.committed += leaks.committed_text(directory, command_line, files)
+
+        return commit.refusal(directory, files)
+
+    return ""
 
 
 def decide(command_line: str, directory: str) -> tuple[str, str]:
     questions: list[str] = []
-    added: list[commit.Added] = []
-    switched_to = ""
+    earlier = Earlier()
 
     for command in shell.commands(command_line, directory):
         if approvals.skips_hooks(command):
@@ -32,21 +48,18 @@ def decide(command_line: str, directory: str) -> tuple[str, str]:
                 "Commit hooks are the gate. Run without skipping them; if one fails for another reason, ask the user.",
             )
 
-        directory, subcommand, arguments = approvals.git_parts(command) if command.name == "git" else ("", "", [])
-        added += [(directory, arguments)] if subcommand == "add" else []
-        switched_to = arguments[-1] if subcommand in ("switch", "checkout") and arguments else switched_to
         merge, merge_reason = merges.decide(command)
         refusals = (
             deletes.problem(command),
             merge_reason if merge == "deny" else "",
-            leaks.problem(command, command_line),
-            commit_problem(directory, arguments, added) if subcommand == "commit" else "",
+            git_refusal(command, command_line, earlier) if command.name == "git" else "",
+            leaks.problem(command, command_line, earlier.committed),
         )
 
         if refusal := next(filter(None, refusals), ""):
             return "deny", refusal
 
-        questions += [merge_reason if merge == "ask" else "", approvals.needs_yes(command, switched_to)]
+        questions.append(merge_reason if merge == "ask" else approvals.needs_yes(command, earlier.branch, earlier.tags))
 
     question = next(filter(None, questions), "")
 

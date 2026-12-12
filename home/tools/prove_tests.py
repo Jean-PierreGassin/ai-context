@@ -1,16 +1,8 @@
 import pathlib
-import re
 import subprocess
 import sys
 
-from changes import changed_files, git, merge_base, root_of
-
-
-def is_test(path: str) -> bool:
-    folders = r"(^|/)(tests?|__tests__|specs?)/"
-    names = r"(^|/)test_[^/]*$|(Test\.php|_test\.\w+|_spec\.rb|\.(test|spec)\.\w+)$"
-
-    return bool(re.search(f"{folders}|{names}", path))
+from changes import changed_files, git, is_test, merge_base, root_of
 
 
 def put(path: pathlib.Path, content: bytes | None, mode: int = 0o644) -> None:

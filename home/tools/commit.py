@@ -10,13 +10,20 @@ from changes import added_lines, git, repository, root_of, setting, try_git, unt
 Added = tuple[str, list[str]]
 
 
-def files_in(root: str, added: list[Added], stages_all: bool) -> list[str]:
+def files_taken(repo: str, arguments: list[str], added: list[Added]) -> list[str]:
+    root = root_of(repo)
+
+    if not root or not try_git(root, "rev-parse", "HEAD"):
+        return []
+
+    stages_all = any(re.fullmatch(r"-[a-zA-Z]*a[a-zA-Z]*|--all", word) for word in arguments)
+    named = [word for word in arguments if not word.startswith("-") and pathlib.Path(repo, word).exists()]
     listed = git(root, "diff", "--name-only", "--cached", "HEAD").splitlines()
     listed += git(root, "diff", "--name-only", "HEAD").splitlines() if stages_all else []
-    dry_runs = [try_git(directory, "add", "--dry-run", *arguments) for directory, arguments in added if arguments]
+    dry_runs = [try_git(folder, "add", "--dry-run", *paths) for folder, paths in [*added, (repo, named)] if paths]
     listed += [name for dry_run in dry_runs for name in re.findall(r"^add '(.+)'$", dry_run, re.MULTILINE)]
 
-    return [path for path in dict.fromkeys(listed) if (pathlib.Path(root) / path).is_file()]
+    return [path for path in dict.fromkeys(listed) if pathlib.Path(root, path).is_file()]
 
 
 def configured(phase: str, repo: str, files: list[str]) -> list[tuple[str, list[str]]]:
@@ -53,16 +60,16 @@ def format_files(root: str, files: list[str]) -> list[str]:
     return failures
 
 
-def problems(repo: str, added: list[Added], stages_all: bool) -> list[str]:
+def refusal(repo: str, files: list[str]) -> str:
     root = root_of(repo)
 
-    if not root or not try_git(root, "rev-parse", "HEAD") or try_git(root, "rev-parse", "-q", "--verify", "MERGE_HEAD"):
-        return []
+    if not files or try_git(root, "rev-parse", "-q", "--verify", "MERGE_HEAD"):
+        return ""
 
-    files = files_in(root, added, stages_all)
     found = format_files(root, files)
     found += [run(command, root, paths) for command, paths in configured("lint", root, files)]
     lines = added_lines(root, "HEAD") | untracked_lines(root)
-    findings = style.open_findings(root, {path: lines[path] for path in files if path in lines})
+    found += style.open_findings(root, {path: lines[path] for path in files if path in lines})
+    keep = "Fix each, or keep one by adding `<id> <reason>` to the file `git rev-parse --git-path agents-kept` names."
 
-    return [problem for problem in found if problem] + findings
+    return "\n".join([keep, *filter(None, found)]) if any(found) else ""

@@ -3,7 +3,7 @@ name: write-ticket
 description: Write or edit tracker tickets. Use when drafting a story, bug, task or investigation.
 ---
 
-- Use whichever tracker is signed in. Look for an existing ticket first, and never invent a key.
+- Look for an existing ticket first, and never invent a key.
 - Copy fields (parent, type, priority, labels, links) from recent siblings, then read the ticket back. If work starts now, make sure it shows on the board and not only in the backlog.
 - Write outcomes, business rules, edge cases and test scenarios in domain terms. Leave code, file, column and step-by-step detail to the plan, the title included.
 - Make it stand alone, with every reference named and linked. Point to tickets, decisions or roles, never to colleagues by name.

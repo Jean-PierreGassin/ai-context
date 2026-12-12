@@ -8,6 +8,7 @@ import sys
 import urllib.parse
 
 import shell
+from approvals import git_parts
 from changes import SETTINGS, checkouts, setting, try_git
 
 SECRET = re.compile(
@@ -21,8 +22,8 @@ def only_reads(verbs: list[str]) -> bool:
         "query|read|search|show|status|top|version|view|whoami"
     )
     writing = (
-        "add|apply|approve|archive|cancel|close|create|delete|deploy|drop|edit|exec|execute|kill|mark|merge|move|post|promote|"
-        "push|remove|reply|resolve|restart|rollback|save|scale|send|set|silence|stop|trigger|update|upload|write"
+        "add|apply|approve|archive|cancel|close|create|delete|deploy|destroy|disable|drop|edit|exec|execute|kill|mark|merge|move|new|patch|post|promote|purge|put|"
+        "push|remove|reply|rerun|resolve|restart|rm|rollback|save|scale|send|set|silence|stop|trigger|update|upload|write"
     )
     words = [verb.lower() for verb in verbs]
 
@@ -61,7 +62,7 @@ def is_known_command(name: str) -> bool:
     system_folders = ("/bin", "/usr/bin", "/sbin", "/usr/sbin")
     folder = str(pathlib.Path(shutil.which(name) or "/bin/none").parent)
 
-    if name in {"gh", "git"}:
+    if name == "gh":
         return True
 
     return (
@@ -74,7 +75,11 @@ def is_read(command: shell.Command) -> bool:
     plain_words = [word for word in command.words if not word.startswith("-")][: len(("gh", "issue", "list"))]
     verbs = re.split(r"[ -]", " ".join(plain_words[1:]))
 
-    if command.environment or command.name in runs_code or any(word.startswith("--output") for word in command.words):
+    if (
+        command.environment
+        or command.name in runs_code
+        or any(word.startswith(("--output", "--upload-pack", "--open-files", "-O")) for word in command.words)
+    ):
         return False
 
     if command.name in {"cat", "head", "tail", "grep", "ls", "wc", "jq", "cut", "pwd", "echo", "which"}:
@@ -82,6 +87,9 @@ def is_read(command: shell.Command) -> bool:
 
     if command.name == "curl":
         return is_page_load(command.words)
+
+    if command.name == "git":
+        return "-c" not in command.words and only_reads([git_parts(command)[1]])
 
     if command.name == "gh" and verbs[:1] == ["api"]:
         return is_plain_request(command.words)

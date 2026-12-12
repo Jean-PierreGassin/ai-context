@@ -34,7 +34,7 @@
 - `python3 ~/.agents/tools/risk.py` gives a level. L0 and L1: push your branch and open a Draft without asking. L2: the same, and it stays a Draft until I have read it. L3: ask before pushing.
 - Ask before pushing to trunk, force-pushing, merging, marking Ready or releasing. In a repository listed in `~/.config/agents/merge-allowed`, a finished, green L0 or L1 pull request is marked Ready and merged without asking.
 - Tell me a new pull request's title, target, state and link, then watch it (`watch-pr`).
-- Use whichever ticket tracker is signed in here. Ticket work: assign it to me and move it to In Progress before coding, to In Review with the link once its pull request is Ready, and to Done once merged and released.
+- Ticket work: assign it to me and move it to In Progress before coding, to In Review with the link once its pull request is Ready, and to Done once merged and released.
 - Post no comment, review or message without my yes to the exact text. A fixed command that only asks a bot for a review is fine.
 - Ask before reading a secret.
 

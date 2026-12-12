@@ -1,3 +1,4 @@
+import json
 import os
 import pathlib
 import subprocess
@@ -65,3 +66,13 @@ class ToolTest(unittest.TestCase):
         return subprocess.run(
             command, cwd=self.repo, env=self.environment, input=text, capture_output=True, text=True, check=False
         )
+
+
+class GuardCase(ToolTest):
+    def decide(self, command: str, agent: str = "claude") -> tuple[str, str]:
+        event = {"tool_name": "Bash", "cwd": str(self.repo), "tool_input": {"command": command}}
+        done = self.tool("guard", agent, text=json.dumps(event))
+        self.assertEqual("", done.stderr)
+        output = json.loads(done.stdout or '{"hookSpecificOutput": {}}')["hookSpecificOutput"]
+
+        return output.get("permissionDecision", "pass"), output.get("permissionDecisionReason", "")

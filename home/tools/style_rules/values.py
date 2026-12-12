@@ -1,13 +1,10 @@
 import re
 from collections.abc import Iterator
 
-from changes import try_git
+from changes import is_test, try_git
 from style_rules.lexer import collapsed
 from style_rules.source import BRACE_FILES, SCRIPT_FILES, Hit, SourceFile
 
-TEST_PATH = re.compile(
-    r"(^|/)(tests?|__tests__|specs?)/|\.(test|spec)\.\w+$|Test\.php$|_test\.\w+$|(^|/)test_[^/]*\.py$"
-)
 CONFIG_PATH = re.compile(r"(^|/)(config|migrations|database|fixtures|seeders|factories)/|\.config\.\w+$")
 
 NUMBER = re.compile(r"(?<![\w.$#@])\d[\d_]*(?:\.\d+)?(?:[eE][+-]?\d+)?(?![\w.])(?!\s*=>)")
@@ -49,7 +46,7 @@ def is_named(code: str, start: int) -> bool:
 
 
 def unnamed_literals(file: SourceFile) -> Iterator[Hit]:
-    if TEST_PATH.search(file.path) or CONFIG_PATH.search(file.path) or not file.path.endswith((*BRACE_FILES, ".py")):
+    if is_test(file.path) or CONFIG_PATH.search(file.path) or not file.path.endswith((*BRACE_FILES, ".py")):
         return
 
     for number, code in file.added_in(file.logic):

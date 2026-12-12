@@ -59,7 +59,7 @@ def main() -> int:
 
     lost, kept = records.lost_recipe_lines(name, record["recipe"]), style.kept(root)
     verdict, problems = reviewer.review(root, base, folder, lost, kept)
-    records.save({**record, "verdict": verdict, "problems": problems})
+    records.save({**record, "verdict": verdict})
 
     return report(verdict, problems)
 
