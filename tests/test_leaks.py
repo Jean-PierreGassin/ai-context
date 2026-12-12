@@ -28,6 +28,14 @@ class LeaksTest(GuardCase):
 
         self.assertIn("ghp_aaaa", self.decide("git switch -c fix && git push -u origin fix")[1])
 
+        self.git("switch", "-q", "main")
+        self.assertIn("ghp_aaaa", self.decide("git switch feature && git push")[1])
+        self.git("switch", "-q", "feature")
+
+        self.git("remote", "add", "public", "git@github.com:owner/public.git")
+        self.program("gh", 'case "$*" in *owner/public*) echo PUBLIC;; *) echo PRIVATE;; esac')
+        self.assertIn("in owner/public", self.decide("git push public feature")[1])
+
         self.program("gh", "echo PRIVATE")
         self.assertEqual("pass", self.decide("git push -u origin feature")[0])
 

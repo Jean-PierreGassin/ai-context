@@ -55,8 +55,8 @@ def merge_base(repo: str, base: str = "") -> str:
     raise SystemExit(f"no common commit with {base or 'a trunk branch'} in {repo}")
 
 
-def repository(repo: str) -> str:
-    url = try_git(repo, "remote", "get-url", "origin")
+def repository(repo: str, name: str = "origin") -> str:
+    url = try_git(repo, "remote", "get-url", name) or name
     remote = re.search(r"([\w.-]+/[\w.-]+?)(?:\.git)?/?$", url)
 
     return remote[1].lower() if remote else pathlib.Path(root_of(repo)).name.lower()

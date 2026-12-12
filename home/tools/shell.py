@@ -101,12 +101,12 @@ def commands(text: str, directory: str, variables: dict[str, str] | None = None)
         if not words:
             variables.update(environment)
         elif command.name in ("export", "local", "readonly", "declare"):
-            assigned = dict(match.groups() for match in map(ASSIGNMENT.fullmatch, words[1:]) if match)
-            variables.update(assigned)
-            exported |= assigned if command.name == "export" else {}
+            variables.update(match.groups() for match in map(ASSIGNMENT.fullmatch, words[1:]) if match)
+            named = [word.partition("=")[0] for word in words[1:]] if command.name == "export" else []
+            exported |= {name: variables.get(name, "") for name in named}
         elif command.name in ("for", "read"):
             variables.update({name: UNKNOWN for name in words[1:] if name.isidentifier()})
-        elif command.name == "cd" and UNKNOWN not in words[-1]:
+        elif command.name == "cd" and UNKNOWN not in words[-1] and words[-1] != "-":
             directory = resolve(directory, words[-1] if len(words) > 1 else "~")
         elif command.name in SHELLS | {"eval"} and (script := script_of(words)):
             yield from commands(script, directory, variables)

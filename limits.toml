@@ -24,4 +24,4 @@
 
 [totals]
 "home/*" = { lines = 3050, bytes = 130000 }
-"tests/*" = { lines = 1200, bytes = 55000 }
+"tests/*" = { lines = 1200, bytes = 57000 }

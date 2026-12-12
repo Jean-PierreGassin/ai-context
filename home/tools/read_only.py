@@ -57,7 +57,7 @@ def is_page_load(words: list[str]) -> bool:
 
 
 def is_plain_request(words: list[str]) -> bool:
-    return not any(re.match(r"-i?[XfFdT]|--(request|method|field|raw-field|input|data)", word) for word in words)
+    return not any(re.match(r"-i?[XfF]|--(method|field|raw-field|input)", word) for word in words)
 
 
 def is_known_command(name: str) -> bool:

@@ -66,9 +66,8 @@ def pushed_to_shared_branch(command: Command, switched_to: str, new_tags: list[s
     directory, _, arguments = git_parts(command)
     names = [word for word in arguments if not word.startswith("-")][1:]
     branch = switched_to or try_git(directory, "branch", "--show-current")
-    destinations = {
-        name.lstrip("+").rpartition(":")[2].removeprefix("refs/heads/") for name in names if UNKNOWN not in name
-    }
+    destinations = {name.lstrip("+").rpartition(":")[2].removeprefix("refs/heads/") for name in names}
+    destinations = {name for name in destinations if UNKNOWN not in name}
     tags = [*try_git(directory, "tag", "--list").split(), *new_tags]
     trunk = try_git(directory, "symbolic-ref", "--short", "refs/remotes/origin/HEAD").removeprefix("origin/")
 
@@ -91,7 +90,7 @@ def pushed_to_shared_branch(command: Command, switched_to: str, new_tags: list[s
 
 
 def posts_through_api(words: list[str]) -> bool:
-    shared = r"/(comments|reviews|requested_reviewers|merge|merges|releases|dispatches)\b|mutation.*(merge|comment|reply|Review\b|\bbody:)"
+    shared = r"/(comments|reviews|requested_reviewers|merge|merges|releases|dispatches)\b|/pulls( |$)|mutation.*(merge|comment|reply|Review\b|\bbody:)"
 
     return writes_through_api(words) and bool(re.search(shared, " ".join(words), re.DOTALL | re.IGNORECASE))
 
@@ -113,10 +112,10 @@ def needs_yes(command: Command, switched_to: str, new_tags: list[str]) -> str:
 
     action = action_of(command)
 
-    if action == "pr create" and not {"--draft", "-d"} & set(words):
+    if action in ("pr create", "pr new") and not {"--draft", "-d"} & set(words):
         return "This opens a Ready pull request, which is the user's call. Open it as a Draft."
 
-    if action in {"release create", "release edit", "release delete", "workflow run"}:
+    if action in {"release create", "release edit", "release delete", "release upload", "workflow run"}:
         return "This can release."
 
     closing_note = action in {"pr close", "pr reopen", "issue close", "issue reopen"} and value_of(

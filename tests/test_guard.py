@@ -21,6 +21,8 @@ DECISIONS = {
         "cat <(rm -rf ~)",
         'cd "$(git rev-parse --show-toplevel)" && git commit --no-verify -m x',
         "find ~ -delete",
+        "find -L ~ -delete",
+        "HUSKY=0; export HUSKY; git commit -m x",
         "sudo -u root rm -rf ~",
         "timeout 5 rm -rf ~",
         "echo x | xargs -n 1 rm -rf ~",
@@ -45,6 +47,10 @@ DECISIONS = {
         "gh api -XPUT repos/a/b/pulls/3/merge",
         "gh api repos/a/b/issues/3/comments -fbody=hello",
         "gh pr ready 3",
+        "gh pr new --title x --body y",
+        "gh api repos/a/b/pulls -f title=x -f head=f -f base=main",
+        "gh release upload v1 key.txt",
+        'git push origin "$(git rev-parse HEAD):main"',
         "gh api -iXPUT repos/a/b/pulls/3/merge",
         "gh api graphql -f query='mutation { addPullRequestReviewThreadReply(input: {}) { id } }'",
         'git switch main && git push origin "$(git branch --show-current)"',
@@ -148,6 +154,12 @@ class GuardTest(GuardCase):
         self.assertEqual("deny", self.decide("cd sub && git add c.ts && git commit -m x")[0])
         top = 'cd "$(git rev-parse --show-toplevel)"'
         self.assertEqual("deny", self.decide(f"{top} && git add a.ts && git commit -m x")[0])
+
+    def test_the_first_commit_of_a_new_repository_passes(self) -> None:
+        self.git("init", "-q", str(self.folder / "new"))
+
+        self.assertEqual("pass", self.decide(f"cd {self.folder}/new && git commit --allow-empty -m first")[0])
+        self.assertEqual("pass", self.decide("cd - && git commit --allow-empty -m first")[0])
 
     def test_a_kept_finding_lets_the_commit_through(self) -> None:
         self.write({"a.ts": "const total = 1; // count\n"})

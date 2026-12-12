@@ -58,7 +58,9 @@ def missing(folder: pathlib.Path, files: list[str], recipe_text: str, committed_
 
     proofs = [*folder.glob("run.txt"), *folder.glob("result*"), *(folder / "new").rglob("*")]
     found += [
-        f"{path.name} is older than the commit: run it again." for path in proofs if path.stat().st_mtime < committed_at
+        f"{path.name} is older than the commit: run it again."
+        for path in proofs
+        if path.is_file() and path.stat().st_mtime < committed_at
     ]
 
     return found

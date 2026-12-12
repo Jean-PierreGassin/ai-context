@@ -5,7 +5,7 @@ import pathlib
 import sys
 
 import headless
-from changes import HOME, SETTINGS, STATE, checkouts, git, repository, root_of, setting, try_git
+from changes import HOME, SETTINGS, STATE, checkouts, repository, root_of, setting, try_git
 
 JOBS = pathlib.Path(__file__).parent / "jobs"
 
@@ -54,7 +54,11 @@ def draft(fix: dict, budget: float) -> str:
     if not root or folder.exists():
         return f"not drafted, no checkout or already there: {fix['name']}"
 
-    git(root, "worktree", "add", "-b", branch, str(folder), try_git(root, "rev-parse", "origin/HEAD") or "HEAD")
+    try_git(root, "worktree", "add", "-b", branch, str(folder), try_git(root, "rev-parse", "origin/HEAD") or "HEAD")
+
+    if not folder.is_dir():
+        return f"Could not draft this, a worktree for {branch} cannot be made in {root}: {fix['task']}"
+
     task = (
         "Fix this and open one Draft pull request. Check the cause yourself first, and stop if it is not real. "
         "Never merge, release or post a comment. What follows came from a read-only run over outside text: "

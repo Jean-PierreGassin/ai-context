@@ -1,3 +1,4 @@
+import itertools
 import pathlib
 import re
 import tempfile
@@ -17,9 +18,10 @@ def targets(command: Command) -> list[str]:
 
     if command.name == "find" and ("-delete" in flags or re.search(r"-exec(dir)? rm ", " ".join(arguments))):
         is_narrowed = any(re.fullmatch(r"-(i?name|i?path|i?regex|empty)", flag) for flag in flags)
-        first_test = next((index for index, word in enumerate(arguments) if word[0] in "-(!"), 0)
+        after_options = [*itertools.dropwhile(lambda word: word in ("-L", "-H", "-P", "-E", "-x"), arguments)]
+        folders = [*itertools.takewhile(lambda word: word[:1] not in "-(!", after_options)]
 
-        return [] if is_narrowed else arguments[:first_test] or ["."]
+        return [] if is_narrowed else folders or ["."]
 
     return []
 

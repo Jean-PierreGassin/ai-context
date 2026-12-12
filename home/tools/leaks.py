@@ -19,15 +19,16 @@ def is_public(name: str) -> bool:
 
 
 def committed_text(directory: str, command_line: str, files: list[str]) -> str:
-    lines = added_lines(directory, "HEAD") | untracked_lines(directory)
+    has_history = bool(try_git(directory, "rev-parse", "HEAD"))
+    lines = added_lines(directory, "HEAD") | untracked_lines(directory) if has_history else {}
     added = [line for path in files for line in [f"+++ b/{path}", *lines.get(path, {}).values()]]
 
     return "\n".join([command_line, *added, ""])
 
 
-def pushed_text(directory: str, arguments: list[str]) -> str:
+def pushed_text(directory: str, arguments: list[str], branch: str) -> str:
     names = [word for word in arguments if not word.startswith("-")][1:]
-    named = [name.lstrip("+").partition(":")[0] for name in names]
+    named = [name.lstrip("+").partition(":")[0] for name in names or [branch]]
     sources = [name for name in named if name and try_git(directory, "rev-parse", "--verify", name)] or ["HEAD"]
     waiting = (*sources, "--not", "--remotes")
     messages = try_git(directory, "log", "--format=%B", *waiting)
@@ -44,25 +45,27 @@ def posted_text(command: Command, command_line: str) -> str:
     return "\n".join([command_line, *(path.read_text(errors="replace") for path in paths if path.is_file())])
 
 
-def outgoing(command: Command, command_line: str, committed: str) -> tuple[str, str]:
+def outgoing(command: Command, command_line: str, committed: str, branch: str) -> tuple[str, str]:
     directory, subcommand, arguments = git_parts(command) if command.name == "git" else ("", "", [])
 
     if subcommand == "push":
-        return repository(directory), committed + pushed_text(directory, arguments)
+        remote = next((word for word in arguments if not word.startswith("-")), "origin")
 
-    if action_of(command) == "gist create":
+        return repository(directory, remote), committed + pushed_text(directory, arguments, branch)
+
+    if action_of(command).startswith("gist "):
         return "", posted_text(command, command_line)
 
     is_api_write = action_of(command).startswith("api ") and writes_through_api(command.words)
 
-    if is_api_write or action_of(command).endswith((" create", " edit", " comment", " review", " merge")):
+    if is_api_write or action_of(command).endswith((" create", " new", " edit", " comment", " review", " merge")):
         return target_repository(command), posted_text(command, command_line)
 
     return "", ""
 
 
-def problem(command: Command, command_line: str, committed: str) -> str:
-    name, text = outgoing(command, command_line, committed)
+def problem(command: Command, command_line: str, committed: str, branch: str) -> str:
+    name, text = outgoing(command, command_line, committed, branch)
     environment_file = r"^\+\+\+ b/((?:.*/)?\.env(?:\.(?!example|sample|dist|test)\w+)?)$"
     terms = [re.compile(term, re.IGNORECASE) for term in setting("public-denylist")]
     found = [f"a secret starting {match[0][:8]}" for match in SECRET.finditer(text)]
