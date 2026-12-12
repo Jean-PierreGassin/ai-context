@@ -7,7 +7,7 @@ import pathlib
 import sys
 
 import headless
-from changes import HOME, SETTINGS, STATE, git, root_of, setting, try_git
+from changes import HOME, SETTINGS, STATE, checkouts, git, repository, root_of, setting, try_git
 
 JOBS = pathlib.Path(__file__).parent / "jobs"
 
@@ -28,18 +28,11 @@ def schema() -> dict:
     return headless.strict_object(properties)
 
 
-def checkouts() -> list[str]:
-    folders = [path for path in HOME.iterdir() if path.is_dir() and path.name[0] != "." and path.name != "Library"]
-    found = [path.parent for folder in folders for pattern in (".git", "*/.git") for path in folder.glob(pattern)]
-
-    return [f"{path} {try_git(str(path), 'remote', 'get-url', 'origin')}" for path in sorted(found)]
-
-
 def prompt_for(job: str, memory: dict) -> str:
     parts = {
         "Now": datetime.datetime.now().astimezone().isoformat(timespec="minutes"),
         "Sources": "\n".join(setting("sources")) or "none listed yet",
-        "Local checkouts": "\n".join(checkouts()),
+        "Local checkouts": "\n".join(f"{path} {repository(path)}" for path in checkouts()),
         "Bookmarks and already reported": json.dumps(memory),
     }
     facts = "\n\n".join(f"{title}:\n{text}" for title, text in parts.items())

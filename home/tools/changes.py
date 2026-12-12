@@ -45,6 +45,13 @@ def repository(repo: str) -> str:
     return remote[1].lower() if remote else pathlib.Path(root_of(repo)).name.lower()
 
 
+def checkouts() -> list[str]:
+    folders = [path for path in HOME.iterdir() if path.is_dir() and path.name[0] != "." and path.name != "Library"]
+    found = [path.parent for folder in folders for pattern in (".git", "*/.git") for path in folder.glob(pattern)]
+
+    return sorted(map(str, found))
+
+
 def setting(name: str) -> list[str]:
     path = SETTINGS / name
     lines = path.read_text().splitlines() if path.is_file() else []

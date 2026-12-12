@@ -34,7 +34,8 @@ def feedback(repo: str, number: str, author: str) -> set[str]:
 
 def events(pull_request: dict) -> set[str]:
     passed, waiting = {"SUCCESS", "NEUTRAL", "SKIPPED"}, {None, "", "PENDING", "EXPECTED", "QUEUED", "IN_PROGRESS"}
-    head = pull_request["headRefOid"][:7]
+    short = 7
+    head = pull_request["headRefOid"][:short]
     found, states = set(), set()
 
     if pull_request["state"] != "OPEN":

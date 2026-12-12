@@ -35,6 +35,7 @@ class FinalCheckTest(ToolTest):
         self.assertEqual((0, "final check: pass\n"), self.check())
         self.assertIn("final check passed", self.tool("risk").stdout)
 
+        os.utime(self.evidence / "run.txt", (0, 0))
         self.commit({"app.txt": "three\n"})
         self.assertIn("final check missing", self.tool("risk").stdout)
         self.assertIn("run.txt is older than the commit", self.check()[1])

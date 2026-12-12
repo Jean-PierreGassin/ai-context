@@ -7,7 +7,7 @@ import sys
 import urllib.parse
 
 import shell
-from changes import setting
+from changes import SETTINGS, checkouts, setting, try_git
 
 SECRET = re.compile(
     r"\.env\b(?!\.example)|\.ssh/|\.aws/|auth\.json|keychain|\bsecrets?\b \w|\bsecrets?$|\bauth (token|print)"
@@ -28,13 +28,19 @@ def only_reads(verbs: list[str]) -> bool:
     return any(re.fullmatch(reading, word) for word in words) and not any(re.fullmatch(writing, word) for word in words)
 
 
+def is_known_host(host: str) -> bool:
+    recipes = [path.read_text() for path in (SETTINGS / "verify").glob("*.md")]
+    written_down = " ".join([*setting("sources"), *recipes])
+
+    return "." in host and (host in written_down or any(try_git(path, "grep", "-lF", host) for path in checkouts()))
+
+
 def is_plain_request(command: shell.Command) -> bool:
     changes = r"-X.*|--request|--method|-d.*|--data.*|-F.*|-f.*|--field|--raw-field|--input|--json|-T.*|--upload.*|-K.*|--config"
-    hosts = {urllib.parse.urlsplit(word).hostname for word in command.words if "://" in word}
-    known = " ".join(setting("sources"))
-    is_known = command.name == "gh" or bool(hosts) and all(host and host in known for host in hosts)
+    hosts = {urllib.parse.urlsplit(word).hostname or "" for word in command.words if "://" in word}
+    is_expected = command.name == "gh" or bool(hosts) and all(map(is_known_host, hosts))
 
-    return is_known and not any(re.fullmatch(changes, word.split("=")[0]) for word in command.words)
+    return is_expected and not any(re.fullmatch(changes, word.split("=")[0]) for word in command.words)
 
 
 def is_read(command: shell.Command) -> bool:

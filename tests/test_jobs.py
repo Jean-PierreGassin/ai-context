@@ -64,6 +64,14 @@ class ReadOnlyTest(ToolTest):
         self.assertEqual("deny", self.decide("Bash", command="curl -s https://other.example/"))
         self.assertEqual("deny", self.decide("Bash", command="unknown issue list"))
 
+    def test_a_public_page_loads_when_a_checkout_names_it(self) -> None:
+        self.git("clone", "-q", str(self.repo), str(self.home / "thing"))
+        self.write({"deploy.yml": "url: https://thing.example\n"}, self.home / "thing")
+        self.git("add", "-A", at=self.home / "thing")
+
+        self.assertEqual("allow", self.decide("Bash", command="curl -sw '%{http_code}' https://thing.example/status"))
+        self.assertEqual("deny", self.decide("Bash", command="curl -s https://thing.elsewhere.example/"))
+
 
 class RunJobTest(ToolTest):
     def answer(self, **changes: object) -> None:

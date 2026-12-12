@@ -1,0 +1,94 @@
+from __future__ import annotations
+
+import hashlib
+import pathlib
+import sys
+from dataclasses import dataclass
+
+from changes import added_lines, merge_base, root_of, try_git, untracked_lines
+from style_rules import functions, lines, patterns, values
+from style_rules.source import SourceFile
+
+EXCERPT_LENGTH = 100
+RULES = (
+    patterns.line_patterns,
+    patterns.spanning_patterns,
+    patterns.new_file_patterns,
+    lines.comments,
+    lines.base_test_case,
+    lines.long_lines,
+    lines.several_ternaries,
+    lines.screaming_constants,
+    functions.deep_nesting,
+    functions.long_functions,
+    functions.else_after_exit,
+    functions.many_returns,
+    functions.logs_in_execute,
+    functions.counters_on_models,
+    values.unnamed_literals,
+    values.single_use_constants,
+)
+
+
+@dataclass(frozen=True, order=True)
+class Finding:
+    path: str
+    line: int
+    message: str
+    excerpt: str
+
+    @property
+    def id(self) -> str:
+        length = 8
+
+        return hashlib.sha1(f"{self.path}{self.message}{self.excerpt}".encode()).hexdigest()[:length]
+
+    def __str__(self) -> str:
+        return f"{self.id} {self.path}:{self.line} {self.message}: {self.excerpt[:EXCERPT_LENGTH]}"
+
+
+def trunk(repo: str) -> str:
+    try:
+        return merge_base(repo)
+    except SystemExit:
+        return "HEAD"
+
+
+def file_findings(file: SourceFile) -> set[Finding]:
+    hits = {} if file.is_generated else {hit for rule in RULES for hit in rule(file)}
+
+    return {Finding(file.path, number, message, file.lines[number - 1].strip()) for number, message in hits}
+
+
+def findings(repo: str, lines: dict[str, dict[int, str]], base: str = "") -> list[Finding]:
+    root = root_of(repo)
+    start = base or trunk(root)
+    paths = [path for path, added in lines.items() if added and (pathlib.Path(root) / path).is_file()]
+
+    return sorted(finding for path in paths for finding in file_findings(SourceFile(root, start, path, lines[path])))
+
+
+def kept(repo: str) -> dict[str, str]:
+    path = pathlib.Path(repo) / try_git(repo, "rev-parse", "--git-path", "agents-kept")
+    entries = path.read_text().splitlines() if path.is_file() else []
+
+    return {entry.split()[0]: entry.strip().partition(" ")[2].strip() for entry in entries if entry.strip()}
+
+
+def main(arguments: list[str]) -> int:
+    repo = arguments[0] if arguments else "."
+    base = merge_base(repo, *arguments[1:2])
+    reasons = kept(repo)
+    found = findings(repo, added_lines(repo, base) | untracked_lines(repo), base)
+    open_findings = [str(finding) for finding in found if not reasons.get(finding.id)]
+    kept_findings = [f"{finding} (kept: {reasons[finding.id]})" for finding in found if reasons.get(finding.id)]
+    report = [*open_findings, *(["kept:", *kept_findings] if kept_findings else [])]
+
+    if report:
+        print("\n".join(report))
+
+    return 1 if open_findings else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
