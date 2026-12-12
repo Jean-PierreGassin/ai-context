@@ -46,8 +46,8 @@ def is_plain_request(command: shell.Command) -> bool:
 def is_read(command: shell.Command) -> bool:
     sources = setting("sources")
     runs_code = {"npx", "bunx", "uvx", "node", "python", "python3", "ruby", "php", "perl", "make", "ssh", "osascript"}
-    plain_words = [word for word in command.words if not word.startswith("-")]
-    verbs = plain_words[1 : len(("gh", "issue", "list"))]
+    plain_words = [word for word in command.words if not word.startswith("-")][: len(("gh", "issue", "list"))]
+    verbs = re.split(r"[ -]", " ".join(plain_words[1:]))
 
     if command.environment or command.name in runs_code or any(word.startswith("--output") for word in command.words):
         return False
