@@ -116,17 +116,20 @@ glab api projects/1/merge_requests -f source_branch=feature"""
         self.view()
         self.expect("pass", "gh pr merge 3 >/dev/null")
         self.passed("L3")
-        self.explain("checks do not exist", "gh pr merge 3")
-        self.commit({".github/workflows/check.yml": "on: push\n", "sub/a.txt": "a\n"})
-        self.head = self.git("rev-parse", "HEAD")
-        self.view()
-        self.passed("L1")
-        self.explain("checks do not exist", "cd sub && gh pr merge 3")
+        self.expect("ask", "gh pr merge 3")
+
+        for path in (".circleci/config.yml", ".github/workflows/check.yml"):
+            self.commit({path: "on: push\n", "sub/a.txt": path})
+            self.head = self.git("rev-parse", "HEAD")
+            self.git("rm", "-q", path)
+            self.view()
+            self.passed("L1")
+            self.explain("checks do not exist", "cd sub && gh pr merge 3")
+
         self.head = "1" * 40
         self.view()
         self.passed("L1")
         self.explain("checks do not exist", "gh pr merge 3")
-        self.head = self.git("rev-parse", "HEAD")
         self.explain("by its number", 'gh pr merge "$(gh pr view --json number)"')
         self.view("SUCCESS")
         self.passed("L2")

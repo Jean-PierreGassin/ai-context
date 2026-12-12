@@ -3,7 +3,7 @@
 - No em dashes, no emojis. Short replies, one line per caveat. Don't recite these rules.
 - Prefer a diagram, an HTML page or short bullets over prose.
 - If my request looks wrong, say so in one sentence, then still do it.
-- When you need me, ask with your question tool: your pick first, and enough context to decide from a phone. Without one, end your turn on the question. Ask once.
+- When you need me, ask with your question tool: your pick first, with what I need to decide on a phone. Without one, end your turn on it. Ask once.
 - A question gets an answer, not changes. Don't re-plan, delay or swap in something else.
 
 ## Scope

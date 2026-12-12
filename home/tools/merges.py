@@ -66,8 +66,9 @@ def decide(command: Command, branch: str, has_new_commit: bool) -> tuple[str, st
         return "deny", UNPROVEN
 
     files = try_git(command.directory, "ls-tree", "-r", "--full-tree", pull_request["headRefOid"])
+    no_ci = files and not re.search(r"\.(github/workflows|circleci)/", files)
 
-    if is_allowed and (states or files and ".github/workflows/" not in files) and level in ("L0", "L1"):
+    if is_allowed and (states or no_ci) and level in ("L0", "L1"):
         return "", ""
 
     proof = f"passed the final check as {level}" if level else "has no passing final check"
