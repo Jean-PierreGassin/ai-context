@@ -7,7 +7,7 @@ description: Write or edit a README or other project documentation. Use when cre
 - Check every statement against the code, and run every documented command.
 - Give a page one job. Each fact has one home, and other pages link to it.
 - Describe the project, not the tools behind it. Product names belong under requirements or compatibility.
-- State limits plainly, next to what they limit. Claim no support that nobody has tried.
+- State limits next to what they limit. Claim no support that nobody has tried.
 - Present tense, concrete verbs, the normal case first.
 
 A README goes in this order, without empty sections:

@@ -3,7 +3,7 @@ import re
 from support import TOOLS
 from test_style import StyleCase
 
-README = f"# Thing\n\n{'[a](b) ' * 60}\nIt sends bills to a bank.\n\n## Install\n\n```sh\n# go\n```\n"
+README = f"# Thing\n\n{'[a](b) ' * 60}\nIt sends bills\nto a bank\n\n## Install\n\n```sh\n# go\n```\n"
 
 
 class DocumentRulesTest(StyleCase):
