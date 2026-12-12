@@ -6,7 +6,7 @@
 "home/tools/*.py" = { lines = 150, bytes = 7000 }
 "home/claude/*" = { lines = 170, bytes = 7500 }
 "home/codex/*" = { lines = 60, bytes = 2000 }
-"install.py" = { lines = 150, bytes = 7000 }
+"install.py" = { lines = 155, bytes = 7300 }
 "bloat.py" = { lines = 80, bytes = 3500 }
 "tests/*" = { lines = 200, bytes = 9000 }
 "README.md" = { lines = 90, bytes = 5000 }

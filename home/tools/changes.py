@@ -26,7 +26,7 @@ def try_git(repo: str, *arguments: str) -> str:
 def output_of(command: list[str], directory: str = ".") -> str:
     try:
         return subprocess.run(command, cwd=directory, capture_output=True, text=True, check=True).stdout.strip()
-    except (subprocess.CalledProcessError, OSError):
+    except (subprocess.CalledProcessError, OSError, ValueError):
         return ""
 
 
@@ -88,9 +88,9 @@ def changed_files(repo: str, base: str) -> list[str]:
     return sorted({path for path in [*tracked, *untracked_files(repo)] if path})
 
 
-def added_lines(repo: str, base: str, *options: str) -> dict[str, dict[int, str]]:
+def added_lines(repo: str, base: str) -> dict[str, dict[int, str]]:
     prefixes = ("--src-prefix=a/", "--dst-prefix=b/")
-    diff = git(repo, "diff", "--no-ext-diff", "--no-color", *prefixes, "-U0", *options, base)
+    diff = git(repo, "diff", "--no-ext-diff", "--no-color", *prefixes, "-U0", base)
     added: dict[str, dict[int, str]] = {}
     path, number, in_header = "", 0, False
 

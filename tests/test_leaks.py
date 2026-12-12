@@ -4,6 +4,8 @@ POSTS = [
     "gh pr create --draft --title x --body 'Acme Corp, see https://github.com/acme/private/pull/3'",
     "gh api repos/me/public/issues -f title=x -f body='Acme Corp'",
     "git commit --allow-empty -m 'for Acme Corp' && git push -u origin feature",
+    "git push origin 'HEAD:for-Acme Corp'",
+    "gh pr merge 3 --subject 'for Acme Corp'",
 ]
 
 

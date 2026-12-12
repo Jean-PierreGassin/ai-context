@@ -33,7 +33,7 @@ def pushed_text(directory: str, arguments: list[str]) -> str:
     messages = try_git(directory, "log", "--format=%B", *waiting)
     diff = try_git(directory, "log", "-p", "-U0", "--format=", *waiting)
 
-    return "\n".join([messages, *(line for line in diff.splitlines() if line.startswith("+"))])
+    return "\n".join([*names, messages, *(line for line in diff.splitlines() if line.startswith("+"))])
 
 
 def posted_text(command: Command, command_line: str) -> str:
@@ -55,7 +55,7 @@ def outgoing(command: Command, command_line: str, committed: str) -> tuple[str, 
 
     is_api_write = action_of(command).startswith("api ") and writes_through_api(command.words)
 
-    if is_api_write or action_of(command).endswith((" create", " edit", " comment", " review")):
+    if is_api_write or action_of(command).endswith((" create", " edit", " comment", " review", " merge")):
         return target_repository(command), posted_text(command, command_line)
 
     return "", ""

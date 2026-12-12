@@ -21,6 +21,9 @@ DECISIONS = {
         "cat <(rm -rf ~)",
         'cd "$(git rev-parse --show-toplevel)" && git commit --no-verify -m x',
         "find ~ -delete",
+        "sudo -u root rm -rf ~",
+        "timeout 5 rm -rf ~",
+        "echo x | xargs -n 1 rm -rf ~",
     ],
     "ask": [
         "git push origin main",
@@ -42,6 +45,9 @@ DECISIONS = {
         "gh api -XPUT repos/a/b/pulls/3/merge",
         "gh api repos/a/b/issues/3/comments -fbody=hello",
         "gh pr ready 3",
+        "gh api -iXPUT repos/a/b/pulls/3/merge",
+        "gh api graphql -f query='mutation { addPullRequestReviewThreadReply(input: {}) { id } }'",
+        'git switch main && git push origin "$(git branch --show-current)"',
         "gh pr comment 3 -b hello",
         "gh pr review 3 --approve",
         "gh release create v1",
@@ -52,6 +58,8 @@ DECISIONS = {
     ],
     "pass": [
         "git push -u origin feature",
+        'git push -u origin "$(git branch --show-current)"',
+        "gh api graphql -f query='mutation { resolveReviewThread(input: {}) { id } }'",
         "git switch -c fix main && git push -u origin HEAD",
         "gh pr create --draft --title x --body 'Explains `git push --force` and $(rm -rf ~)'",
         'gh pr create --draft --title x --body "Explains \\`rm -rf ~\\`"',
@@ -111,6 +119,7 @@ class GuardTest(GuardCase):
         self.write({"final-check/2.json": json.dumps({"commit": head, "verdict": "pass", "level": "L2"})}, self.state)
         self.assertEqual("ask", self.decide("gh pr merge 3 --squash")[0])
         self.assertEqual("ask", self.decide("gh pr ready 3")[0])
+        self.assertIn("by its number", self.decide('gh pr merge "$(gh pr view --json number)"')[1])
 
     def test_a_commit_runs_the_configured_checks_on_the_files_in_it(self) -> None:
         self.write(

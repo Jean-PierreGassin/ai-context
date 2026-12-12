@@ -8,7 +8,7 @@ from shell import Command
 def value_of(words: list[str], *options: str) -> str:
     short = len("-X")
 
-    for word, after in itertools.pairwise([*words, ""]):
+    for word, after in itertools.pairwise([*(re.sub(r"^-i(?=\w)", "-", word) for word in words), ""]):
         name, _, value = word.partition("=")
 
         if word in options:

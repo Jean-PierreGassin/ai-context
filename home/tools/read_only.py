@@ -12,7 +12,8 @@ from approvals import git_parts
 from changes import SETTINGS, checkouts, setting, try_git
 
 SECRET = re.compile(
-    r"\.env\b(?!\.example)|\.ssh/|\.aws/|auth\.json|keychain|\bsecrets?\b \w|\bsecrets?$|\bauth (token|print)"
+    r"\.env\b(?!\.example)|\.ssh/|\.aws/|auth\.json|keychain|secret|\bauth (token|print)"
+    r"|(^|[|;&(])\s*(env|printenv|set|export|declare)\s*($|[|;&)])"
 )
 
 
@@ -32,9 +33,11 @@ def only_reads(verbs: list[str]) -> bool:
 
 def is_known_host(host: str) -> bool:
     recipes = [path.read_text() for path in (SETTINGS / "verify").glob("*.md")]
-    written_down = " ".join([*setting("sources"), *recipes])
+    written_down = "\n".join([*setting("sources"), *recipes])
+    whole_host = rf"(^|[^A-Za-z0-9.-]){re.escape(host)}([^A-Za-z0-9-]|$)"
+    is_written = re.search(whole_host, written_down, re.MULTILINE)
 
-    return "." in host and (host in written_down or any(try_git(path, "grep", "-lF", host) for path in checkouts()))
+    return "." in host and bool(is_written or any(try_git(path, "grep", "-lE", whole_host) for path in checkouts()))
 
 
 def is_page_load(words: list[str]) -> bool:
@@ -54,7 +57,7 @@ def is_page_load(words: list[str]) -> bool:
 
 
 def is_plain_request(words: list[str]) -> bool:
-    return not any(re.match(r"-[XfFdT]|--(request|method|field|raw-field|input|data)", word) for word in words)
+    return not any(re.match(r"-i?[XfFdT]|--(request|method|field|raw-field|input|data)", word) for word in words)
 
 
 def is_known_command(name: str) -> bool:
@@ -101,7 +104,9 @@ def is_allowed(event: dict) -> bool:
     name, given = event["tool_name"], event.get("tool_input", {})
     command_line = given.get("command") or ""
 
-    if SECRET.search(f"{command_line} {given.get('file_path', '')} {given.get('path', '')}".strip()):
+    if SECRET.search(
+        f"{command_line} {given.get('file_path', '')} {given.get('path', '')} {given.get('glob', '')}".strip()
+    ):
         return False
 
     if name.startswith("mcp__"):

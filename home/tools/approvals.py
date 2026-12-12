@@ -4,7 +4,7 @@ import re
 
 from changes import try_git
 from github import action_of, is_bot_request, value_of, writes_through_api
-from shell import Command, resolve
+from shell import UNKNOWN, Command, resolve
 
 
 def git_parts(command: Command) -> tuple[str, str, list[str]]:
@@ -66,7 +66,9 @@ def pushed_to_shared_branch(command: Command, switched_to: str, new_tags: list[s
     directory, _, arguments = git_parts(command)
     names = [word for word in arguments if not word.startswith("-")][1:]
     branch = switched_to or try_git(directory, "branch", "--show-current")
-    destinations = {name.lstrip("+").rpartition(":")[2].removeprefix("refs/heads/") for name in names} or {branch}
+    destinations = {
+        name.lstrip("+").rpartition(":")[2].removeprefix("refs/heads/") for name in names if UNKNOWN not in name
+    }
     tags = [*try_git(directory, "tag", "--list").split(), *new_tags]
     trunk = try_git(directory, "symbolic-ref", "--short", "refs/remotes/origin/HEAD").removeprefix("origin/")
 
@@ -79,13 +81,17 @@ def pushed_to_shared_branch(command: Command, switched_to: str, new_tags: list[s
     ):
         return "Pushing a tag can release."
 
-    is_trunk = {branch if name == "HEAD" else name for name in destinations} & {"main", "master", trunk or "main"}
+    is_trunk = {branch if name == "HEAD" else name for name in destinations or {branch}} & {
+        "main",
+        "master",
+        trunk or "main",
+    }
 
     return "This pushes straight to the main branch." if is_trunk else ""
 
 
 def posts_through_api(words: list[str]) -> bool:
-    shared = r"/(comments|reviews|requested_reviewers|merge|merges|releases|dispatches)\b|mutation.*(merge|addComment|Review\b)"
+    shared = r"/(comments|reviews|requested_reviewers|merge|merges|releases|dispatches)\b|mutation.*(merge|comment|reply|Review\b|\bbody:)"
 
     return writes_through_api(words) and bool(re.search(shared, " ".join(words), re.DOTALL | re.IGNORECASE))
 

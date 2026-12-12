@@ -70,4 +70,6 @@ def work(folder: str, text: str, budget: float) -> str:
     claude = ["claude", "-p", "--permission-mode", "auto", "--max-budget-usd", str(budget)]
     codex = ["codex", "exec", "--sandbox", "workspace-write", "-c", "sandbox_workspace_write.network_access=true", "-"]
 
-    return run(claude if shutil.which("claude") else codex, folder, text).stdout.strip()
+    results = (run(command, folder, text) for command in (claude, codex) if shutil.which(command[0]))
+
+    return next((result.stdout.strip() for result in results if result.returncode == 0), "")

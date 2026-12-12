@@ -1,8 +1,7 @@
 import json
-import subprocess
 
 import records
-from changes import setting
+from changes import output_of, setting
 from github import action_of, plain_words, target_repository
 from shell import Command
 
@@ -23,12 +22,12 @@ def decide(command: Command) -> tuple[str, str]:
     chosen = plain_words(command)[len(("pr", "merge")) :]
     in_repository = ["-R", target_repository(command)] if chosen else []
     view = ["gh", "pr", "view", *chosen, *in_repository, "--json", "headRefOid,statusCheckRollup"]
-    found = subprocess.run(view, cwd=command.directory, capture_output=True, text=True, check=False)
+    found = output_of(view, command.directory)
 
-    if found.returncode != 0:
-        return "deny", f"The pull request could not be read, so its checks are unknown: {found.stderr.strip()}"
+    if not found:
+        return "deny", "The pull request could not be read, so its checks are unknown. Name it by its number."
 
-    pull_request = json.loads(found.stdout)
+    pull_request = json.loads(found)
     states = {check.get("conclusion") or check.get("state") for check in pull_request["statusCheckRollup"]}
     level = records.passed_level(pull_request["headRefOid"])
 

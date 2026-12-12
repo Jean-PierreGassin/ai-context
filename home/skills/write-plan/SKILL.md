@@ -4,7 +4,7 @@ description: Plan work as small changes that ship on their own. Use when plannin
 ---
 
 - Settle unknown causes from evidence first, and check every claim against code or data.
-- Split into pull requests that each ship alone from trunk. Sequence only what cannot, foundation first: extract, abstract, add behaviour, integrate, remove.
+- Sequence only what cannot ship alone, foundation first: extract, abstract, add behaviour, integrate, remove.
 - Lead with a two-line summary, then short bullets: the code's shape (classes, signatures, placement), with `path:line` of the pattern it follows, and the check that proves each piece.
 - Name the ticket, or say why there is none.
 - Keep a plan that spans sessions outside the repository, in `~/.local/state/agents/plans/`, with what is done and each commit. Resume it before writing a new one.

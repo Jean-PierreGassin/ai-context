@@ -14,6 +14,9 @@ DECISIONS = {
     "deny": [
         "gh issue close 3",
         "rm log",
+        "env | grep KEY",
+        "gh api -iXDELETE repos/a/b",
+        "tracker get-secret-value --id x",
         "git rm -r logs",
         "git commit -m log",
         "gh api -X POST repos/a/b",
@@ -76,6 +79,8 @@ class ReadOnlyTest(ToolTest):
         self.assertEqual("allow", self.decide("Bash", command="curl -sw '%{http_code}' https://thing.example/status"))
         self.assertEqual("deny", self.decide("Bash", command="curl -s https://thing.elsewhere.example/"))
         self.assertEqual("deny", self.decide("Bash", command="curl -sXPOST https://thing.example/"))
+        self.assertEqual("deny", self.decide("Bash", command="curl -s https://hing.example/"))
+        self.assertEqual("deny", self.decide("Grep", pattern="KEY", glob=".env"))
         self.assertEqual("deny", self.decide("Bash", command="curl -o /tmp/page https://thing.example/"))
         self.assertEqual("deny", self.decide("Bash", command="curl https://thing.example/ other.example/?x=1"))
         self.assertEqual(

@@ -104,13 +104,10 @@ class InstallTest(unittest.TestCase):
         self.assertEqual(self.read_settings(), {"permissions": {"allow": ["Pull"]}})
 
     def test_uninstall_keeps_what_others_wrote_and_restores_old_scalars(self):
-        theirs = {
-            "model": "haiku",
-            "theme": "dark",
-            "permissions": {"allow": ["Push", "Theirs"], "deny": []},
-            "hooks": {"PreToolUse": [OTHER_GROUP]},
-        }
-        write_files(self.home, {SETTINGS: json.dumps(theirs), ".claude/skills/other/SKILL.md": "other"})
+        theirs = {"model": "haiku", "theme": "dark", "hooks": {"PreToolUse": [OTHER_GROUP]}}
+        theirs["permissions"] = {"allow": ["Push", "Theirs"], "deny": []}
+        files = {".claude/skills/other/SKILL.md": "other", ".claude/CLAUDE.md": "their rules"}
+        write_files(self.home, files | {SETTINGS: json.dumps(theirs)})
         (self.home / SETTINGS).chmod(0o600)
         self.run_command("install")
         merged = self.read_settings()
@@ -120,7 +117,7 @@ class InstallTest(unittest.TestCase):
         self.assertEqual((self.home / SETTINGS).stat().st_mode & 0o777, 0o600)
         self.run_command("uninstall")
         self.assertEqual(self.read_settings(), theirs)
-        self.assertEqual((self.home / ".claude/skills/other/SKILL.md").read_text(), "other")
+        self.assertEqual({path: (self.home / path).read_text() for path in files}, files)
 
     def test_uninstall_keeps_values_changed_or_added_after_install(self):
         self.run_command("install")

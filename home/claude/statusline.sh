@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Author: Jean-Pierre Gassin (https://github.com/Jean-PierreGassin)
 
 input=$(cat)
 

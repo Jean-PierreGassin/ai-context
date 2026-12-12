@@ -7,7 +7,7 @@ Run this in the background and keep working:
 
 `python3 ~/.agents/tools/watch_pr.py <owner/name> <number>`
 
-It exits at the first new event and remembers what it told you. Act, then start it again until the pull request is merged or closed.
+It exits at the first new event, or after an hour with `nothing new`, and remembers what it told you. Act, then start it again until the pull request is merged or closed.
 
 - **Failed check**: open its link with whatever is signed in, reproduce it locally, fix it. If you cannot read it, give the user the link and say so.
 - **Conflict**: merge the target in.

@@ -1,7 +1,7 @@
 import os
 import re
 from collections.abc import Iterator
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 from changes import root_of
 from quoting import PUNCTUATION, hide_literals, show_literals, tokens
@@ -11,7 +11,7 @@ SUBSTITUTION = re.compile(r"[$<>]\(([^()]*)\)|`([^`]*)`")
 ASSIGNMENT = re.compile(r"([A-Za-z_]\w*)=(.*)", re.DOTALL)
 VARIABLE = re.compile(r"\$(?:(\w+)|\{(\w+)(?::?[-?+=]([^}]*))?\})")
 KEYWORDS = {"{", "}", "!", "if", "then", "else", "elif", "fi", "do", "done", "while", "until"}
-WRAPPERS = {"sudo", "env", "command", "nohup", "time", "exec", "xargs"}
+WRAPPERS = {"sudo", "env", "command", "nohup", "time", "exec", "xargs", "nice", "timeout"}
 SHELLS = {"sh", "bash", "zsh"}
 
 
@@ -19,7 +19,7 @@ SHELLS = {"sh", "bash", "zsh"}
 class Command:
     words: list[str]
     directory: str
-    environment: dict[str, str] = field(default_factory=dict)
+    environment: dict[str, str]
 
     @property
     def name(self) -> str:
@@ -62,6 +62,7 @@ def split_words(text: str) -> Iterator[tuple[str, list[str]]]:
 def unwrap(words: list[str], variables: dict[str, str]) -> tuple[list[str], dict[str, str]]:
     environment: dict[str, str] = {}
     is_wrapped = False
+    takes_value = ("-u", "-g", "-I", "-C")
 
     while words:
         assignment = ASSIGNMENT.fullmatch(words[0])
@@ -70,8 +71,10 @@ def unwrap(words: list[str], variables: dict[str, str]) -> tuple[list[str], dict
             environment[assignment[1]] = expand(assignment[2], variables)
         elif words[0] in WRAPPERS:
             is_wrapped = True
-        elif words[0] not in KEYWORDS and not (is_wrapped and words[0].startswith("-")):
+        elif words[0] not in KEYWORDS and not (is_wrapped and re.match(r"-|[\d.]+[smhd]?$", words[0])):
             break
+        elif is_wrapped and words[0] in takes_value:
+            words = words[1:]
 
         words = words[1:]
 
