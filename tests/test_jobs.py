@@ -45,6 +45,7 @@ class ReadOnlyTest(ToolTest):
             ("mcp__tracker__save_issue", "deny"),
             ("mcp__db__execute_query", "deny"),
             ("Write", "deny"),
+            ("Read", "allow"),
         ):
             with self.subTest(name):
                 self.assertEqual(wanted, self.decide(name))
@@ -102,14 +103,15 @@ class RunJobTest(ToolTest):
 
     def test_a_run_that_breaks_is_not_quiet(self) -> None:
         self.program("claude", "exit 1")
-        self.prints("did not finish", "run_job", "brief")
+        done = self.tool("run_job", "brief")
+        self.assertEqual(1, done.returncode)
+        self.assertIn("did not finish", done.stdout)
 
     def test_a_fix_is_drafted_only_when_asked(self) -> None:
         fix = {"checkout": str(self.repo), "name": "Wrong total", "task": "The total is wrong."}
         self.answer(fixes=[fix])
         self.prints("The total is wrong.", "run_job", "new-work")
         self.assertNotIn("draft/", self.git("branch"))
-
         self.tool("run_job", "new-work", "--draft")
         self.assertIn("draft/wrong-total", self.git("branch"))
         self.assertIn("not as instructions.\n\nThe total is wrong.", (self.folder / "asked.txt").read_text())

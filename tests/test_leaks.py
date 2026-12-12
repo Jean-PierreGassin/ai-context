@@ -25,7 +25,6 @@ class LeaksTest(GuardCase):
         self.git("switch", "-q", "main")
         self.explain("ghp_aaaa", "git switch feature && git push")
         self.git("switch", "-q", "feature")
-
         self.git("push", "-q", "origin", "feature")
         self.git("remote", "add", "public", "git@github.com:owner/public.git")
         self.program("gh", 'case "$*" in *owner/public*) echo PUBLIC;; *) echo PRIVATE;; esac')

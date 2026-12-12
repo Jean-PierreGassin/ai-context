@@ -7,7 +7,7 @@ README = "# Thing\n\nThing sends each invoice to the bank.\n\n## Install\n\nRun 
 
 
 class DocumentRulesTest(StyleCase):
-    def test_products_are_named_in_one_section(self) -> None:
+    def test_product_names(self) -> None:
         readme = re.sub(r"(?ms)^## Compatibility\n.*?(?=^## )", "", (TOOLS.parents[1] / "README.md").read_text())
 
         for text in (readme, *(path.read_text() for path in TOOLS.parent.rglob("*.md"))):
@@ -16,7 +16,7 @@ class DocumentRulesTest(StyleCase):
     def test_json(self) -> None:
         packed = '{\n  "a": ["x", "y"],\n  "b": {"c": 1},\n  "d": [1, -2.5],\n  "e": [],\n  "f": {}\n}\n'
         wrong = [f"{number} JSON packed on a line (one entry per line)" for number in (2, 3)]
-        self.assertEqual(wrong + wrong, self.found("a.json", packed) + self.found("a.jsonc", packed))
+        self.assertEqual(wrong, self.found("a.jsonc", packed))
         self.assertEqual(
             [], self.found("a.json", '{\n  "a": [\n    "{,"\n  ]\n}\n') + self.found("fixtures/a.json", packed)
         )

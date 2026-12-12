@@ -30,7 +30,6 @@ class RiskTest(ToolTest):
 
     def test_without_settings_the_user_reads_the_diff(self) -> None:
         self.commit({"app.txt": "two\n"})
-
         self.assertTrue(self.tool("risk").stdout.startswith("L2: "))
 
 
@@ -132,6 +131,7 @@ class BloatTest(ToolTest):
 
     def test_every_way_past_the_caps_is_caught(self) -> None:
         self.assertEqual("within limits\n", self.tool("bloat").stdout)
+        wider = {"limits.toml": self.limits.replace("lines = 3", "lines = 9")}
 
         for files, wanted in (
             ({"app.txt": "a\n" * 4}, "app.txt: 4 lines, the cap is 3"),
@@ -139,8 +139,8 @@ class BloatTest(ToolTest):
             ({"b.txt": "a\na\n", "c.txt": "a\n"}, "3 of *.txt, the cap is 2"),
             ({"app.txt": "a\na\na\n", "b.txt": "a\na\na\n"}, "total *.txt: 6 lines, the cap is 5"),
             ({"notes.md": "a\n"}, "notes.md: no cap"),
-            ({"limits.toml": self.limits.replace("lines = 3", "lines = 9"), "app.txt": "a\n" * 4}, "app.txt: 4 lines"),
-            ({"limits.toml": self.limits.replace("lines = 3", "lines = 9"), "app.txt": "b\n"}, "of its own"),
+            (wider | {"app.txt": "a\n" * 4}, "app.txt: 4 lines"),
+            (wider | {"app.txt": "b\n"}, "of its own"),
         ):
             with self.subTest(wanted):
                 self.git("reset", "-q", "--hard", "main")

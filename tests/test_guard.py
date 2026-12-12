@@ -142,7 +142,6 @@ glab api projects/1/merge_requests -f source_branch=feature"""
 
     def test_a_first_commit_passes(self) -> None:
         self.git("init", "-q", str(self.folder / "new"))
-
         self.expect("pass", f"cd {self.folder}/new && git commit --allow-empty -m first")
         self.expect("pass", "cd - && git commit --allow-empty -m first")
 
