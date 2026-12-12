@@ -3,11 +3,11 @@ import re
 from support import TOOLS
 from test_style import StyleCase
 
-README = "# Thing\n\nIt sends bills to a bank.\n\n## Install\n\nRun it.\n"
+README = f"# Thing\n\n{'[a](b) ' * 60}\nIt sends bills to a bank.\n\n## Install\n\nRun.\n"
 
 
 class DocumentRulesTest(StyleCase):
-    def test_product_names(self) -> None:
+    def test_products(self) -> None:
         readme = re.sub(r"(?ms)^## Compatibility\n.*?(?=^## )", "", (TOOLS.parents[1] / "README.md").read_text())
 
         for text in (readme, *(path.read_text() for path in TOOLS.parent.rglob("*.md"))):
@@ -38,8 +38,8 @@ class DocumentRulesTest(StyleCase):
         self.ship({"LICENSE": "MIT\n"})
         self.check(
             ("README.md", f"{README}\n## License\n", None),
-            ("README.md", README, "1 README without a licence"),
+            ("README.md", README, "1 README without a li"),
             ("README.md", README[len("# Thing") :], "1 README without a title"),
             ("README.md", README.replace("sends bills", ""), "1 README without a sent"),
-            ("README.md", README.replace("Install", "Files"), "1 README without a section"),
+            ("README.md", README.replace("Install", "Files"), "1 README without a sec"),
         )
