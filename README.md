@@ -29,7 +29,7 @@ python3 install.py install
 
 Start a new agent session in any project. It now follows the rules and picks up the skills by itself.
 
-The installer adds to your existing settings and keeps your model and plugins. Where both set the same option, such as the sandbox or approval mode, this project's value wins until you uninstall. It also lets the final check run without asking. `python3 install.py rollback` undoes the last install, and `python3 install.py uninstall` removes everything it added.
+The installer adds to your existing settings and keeps your model and plugins. Where both set the same option, such as the sandbox or approval mode, this project's value wins until you uninstall. It also lets the final check run without asking. `python3 install.py rollback` undoes the last install, and `python3 install.py uninstall` takes out what it installed and puts your own values back.
 
 ## Configuration
 
