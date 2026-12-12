@@ -65,7 +65,7 @@ def decide(command: Command, branch: str, has_new_commit: bool) -> tuple[str, st
     if not level and (is_allowed or action == "pr ready"):
         return "deny", UNPROVEN
 
-    files = try_git(command.directory, "ls-tree", "-r", "--name-only", pull_request["headRefOid"])
+    files = try_git(command.directory, "ls-tree", "-r", "--full-tree", pull_request["headRefOid"])
 
     if is_allowed and (states or files and ".github/workflows/" not in files) and level in ("L0", "L1"):
         return "", ""
