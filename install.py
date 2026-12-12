@@ -1,0 +1,150 @@
+import argparse
+import json
+import shutil
+from datetime import UTC, datetime
+from pathlib import Path
+
+SOURCE = Path(__file__).resolve().parent / "home"
+MANIFEST = ".local/state/ai-context/manifest.json"
+SNAPSHOTS = ".local/state/ai-context/minimal-snapshots"
+SETTINGS, HOOKS, CONFIG = MERGED = (".claude/settings.json", ".codex/hooks.json", ".codex/config.toml")
+
+
+def read_file(path):
+    return (path.read_bytes(), path.stat().st_mode & 0o777) if path.exists() else None
+
+
+def read_targets(home, paths):
+    for path in [*paths, f"{SNAPSHOTS}/new"]:
+        for target in (home / path, *(home / folder for folder in Path(path).parents[:-1])):
+            if target.is_symlink() or target.exists() and target.is_dir() == (target == home / path):
+                raise SystemExit(f"{target} is a symlink or not the expected type. Nothing was changed.")
+    return {path: read_file(home / path) for path in paths}
+
+
+def write_files(root, files):
+    for path, content in files.items():
+        target = root / path
+        if content is None:
+            target.unlink(missing_ok=True)
+            continue
+        target.parent.mkdir(parents=True, exist_ok=True)
+        temporary = target.with_name(f".{target.name}.ai-context")
+        temporary.write_bytes(content[0])
+        temporary.chmod(content[1])
+        temporary.replace(target)
+    for folder in [root / folder for path in files for folder in Path(path).parents[:-1]]:
+        if folder.is_dir() and not any(folder.iterdir()):
+            folder.rmdir()
+
+
+def read_document(path):
+    try:
+        return path.read_bytes().decode() if path.suffix == ".toml" else json.loads(path.read_bytes())
+    except ValueError as error:
+        raise SystemExit(f"{path} is not valid JSON or text: {error}. Nothing was changed.") from error
+
+
+def source_files():
+    files = dict.fromkeys((".agents/AGENTS.md", ".codex/AGENTS.md"), read_file(SOURCE / "AGENTS.md"))
+    files[".claude/CLAUDE.md"] = (b"@~/.agents/AGENTS.md\n", 0o644)
+    folders = {".agents/skills": "skills", ".claude/skills": "skills", ".agents/tools": "tools", ".claude": "claude"}
+    for target, folder in folders.items():
+        paths = [path for path in sorted((SOURCE / folder).rglob("*")) if "__pycache__" not in path.parts]
+        files |= {f"{target}/{path.relative_to(SOURCE / folder)}": read_file(path) for path in paths if path.is_file()}
+    del files[SETTINGS]
+    return files
+
+
+def merge(current, ours):
+    if isinstance(current, dict) and isinstance(ours, dict):
+        return current | {key: merge(current[key], ours[key]) if key in current else ours[key] for key in ours}
+    if isinstance(current, list) and isinstance(ours, list):
+        return current + [item for item in ours if item not in current]
+    return ours
+
+
+def unmerge(current, ours, before):
+    for key in ours.keys() & current.keys():
+        old, value, earlier = current[key], ours[key], before.get(key, type(ours[key])())
+        types = {type(old), type(value), type(earlier)}
+        if types == {dict}:
+            unmerge(old, value, earlier)
+        elif types == {list}:
+            old[:] = [item for item in old if item not in value or item in earlier]
+        elif old == value:
+            current[key] = earlier
+        if key not in before and old in ({}, [], value):
+            del current[key]
+
+
+def undo_old_installer(home, documents):
+    record = next(home.glob(".local/state/ai-context/global/*/ownership.json"), None)
+    if not record:
+        return {"files": [], "ours": {}, "before": {}}
+    owned = read_document(record)
+    documents.get(SETTINGS, {}).get("autoMode", {}).pop("allow", None)
+    for hooks in [documents.get(path, {}).get("hooks", {}) for path in (SETTINGS, HOOKS)]:
+        for event, groups in [*hooks.items()]:
+            for group in groups:
+                group["hooks"] = [hook for hook in group["hooks"] if ".agents/hooks/" not in hook.get("command", "")]
+            unmerge(hooks, {event: [group for group in groups if not group["hooks"]]}, {})
+    files = [*owned["owned_skill_paths"], *owned["installed_file_hashes"], str(record.relative_to(home))]
+    return {"files": files, "ours": {SETTINGS: {"permissions": owned["owned_permissions"]}}, "before": {}}
+
+
+def update(home, files):
+    documents = {path: read_document(home / path) for path in (*MERGED, MANIFEST) if (home / path).exists()}
+    previous = documents.pop(MANIFEST, None) or undo_old_installer(home, documents)
+    unmerge(documents, previous["ours"], previous["before"])
+    paths = [path for path in MERGED if files and (path != CONFIG or CONFIG not in documents)]
+    ours = {path: read_document(SOURCE / path[1:]) for path in paths}
+    shared = [path for path in paths if path in documents]
+    replaced = {path: {key: documents[path][key] for key in ours[path] if key in documents[path]} for path in shared}
+    manifest = {MANIFEST: {"files": [*files], "ours": ours, "before": replaced}} if files else {}
+    before = read_targets(home, [*MERGED, MANIFEST, *previous["files"], *files])
+    after = dict.fromkeys(before) | files
+    for path, document in (merge(documents, ours) | manifest).items():
+        text = document if path == CONFIG else json.dumps(document, indent=2, ensure_ascii=False) + "\n"
+        after[path] = (text.encode(), before[path][1] if before[path] else 0o600)
+    changes = {path: content for path, content in after.items() if content != before[path]}
+    if not changes:
+        return print("Nothing to change.")
+    saved = home / SNAPSHOTS / datetime.now(UTC).strftime("%Y%m%d-%H%M%S-%f")
+    saved.mkdir(mode=0o700, parents=True)
+    write_files(saved / "files", before)
+    (saved / "paths.json").write_text(json.dumps([*before]))
+    kept = 10
+    for old in sorted(saved.parent.iterdir())[:-kept]:
+        shutil.rmtree(old)
+    write_files(home, changes)
+    added, removed = [before[path] for path in changes].count(None), [*changes.values()].count(None)
+    print(f"Added {added}, changed {len(changes) - added - removed}, removed {removed} files.")
+
+
+def rollback(home):
+    indexes = sorted((home / SNAPSHOTS).glob("*/paths.json"))
+    if not indexes:
+        raise SystemExit("No snapshot to restore.")
+    saved = indexes[-1].parent
+    paths = read_targets(home, read_document(indexes[-1]))
+    write_files(home, {path: read_file(saved / "files" / path) for path in paths})
+    shutil.rmtree(saved)
+    write_files(home, {f"{SNAPSHOTS}/{saved.name}": None})
+    print(f"Restored the files from before {saved.name}.")
+
+
+def main(arguments=None):
+    parser = argparse.ArgumentParser()
+    parser.add_argument("command", choices=("install", "uninstall", "rollback"))
+    parser.add_argument("--home", type=Path, default=Path.home())
+    options = parser.parse_args(arguments)
+    home = options.home.resolve()
+    if options.command == "rollback":
+        rollback(home)
+    else:
+        update(home, source_files() if options.command == "install" else {})
+
+
+if __name__ == "__main__":
+    main()
