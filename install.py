@@ -102,9 +102,10 @@ def update(home, files):
     shared = [path for path in paths if path in documents]
     replaced = {path: {key: documents[path][key] for key in ours[path] if key in documents[path]} for path in shared}
     before = read_targets(home, [*MERGED, MANIFEST, *previous["files"], *files])
-    theirs = {path: before[path][0].decode() for path in files if before[path] and path not in previous["files"]}
-    theirs = previous.get("theirs", {}) | theirs
-    manifest = {MANIFEST: {"files": [*files], "ours": ours, "before": replaced, "theirs": theirs}} if files else {}
+    found = {path: before[path][0].decode() for path in files if before[path] and path not in previous["files"]}
+    theirs = previous.get("theirs", {}) | found
+    kept = {path: text for path, text in theirs.items() if path in files}
+    manifest = {MANIFEST: {"files": [*files], "ours": ours, "before": replaced, "theirs": kept}} if files else {}
     after = dict.fromkeys(before) | {path: (text.encode(), 0o644) for path, text in theirs.items()} | files
     for path, document in (merge(documents, ours) | manifest).items():
         text = document if path == CONFIG else json.dumps(document, indent=2, ensure_ascii=False) + "\n"

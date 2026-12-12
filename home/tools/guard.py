@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 import approvals
 import commit
 import deletes
+import hook_skips
 import leaks
 import merges
 import shell
@@ -44,7 +45,7 @@ def decide(command_line: str, directory: str) -> tuple[str, str]:
     earlier = Earlier()
 
     for command in shell.commands(command_line, directory):
-        if approvals.skips_hooks(command):
+        if hook_skips.skips_hooks(command):
             return (
                 "deny",
                 "Commit hooks are the gate. Run without skipping them; if one fails for another reason, ask the user.",

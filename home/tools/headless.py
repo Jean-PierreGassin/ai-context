@@ -5,6 +5,8 @@ import subprocess
 import sys
 import tempfile
 
+from changes import try_git
+
 ONLY_READS = f'"{sys.executable}" -B "{pathlib.Path(__file__).with_name("read_only.py")}"'
 
 
@@ -67,8 +69,10 @@ def ask(folder: str, text: str, schema: dict, pictures: list[str] | None = None,
 
 
 def work(folder: str, text: str, budget: float) -> str:
+    git_folder = try_git(folder, "rev-parse", "--path-format=absolute", "--git-common-dir")
+    with_network = ["-c", "sandbox_workspace_write.network_access=true"]
     claude = ["claude", "-p", "--permission-mode", "auto", "--max-budget-usd", str(budget)]
-    codex = ["codex", "exec", "--sandbox", "workspace-write", "-c", "sandbox_workspace_write.network_access=true", "-"]
+    codex = ["codex", "exec", "--sandbox", "workspace-write", *with_network, "--add-dir", git_folder, "-"]
 
     results = (run(command, folder, text) for command in (claude, codex) if shutil.which(command[0]))
 

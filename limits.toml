@@ -6,9 +6,9 @@
 "home/tools/*.py" = { lines = 150, bytes = 7000 }
 "home/claude/*" = { lines = 170, bytes = 7500 }
 "home/codex/*" = { lines = 60, bytes = 2000 }
-"install.py" = { lines = 155, bytes = 7300 }
+"install.py" = { lines = 155, bytes = 7400 }
 "bloat.py" = { lines = 80, bytes = 3500 }
-"tests/*" = { lines = 200, bytes = 9000 }
+"tests/*" = { lines = 205, bytes = 9300 }
 "README.md" = { lines = 90, bytes = 5000 }
 "limits.toml" = { lines = 40, bytes = 1500 }
 "ruff.toml" = { lines = 5, bytes = 200 }
@@ -19,9 +19,9 @@
 
 [counts]
 "home/skills/*/SKILL.md" = 10
-"home/tools/*.py" = 31
+"home/tools/*.py" = 32
 "hooks" = 4
 
 [totals]
-"home/*" = { lines = 3050, bytes = 130000 }
-"tests/*" = { lines = 1200, bytes = 57000 }
+"home/*" = { lines = 3100, bytes = 132000 }
+"tests/*" = { lines = 1220, bytes = 58000 }

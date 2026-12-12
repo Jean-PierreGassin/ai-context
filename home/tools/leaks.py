@@ -2,8 +2,8 @@ import os
 import pathlib
 import re
 
-from approvals import git_parts
-from changes import added_lines, output_of, repository, setting, try_git, untracked_lines
+from approvals import git_parts, push_targets
+from changes import added_lines, last_commit, output_of, repository, setting, try_git, untracked_lines
 from github import action_of, target_repository, writes_through_api
 from shell import Command, resolve
 
@@ -20,15 +20,14 @@ def is_public(name: str) -> bool:
 
 
 def committed_text(directory: str, command_line: str, files: list[str]) -> str:
-    has_history = bool(try_git(directory, "rev-parse", "HEAD"))
-    lines = added_lines(directory, "HEAD") | untracked_lines(directory) if has_history else {}
+    lines = added_lines(directory, last_commit(directory)) | untracked_lines(directory) if files else {}
     added = [line for path in files for line in [f"+++ b/{path}", *lines.get(path, {}).values()]]
 
     return "\n".join([command_line, *added, ""])
 
 
 def pushed_text(directory: str, arguments: list[str], branch: str) -> str:
-    remote, *names = [word for word in arguments if not word.startswith("-")] or ["origin"]
+    remote, names = push_targets(arguments)
     named = [name.lstrip("+").partition(":")[0] for name in names or [branch]]
     sources = [name for name in named if name and try_git(directory, "rev-parse", "--verify", name)] or ["HEAD"]
     waiting = (*sources, "--not", f"--remotes={remote}")
@@ -50,9 +49,10 @@ def outgoing(command: Command, command_line: str, committed: str, branch: str) -
     directory, subcommand, arguments = git_parts(command) if command.name == "git" else ("", "", [])
 
     if subcommand == "push":
-        remote = next((word for word in arguments if not word.startswith("-")), "origin")
+        return repository(directory, push_targets(arguments)[0]), committed + pushed_text(directory, arguments, branch)
 
-        return repository(directory, remote), committed + pushed_text(directory, arguments, branch)
+    if action_of(command) == "repo create" and "--push" in command.words and "--public" in command.words:
+        return "", committed + pushed_text(command.directory, ["new"], branch)
 
     if action_of(command).startswith("gist "):
         return "", posted_text(command, command_line)
@@ -76,4 +76,4 @@ def problem(command: Command, command_line: str, committed: str, branch: str) ->
     if not found or (name and not is_public(name)):
         return ""
 
-    return f"This would publish {', '.join(dict.fromkeys(found))} in {name or 'a gist'}. Take it out of the commits and text first."
+    return f"This would publish {', '.join(dict.fromkeys(found))} in {name or 'public'}. Take it out of the commits and text first."

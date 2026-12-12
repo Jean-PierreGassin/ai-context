@@ -96,12 +96,16 @@ class InstallTest(unittest.TestCase):
         self.assertEqual(len(list((self.home / install.SNAPSHOTS).iterdir())), 1)
 
     def test_install_removes_files_and_values_the_source_dropped(self):
+        write_files(self.home, {".agents/tools/guard.py": "theirs"})
         self.run_command("install")
+        (self.source / "tools/guard.py").unlink()
         (self.source / "skills/plan/SKILL.md").unlink()
         write_files(self.source, {"claude/settings.json": json.dumps({"permissions": {"allow": ["Pull"]}})})
         self.run_command("install")
         self.assertFalse((self.home / ".agents/skills").exists())
         self.assertEqual(self.read_settings(), {"permissions": {"allow": ["Pull"]}})
+        self.assertEqual((self.home / ".agents/tools/guard.py").read_text(), "theirs")
+        self.run_command("uninstall")
 
     def test_uninstall_keeps_what_others_wrote_and_restores_old_scalars(self):
         theirs = {"model": "haiku", "theme": "dark", "hooks": {"PreToolUse": [OTHER_GROUP]}}

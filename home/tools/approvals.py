@@ -1,5 +1,4 @@
 import itertools
-import pathlib
 import re
 
 from changes import try_git
@@ -19,37 +18,6 @@ def git_parts(command: Command) -> tuple[str, str, list[str]]:
     return (directory, words[0], words[1:]) if words else (directory, "", [])
 
 
-def turns_hooks_off_for_good(directory: str, arguments: list[str]) -> bool:
-    words = [word.lower() for word in arguments]
-
-    if "core.hookspath" not in words:
-        return False
-
-    folder = "".join(arguments[words.index("core.hookspath") + 1 :][:1])
-    hooks = pathlib.Path(resolve(directory, folder))
-    is_removal = any(word.lstrip("-").startswith("unset") for word in words)
-
-    return is_removal or bool(folder) and not (hooks.is_dir() and any(hooks.iterdir()))
-
-
-def skips_hooks(command: Command) -> bool:
-    if command.name != "git":
-        return False
-
-    directory, subcommand, arguments = git_parts(command)
-    hooked = {"commit", "push", "pull", "merge", "am", "rebase", "cherry-pick", "revert"}
-    takes_value = {"-m", "--message", "-F", "--file", "-C", "-c", "--author", "--date", "--trailer", "-t", "--template"}
-    flags = [word for before, word in itertools.pairwise(["", *arguments]) if before not in takes_value]
-    has_short_flag = subcommand == "commit" and any(re.match(r"-[aeqsvzp]*n", flag) for flag in flags)
-    turns_hooks_off = re.search(r"core\.hooksPath=(/dev/null)?(\s|$)", " ".join(command.words), re.IGNORECASE)
-    skips_manager = any(name in command.environment for name in ("HUSKY", "LEFTHOOK", "SKIP"))
-
-    if subcommand == "config":
-        return turns_hooks_off_for_good(directory, arguments)
-
-    return subcommand in hooked and bool("--no-verify" in flags or has_short_flag or turns_hooks_off or skips_manager)
-
-
 def branch_after(directory: str, arguments: list[str], before: str) -> str:
     if created := value_of(arguments, "-b", "-B", "-c", "-C", "--create", "--orphan"):
         return created
@@ -64,9 +32,17 @@ def branch_after(directory: str, arguments: list[str], before: str) -> str:
     return names[0] if exists and "--" not in arguments else before
 
 
+def push_targets(arguments: list[str]) -> tuple[str, list[str]]:
+    takes_value = ("-o", "--push-option", "--receive-pack", "--exec")
+    pairs = itertools.pairwise(["", *arguments])
+    remote, *names = [word for before, word in pairs if word[:1] != "-" and before not in takes_value] or ["origin"]
+
+    return remote, names
+
+
 def pushed_to_shared_branch(command: Command, switched_to: str, new_tags: list[str]) -> str:
     directory, _, arguments = git_parts(command)
-    names = [word for word in arguments if not word.startswith("-")][1:]
+    _, names = push_targets(arguments)
     branch = switched_to or try_git(directory, "branch", "--show-current")
     destinations = {name.lstrip("+").rpartition(":")[2].removeprefix("refs/heads/") for name in names}
     destinations = {name for name in destinations if UNKNOWN not in name}
@@ -82,7 +58,7 @@ def pushed_to_shared_branch(command: Command, switched_to: str, new_tags: list[s
     ):
         return "Pushing a tag can release."
 
-    is_trunk = {branch if name == "HEAD" else name for name in destinations or {branch}} & {
+    is_trunk = {branch if name in ("HEAD", "@") else name for name in destinations or {branch}} & {
         "main",
         "master",
         trunk or "main",
@@ -116,6 +92,12 @@ def needs_yes(command: Command, switched_to: str, new_tags: list[str]) -> str:
 
     if action in ("pr create", "pr new") and not {"--draft", "-d"} & set(words):
         return "This opens a Ready pull request, which is the user's call. Open it as a Draft."
+
+    if (
+        action in ("repo delete", "repo archive", "repo rename")
+        or value_of(words, "-X", "--method").upper() == "DELETE"
+    ):
+        return "This removes or renames something on GitHub."
 
     if action in ("repo create", "repo edit") and re.search(r"--public|--visibility.public", " ".join(words)):
         return "This makes a repository public."

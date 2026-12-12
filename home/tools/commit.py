@@ -6,7 +6,7 @@ import shlex
 import subprocess
 
 import style
-from changes import added_lines, git, repository, root_of, setting, try_git, untracked_lines
+from changes import added_lines, git, last_commit, repository, root_of, setting, try_git, untracked_lines
 
 Added = tuple[str, list[str]]
 
@@ -14,13 +14,13 @@ Added = tuple[str, list[str]]
 def files_taken(repo: str, arguments: list[str], added: list[Added]) -> list[str]:
     root = root_of(repo)
 
-    if not root or not try_git(root, "rev-parse", "HEAD"):
+    if not root:
         return []
 
     stages_all = any(re.fullmatch(r"-[a-zA-Z]*a[a-zA-Z]*|--all", word) for word in arguments)
     named = [word for word in arguments if not word.startswith("-") and os.path.exists(os.path.join(repo, word))]
-    listed = git(root, "diff", "--name-only", "--cached", "HEAD").splitlines()
-    listed += git(root, "diff", "--name-only", "HEAD").splitlines() if stages_all else []
+    listed = git(root, "diff", "--name-only", "--cached", last_commit(root)).splitlines()
+    listed += git(root, "diff", "--name-only", last_commit(root)).splitlines() if stages_all else []
     dry_runs = [try_git(folder, "add", "--dry-run", *paths) for folder, paths in [*added, (repo, named)] if paths]
     listed += [name for dry_run in dry_runs for name in re.findall(r"^add '(.+)'$", dry_run, re.MULTILINE)]
 
@@ -69,7 +69,7 @@ def refusal(repo: str, files: list[str]) -> str:
 
     found = format_files(root, files)
     found += [run(command, root, paths) for command, paths in configured("lint", root, files)]
-    lines = added_lines(root, "HEAD") | untracked_lines(root)
+    lines = added_lines(root, last_commit(root)) | untracked_lines(root)
     found += style.open_findings(root, {path: lines[path] for path in files if path in lines})
     keep = "Fix each, or keep one by adding `<id> <reason>` to the file `git rev-parse --git-path agents-kept` names."
 

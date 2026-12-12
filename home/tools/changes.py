@@ -11,7 +11,9 @@ HUNK = re.compile(r"^@@ -\S+ \+(\d+)")
 
 
 def git(repo: str, *arguments: str) -> str:
-    command = ["git", "-C", repo, "-c", "core.quotePath=false", *arguments]
+    plain_output = ("core.quotePath=false", "color.ui=false", "diff.noprefix=false", "diff.mnemonicPrefix=false")
+    settings = [part for setting in plain_output for part in ("-c", setting)]
+    command = ["git", "-C", repo, *settings, *arguments]
 
     return subprocess.run(command, capture_output=True, text=True, errors="replace", check=True).stdout
 
@@ -35,14 +37,20 @@ def matches_any(files: list[str], patterns: list[str]) -> bool:
 
 
 def is_test(path: str) -> bool:
-    folders = r"(^|/)(tests?|__tests__|specs?)/"
-    names = r"(^|/)test_[^/]*$|(Test\.php|_test\.\w+|_spec\.rb|\.(test|spec)\.\w+)$"
+    folders = r"(^|/)([Tt]ests?|__tests__|[Ss]pecs?)/"
+    names = r"(^|/)test_[^/]*$|(Tests?\.\w+|_test\.\w+|_spec\.rb|\.(test|spec)\.\w+)$"
 
     return bool(re.search(f"{folders}|{names}", path))
 
 
 def root_of(repo: str) -> str:
     return try_git(repo, "rev-parse", "--show-toplevel")
+
+
+def last_commit(repo: str) -> str:
+    empty_tree = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
+
+    return try_git(repo, "rev-parse", "-q", "--verify", "HEAD") or empty_tree
 
 
 def merge_base(repo: str, base: str = "") -> str:

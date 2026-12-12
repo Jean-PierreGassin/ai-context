@@ -26,7 +26,7 @@ write-code -> commit -> prove-change -> Draft pull request -> watch-pr
 | `home/AGENTS.md` | The rules every session reads |
 | `home/skills/` | How to do ten kinds of work, loaded when one applies |
 | `home/claude/`, `home/codex/` | Settings, the status line and the one hook |
-| `home/tools/guard.py` | That hook. Refuses damage and asks before shared or public actions, using `shell`, `quoting`, `github`, `deletes`, `approvals`, `merges`, `leaks` and `commit` |
+| `home/tools/guard.py` | That hook. Refuses damage and asks before shared or public actions, using `shell`, `quoting`, `github`, `hook_skips`, `deletes`, `approvals`, `merges`, `leaks` and `commit` |
 | `home/tools/style.py`, `style_rules/` | House style on changed lines |
 | `home/tools/recipe.py` | Prints how to check this project |
 | `home/tools/final_check.py` | Wants evidence (`evidence`), asks the reviewer (`reviewer`, `headless`), records the verdict per commit (`records`) |

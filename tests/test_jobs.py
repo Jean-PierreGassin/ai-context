@@ -103,7 +103,7 @@ class RunJobTest(ToolTest):
         self.answer(bookmarks=[{"source": "tracker", "read_until": "2026-12-01T10:00Z"}], sources=["tracker: read it"])
         done = self.tool("run_job", "brief")
 
-        self.assertEqual((0, "\n"), (done.returncode, done.stdout))
+        self.assertEqual((0, ""), (done.returncode, done.stdout))
         self.assertEqual("tracker: read it\n", (self.settings / "sources").read_text())
 
         self.answer(sources=["something else"])

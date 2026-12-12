@@ -44,6 +44,12 @@ class LeaksTest(GuardCase):
         self.write({"public-denylist": "acme corp\n"}, self.settings)
         self.program("gh", 'case "$*" in *acme/private*) echo PRIVATE;; *) echo PUBLIC;; esac')
 
+        self.git("init", "-q", str(self.folder / "new"))
+        self.write({"key.txt": "ghp_" + "a" * 36}, self.folder / "new")
+        first = f"cd {self.folder}/new && git add -A && git commit -m x"
+        self.assertIn("ghp_", self.decide(f"{first} && git push -u origin main")[1])
+        self.assertIn("ghp_", self.decide(f"{first} && gh repo create a/b --public --source . --push")[1])
+
         for command in POSTS:
             with self.subTest(command):
                 self.assertIn("Acme Corp", self.decide(command)[1])

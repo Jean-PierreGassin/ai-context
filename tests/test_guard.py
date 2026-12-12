@@ -9,6 +9,7 @@ DECISIONS = {
         "git -C . push --no-verify",
         "HUSKY=0 git commit -m x",
         "git -c core.hooksPath=/dev/null commit -m x",
+        "git -c core.hooksPath=/nowhere commit -m x",
         "git config core.hooksPath /dev/null",
         "git config --unset --local core.hooksPath",
         "export HUSKY=0; git commit -m x",
@@ -29,6 +30,10 @@ DECISIONS = {
     ],
     "ask": [
         "git push origin main",
+        "git switch main && git push origin @",
+        "git switch main && git push -o ci.skip origin",
+        "gh repo delete a/b --yes",
+        "gh api -X DELETE repos/a/b",
         "git push origin HEAD:main",
         "git push --force-with-lease",
         "git push origin +feature",

@@ -88,7 +88,7 @@ def main() -> int:
 
     fixes = [draft(fix, options.budget) if options.draft else fix["task"] for fix in answer["fixes"][:1]]
     failures = [f"Could not read {source}" for source in answer["unreachable"]]
-    print("\n".join(filter(None, [answer["message"], *fixes, *failures])))
+    sys.stdout.writelines(f"{text}\n" for text in [answer["message"], *fixes, *failures] if text)
     remember(path, memory, answer)
 
     return 1 if failures else 0
