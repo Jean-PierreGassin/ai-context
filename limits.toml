@@ -3,7 +3,7 @@
 "home/skills/*/SKILL.md" = { lines = 60, bytes = 5000 }
 "home/tools/*.md" = { lines = 60, bytes = 5000 }
 "home/tools/*.py" = { lines = 150, bytes = 7000 }
-"home/tools/style/*.py" = { lines = 150, bytes = 7500 }
+"home/tools/style_rules/*.py" = { lines = 150, bytes = 7500 }
 "home/claude/*" = { lines = 170, bytes = 7500 }
 "home/codex/*" = { lines = 60, bytes = 2000 }
 "install.py" = { lines = 150, bytes = 7000 }
