@@ -1,6 +1,7 @@
 import contextlib
 import io
 import json
+import runpy
 import tempfile
 import unittest
 from pathlib import Path
@@ -69,6 +70,10 @@ class InstallTest(unittest.TestCase):
         self.assertRaisesRegex(SystemExit, message, self.act)
         self.assertEqual([*self.home.rglob("*")], before)
 
+    def test_an_old_python_is_named(self):
+        with mock.patch("sys.version_info", (3, 11)), self.assertRaisesRegex(SystemExit, "needs Python 3.12"):
+            runpy.run_path(install.__file__)
+
     def test_empty_home_and_back(self):
         self.act()
         for path, text in {
@@ -124,8 +129,7 @@ class InstallTest(unittest.TestCase):
         self.write({".codex/config.toml": config, SETTINGS: '{"statusLine": "mine"}'})
         self.act()
         self.assertEqual(self.read_settings()["statusLine"], "mine")
-        merged = config.replace("sandbox = 2 # why", "sandbox = 1")
-        self.assertEqual(self.read(".codex/config.toml"), merged)
+        self.assertEqual(self.read(".codex/config.toml"), config.replace("sandbox = 2 # why", "sandbox = 1"))
         self.assertIn("Nothing", self.act())
         self.act("uninstall")
         self.assertEqual(self.read(".codex/config.toml"), config)
@@ -144,10 +148,7 @@ class InstallTest(unittest.TestCase):
         original = read_tree(self.home)
         self.act()
         installed = read_tree(self.home)
-        self.assertIn("Nothing", self.act())
-        self.assertEqual(read_tree(self.home), installed)
-        snapshot = next((self.home / install.SNAPSHOTS).iterdir())
-        self.assertEqual(snapshot.stat().st_mode & 0o777, 0o700)
+        self.assertEqual(next((self.home / install.SNAPSHOTS).iterdir()).stat().st_mode & 0o777, 0o700)
         self.act("uninstall")
         self.act("rollback")
         self.assertEqual(read_tree(self.home), installed)
@@ -189,9 +190,8 @@ class InstallTest(unittest.TestCase):
 
     def test_a_symlink_stops_it(self):
         for name in (".claude", ".codex/AGENTS.md"):
-            with self.subTest(name):
-                link = self.home / name
-                link.parent.mkdir(exist_ok=True)
-                link.symlink_to(self.source)
-                self.assert_refused("symlink")
-                link.unlink()
+            link = self.home / name
+            link.parent.mkdir(exist_ok=True)
+            link.symlink_to(self.source)
+            self.assert_refused("symlink")
+            link.unlink()

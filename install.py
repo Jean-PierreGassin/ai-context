@@ -1,8 +1,13 @@
 import argparse
+import datetime
 import json
 import shutil
-from datetime import UTC, datetime
+import sys
 from pathlib import Path
+
+oldest = (3, 12)
+if sys.version_info < oldest:
+    raise SystemExit(f"ai-context needs Python 3.12 or newer. `python3` is {sys.version.split()[0]} here.")
 
 from home.codex import top_level_keys as codex
 
@@ -50,8 +55,7 @@ def read_document(path):
 def source_files():
     files = dict.fromkeys((".agents/AGENTS.md", ".codex/AGENTS.md"), read_file(SOURCE / "AGENTS.md"))
     files[".claude/CLAUDE.md"] = (b"@~/.agents/AGENTS.md\n", 0o644)
-    folders = {".agents/skills": "skills", ".claude/skills": "skills", ".agents/tools": "tools"}
-    for target, folder in folders.items():
+    for target, folder in {".agents/skills": "skills", ".claude/skills": "skills", ".agents/tools": "tools"}.items():
         paths = [path for path in sorted((SOURCE / folder).rglob("*")) if "__pycache__" not in path.parts]
         files |= {f"{target}/{path.relative_to(SOURCE / folder)}": read_file(path) for path in paths if path.is_file()}
     return files | {".codex/rules/review.rules": read_file(SOURCE / "codex/review.rules")}
@@ -113,7 +117,7 @@ def update(home, files):
     changes = {path: content for path, content in after.items() if content != before[path]}
     if not changes:
         return print("Nothing to change.")
-    saved = home / SNAPSHOTS / datetime.now(UTC).strftime("%Y%m%d-%H%M%S-%f")
+    saved = home / SNAPSHOTS / datetime.datetime.now(datetime.UTC).strftime("%Y%m%d-%H%M%S-%f")
     saved.mkdir(mode=0o700, parents=True)
     write_files(saved / "files", before)
     (saved / "paths.json").write_text(json.dumps([*before]))
@@ -143,9 +147,8 @@ def main(arguments=None):
     options = parser.parse_args(arguments)
     home = options.home.resolve()
     if options.command == "rollback":
-        rollback(home)
-    else:
-        update(home, source_files() if options.command == "install" else {})
+        return rollback(home)
+    update(home, source_files() if options.command == "install" else {})
 
 
 if __name__ == "__main__":

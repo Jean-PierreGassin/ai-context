@@ -19,13 +19,13 @@ To pass, the agent runs the change for real and saves what happened. A second mo
 
 - **Rules:** one page on scope, proof, Git and when to ask you.
 - **Skills:** twelve short guides, for work such as planning, testing, writing documentation and reviewing. An agent loads one when it needs it.
-- **A guard:** it refuses commands that destroy work, skip Git hooks or leak secrets. It asks you before anything public or shared.
+- **A guard:** it refuses commands that destroy work, skip Git hooks or leak secrets. It asks you before a release, a push to the main branch, a post in your name or a merge you have not allowed.
 - **Style checks:** your formatters, your linters and a set of house rules check the lines that each commit changes.
 - **Jobs:** read-only runs that sort new work, check production or write a short brief. You start or schedule them yourself.
 
 ## Install
 
-You need Python 3.12, Git and an agent from the [list below](#supported-agents). Pull requests also need `gh`, signed in.
+You need Git, Python 3.12 or newer as `python3`, and an agent from the [list below](#supported-agents). Pull requests also need `gh`, signed in.
 
 ```sh
 git clone https://github.com/Jean-PierreGassin/ai-context.git
