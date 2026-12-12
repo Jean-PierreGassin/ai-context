@@ -1,0 +1,91 @@
+from __future__ import annotations
+
+import os
+import pathlib
+import re
+import subprocess
+
+HOME = pathlib.Path.home()
+SETTINGS = pathlib.Path(os.environ.get("XDG_CONFIG_HOME", HOME / ".config")) / "agents"
+STATE = pathlib.Path(os.environ.get("XDG_STATE_HOME", HOME / ".local" / "state")) / "agents"
+HUNK = re.compile(r"^@@ -\S+ \+(\d+)")
+
+
+def git(repo: str, *arguments: str) -> str:
+    command = ["git", "-C", repo, "-c", "core.quotePath=false", *arguments]
+
+    return subprocess.run(command, capture_output=True, text=True, errors="replace", check=True).stdout
+
+
+def try_git(repo: str, *arguments: str) -> str:
+    try:
+        return git(repo, *arguments).strip()
+    except (subprocess.CalledProcessError, OSError):
+        return ""
+
+
+def root_of(repo: str) -> str:
+    return try_git(repo, "rev-parse", "--show-toplevel")
+
+
+def merge_base(repo: str, base: str = "") -> str:
+    trunks = ("origin/HEAD", "origin/main", "origin/master", "main", "master")
+
+    for candidate in [base] if base else trunks:
+        if found := try_git(repo, "merge-base", candidate, "HEAD"):
+            return found
+
+    raise SystemExit(f"no common commit with {base or 'a trunk branch'} in {repo}")
+
+
+def repository(repo: str) -> str:
+    url = try_git(repo, "remote", "get-url", "origin")
+    remote = re.search(r"([\w.-]+/[\w.-]+?)(?:\.git)?/?$", url)
+
+    return remote[1].lower() if remote else pathlib.Path(root_of(repo)).name.lower()
+
+
+def setting(name: str) -> list[str]:
+    path = SETTINGS / name
+    lines = path.read_text().splitlines() if path.is_file() else []
+
+    return [line.strip() for line in lines if line.strip() and not line.strip().startswith("#")]
+
+
+def untracked_files(repo: str) -> list[str]:
+    listing = git(repo, "ls-files", "--others", "--exclude-standard", "--full-name", "-z", ":/")
+
+    return [path for path in listing.split("\0") if path]
+
+
+def changed_files(repo: str, base: str) -> list[str]:
+    tracked = git(repo, "diff", "--name-only", "--no-renames", "-z", base).split("\0")
+
+    return sorted({path for path in [*tracked, *untracked_files(repo)] if path})
+
+
+def added_lines(repo: str, base: str, *options: str) -> dict[str, dict[int, str]]:
+    prefixes = ("--src-prefix=a/", "--dst-prefix=b/")
+    diff = git(repo, "diff", "--no-ext-diff", "--no-color", *prefixes, "-U0", *options, base)
+    added: dict[str, dict[int, str]] = {}
+    path, number, in_header = "", 0, False
+
+    for line in diff.split("\n"):
+        if line.startswith("diff --git "):
+            path, in_header = "", True
+        elif in_header and line.startswith("+++ b/"):
+            path = line.removeprefix("+++ b/").removesuffix("\t")
+        elif hunk := HUNK.match(line):
+            number, in_header = int(hunk[1]), False
+        elif line.startswith("+") and path and not in_header:
+            added.setdefault(path, {})[number] = line[1:]
+            number += 1
+
+    return added
+
+
+def untracked_lines(repo: str) -> dict[str, dict[int, str]]:
+    root = pathlib.Path(root_of(repo))
+    files = {path: root / path for path in untracked_files(repo) if (root / path).is_file()}
+
+    return {path: dict(enumerate(file.read_text(errors="replace").splitlines(), 1)) for path, file in files.items()}

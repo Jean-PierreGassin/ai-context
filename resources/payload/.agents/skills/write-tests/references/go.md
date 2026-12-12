@@ -1,4 +1,0 @@
-- Failure messages put `got` before `want`: `t.Fatalf("Total() = %v, want %v", got, want)`.
-- Named table rows when cases share setup and assertions; separate tests otherwise.
-- Wait on a real synchronization point, never `time.Sleep`.
-- Prefer black-box `package_name_test` and the repo's comparison library.

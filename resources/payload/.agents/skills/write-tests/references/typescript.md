@@ -1,5 +1,0 @@
-- `it.each` when cases differ only by input and outcome.
-- Assert the specific error: `toThrow(ExpectedError)`.
-- Fake timers, never real sleeps.
-- Fix environment issues rather than skipping; any skip carries a reason.
-- At an external boundary, use a fake that records what happened.
