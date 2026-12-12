@@ -10,7 +10,9 @@ python3 install.py uninstall
 
 It needs Python 3.12, Git, and `claude` or `codex`. `gh` adds pull requests, and `jq` the status line. Codex asks once whether to trust the hook.
 
-It sets only what the harness needs. Your model, plugins and other choices stay, and so does a status line you already have. Three keys go into Codex's config: it works in a sandbox and asks a reviewer, not you, for anything outside it.
+It sets only what the harness needs. Your model, plugins and other choices stay, and so does a status line you already have. Three keys go into Codex's config: it works in a sandbox and asks a reviewer, not you, for anything outside it. One rule lets `final_check.py` alone run outside the sandbox without asking.
+
+The final check sends your diff and evidence to a model, Claude or else Codex, for review. It does not ask each time.
 
 Claude Code may not read or edit `.env` files with its own tools, but a shell command still can while its sandbox is off.
 

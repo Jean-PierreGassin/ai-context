@@ -54,8 +54,8 @@ def source_files():
     for target, folder in folders.items():
         paths = [path for path in sorted((SOURCE / folder).rglob("*")) if "__pycache__" not in path.parts]
         files |= {f"{target}/{path.relative_to(SOURCE / folder)}": read_file(path) for path in paths if path.is_file()}
-    files[".agents/claude/statusline.sh"] = read_file(SOURCE / "claude/statusline.sh")
-    return files
+    copies = {".agents/claude/statusline.sh": "claude/statusline.sh", ".codex/rules/review.rules": "codex/review.rules"}
+    return files | {target: read_file(SOURCE / path) for target, path in copies.items()}
 
 
 def merge(current, ours):

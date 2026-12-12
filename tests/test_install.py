@@ -27,6 +27,7 @@ FILES = {
     "claude/settings.json": json.dumps(OUR_SETTINGS),
     "codex/hooks.json": json.dumps({"hooks": {"PreToolUse": [OUR_GROUP]}}),
     "codex/config.toml": "sandbox = 1\n",
+    "codex/review.rules": "rule",
 }
 
 
@@ -68,7 +69,7 @@ class InstallTest(unittest.TestCase):
         self.assertRaisesRegex(SystemExit, message, self.run_command, "install")
         self.assertEqual([*self.home.rglob("*")], before)
 
-    def test_empty_home_gets_every_file_and_back(self):
+    def test_empty_home_and_back(self):
         self.run_command("install")
         for path, text in {
             ".agents/AGENTS.md": "rules",
@@ -79,12 +80,13 @@ class InstallTest(unittest.TestCase):
             ".agents/tools/guard.py": "guard",
             ".agents/claude/statusline.sh": "status",
             ".codex/config.toml": "sandbox = 1\n",
+            ".codex/rules/review.rules": "rule",
         }.items():
             self.assertEqual((self.home / path).read_text(), text)
         self.run_command("uninstall")
         self.assertEqual([path for path in read_tree(self.home) if not path.startswith(".local/state")], [".local"])
 
-    def test_install_removes_what_the_source_dropped(self):
+    def test_install_removes_dropped_files(self):
         write_files(self.home, {".agents/tools/guard.py": "theirs"})
         self.run_command("install")
         (self.source / "tools/guard.py").unlink()
@@ -118,7 +120,7 @@ class InstallTest(unittest.TestCase):
         self.run_command("uninstall")
         self.assertEqual(self.read_settings(), {"model": "sonnet", "hooks": {"PreToolUse": [OTHER_GROUP]}})
 
-    def test_a_machine_keeps_its_own_choices(self):
+    def test_own_choices_stay(self):
         config = '# mine\nmodel = "x"\nsandbox = 2 # why\n\n[a]\nsandbox = 3\n'
         theirs = {"statusLine": {"command": "mine"}}
         write_files(self.home, {".codex/config.toml": config, SETTINGS: json.dumps(theirs)})
@@ -140,7 +142,7 @@ class InstallTest(unittest.TestCase):
             self.assert_refused(message)
             (self.home / name).unlink()
 
-    def test_rollback_steps_back_one_at_a_time(self):
+    def test_rollback_steps_back(self):
         write_files(self.home, {".agents/AGENTS.md": "mine", SETTINGS: '{"model":"haiku"}'})
         original = read_tree(self.home)
         self.run_command("install")
@@ -156,7 +158,7 @@ class InstallTest(unittest.TestCase):
         self.assertEqual(read_tree(self.home), original)
         self.assertRaisesRegex(SystemExit, "No snapshot", self.run_command, "rollback")
 
-    def test_only_the_newest_ten_snapshots_stay(self):
+    def test_ten_snapshots_stay(self):
         for number in range(12):
             write_files(self.source, {"AGENTS.md": f"rules {number}"})
             self.run_command("install")
@@ -188,7 +190,7 @@ class InstallTest(unittest.TestCase):
         self.run_command("rollback")
         self.assertEqual(read_tree(self.home), original)
 
-    def test_a_symlink_stops_before_any_write(self):
+    def test_a_symlink_stops_it(self):
         for name in (".claude", ".codex/AGENTS.md"):
             with self.subTest(name):
                 link = self.home / name

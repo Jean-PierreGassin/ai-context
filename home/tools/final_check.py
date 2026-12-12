@@ -21,11 +21,11 @@ def report(verdict: str, problems: list[str]) -> int:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Have a fresh reviewer judge a committed change.")
-    parser.add_argument("evidence", type=pathlib.Path, help="folder with goal.md, run.txt and more")
+    parser = argparse.ArgumentParser(description="Have a reviewer judge a commit.")
+    parser.add_argument("evidence", type=pathlib.Path)
     parser.add_argument("repo", nargs="?", default=".")
     parser.add_argument("base", nargs="?", default="")
-    parser.add_argument("--after-person", action="store_true", help="the user said to go on after failed rounds")
+    parser.add_argument("--after-person", action="store_true", help="the user said to go on")
     options = parser.parse_args()
     root, folder = root_of(options.repo), options.evidence.resolve()
     name, branch = repository(root), try_git(root, "branch", "--show-current")
