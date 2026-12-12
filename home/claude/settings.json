@@ -1,12 +1,29 @@
 {
-  "attribution": {"commit": "", "pr": "", "sessionUrl": false},
+  "attribution": {
+    "commit": "",
+    "pr": "",
+    "sessionUrl": false
+  },
   "permissions": {
-    "allow": ["EnterWorktree", "Bash(git push:*)", "Bash(gh pr create:*)", "Bash(gh pr merge:*)"],
-    "deny": [
-      "Edit(**/.env)", "Read(**/.env)", "Read(**/.env.local)", "Read(**/.env.*.local)",
-      "Read(**/.env.production)", "Read(**/.env.staging)", "Read(**/.env.development)"
+    "allow": [
+      "EnterWorktree",
+      "Bash(git push:*)",
+      "Bash(gh pr create:*)",
+      "Bash(gh pr merge:*)"
     ],
-    "ask": ["mcp__*__*send*", "mcp__*__*schedule_message*"],
+    "deny": [
+      "Edit(**/.env)",
+      "Read(**/.env)",
+      "Read(**/.env.local)",
+      "Read(**/.env.*.local)",
+      "Read(**/.env.production)",
+      "Read(**/.env.staging)",
+      "Read(**/.env.development)"
+    ],
+    "ask": [
+      "mcp__*__*send*",
+      "mcp__*__*schedule_message*"
+    ],
     "defaultMode": "auto"
   },
   "autoMode": {
@@ -18,9 +35,19 @@
       "Removing git worktrees and their branches once their commits are pushed or merged."
     ]
   },
-  "hooks": {"PreToolUse": [{
-    "matcher": "^(Bash|Monitor|PowerShell|mcp__.*(create|update|merge|ready).*(pull|merge)_request.*)$",
-    "hooks": [{"type": "command", "command": "python3 -B \"$HOME/.agents/tools/guard.py\" claude", "timeout": 60, "onFailure": "block"}]
-  }]},
-  "statusLine": {"type": "command", "command": "bash \"$HOME/.agents/claude/statusline.sh\""}
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "^(Bash|Monitor|PowerShell|mcp__.*(create|update|merge|ready).*(pull|merge)_request.*)$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 -B \"$HOME/.agents/tools/guard.py\" claude",
+            "timeout": 60,
+            "onFailure": "block"
+          }
+        ]
+      }
+    ]
+  }
 }
