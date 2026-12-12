@@ -29,7 +29,7 @@ class DocumentRulesTest(StyleCase):
         self.check(
             ("a.md", "It \u2014 runs.\n", "1 em dash"),
             ("a.md", "A robust x.\n", "1 sales word"),
-            ("a.md", "## \u26a0\ufe0f Highlights\n", "1 emoji"),
+            ("a.md", "## \u2757 Highlights\n", "1 emoji"),
             ("a.md", "I've updated it.\n", "1 chat reply"),
             ("a.md", "The game changes `robust`.\n\n```sh\n\u2014\n```\n", None),
         )
