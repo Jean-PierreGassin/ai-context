@@ -46,9 +46,7 @@ class InstallTest(unittest.TestCase):
         self.home = Path(folder.name) / "home"
         self.home.mkdir()
         write_files(self.source, FILES)
-        patch = mock.patch.object(install, "SOURCE", self.source)
-        patch.start()
-        self.addCleanup(patch.stop)
+        self.enterContext(mock.patch.object(install, "SOURCE", self.source))
 
     def act(self, command="install"):
         output = io.StringIO()
@@ -148,6 +146,8 @@ class InstallTest(unittest.TestCase):
         original = read_tree(self.home)
         self.act()
         installed = read_tree(self.home)
+        self.assertIn("Nothing", self.act())
+        self.assertEqual(read_tree(self.home), installed)
         self.assertEqual(next((self.home / install.SNAPSHOTS).iterdir()).stat().st_mode & 0o777, 0o700)
         self.act("uninstall")
         self.act("rollback")
