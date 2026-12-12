@@ -21,10 +21,11 @@ locations = importlib.import_module("agent_hooks.locations")
 merge_gate = importlib.import_module("agent_hooks.merge_gate")
 patterns = importlib.import_module("agent_hooks.patterns")
 proof = importlib.import_module("agent_hooks.proof")
+work_hours = importlib.import_module("work_hours")
 
 REVIEW_DEPTHS = ("the user sees the summary", "the user checks the outcome against the ticket", "the user reads the diff", "the user decides")
 UNMATCHED_LEVEL = 2
-OTHER_KEYWORDS = ("teardown", "siblings", "intake", "promote-after")
+OTHER_KEYWORDS = ("teardown", "siblings", "intake", "promote-after", *work_hours.KEYWORDS)
 TRUNK_CANDIDATES = ("origin/HEAD", "origin/main", "origin/master", "main", "master")
 EXCERPT_LENGTH = 80
 CATEGORY_USAGE = "category needs <name> <level L0-L3> <owner/repo glob> [<path glob>...]"

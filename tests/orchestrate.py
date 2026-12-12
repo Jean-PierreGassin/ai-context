@@ -1114,7 +1114,7 @@ print(json.dumps(answer))
         self.assertEqual(gated.stdout.splitlines()[2:4], ["trigger billing-money L3 | app/Round.php: return $fee;", "team review: billing-money"], gated.stderr)
 
     def test_the_gate_reads_an_unmatched_change_as_needing_the_diff_read(self) -> None:
-        self.gate_rules("# levels\ncategory invoices L0 example/billing app/Invoices/*\ncategory reports L0 example/reports\nteardown /work/* echo it's gone\n")
+        self.gate_rules("# levels\ncategory invoices L0 example/billing app/Invoices/*\ncategory reports L0 example/reports\nteardown /work/* echo it's gone\nwork-hours 08:30 17:00\ndays-off ~/days-off\n")
         checkout = self.gated_change({"README.md": "notes\n"})
 
         gated = self.run_script("gate.py", str(checkout))
@@ -2816,9 +2816,12 @@ print(json.dumps(answer))
         )
 
     def brief_written_today(self) -> None:
+        self.brief_written_on(datetime.date.today())
+
+    def brief_written_on(self, day: datetime.date) -> None:
         briefs = self.state / "agents" / "orchestrate" / "briefs"
         briefs.mkdir(parents=True, exist_ok=True)
-        (briefs / ("brief-" + datetime.date.today().isoformat() + "-0705.html")).write_text("<p>brief</p>")
+        (briefs / ("brief-" + day.isoformat() + "-0705.html")).write_text("<p>brief</p>")
 
     def test_the_quiet_loop_prints_nothing_for_what_needs_no_one(self) -> None:
         pull = "example/billing#4: "
@@ -2980,6 +2983,177 @@ print(json.dumps(answer))
 
         self.assertEqual((separate.returncode, separate.stdout), (0, ""), separate.stderr)
         self.assertEqual((in_a_row.returncode, in_a_row.stdout), (0, "arrange failed 3 times in a row: could not list Rex sessions\n"), in_a_row.stderr)
+
+    def coming_monday(self) -> datetime.date:
+        today = datetime.date.today()
+
+        return today + datetime.timedelta(days=7 - today.weekday())
+
+    def work_settings(self, hours: str, *days_off: datetime.date) -> None:
+        listed = self.config / "agents" / "my days off"
+        listed.write_text("# leave and holidays\n\n" + "".join(day.isoformat() + " Public holiday\n" for day in days_off))
+        (self.config / "agents" / "orchestrate").write_text(hours + "\ndays-off " + shlex.quote(str(listed)) + " # shared with the loops\n")
+
+    def looped_at(self, day: datetime.date, clock: str, deadline: str = "4") -> subprocess.CompletedProcess[str]:
+        shifted_clock = r'''import datetime
+import runpy
+import sys
+
+script, moment, *arguments = sys.argv[1:]
+real = datetime.datetime
+offset = real.fromisoformat(moment) - real.now()
+
+
+class Shifted(real):
+    @classmethod
+    def now(cls, timezone=None):
+        return super().now(timezone) + offset
+
+
+datetime.datetime = Shifted
+sys.argv = [script, *arguments]
+runpy.run_path(script, run_name="__main__")
+'''
+
+        return subprocess.run(
+            [sys.executable, "-c", shifted_clock, str(self.scripts / "quiet-loop.py"), day.isoformat() + "T" + clock, "--deadline", deadline],
+            env=self.environment,
+            capture_output=True,
+            text=True,
+            stdin=subprocess.DEVNULL,
+            timeout=60,
+            check=False,
+        )
+
+    def paused_line(self, opens: datetime.date, clock: str, cron_time: str) -> str:
+        return "outside work hours until " + opens.strftime("%A ") + opens.isoformat() + " " + clock + " | wake-up cron " + cron_time + " " + str(opens.day) + " " + str(opens.month) + " *\n"
+
+    def test_the_quiet_loop_runs_inside_work_hours_and_whenever_none_are_set(self) -> None:
+        monday = self.coming_monday()
+        saturday = monday + datetime.timedelta(days=5)
+        blocked = "Billing | Bug fix - invoice rounding | blocked | FIX-1\n"
+        cases = {
+            "a weekday inside hours": ("work-hours 08:30 17:00", monday, "12:00:00"),
+            "the minute work hours start": ("work-hours 08:30 17:00", monday, "08:30:00"),
+            "a weekend with no work hours set": ("", saturday, "22:00:00"),
+        }
+
+        for name, (hours, day, clock) in cases.items():
+            with self.subTest(name):
+                shutil.rmtree(self.state, ignore_errors=True)
+                self.open_tabs()
+                self.write_scenario(self.tabs_scenario(["blocked"], ["working"]))
+                self.work_settings(hours, saturday)
+                self.brief_written_on(day)
+
+                looped = self.looped_at(day, clock)
+
+                self.assertEqual((looped.returncode, looped.stdout), (0, blocked), looped.stderr)
+
+    def test_the_quiet_loop_starts_nothing_outside_work_hours_and_says_when_to_wake(self) -> None:
+        monday = self.coming_monday()
+        tuesday, friday, saturday = (monday + datetime.timedelta(days=days) for days in (1, 4, 5))
+        next_monday, next_tuesday = (monday + datetime.timedelta(days=days) for days in (7, 8))
+        hours = "work-hours 08:30 17:00"
+        cases = {
+            "before work": (hours, [], monday, "06:00:00", self.paused_line(monday, "08:30", "31 8")),
+            "a weekday evening": (hours, [], monday, "20:00:00", self.paused_line(tuesday, "08:30", "31 8")),
+            "the minute work hours end": (hours, [], monday, "17:00:00", self.paused_line(tuesday, "08:30", "31 8")),
+            "a Friday evening": (hours, [], friday, "20:00:00", self.paused_line(next_monday, "08:30", "31 8")),
+            "a weekend": (hours, [], saturday, "12:00:00", self.paused_line(next_monday, "08:30", "31 8")),
+            "a day off": (hours, [monday], monday, "12:00:00", self.paused_line(tuesday, "08:30", "31 8")),
+            "a weekend before a day off": (hours, [next_monday], saturday, "12:00:00", self.paused_line(next_tuesday, "08:30", "31 8")),
+            "a wake-up that cron could fire early": ("work-hours 08:59 17:00", [], monday, "06:00:00", self.paused_line(monday, "08:59", "1 9")),
+        }
+        self.open_tabs()
+        self.write_scenario({**self.tabs_scenario(["blocked"], ["working"]), "acli": []})
+        calls = self.calls.read_text()
+        board = self.board()
+
+        for name, (setting, days_off, day, clock, expected) in cases.items():
+            with self.subTest(name):
+                self.work_settings(setting + '\nintake jira https://tracker.example/browse "assignee = currentUser()"', *days_off)
+
+                looped = self.looped_at(day, clock)
+
+                self.assertEqual((looped.returncode, looped.stdout), (0, expected), looped.stderr)
+                self.assertEqual((self.calls.read_text(), self.board()), (calls, board))
+
+    def test_the_quiet_loop_stops_its_watchers_when_work_hours_end(self) -> None:
+        monday = self.coming_monday()
+        watcher = self.root / "watcher-pid"
+        (self.scripts / "watch-sessions.py").write_text("import os, pathlib, time\npathlib.Path(" + repr(str(watcher)) + ").write_text(str(os.getpid()))\ntime.sleep(120)\n")
+        self.work_settings("work-hours 08:30 17:00")
+        self.brief_written_on(monday)
+
+        looped = self.looped_at(monday, "16:59:57", "50")
+
+        self.assertEqual((looped.returncode, looped.stdout), (0, self.paused_line(monday + datetime.timedelta(days=1), "08:30", "31 8")), looped.stderr)
+        self.assertRaises(ProcessLookupError, os.kill, int(watcher.read_text()), 0)
+
+    def test_the_first_loop_of_a_work_day_reports_what_happened_while_paused(self) -> None:
+        monday = self.coming_monday()
+        tuesday = monday + datetime.timedelta(days=1)
+        ticket = {"key": "FIX-2", "fields": {"summary": "Refund email", "status": {"name": "To Do"}}}
+        self.open_tabs()
+        self.run_script("board.py", "track", "Billing", "FIX-1", "--title", "Invoice rounding")
+        self.write_scenario({**self.tabs_scenario(["working"], ["working"]), "acli": []})
+        self.work_settings('work-hours 08:30 17:00\nintake jira https://tracker.example/browse "assignee = currentUser()"')
+        self.brief_written_on(monday)
+        working = self.looped_at(monday, "16:00:00")
+        self.write_scenario({**self.tabs_scenario(["blocked"], ["working"]), "acli": [ticket]})
+        self.run_script("board.py", "report", "Billing", "FIX-1", "done", "tests pass")
+
+        paused = self.looped_at(monday, "20:00:00")
+        resumed = self.looped_at(tuesday, "08:31:00")
+
+        self.assertEqual((working.returncode, working.stdout), (0, ""), working.stderr)
+        self.assertEqual((paused.returncode, paused.stdout), (0, self.paused_line(tuesday, "08:30", "31 8")), paused.stderr)
+        self.assertEqual(
+            sorted(resumed.stdout.splitlines()),
+            [
+                "Billing | Bug fix - invoice rounding | blocked | FIX-1",
+                "Billing | FIX-1 | done: tests pass",
+                "brief due: run brief.py --once-a-day",
+                "jira | FIX-2 To Do | Refund email | https://tracker.example/browse/FIX-2",
+            ],
+            resumed.stderr,
+        )
+
+    def test_the_quiet_loop_reports_malformed_work_hours_instead_of_guessing(self) -> None:
+        monday = self.coming_monday()
+        bad_days = self.config / "agents" / "bad-days"
+        bad_days.write_text(monday.isoformat() + " Holiday\nChristmas\n")
+        hours_usage = "work-hours needs <HH:MM> <HH:MM>, the start before the end"
+        good = "work-hours 08:30 17:00\n"
+        missing = str(self.config / "missing")
+        cases = {
+            "no end": ("work-hours 08:30\n", "line 1: " + hours_usage),
+            "no such time": ("work-hours 08:30 25:00\n", "line 1: " + hours_usage),
+            "a bare hour": ("work-hours 9 17\n", "line 1: " + hours_usage),
+            "an end before its start": ("work-hours 17:00 08:30\n", "line 1: " + hours_usage),
+            "an unclosed quote": ("work-hours 08:30 '17:00\n", "line 1: " + hours_usage),
+            "two work-hours lines": (good + good, "line 2: work-hours is already set on an earlier line"),
+            "a colon after the name": ("work-hours: 08:30 17:00\n", "line 1: unknown setting work-hours:, did you mean work-hours"),
+            "a space in the name": ("work hours 08:30 17:00\n", "line 1: unknown setting work, did you mean work-hours"),
+            "a space in days-off": (good + "days off ~/days-off\n", "line 2: unknown setting days, did you mean days-off"),
+            "a capitalised name": ("Work-Hours 08:30 17:00\n", "line 1: unknown setting Work-Hours, did you mean work-hours"),
+            "a misspelled days-off": (good + "day_off ~/days-off\n", "line 2: unknown setting day_off, did you mean days-off"),
+            "no days-off path": (good + "days-off\n", "line 2: days-off needs <path>"),
+            "a missing days-off file": (good + "days-off " + missing + "\n", "line 2: could not read " + missing),
+            "a days-off file with a bad date": (good + "days-off " + str(bad_days) + "\n", "line 2: " + str(bad_days) + " line 2 does not start with YYYY-MM-DD"),
+        }
+        self.open_tabs()
+        calls = self.calls.read_text()
+
+        for name, (settings, problem) in cases.items():
+            with self.subTest(name):
+                (self.config / "agents" / "orchestrate").write_text(settings)
+
+                looped = self.looped_at(monday, "12:00:00")
+
+                self.assertEqual((looped.returncode, looped.stdout), (1, "not running, fix " + str(self.config / "agents" / "orchestrate") + ": " + problem + "\n"), looped.stderr)
+                self.assertEqual(self.calls.read_text(), calls)
 
     def test_notify_needs_a_rex_pane_and_a_title(self) -> None:
         environment = {name: value for name, value in self.environment.items() if name != "REX_BLOCK"}

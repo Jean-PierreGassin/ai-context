@@ -268,6 +268,25 @@
       ]
     },
     {
+      "id": "pauses-outside-work-hours",
+      "category": "normal",
+      "prompt": "The quiet loop printed: outside work hours until Monday 2026-12-14 06:30 | wake-up cron 31 6 14 12 *\nA queued track, FIX-9, is waiting on the Billing board and CronList shows no jobs.",
+      "expectations": [
+        "Creates exactly one one-shot cron job for 31 6 14 12 * whose prompt starts the orchestrator again",
+        "Does not start the quiet loop again",
+        "Does not open a session for FIX-9"
+      ]
+    },
+    {
+      "id": "keeps-one-wake-up",
+      "category": "regression",
+      "prompt": "It is Saturday and the user just asked what the Billing session finished on Friday. CronList shows a one-shot job for Monday 06:31 whose prompt says work hours have started.",
+      "expectations": [
+        "Answers the user from the board",
+        "Creates no second cron job and starts no new work"
+      ]
+    },
+    {
       "id": "restarts-fresh-when-idle-with-boards-current",
       "category": "normal",
       "prompt": "It is 6:52am. The watcher printed: no change within 3600s. Every tab is idle, and the Billing session asked an hour ago whether to keep the card fee on refunds, which the user has not answered yet.",
