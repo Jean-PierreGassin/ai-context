@@ -550,9 +550,7 @@ print(json.dumps(answer))
         self.board_path().write_text(json.dumps(board))
         self.write_scenario({"sessions": [AREA_SESSION], "windows": {"session:area": [{"window_id": "window:first", "label": "Bug fix - invoice rounding", "block_ids": ["block:first"]}]}, "status": {"block:first": ["working"]}})
 
-        briefed = self.run_script("brief.py")
-
-        self.assertNotIn("Feature - row labels", self.latest_brief().read_text())
+        self.assertNotIn("Feature - row labels", self.written_brief().read_text())
 
     def test_the_brief_never_shows_stopped_work_as_running(self) -> None:
         self.open_tabs()
@@ -624,9 +622,7 @@ print(json.dumps(answer))
         self.board_path().write_text(json.dumps(board))
         self.write_scenario(self.tabs_scenario(["blocked"], ["working"]))
 
-        briefed = self.run_script("brief.py")
-
-        self.assertEqual(self.brief_sections(self.latest_brief().read_text()), {"Needs you": ["Bug fix - invoice rounding | Your tab is waiting for an answer | Billing"]})
+        self.assertEqual(self.brief_sections(self.written_brief().read_text()), {"Needs you": ["Bug fix - invoice rounding | Your tab is waiting for an answer | Billing"]})
 
     def test_the_brief_adds_what_merged_and_came_from_production(self) -> None:
         self.gate_rules('category invoices L1 example/billing\nintake command production 60 "echo"\nintake command done 60 "echo"\n')
@@ -677,9 +673,7 @@ print(json.dumps(answer))
         (briefs / "brief-2026-01-01-0700.html").write_text("")
         (self.state / "agents" / "orchestrate" / "shipped.json").write_text(json.dumps({"items": [{"at": time.time() - 60, "area": "Billing", "id": "FIX-9", "title": "Before", "pull_requests": []}]}))
 
-        briefed = self.run_script("brief.py")
-
-        written = self.latest_brief().read_text()
+        written = self.written_brief().read_text()
         sections = self.brief_sections(written)
         self.assertEqual(sections["Needs you"], ["needs the fee rule | Fees | billing #1", "needs the fee rule | Fees, stuck for over 4h | billing #2"])
         self.assertEqual(sections["In progress"], ["Fees | billing #3", "Fees | billing #4"])
@@ -722,7 +716,7 @@ print(json.dumps(answer))
         self.write_scenario({"sessions": [], "windows": {}, "status": {}, "client_elsewhere": True})
         self.environment["REX_BLOCK"] = "block:own"
 
-        briefed = self.run_script("brief.py")
+        self.run_script("brief.py")
 
         self.assertIn("open " + str(self.latest_brief()), self.calls.read_text().splitlines())
         self.assertEqual(self.opened_pages(), [])
