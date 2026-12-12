@@ -75,19 +75,22 @@ def kept(repo: str) -> dict[str, str]:
     return {entry.split()[0]: entry.strip().partition(" ")[2].strip() for entry in entries if entry.strip()}
 
 
+def open_findings(repo: str, lines: dict[str, dict[int, str]], base: str = "") -> list[str]:
+    reasons = kept(repo)
+
+    return [str(finding) for finding in findings(repo, lines, base) if not reasons.get(finding.id)]
+
+
+def on_branch(repo: str, base: str) -> list[str]:
+    return open_findings(repo, added_lines(repo, base) | untracked_lines(repo), base)
+
+
 def main(arguments: list[str]) -> int:
     repo = arguments[0] if arguments else "."
-    base = merge_base(repo, *arguments[1:2])
-    reasons = kept(repo)
-    found = findings(repo, added_lines(repo, base) | untracked_lines(repo), base)
-    open_findings = [str(finding) for finding in found if not reasons.get(finding.id)]
-    kept_findings = [f"{finding} (kept: {reasons[finding.id]})" for finding in found if reasons.get(finding.id)]
-    report = [*open_findings, *(["kept:", *kept_findings] if kept_findings else [])]
+    found = on_branch(repo, merge_base(repo, *arguments[1:2]))
+    print("\n".join(found) or "no findings")
 
-    if report:
-        print("\n".join(report))
-
-    return 1 if open_findings else 0
+    return 1 if found else 0
 
 
 if __name__ == "__main__":

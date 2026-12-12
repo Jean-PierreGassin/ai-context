@@ -8,7 +8,7 @@ python3 install.py rollback    # put back what was there before the last install
 python3 install.py uninstall
 ```
 
-It needs Python 3.12, Git, and `claude` or `codex`. `gh` adds pull requests. Codex asks once whether to trust the hook.
+It needs Python 3.12, Git, and `claude` or `codex`. `gh` adds pull requests, and `jq` the status line. Codex asks once whether to trust the hook.
 
 ## How a change gets finished
 
@@ -26,7 +26,7 @@ write-code -> commit -> prove-change -> Draft pull request -> watch-pr
 | `home/AGENTS.md` | The rules every session reads |
 | `home/skills/` | How to do ten kinds of work, loaded when one applies |
 | `home/claude/`, `home/codex/` | Settings, the status line and the one hook |
-| `home/tools/guard.py` | That hook. Refuses damage and asks before shared or public actions, using `shell`, `deletes`, `approvals`, `leaks` and `commit` |
+| `home/tools/guard.py` | That hook. Refuses damage and asks before shared or public actions, using `shell`, `github`, `deletes`, `approvals`, `merges`, `leaks` and `commit` |
 | `home/tools/style.py`, `style_rules/` | House style on changed lines |
 | `home/tools/recipe.py` | Prints how to check this project |
 | `home/tools/final_check.py` | Wants evidence (`evidence`), asks the reviewer (`reviewer`, `headless`), records the verdict per commit (`records`) |
@@ -48,6 +48,7 @@ Everything in `~/.config/agents` is optional, stays on the machine, and is never
 | `merge-allowed` | Repositories where finished, green work is merged without asking |
 | `release` | What a merge does in each repository: `auto` or `tag` |
 | `public-denylist` | Patterns that must never reach a public repository |
+| `style-check` | `camel-case-constants <repository glob>`, where script constants are camelCase |
 | `sources` | Where the jobs look. The first job run writes it from what it finds |
 | `<skill name>` | Rules that beat that skill here |
 
@@ -55,7 +56,7 @@ With none of them, work ends as a Draft pull request for the user to read, and n
 
 ## Jobs
 
-`python3 ~/.agents/tools/run_job.py brief`, `production-check` or `new-work`. Each is a fresh session that can only read, with a spending cap (`--budget`). It prints what needs the user, nothing when quiet, and fails when a source cannot be read. With `--draft`, a second session turns one sure fix into a Draft pull request.
+`python3 ~/.agents/tools/run_job.py brief`, `production-check` or `new-work`. Each is a fresh session that can only read, with a spending cap (`--budget`, in Claude Code only). It prints what needs the user, nothing when quiet, and fails when a source cannot be read. With `--draft`, a second session turns one sure fix into a Draft pull request.
 
 None is switched on. To run one on a schedule, give that command to Claude Code's or Codex's own scheduler.
 

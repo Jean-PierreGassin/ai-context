@@ -1,17 +1,15 @@
 from __future__ import annotations
 
 import pathlib
-import subprocess
 import sys
 
-from changes import git, merge_base, root_of, try_git
+from changes import git, merge_base, output_of, root_of, try_git
 
 
 def merged_head(root: str, branch: str) -> str:
-    view = ["gh", "pr", "view", branch, "--json", "state,headRefOid", "--jq", 'select(.state=="MERGED").headRefOid']
-    found = subprocess.run(view, cwd=root, capture_output=True, text=True, check=False)
+    only_merged = 'select(.state=="MERGED").headRefOid'
 
-    return found.stdout.strip()
+    return output_of(["gh", "pr", "view", branch, "--json", "state,headRefOid", "--jq", only_merged], root)
 
 
 def reason_to_keep(root: str, branch: str) -> str:

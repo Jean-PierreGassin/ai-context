@@ -32,5 +32,5 @@ Add `-2`, `-3` to the picture names for more than one.
 
 - It belongs to one commit, so a new commit needs a new run.
 - On a fail, fix every instance of that kind of problem, not only the one named.
-- After three failed rounds it stops: show the user the problems and let them decide.
+- After three failed rounds it stops: show the user the problems. Only if they say go on, run it once with `--after-person`.
 - Report the verdict and anything it was unsure about as they are.

@@ -6,7 +6,7 @@ import sys
 from dataclasses import dataclass
 
 import records
-from changes import added_lines, changed_files, merge_base, repository, setting, try_git, untracked_lines
+from changes import added_lines, changed_files, matches_any, merge_base, repository, setting, try_git, untracked_lines
 
 
 @dataclass(frozen=True)
@@ -19,7 +19,7 @@ class Change:
 def parse(lines: list[str]) -> tuple[list[dict], list[dict]]:
     level = r"(?P<level>L[0-3])"
     category_rule = rf"category (?P<name>\S+) {level} (?P<repository>\S+)(?: (?P<paths>.+))?"
-    trigger_rule = rf"trigger (?P<name>\S+) {level} (?:in (?P<repository>\S+) )?(?P<kind>path|line) (?P<pattern>.+?)"
+    trigger_rule = rf"trigger (?P<name>\S+) {level} (?P<kind>path|line) (?P<pattern>.+?)"
     follow_up = r"(?: -- (?P<follow_up>.+))?"
     categories, triggers = [], []
 
@@ -36,10 +36,6 @@ def parse(lines: list[str]) -> tuple[list[dict], list[dict]]:
     return categories, triggers
 
 
-def matches_any(files: list[str], patterns: list[str]) -> bool:
-    return any(fnmatch.fnmatch(file, pattern) for file in files for pattern in patterns)
-
-
 def category_level(categories: list[dict], change: Change) -> tuple[str, str]:
     for category in categories:
         paths = (category["paths"] or "*").split()
@@ -53,9 +49,6 @@ def category_level(categories: list[dict], change: Change) -> tuple[str, str]:
 
 
 def fired(trigger: dict, change: Change) -> bool:
-    if (trigger["repository"] or change.repository).lower() != change.repository:
-        return False
-
     if trigger["kind"] == "path":
         return matches_any(change.files, [trigger["pattern"]])
 
@@ -87,12 +80,16 @@ def change_of(repo: str, base: str) -> Change:
     return Change(repository(repo), changed_files(repo, base), lines)
 
 
+def level_of(repo: str, base: str) -> str:
+    return assess(setting("risk"), change_of(repo, base))[0]
+
+
 def main(arguments: list[str]) -> None:
     repo, *base = arguments or ["."]
     _, report = assess(setting("risk"), change_of(repo, merge_base(repo, *base[:1])))
     commit = try_git(repo, "rev-parse", "HEAD")
     print("\n".join(report))
-    print(f"final check {'passed' if records.has_passed(commit) else 'missing'} on {commit[:12]}")
+    print(f"final check {'passed' if records.passed_level(commit) else 'missing'} on {commit[:12]}")
 
 
 if __name__ == "__main__":

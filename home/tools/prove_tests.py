@@ -15,13 +15,14 @@ def is_test(path: str) -> bool:
     return bool(re.search(f"{folders}|{names}", path))
 
 
-def put(path: pathlib.Path, content: bytes | None) -> None:
+def put(path: pathlib.Path, content: bytes | None, mode: int = 0o644) -> None:
     if content is None:
         path.unlink(missing_ok=True)
         return
 
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(content)
+    path.chmod(mode)
 
 
 def at_commit(root: str, commit: str, path: str) -> bytes | None:
@@ -34,7 +35,9 @@ def main(test_command: list[str]) -> int:
     root = root_of(".")
     base = merge_base(root)
     files = {path: pathlib.Path(root, path) for path in changed_files(root, base) if not is_test(path)}
-    current = {path: file.read_bytes() if file.is_file() else None for path, file in files.items()}
+    current = {
+        path: (file.read_bytes(), file.stat().st_mode) if file.is_file() else (None,) for path, file in files.items()
+    }
 
     if not test_command or not files:
         print("usage: prove_tests.py <test command>, on a branch that changes more than tests")
@@ -47,7 +50,7 @@ def main(test_command: list[str]) -> int:
         result = subprocess.run(test_command, check=False)
     finally:
         for path, file in files.items():
-            put(file, current[path])
+            put(file, *current[path])
 
     if result.returncode == 0:
         print("not proven: the tests pass without the change")

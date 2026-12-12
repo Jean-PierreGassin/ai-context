@@ -1,5 +1,4 @@
 {
-  "includeCoAuthoredBy": false,
   "attribution": {
     "commit": "",
     "pr": "",
@@ -13,12 +12,11 @@
       "Bash(gh pr merge:*)"
     ],
     "deny": [
-      "Edit(.env)",
       "Edit(**/.env)"
     ],
     "ask": [
-      "mcp__*slack*__*send*",
-      "mcp__*slack*__*schedule_message*"
+      "mcp__*__*send*",
+      "mcp__*__*schedule_message*"
     ],
     "defaultMode": "auto"
   },

@@ -13,6 +13,8 @@ DECISIONS = {
         "HUSKY=0 git commit -m x",
         "git -c core.hooksPath=/dev/null commit -m x",
         "git config core.hooksPath /dev/null",
+        "git config --unset core.hooksPath",
+        "export HUSKY=0; git commit -m x",
         "bash -c 'git commit --no-verify -m x'",
         "rm -rf ~",
         "rm -rf ~/code/thing",
@@ -27,8 +29,14 @@ DECISIONS = {
         "git push --force-with-lease",
         "git push origin +feature",
         "git push --tags",
+        "git push --all origin",
         "git push origin v1.2.3",
         "gh pr merge 3",
+        "gh pr -R a/b merge 3",
+        "gh pr create --title x --body y",
+        "gh pr close 3 --comment hello",
+        "gh api -XPUT repos/a/b/pulls/3/merge",
+        "gh api repos/a/b/issues/3/comments -fbody=hello",
         "gh pr ready 3",
         "gh pr comment 3 -b hello",
         "gh pr review 3 --approve",
@@ -40,6 +48,9 @@ DECISIONS = {
     ],
     "pass": [
         "git push -u origin feature",
+        "git config core.hooksPath .githooks",
+        "git config --get core.hooksPath",
+        "gh pr close 3",
         "git status",
         "git commit -m 'explain --no-verify' --allow-empty",
         "echo 'git push --force'",
@@ -59,6 +70,8 @@ class GuardTest(ToolTest):
         super().setUp()
         (self.home / "code").mkdir()
         self.git("clone", "-q", str(self.repo), str(self.home / "code" / "thing"))
+        self.commit({".githooks/pre-commit": "true\n"})
+        self.git("tag", "v1.2.3")
 
     def decide(self, command: str, agent: str = "claude") -> tuple[str, str]:
         event = {"tool_name": "Bash", "cwd": str(self.repo), "tool_input": {"command": command}}
@@ -91,8 +104,11 @@ class GuardTest(ToolTest):
         self.program("gh", f"echo '{json.dumps(view)}'")
         self.assertIn("no passing final check", self.decide("gh pr merge 3 --squash")[1])
 
-        self.write({"final-check/1.json": json.dumps({"commit": head, "verdict": "pass"})}, self.state)
+        self.write({"final-check/1.json": json.dumps({"commit": head, "verdict": "pass", "level": "L1"})}, self.state)
         self.assertEqual("pass", self.decide("gh pr merge 3 --squash")[0])
+
+        self.write({"final-check/2.json": json.dumps({"commit": head, "verdict": "pass", "level": "L2"})}, self.state)
+        self.assertEqual("ask", self.decide("gh pr merge 3 --squash")[0])
 
     def test_a_push_to_a_public_repository_keeps_secrets_and_private_terms_in(self) -> None:
         self.write({"public-denylist": "acme corp\n"}, self.settings)
@@ -104,6 +120,9 @@ class GuardTest(ToolTest):
         self.assertIn("the private term Acme Corp", reason)
         self.assertIn("the file .env", reason)
         self.assertIn("a secret starting ghp_aaaa", reason)
+
+        self.write({"secret.txt": "ghp_" + "b" * 36}, self.folder)
+        self.assertIn("ghp_bbbb", self.decide(f"gh gist create {self.folder}/secret.txt")[1])
 
         self.program("gh", "echo PRIVATE")
         self.assertEqual("pass", self.decide("git push -u origin feature")[0])
@@ -121,6 +140,22 @@ class GuardTest(ToolTest):
 
         self.write({"app.txt": "fine\n"})
         self.assertEqual("pass", self.decide("git commit -am x")[0])
+
+    def test_taking_a_private_term_out_can_be_pushed(self) -> None:
+        self.program("gh", "echo PUBLIC")
+        self.commit({"notes.txt": "for Acme Corp\n"})
+        self.git("push", "-q", "origin", "feature")
+        self.write({"public-denylist": "acme corp\n"}, self.settings)
+        self.commit({"notes.txt": "for a customer\n"})
+
+        self.assertEqual("pass", self.decide("git push origin feature")[0])
+
+    def test_only_the_files_in_the_commit_are_checked(self) -> None:
+        self.write({"a.ts": "const total = 1; // count\n", "b.ts": "const sum = 1;\n", "app.txt": "two\n"})
+
+        self.assertEqual("pass", self.decide("git commit -am x")[0])
+        self.assertEqual("pass", self.decide("git add b.ts && git commit -m x")[0])
+        self.assertEqual("deny", self.decide("git add -A && git commit -m x")[0])
 
     def test_a_kept_finding_lets_the_commit_through(self) -> None:
         self.write({"a.ts": "const total = 1; // count\n"})

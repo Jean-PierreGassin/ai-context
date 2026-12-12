@@ -9,7 +9,7 @@ from unittest import mock
 import install
 
 SETTINGS = ".claude/settings.json"
-REX_GROUP = {"hooks": [{"type": "command", "command": "rex start"}]}
+OTHER_GROUP = {"hooks": [{"type": "command", "command": "other start"}]}
 OLD_HOOK = {"type": "command", "command": 'sh "$HOME/.agents/hooks/old.sh"'}
 OUR_GROUP = {"matcher": "Bash", "hooks": [{"type": "command", "command": "guard.py"}]}
 OUR_SETTINGS = {
@@ -108,28 +108,28 @@ class InstallTest(unittest.TestCase):
             "model": "haiku",
             "theme": "dark",
             "permissions": {"allow": ["Push", "Theirs"], "deny": []},
-            "hooks": {"PreToolUse": [REX_GROUP]},
+            "hooks": {"PreToolUse": [OTHER_GROUP]},
         }
-        write_files(self.home, {SETTINGS: json.dumps(theirs), ".claude/skills/rex/SKILL.md": "rex"})
+        write_files(self.home, {SETTINGS: json.dumps(theirs), ".claude/skills/other/SKILL.md": "other"})
         (self.home / SETTINGS).chmod(0o600)
         self.run_command("install")
         merged = self.read_settings()
         self.assertEqual(merged["model"], "opus")
         self.assertEqual(merged["permissions"]["allow"], ["Push", "Theirs"])
-        self.assertEqual(merged["hooks"]["PreToolUse"], [REX_GROUP, OUR_GROUP])
+        self.assertEqual(merged["hooks"]["PreToolUse"], [OTHER_GROUP, OUR_GROUP])
         self.assertEqual((self.home / SETTINGS).stat().st_mode & 0o777, 0o600)
         self.run_command("uninstall")
         self.assertEqual(self.read_settings(), theirs)
-        self.assertEqual((self.home / ".claude/skills/rex/SKILL.md").read_text(), "rex")
+        self.assertEqual((self.home / ".claude/skills/other/SKILL.md").read_text(), "other")
 
     def test_uninstall_keeps_values_changed_or_added_after_install(self):
         self.run_command("install")
         settings = self.read_settings()
         settings["model"] = "sonnet"
-        settings["hooks"]["PreToolUse"].append(REX_GROUP)
+        settings["hooks"]["PreToolUse"].append(OTHER_GROUP)
         write_files(self.home, {SETTINGS: json.dumps(settings)})
         self.run_command("uninstall")
-        self.assertEqual(self.read_settings(), {"model": "sonnet", "hooks": {"PreToolUse": [REX_GROUP]}})
+        self.assertEqual(self.read_settings(), {"model": "sonnet", "hooks": {"PreToolUse": [OTHER_GROUP]}})
 
     def test_codex_config_is_never_overwritten_once_it_exists(self):
         self.run_command("install")
@@ -171,7 +171,7 @@ class InstallTest(unittest.TestCase):
         settings = {
             "permissions": {"allow": ["Old", "Theirs"]},
             "autoMode": {"allow": ["old"], "environment": ["kept"]},
-            "hooks": {"Stop": [{"hooks": [OLD_HOOK]}], "PreToolUse": [{"hooks": [OLD_HOOK, *REX_GROUP["hooks"]]}]},
+            "hooks": {"Stop": [{"hooks": [OLD_HOOK]}], "PreToolUse": [{"hooks": [OLD_HOOK, *OTHER_GROUP["hooks"]]}]},
         }
         old_files = {".agents/skills/old/SKILL.md": "old", ".agents/hooks/old.sh": "old"}
         write_files(self.home, {record: json.dumps(owned), SETTINGS: json.dumps(settings), **old_files})
@@ -182,7 +182,7 @@ class InstallTest(unittest.TestCase):
         merged = self.read_settings()
         self.assertEqual(merged["permissions"]["allow"], ["Theirs", "Push"])
         self.assertEqual(merged["autoMode"], {"allow": ["ours"], "environment": ["kept"]})
-        self.assertEqual(merged["hooks"], {"PreToolUse": [REX_GROUP, OUR_GROUP]})
+        self.assertEqual(merged["hooks"], {"PreToolUse": [OTHER_GROUP, OUR_GROUP]})
         self.run_command("rollback")
         self.assertEqual(read_tree(self.home), original)
 

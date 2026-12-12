@@ -8,6 +8,7 @@ import evidence
 import recipe
 import records
 import reviewer
+import risk
 import style
 from changes import changed_files, merge_base, repository, root_of, try_git
 
@@ -36,15 +37,22 @@ def main() -> int:
     name, branch = repository(root), try_git(root, "branch", "--show-current")
     commit, base = try_git(root, "rev-parse", "HEAD"), merge_base(root, options.base)
     record = {"repository": name, "branch": branch, "commit": commit, "recipe": recipe.read(root)}
+    record["level"] = risk.level_of(root, base)
 
     if options.after_person:
         records.save({**record, "verdict": "reopened"})
 
     if records.failed_rounds(name, branch) >= MAXIMUM_ROUNDS:
-        return report("stopped", [f"{MAXIMUM_ROUNDS} rounds failed. Show the user the problems and let them decide."])
+        return report(
+            "stopped",
+            [f"{MAXIMUM_ROUNDS} rounds failed. Show the user the problems. If they say go on, add --after-person."],
+        )
 
     if try_git(root, "status", "--porcelain"):
         return report("not run", ["Commit everything first: the result belongs to one exact commit."])
+
+    if findings := style.on_branch(root, base):
+        return report("not run", findings)
 
     committed_at = int(try_git(root, "log", "-1", "--format=%ct"))
 
@@ -53,7 +61,7 @@ def main() -> int:
 
     lost, kept = records.lost_recipe_lines(name, record["recipe"]), style.kept(root)
     verdict, problems = reviewer.review(root, base, folder, lost, kept)
-    records.save({**record, "verdict": verdict, "problems": problems, "evidence": evidence.fingerprints(folder)})
+    records.save({**record, "verdict": verdict, "problems": problems})
 
     return report(verdict, problems)
 

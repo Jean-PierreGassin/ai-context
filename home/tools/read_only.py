@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+import itertools
 import json
 import os
+import pathlib
 import re
+import shutil
 import sys
 import urllib.parse
 
@@ -35,16 +38,40 @@ def is_known_host(host: str) -> bool:
     return "." in host and (host in written_down or any(try_git(path, "grep", "-lF", host) for path in checkouts()))
 
 
-def is_plain_request(command: shell.Command) -> bool:
-    changes = r"-X.*|--request|--method|-d.*|--data.*|-F.*|-f.*|--field|--raw-field|--input|--json|-T.*|--upload.*|-K.*|--config"
-    hosts = {urllib.parse.urlsplit(word).hostname or "" for word in command.words if "://" in word}
-    is_expected = command.name == "gh" or bool(hosts) and all(map(is_known_host, hosts))
+def is_page_load(words: list[str]) -> bool:
+    harmless = (
+        r"-[sSLIfkv]+|--(silent|show-error|location|head|fail|compressed)|-(w|m|sw)|--(write-out|max-time)|-o|/dev/null"
+    )
+    pairs = itertools.pairwise(words)
+    others = [
+        word
+        for before, word in pairs
+        if not re.fullmatch(harmless, word) and not re.fullmatch(r"-s?w|-m|--write-out|--max-time", before)
+    ]
+    hosts = [urllib.parse.urlsplit(word).hostname or "" for word in others]
+    saves_file = "-o" in words and words[words.index("-o") + 1 :][:1] != ["/dev/null"]
 
-    return is_expected and not any(re.fullmatch(changes, word.split("=")[0]) for word in command.words)
+    return bool(hosts) and not saves_file and all(map(is_known_host, hosts))
+
+
+def is_plain_request(words: list[str]) -> bool:
+    return not any(re.match(r"-[XfFdT]|--(request|method|field|raw-field|input|data)", word) for word in words)
+
+
+def is_known_command(name: str) -> bool:
+    sources = " ".join(setting("sources"))
+    system_folders = ("/bin", "/usr/bin", "/sbin", "/usr/sbin")
+    folder = str(pathlib.Path(shutil.which(name) or "/bin/none").parent)
+
+    if name in {"gh", "git"}:
+        return True
+
+    return (
+        bool(re.search(rf"(^|[^\w-]){re.escape(name)}($|[^\w-])", sources)) if sources else folder not in system_folders
+    )
 
 
 def is_read(command: shell.Command) -> bool:
-    sources = setting("sources")
     runs_code = {"npx", "bunx", "uvx", "node", "python", "python3", "ruby", "php", "perl", "make", "ssh", "osascript"}
     plain_words = [word for word in command.words if not word.startswith("-")][: len(("gh", "issue", "list"))]
     verbs = re.split(r"[ -]", " ".join(plain_words[1:]))
@@ -55,12 +82,13 @@ def is_read(command: shell.Command) -> bool:
     if command.name in {"cat", "head", "tail", "grep", "ls", "wc", "jq", "cut", "pwd", "echo", "which"}:
         return True
 
-    if command.name == "curl" or verbs[:1] == ["api"]:
-        return is_plain_request(command)
+    if command.name == "curl":
+        return is_page_load(command.words)
 
-    is_known = command.name in {"gh", "git"} or not sources or command.name in " ".join(sources)
+    if command.name == "gh" and verbs[:1] == ["api"]:
+        return is_plain_request(command.words)
 
-    return is_known and "-c" not in command.words and only_reads(verbs)
+    return is_known_command(command.name) and "-c" not in command.words and only_reads(verbs)
 
 
 def is_allowed(event: dict) -> bool:

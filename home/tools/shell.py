@@ -27,12 +27,6 @@ class Command:
     def name(self) -> str:
         return os.path.basename(self.words[0]) if self.words else ""
 
-    @property
-    def action(self) -> str:
-        _, *action = self.words[: len(("gh", "pr", "merge"))]
-
-        return " ".join(action)
-
 
 def tokens(text: str) -> list[str]:
     for source in (text, re.sub(r"(^|\s)#[^\n]*", r"\1", text)):
@@ -107,17 +101,19 @@ def commands(text: str, directory: str, variables: dict[str, str] | None = None)
         yield from commands(found[1] or found[2] or "", directory, dict(variables))
         text = text[: found.start()] + UNKNOWN + text[found.end() :]
 
-    outer = []
+    outer, exported = [], {}
 
     for operator, raw_words in split_words(text):
         words, environment = unwrap(raw_words, variables)
         words = [expand(word, variables) for word in words]
-        command = Command(words, directory, environment)
+        command = Command(words, directory, exported | environment)
 
         if not words:
             variables.update(environment)
         elif command.name in ("export", "local", "readonly", "declare"):
-            variables.update(match.groups() for match in map(ASSIGNMENT.fullmatch, words[1:]) if match)
+            assigned = dict(match.groups() for match in map(ASSIGNMENT.fullmatch, words[1:]) if match)
+            variables.update(assigned)
+            exported |= assigned if command.name == "export" else {}
         elif command.name in ("for", "read"):
             variables.update({name: UNKNOWN for name in words[1:] if name.isidentifier()})
         elif command.name == "cd":

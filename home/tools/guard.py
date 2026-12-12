@@ -9,24 +9,29 @@ import approvals
 import commit
 import deletes
 import leaks
+import merges
 import shell
 
 
-def commit_problem(command: shell.Command, command_line: str) -> str:
+def commit_problem(command: shell.Command, added: list[list[str]]) -> str:
     directory, subcommand, arguments = approvals.git_parts(command) if command.name == "git" else ("", "", [])
+
+    if subcommand == "add":
+        added.append(arguments)
 
     if subcommand != "commit" or not os.path.isdir(directory):
         return ""
 
-    stages_itself = any(re.match(r"-[a-z]*a|--all", word) for word in arguments) or "git add" in command_line
-    found = commit.problems(directory, stages_itself)
+    stages_all = any(re.match(r"-[a-z]*a|--all", word) for word in arguments)
+    found = commit.problems(directory, added, stages_all)
     keep = "Fix each, or keep one by adding `<id> <reason>` to the file `git rev-parse --git-path agents-kept` names."
 
     return "\n".join([keep, *found]) if found else ""
 
 
 def decide(command_line: str, directory: str) -> tuple[str, str]:
-    questions = []
+    questions: list[str] = []
+    added: list[list[str]] = []
 
     for command in shell.commands(command_line, directory):
         if approvals.skips_hooks(command):
@@ -35,17 +40,18 @@ def decide(command_line: str, directory: str) -> tuple[str, str]:
                 "Commit hooks are the gate. Run without skipping them; if one fails for another reason, ask the user.",
             )
 
+        merge, merge_reason = merges.decide(command)
         refusals = (
             deletes.problem(command),
-            approvals.unproven_merge(command),
+            merge_reason if merge == "deny" else "",
             leaks.problem(command, command_line),
-            commit_problem(command, command_line),
+            commit_problem(command, added),
         )
 
         if refusal := next(filter(None, refusals), ""):
             return "deny", refusal
 
-        questions.append(approvals.needs_yes(command))
+        questions += [merge_reason if merge == "ask" else "", approvals.needs_yes(command)]
 
     question = next(filter(None, questions), "")
 

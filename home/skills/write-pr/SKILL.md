@@ -35,4 +35,4 @@ Ticket: [KEY-123](link)
 - Leave out suite counts, CI results, checkboxes and session history.
 - Add before and after screenshots for anything visible. Leave blocks that bots add alone.
 - Link every reference. Name tickets or roles, never colleagues.
-- Replies go out as the user: their voice, no commit hashes, and only with their yes to the exact text.
+- Replies go out as the user: their voice, no commit hashes.

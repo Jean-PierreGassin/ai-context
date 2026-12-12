@@ -2,10 +2,10 @@ from __future__ import annotations
 
 import pathlib
 import re
-import subprocess
 
-from approvals import git_parts, target_repository, value_of
-from changes import added_lines, repository, setting, try_git, untracked_lines
+from approvals import git_parts
+from changes import added_lines, output_of, repository, setting, try_git, untracked_lines
+from github import action_of, target_repository
 from shell import Command, resolve
 
 SECRET = re.compile(
@@ -15,38 +15,40 @@ SECRET = re.compile(
 
 
 def is_public(name: str) -> bool:
-    command = ["gh", "repo", "view", name, "--json", "visibility", "--jq", ".visibility"]
-    found = subprocess.run(command, capture_output=True, text=True, check=False)
+    visibility = output_of(["gh", "repo", "view", name, "--json", "visibility", "--jq", ".visibility"])
 
-    return found.stdout.strip().upper() not in {"PRIVATE", "INTERNAL"}
+    return visibility.upper() not in {"PRIVATE", "INTERNAL"}
 
 
-def pushed_text(directory: str, arguments: list[str]) -> str:
+def pushed_text(directory: str, arguments: list[str], commits_first: bool) -> str:
     names = [word for word in arguments if not word.startswith("-")][1:]
-    sources = [name.lstrip("+").partition(":")[0] for name in names] or ["HEAD"]
-    commits = try_git(directory, "log", "-p", "-U0", "--format=%B", *filter(None, sources), "--not", "--remotes")
-    waiting = {**added_lines(directory, "HEAD"), **untracked_lines(directory)}
+    sources = [*filter(None, (name.lstrip("+").partition(":")[0] for name in names))] or ["HEAD"]
+    waiting = (*sources, "--not", "--remotes")
+    messages = try_git(directory, "log", "--format=%B", *waiting)
+    diff = try_git(directory, "log", "-p", "-U0", "--format=", *waiting)
+    added = [line for line in diff.splitlines() if line.startswith("+")]
+    uncommitted = added_lines(directory, "HEAD") | untracked_lines(directory) if commits_first else {}
 
-    return "\n".join([commits, *(line for lines in waiting.values() for line in lines.values())])
+    return "\n".join([messages, *added, *(line for lines in uncommitted.values() for line in lines.values())])
 
 
 def posted_text(command: Command, command_line: str) -> str:
-    file = value_of(command.words, "-F", "--body-file", "--notes-file")
-    path = pathlib.Path(resolve(command.directory, file)) if file not in ("", "-") else None
+    longest_path = 1000
+    paths = [pathlib.Path(resolve(command.directory, word)) for word in command.words[1:] if len(word) < longest_path]
 
-    return command_line + (path.read_text(errors="replace") if path and path.is_file() else "")
+    return "\n".join([command_line, *(path.read_text(errors="replace") for path in paths if path.is_file())])
 
 
 def outgoing(command: Command, command_line: str) -> tuple[str, str]:
     directory, subcommand, arguments = git_parts(command) if command.name == "git" else ("", "", [])
 
     if subcommand == "push":
-        return repository(directory), pushed_text(directory, arguments)
+        return repository(directory), pushed_text(directory, arguments, "commit" in command_line)
 
-    if command.name == "gh" and command.action == "gist create":
+    if action_of(command) == "gist create":
         return "", posted_text(command, command_line)
 
-    if command.name == "gh" and command.action.endswith((" create", " edit", " comment", " review")):
+    if action_of(command).endswith((" create", " edit", " comment", " review")):
         return target_repository(command), posted_text(command, command_line)
 
     return "", ""

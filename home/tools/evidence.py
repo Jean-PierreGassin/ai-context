@@ -1,17 +1,12 @@
 from __future__ import annotations
 
 import difflib
-import fnmatch
-import hashlib
 import pathlib
 
 import recipe
+from changes import matches_any
 
 PICTURES = {".png", ".jpg", ".jpeg", ".webp"}
-
-
-def touches(files: list[str], patterns: list[str]) -> bool:
-    return any(fnmatch.fnmatch(file, pattern) for file in files for pattern in patterns)
 
 
 def texts(folder: pathlib.Path) -> dict[str, list[str]]:
@@ -27,9 +22,9 @@ def unapproved(folder: pathlib.Path) -> list[str]:
 
     for name in sorted({*old, *new}):
         _, _, *changes = [*difflib.unified_diff(old.get(name, []), new.get(name, []), n=0, lineterm=""), "", ""]
-        found += [f"{name}: {line}" for line in changes if line[:1] in {"+", "-"} and line not in approved]
+        found += [f"{name}: {line}" for line in changes if line[:1] in {"+", "-"}]
 
-    return found
+    return [line for line in found if line not in approved]
 
 
 def missing_data(folder: pathlib.Path) -> list[str]:
@@ -53,14 +48,14 @@ def missing_pictures(folder: pathlib.Path) -> list[str]:
 def missing(folder: pathlib.Path, files: list[str], recipe_text: str, committed_at: int) -> list[str]:
     visual = ["*.png", "*.jpg", "*.svg", "*.css", "*.scss", "*.vue", "*.tsx", "*.jsx", "*.html", "*.blade.php"]
     data = ["*migrations/*", "*.sql", "*.csv"]
-    is_prose = all(touches([file], ["*.md", "*.txt", "LICENSE*"]) for file in files)
+    is_prose = all(matches_any([file], ["*.md", "*.txt", "LICENSE*"]) for file in files)
     needed = ["goal.md"] if is_prose else ["goal.md", "run.txt"]
     found = [f"Add {name} to {folder}." for name in needed if not (folder / name).is_file()]
 
-    if touches(files, data + recipe.globs(recipe_text, "data")) or (folder / "new").exists():
+    if matches_any(files, data + recipe.globs(recipe_text, "data")) or (folder / "new").exists():
         found += missing_data(folder)
 
-    if touches(files, visual + recipe.globs(recipe_text, "visual")) or any(folder.glob("result*")):
+    if matches_any(files, visual + recipe.globs(recipe_text, "visual")) or any(folder.glob("result*")):
         found += missing_pictures(folder)
 
     proofs = [*folder.glob("run.txt"), *folder.glob("result*"), *(folder / "new").rglob("*")]
@@ -69,9 +64,3 @@ def missing(folder: pathlib.Path, files: list[str], recipe_text: str, committed_
     ]
 
     return found
-
-
-def fingerprints(folder: pathlib.Path) -> dict[str, str]:
-    files = [path for path in sorted(folder.rglob("*")) if path.is_file()]
-
-    return {str(path.relative_to(folder)): hashlib.sha256(path.read_bytes()).hexdigest() for path in files}

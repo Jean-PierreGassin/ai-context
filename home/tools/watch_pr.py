@@ -62,13 +62,12 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Wait for the next thing to act on in a pull request, then print it.")
     parser.add_argument("repo", help="owner/name")
     parser.add_argument("number")
-    parser.add_argument("--minutes", type=int, default=60)
     options = parser.parse_args()
     memory = STATE / "watched" / f"{options.repo.replace('/', '-')}-{options.number}"
     seen = set(memory.read_text().splitlines()) if memory.is_file() else set()
     fields = "author,state,mergeable,headRefOid,statusCheckRollup"
     poll_seconds = 30
-    deadline = datetime.datetime.now() + datetime.timedelta(minutes=options.minutes)
+    deadline = datetime.datetime.now() + datetime.timedelta(hours=1)
 
     while datetime.datetime.now() < deadline:
         pull_request = ask_github("pr", "view", options.number, "-R", options.repo, "--json", fields)

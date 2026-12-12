@@ -46,6 +46,11 @@ class FinalCheckTest(ToolTest):
 
         self.assertIn("Commit everything first", self.check()[1])
 
+    def test_open_style_findings_come_first(self) -> None:
+        self.change({"a.ts": "const total = 1; // count\n"})
+
+        self.assertIn("a.ts:1 comment", self.check()[1])
+
     def test_visible_changes_need_a_picture_and_its_target(self) -> None:
         self.change({"page.css": "p { color: red }\n"})
         self.assertIn("add result.png and the agreed target.png", self.check()[1])
@@ -64,7 +69,7 @@ class FinalCheckTest(ToolTest):
         self.write({"old/out.txt": "a 1\nb 1\n", "new/out.txt": "a 1\nb 2\n", "input.txt": "x.csv\n"}, self.evidence)
         self.assertIn("Not in approved.txt: out.txt: +b 2", self.check()[1])
 
-        self.write({"approved.txt": "-b 1\n+b 2\n"}, self.evidence)
+        self.write({"approved.txt": "out.txt: -b 1\nout.txt: +b 2\n"}, self.evidence)
         self.assertEqual(0, self.check()[0])
 
     def test_three_failed_rounds_stop_until_the_user_decides(self) -> None:

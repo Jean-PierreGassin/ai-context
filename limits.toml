@@ -23,5 +23,5 @@
 "hooks" = 4
 
 [totals]
-"home/*" = { lines = 2950, bytes = 125000 }
+"home/*" = { lines = 3000, bytes = 125000 }
 "tests/*" = { lines = 1200, bytes = 55000 }

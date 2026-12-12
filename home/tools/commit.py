@@ -2,19 +2,21 @@ from __future__ import annotations
 
 import fnmatch
 import pathlib
+import re
 import shlex
 import subprocess
-import sys
 
 import style
 from changes import added_lines, git, repository, root_of, setting, try_git, untracked_lines
 
 
-def waiting_lines(repo: str, includes_unstaged: bool) -> dict[str, dict[int, str]]:
-    if includes_unstaged:
-        return {**added_lines(repo, "HEAD"), **untracked_lines(repo)}
+def files_in(root: str, added: list[list[str]], stages_all: bool) -> list[str]:
+    listed = git(root, "diff", "--name-only", "--cached", "HEAD").splitlines()
+    listed += git(root, "diff", "--name-only", "HEAD").splitlines() if stages_all else []
+    dry_runs = [try_git(root, "add", "--dry-run", *arguments) for arguments in added]
+    listed += [name for dry_run in dry_runs for name in re.findall(r"^add '(.+)'$", dry_run, re.MULTILINE)]
 
-    return added_lines(repo, "HEAD", "--cached")
+    return [path for path in dict.fromkeys(listed) if (pathlib.Path(root) / path).is_file()]
 
 
 def configured(phase: str, repo: str, files: list[str]) -> list[tuple[str, list[str]]]:
@@ -38,35 +40,25 @@ def run(command: str, root: str, files: list[str]) -> str:
     return "" if result.returncode == 0 else f"{command}\n{(result.stdout + result.stderr).strip()}"
 
 
-def format_files(root: str, files: list[str], includes_unstaged: bool) -> None:
-    partly_staged = set() if includes_unstaged else set(git(root, "diff", "--name-only").splitlines())
-    whole_files = [file for file in files if file not in partly_staged]
+def format_files(root: str, files: list[str]) -> None:
+    unstaged, staged = (set(git(root, "diff", "--name-only", *how).splitlines()) for how in ([], ["--cached"]))
 
-    for command, paths in configured("format", root, whole_files):
+    for command, paths in configured("format", root, [file for file in files if not {file} & unstaged & staged]):
         run(command, root, paths)
+        ready = [path for path in paths if path in staged]
+        git(root, "add", "--", *ready) if ready else None
 
-        if not includes_unstaged:
-            git(root, "add", "--", *paths)
 
-
-def problems(repo: str, includes_unstaged: bool = True) -> list[str]:
+def problems(repo: str, added: list[list[str]], stages_all: bool) -> list[str]:
     root = root_of(repo)
 
     if not root or not try_git(root, "rev-parse", "HEAD") or try_git(root, "rev-parse", "-q", "--verify", "MERGE_HEAD"):
         return []
 
-    files = [path for path in waiting_lines(root, includes_unstaged) if (pathlib.Path(root) / path).is_file()]
-    format_files(root, files, includes_unstaged)
+    files = files_in(root, added, stages_all)
+    format_files(root, files)
     found = [run(command, root, paths) for command, paths in configured("lint", root, files)]
-    kept = style.kept(root)
-    findings = [
-        finding for finding in style.findings(root, waiting_lines(root, includes_unstaged)) if not kept.get(finding.id)
-    ]
+    lines = added_lines(root, "HEAD") | untracked_lines(root)
+    findings = style.open_findings(root, {path: lines[path] for path in files if path in lines})
 
-    return [problem for problem in found if problem] + [str(finding) for finding in findings]
-
-
-if __name__ == "__main__":
-    found = problems(sys.argv[1] if len(sys.argv) > 1 else ".")
-    print("\n".join(found))
-    sys.exit(1 if found else 0)
+    return [problem for problem in found if problem] + findings

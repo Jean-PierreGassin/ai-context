@@ -17,7 +17,7 @@ description: Write, edit or refactor code. Use for implementation, bug fixes and
 - No boolean flag that chooses a side effect: the caller composes them.
 - No forwarding methods and no moves that change nothing.
 - Variants of one concept share a shape.
-- Guard clauses first, no `else` after an early exit.
+- Guard clauses first.
 - Group a step's short assignments, put blank lines between steps, and never pad to align.
 - Use domain words. Name collections by meaning (`acceptedInvoices`) and put units in names (`timeoutSeconds`).
 - Reuse existing constants, enums, columns, tables and settings. Add one only when none can serve.

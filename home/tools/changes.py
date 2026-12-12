@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import fnmatch
 import os
 import pathlib
 import re
@@ -22,6 +23,17 @@ def try_git(repo: str, *arguments: str) -> str:
         return git(repo, *arguments).strip()
     except (subprocess.CalledProcessError, OSError):
         return ""
+
+
+def output_of(command: list[str], directory: str = ".") -> str:
+    try:
+        return subprocess.run(command, cwd=directory, capture_output=True, text=True, check=True).stdout.strip()
+    except (subprocess.CalledProcessError, OSError):
+        return ""
+
+
+def matches_any(files: list[str], patterns: list[str]) -> bool:
+    return any(fnmatch.fnmatch(file, pattern) for file in files for pattern in patterns)
 
 
 def root_of(repo: str) -> str:
