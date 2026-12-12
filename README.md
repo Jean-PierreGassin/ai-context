@@ -1,71 +1,86 @@
 # ai-context
 
-One small set of rules, skills and checks for Claude Code and Codex. Install it on any machine: it looks at what is signed in there and adapts. Nothing about a company, a project or a machine is in this repository.
+Shared working rules, skills and automated checks for AI coding agents, installed once per machine and used in every project.
+
+Coding agents are quick to say a change is done. This project makes them show it: each change is run for real, judged by an independent reviewer, and held back from a pull request until that exact commit passes. The same setup works on a personal or a work machine, because everything specific to a machine or a project stays outside this repository.
+
+## Features
+
+- **Rules:** one short `AGENTS.md` on scope, proof, Git and approvals.
+- **Skills:** twelve guides for planning, coding, testing, documentation, reviews, pull requests and tickets, loaded only when they apply.
+- **Guard:** refuses destructive commands, skipped Git hooks and leaked secrets, and asks before anything shared or public.
+- **Style checks:** formatters, linters and house rules run on the changed lines of every commit an agent makes.
+- **Final check:** an independent reviewer sees only the goal, the diff and the evidence, and its verdict belongs to one commit.
+- **Jobs:** optional read-only runs that triage new work, check production or write a short brief.
+
+## Requirements
+
+- Python 3.12 and Git
+- At least one supported agent, see [Compatibility](#compatibility)
+- Optional: `gh` for pull requests
+
+## Quick start
 
 ```sh
-python3 install.py install     # copy it into place, keeping other tools' settings
-python3 install.py rollback    # put back what was there before the last install
-python3 install.py uninstall
+git clone https://github.com/Jean-PierreGassin/ai-context.git
+cd ai-context
+python3 install.py install
 ```
 
-It needs Python 3.12, Git, and `claude` or `codex`. `gh` adds pull requests, and `jq` the status line. Codex asks once whether to trust the hook.
+Start a new agent session in any project. It now follows the rules and picks up the skills by itself.
 
-It sets only what the harness needs. Your model, plugins and other choices stay, and so does a status line you already have. Three keys go into Codex's config: it works in a sandbox and asks a reviewer, not you, for anything outside it. One rule lets `final_check.py` alone run outside the sandbox without asking.
+The installer adds to your existing settings and keeps your model and plugins. `python3 install.py rollback` undoes the last install, and `python3 install.py uninstall` removes everything it added.
 
-The final check sends your diff and evidence to a model, Claude or else Codex, for review. It does not ask each time.
-
-Claude Code may not read or edit `.env` files with its own tools, but a shell command still can while its sandbox is off.
-
-## How a change gets finished
+## How it works
 
 ```text
-write-code -> commit -> prove-change -> Draft pull request -> watch-pr
-                |            |          (refused until that commit passed)
-     formatters, linters,    the project's recipe, evidence from a real run,
-     style rules, hooks      then one fresh reviewer who sees only that
+write code -> commit -> prove the change -> draft pull request -> watch it
+                |              |
+     style checks run    real run, evidence,
+     on changed lines    independent review
 ```
 
-## What is here
+The reviewer is a separate model session, so the diff and the evidence are sent to your agent's provider. With no settings at all, work ends as a draft pull request for you to read. Nothing is merged or released.
 
-| Path | For |
+## Configuration
+
+Settings are optional files in `~/.config/agents`. An install never changes them.
+
+| File | Purpose |
 |---|---|
-| `home/AGENTS.md` | The rules every session reads |
-| `home/skills/` | How to do eleven kinds of work, loaded when one applies |
-| `home/claude/`, `home/codex/` | Permissions, approval rules, the status line and the one hook |
-| `home/tools/guard.py` | That hook. Refuses damage and asks before shared or public actions, using `shell`, `quoting`, `github`, `hook_skips`, `deletes`, `approvals`, `merges`, `leaks` and `commit` |
-| `home/tools/style.py`, `style_rules/` | House style on changed lines |
-| `home/tools/recipe.py` | Prints how to check this project |
-| `home/tools/final_check.py` | Wants evidence (`evidence`), asks the reviewer (`reviewer`, `headless`), records the verdict per commit (`records`) |
-| `home/tools/risk.py` | How much say the user wants in a change, L0 to L3 |
-| `home/tools/prove_tests.py`, `watch_pr.py`, `remove_worktree.py` | Single steps the skills call |
-| `home/tools/run_job.py`, `jobs/` | Unattended jobs, held to reading by `read_only` |
-| `bloat.py`, `limits.toml` | Size caps. Raising one takes a pull request of its own |
-| `install.py`, `tests/`, `.githooks/`, `.github/` | Installing and testing |
+| `verify/<owner>-<name>.md` | How to run and check a project, written the first time an agent works it out |
+| `commit` | Formatters and linters to run, by repository and path |
+| `risk` | Which changes need your attention, from L0 (none) to L3 (your decision) |
+| `merge-allowed` | Repositories where finished, low-risk work is merged without asking |
+| `release` | Whether a merge or a tag releases each repository |
+| `public-denylist` | Patterns that must never reach a public repository |
+| `style-check` | Repositories that name script constants in camelCase |
+| `sources` | Where the jobs look for work and errors |
+| `<skill name>` | Local rules that override that skill |
 
-## Local facts
+Run a job with `python3 ~/.agents/tools/run_job.py brief`, `production-check` or `new-work`. None runs on its own: add the command to a scheduler if you want that.
 
-Everything in `~/.config/agents` is optional, stays on the machine, and is never changed by an install.
+## Compatibility
 
-| File | Holds |
-|---|---|
-| `verify/<owner>-<name>.md` | A project's recipe, written by the first agent that had to work it out |
-| `commit` | `format` or `lint`, then a repository glob, a path glob and a command with `$FILES` |
-| `risk` | `category <name> L1 <repository glob> [path globs]` and `trigger <name> L3 path\|line <pattern> [-- follow-up]`. The first category that matches any changed file counts, then the highest trigger |
-| `merge-allowed` | Repositories where finished, green work is merged without asking |
-| `release` | What a merge does in each repository: `auto` or `tag` |
-| `public-denylist` | Patterns that must never reach a public repository. To check pushes typed by hand too, run `python3 ~/.agents/tools/leaks.py "$1"` from a `pre-push` hook |
-| `style-check` | `camel-case-constants <repository glob>`, where script constants are camelCase |
-| `sources` | Where the jobs look. The first job run writes it from what it finds |
-| `<skill name>` | Rules that beat that skill here |
+Rules and skills are plain Markdown in the open `AGENTS.md` and `SKILL.md` formats, and the checks are command-line Python.
 
-With none of them, work ends as a Draft pull request for the user to read, and nothing is merged or released.
+| Agent | Rules and skills | Guard | Final check reviewer |
+|---|---|---|---|
+| Claude Code | Installed | Installed | Yes |
+| Codex | Installed | Installed, asks once to be trusted | Yes |
+| Other agents | Point them at `~/.agents/AGENTS.md` and `~/.agents/skills` | Not connected | Uses one of the two above |
 
-## Jobs
+The guard reads commands that go through an agent. It does not see what you type yourself, and it is no replacement for a sandbox.
 
-`python3 ~/.agents/tools/run_job.py brief`, `production-check` or `new-work`. Each is a fresh session that can only read, with a spending cap (`--budget`, in Claude Code only). It prints what needs the user, nothing when quiet, and fails when a source cannot be read. With `--draft`, a second session turns one sure fix into a Draft pull request.
+## Development
 
-None is switched on. To run one on a schedule, give that command to Claude Code's or Codex's own scheduler.
+```sh
+git config core.hooksPath .githooks
+python3 -m unittest discover -s tests
+```
 
-## Working on this repository
+What gets installed lives in `home/`. `limits.toml` caps the size of every file, so the setup stays small. Raising a cap takes a pull request of its own.
 
-`git config core.hooksPath .githooks` runs the size caps and tests on each commit.
+## License
+
+[MIT](LICENSE.md)
