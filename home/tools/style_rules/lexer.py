@@ -26,7 +26,7 @@ SYNTAXES = (
     (f"{BRACED} scss less", SLASH_COMMENTS, CODE_STRINGS),
     ("rs", SLASH_COMMENTS, (RUST_RAW_STRING, RUST_LIFETIME, *CODE_STRINGS)),
     ("php", (SLASH_COMMENT, BLOCK_COMMENT, PHP_HASH_COMMENT), (HEREDOC, MULTILINE_STRING)),
-    ("blade.php", (SLASH_COMMENT, BLOCK_COMMENT), (STRING,)),
+    ("blade.php json jsonc json5", (SLASH_COMMENT, BLOCK_COMMENT), (STRING,)),
     ("css", (BLOCK_COMMENT,), (STRING,)),
     ("sh bash zsh", (HASH_COMMENT,), (HEREDOC, STRING)),
     ("py yml yaml toml rb rake pl pm r ex exs jl ps1", (HASH_COMMENT,), (TRIPLE_QUOTED, STRING)),

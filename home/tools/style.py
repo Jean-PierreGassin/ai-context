@@ -4,7 +4,7 @@ import sys
 from dataclasses import dataclass
 
 from changes import added_lines, merge_base, root_of, try_git, untracked_lines
-from style_rules import functions, lines, patterns, values
+from style_rules import functions, layout, lines, patterns, values
 from style_rules.source import SourceFile
 
 EXCERPT_LENGTH = 100
@@ -26,6 +26,8 @@ RULES = (
     functions.single_use_locals,
     values.unnamed_literals,
     values.single_use_constants,
+    layout.packed_json,
+    layout.readme_shape,
 )
 
 
