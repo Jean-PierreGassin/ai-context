@@ -2,7 +2,7 @@
 
 Shared working rules, skills and automated checks for AI coding agents, installed once per machine and used in every project.
 
-Coding agents are quick to say a change is done. This project makes them show it: each change is run for real, judged by an independent reviewer, and held back from a pull request until that exact commit passes. The same setup works on a personal or a work machine, because everything specific to a machine or a project stays outside this repository.
+Coding agents are quick to say a change is done. Here they have to show it: each change is run for real, judged by an independent reviewer, and held back from a pull request until that exact commit passes. Anything specific to a machine or a project stays outside this repository.
 
 ## Features
 
@@ -29,7 +29,25 @@ python3 install.py install
 
 Start a new agent session in any project. It now follows the rules and picks up the skills by itself.
 
-The installer adds to your existing settings and keeps your model and plugins. `python3 install.py rollback` undoes the last install, and `python3 install.py uninstall` removes everything it added.
+The installer adds to your existing settings and keeps your model and plugins. Where both set the same option, such as the sandbox or approval mode, this project's value wins until you uninstall. It also lets the final check run without asking. `python3 install.py rollback` undoes the last install, and `python3 install.py uninstall` removes everything it added.
+
+## Configuration
+
+Settings are optional files in `~/.config/agents`. An install never changes them.
+
+| File | Purpose |
+|---|---|
+| `verify/<owner>-<name>.md` | How to run and check a project, written the first time an agent works it out |
+| `commit` | `format` or `lint`, a repository glob, a path glob and a command with `$FILES` |
+| `risk` | How much say you want, L0 (none) to L3 (you decide): `category <name> L1 <repository glob> [path globs]`, first match wins, then the highest `trigger <name> L3 path\|line <pattern> [-- follow-up]` |
+| `merge-allowed` | Repositories where finished, low-risk work is merged without asking |
+| `release` | What releases each repository: `auto` (a merge) or `tag` |
+| `public-denylist` | Patterns that must never reach a public repository. For pushes you type, call `python3 ~/.agents/tools/leaks.py "$1"` in a `pre-push` hook |
+| `style-check` | `camel-case-constants <repository glob>` for camelCase script constants |
+| `sources` | Where the jobs look. The first run writes it |
+| `<skill name>` | Local rules that override that skill |
+
+Run a job with `python3 ~/.agents/tools/run_job.py brief`, `production-check` or `new-work`. It only reads, and prints what needs you. `--draft` lets a second session open one Draft fix. None runs on its own: add the command to a scheduler.
 
 ## How it works
 
@@ -40,25 +58,7 @@ write code -> commit -> prove the change -> draft pull request -> watch it
      on changed lines    independent review
 ```
 
-The reviewer is a separate model session, so the diff and the evidence are sent to your agent's provider. With no settings at all, work ends as a draft pull request for you to read. Nothing is merged or released.
-
-## Configuration
-
-Settings are optional files in `~/.config/agents`. An install never changes them.
-
-| File | Purpose |
-|---|---|
-| `verify/<owner>-<name>.md` | How to run and check a project, written the first time an agent works it out |
-| `commit` | Formatters and linters to run, by repository and path |
-| `risk` | Which changes need your attention, from L0 (none) to L3 (your decision) |
-| `merge-allowed` | Repositories where finished, low-risk work is merged without asking |
-| `release` | Whether a merge or a tag releases each repository |
-| `public-denylist` | Patterns that must never reach a public repository |
-| `style-check` | Repositories that name script constants in camelCase |
-| `sources` | Where the jobs look for work and errors |
-| `<skill name>` | Local rules that override that skill |
-
-Run a job with `python3 ~/.agents/tools/run_job.py brief`, `production-check` or `new-work`. None runs on its own: add the command to a scheduler if you want that.
+The reviewer is a separate model session, started with the first supported agent on the machine that answers. The diff and the evidence go to that agent's provider, which may not be the one you work with: [Compatibility](#compatibility) gives the order. With no settings at all, work ends as a draft pull request for you to read. Nothing is merged or released.
 
 ## Compatibility
 
@@ -66,11 +66,11 @@ Rules and skills are plain Markdown in the open `AGENTS.md` and `SKILL.md` forma
 
 | Agent | Rules and skills | Guard | Final check reviewer |
 |---|---|---|---|
-| Claude Code | Installed | Installed | Yes |
-| Codex | Installed | Installed, asks once to be trusted | Yes |
+| Claude Code | Installed | Installed | Asked first |
+| Codex | Installed | Installed, asks once to be trusted | Asked when the first gives no answer |
 | Other agents | Point them at `~/.agents/AGENTS.md` and `~/.agents/skills` | Not connected | Uses one of the two above |
 
-The guard reads commands that go through an agent. It does not see what you type yourself, and it is no replacement for a sandbox.
+The guard reads commands that go through an agent. It does not see what you type yourself, and shell commands can still read `.env` files. It is no replacement for a sandbox.
 
 ## Development
 
