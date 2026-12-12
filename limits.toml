@@ -18,8 +18,8 @@
 ".github/workflows/*" = { lines = 30, bytes = 1000 }
 
 [counts]
-"home/skills/*/SKILL.md" = 11
-"home/tools/*.py" = 32
+"home/skills/*/SKILL.md" = 12
+"home/tools/*.py" = 33
 "hooks" = 4
 
 [totals]
