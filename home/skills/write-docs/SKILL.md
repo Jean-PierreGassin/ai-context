@@ -18,4 +18,4 @@ A README goes in this order, without empty sections:
 4. How it works, with a diagram if it has moving parts.
 5. Compatibility, limits, development and licence.
 
-Then read it as a newcomer and fill the gaps.
+Then read it as a newcomer and fill gaps.

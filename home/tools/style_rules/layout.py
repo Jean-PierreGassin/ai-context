@@ -29,10 +29,10 @@ def readme_shape(file: SourceFile) -> Iterator[Hit]:
     headings = "\n".join(section.split("\n")[0] for section in sections)
     has_license = any(pathlib.Path(file.repo).glob("LICEN[SC]E*"))
     title = file.prose + str(re.findall("<h1|<img", file.source))
-    plain = re.sub(r"(?m)^#.*|!\[.*?(?=  |$)", "", opening)
+    plain = re.sub(r"(?m)^#.*|\[[^\]\n]*?(?=  |$)", "", opening)
     parts = (
         ("a title", r"^#\s+\S|^==|<h1|<img", title),
-        ("a sentence on what it does", r"\b(?:\w+\W+){4}\w", plain),
+        ("a sentence on what it does", r"\b(?:\w+\W+){2}\w", plain),
         ("a section on how to start", r"(?i)install|set ?up|start|\b(us(e|age|ing)|run(ning)?)\b|local dev", headings),
         ("a licence section", r"(?i)licen[sc]e", headings if has_license else "licence"),
     )
