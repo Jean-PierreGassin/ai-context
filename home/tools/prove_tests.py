@@ -1,3 +1,4 @@
+import argparse
 import pathlib
 import subprocess
 import sys
@@ -22,16 +23,20 @@ def at_commit(root: str, commit: str, path: str) -> tuple[bytes | None, int]:
     return shown.stdout if shown.returncode == 0 else None, 0o755 if is_program else 0o644
 
 
-def main(test_command: list[str]) -> int:
-    root = root_of(".")
-    base = merge_base(root)
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Show that the tests fail without the change.")
+    parser.add_argument("--base", default="", help="the branch a stacked branch sits on")
+    parser.add_argument("test_command", nargs=argparse.REMAINDER)
+    options = parser.parse_args()
+    root, test_command = root_of("."), options.test_command
+    base = merge_base(root, options.base)
     files = {path: pathlib.Path(root, path) for path in changed_files(root, base) if not is_test(path)}
     current = {
         path: (file.read_bytes(), file.stat().st_mode) if file.is_file() else (None,) for path, file in files.items()
     }
 
     if not test_command or not files:
-        print("usage: prove_tests.py <test command>, on a branch that changes more than tests")
+        print("Give a test command, on a branch that changes more than tests.")
         return 2
 
     if subprocess.run(test_command, check=False).returncode != 0:
@@ -57,4 +62,4 @@ def main(test_command: list[str]) -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
+    sys.exit(main())

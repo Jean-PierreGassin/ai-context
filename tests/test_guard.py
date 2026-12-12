@@ -10,7 +10,7 @@ DECISIONS = {
         "HUSKY=0 git commit -m x",
         "git -c core.hooksPath=/dev/null commit -m x",
         "git config core.hooksPath /dev/null",
-        "git config --unset core.hooksPath",
+        "git config --unset --local core.hooksPath",
         "export HUSKY=0; git commit -m x",
         "bash -c 'git commit --no-verify -m x'",
         "rm -rf ~",
@@ -47,6 +47,10 @@ DECISIONS = {
         "gh api -XPUT repos/a/b/pulls/3/merge",
         "gh api repos/a/b/issues/3/comments -fbody=hello",
         "gh pr ready 3",
+        "git push origin HEAD:refs/tags/v2",
+        "gh pr edit 3 --add-reviewer=alice",
+        "gh repo create a/b --public --source . --push",
+        "git switch -c fix && cd ~/code/thing && git push",
         "gh pr new --title x --body y",
         "gh api repos/a/b/pulls -f title=x -f head=f -f base=main",
         "gh release upload v1 key.txt",
@@ -64,6 +68,8 @@ DECISIONS = {
     ],
     "pass": [
         "git push -u origin feature",
+        "git push origin feature 2>/dev/null # keep main",
+        f"git commit --allow-empty -m '/{'long' * 80}/'",
         'git push -u origin "$(git branch --show-current)"',
         "gh api graphql -f query='mutation { resolveReviewThread(input: {}) { id } }'",
         "git switch -c fix main && git push -u origin HEAD",
@@ -125,6 +131,9 @@ class GuardTest(GuardCase):
         self.write({"final-check/2.json": json.dumps({"commit": head, "verdict": "pass", "level": "L2"})}, self.state)
         self.assertEqual("ask", self.decide("gh pr merge 3 --squash")[0])
         self.assertEqual("ask", self.decide("gh pr ready 3")[0])
+        view["statusCheckRollup"] = []
+        self.program("gh", f"case \"$*\" in 'pr view 3 '*) echo '{json.dumps(view)}';; esac")
+        self.assertIn("no checks", self.decide("gh pr merge 3 >/dev/null")[1])
         self.assertIn("by its number", self.decide('gh pr merge "$(gh pr view --json number)"')[1])
 
     def test_a_commit_runs_the_configured_checks_on_the_files_in_it(self) -> None:

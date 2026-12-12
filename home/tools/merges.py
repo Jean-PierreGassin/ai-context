@@ -31,6 +31,9 @@ def decide(command: Command) -> tuple[str, str]:
     states = {check.get("conclusion") or check.get("state") for check in pull_request["statusCheckRollup"]}
     level = records.passed_level(pull_request["headRefOid"])
 
+    if not states:
+        return "ask", "It has no checks, so nothing shows that it works."
+
     if states - {"SUCCESS", "NEUTRAL", "SKIPPED"}:
         return "deny", "Its checks are not green yet."
 

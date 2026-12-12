@@ -14,6 +14,8 @@ DECISIONS = {
     "deny": [
         "gh issue close 3",
         "rm log",
+        "tracker logs tag-log-group --name x",
+        "gh issue -R acme/wish-list delete 3",
         "env | grep KEY",
         "gh api -iXDELETE repos/a/b",
         "tracker get-secret-value --id x",

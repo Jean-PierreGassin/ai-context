@@ -20,14 +20,16 @@ def git_parts(command: Command) -> tuple[str, str, list[str]]:
 
 
 def turns_hooks_off_for_good(directory: str, arguments: list[str]) -> bool:
-    change = re.search(r"(--unset\S* |unset )?core\.hooksPath ?(\S*)", " ".join(arguments), re.IGNORECASE)
+    words = [word.lower() for word in arguments]
 
-    if not change or not (change[1] or change[2]):
+    if "core.hookspath" not in words:
         return False
 
-    hooks = pathlib.Path(resolve(directory, change[2]))
+    folder = "".join(arguments[words.index("core.hookspath") + 1 :][:1])
+    hooks = pathlib.Path(resolve(directory, folder))
+    is_removal = any(word.lstrip("-").startswith("unset") for word in words)
 
-    return bool(change[1]) or not hooks.is_dir() or not any(hooks.iterdir())
+    return is_removal or bool(folder) and not (hooks.is_dir() and any(hooks.iterdir()))
 
 
 def skips_hooks(command: Command) -> bool:
@@ -68,6 +70,7 @@ def pushed_to_shared_branch(command: Command, switched_to: str, new_tags: list[s
     branch = switched_to or try_git(directory, "branch", "--show-current")
     destinations = {name.lstrip("+").rpartition(":")[2].removeprefix("refs/heads/") for name in names}
     destinations = {name for name in destinations if UNKNOWN not in name}
+    parts = [part for word in arguments for part in word.split(":")]
     tags = [*try_git(directory, "tag", "--list").split(), *new_tags]
     trunk = try_git(directory, "symbolic-ref", "--short", "refs/remotes/origin/HEAD").removeprefix("origin/")
 
@@ -75,8 +78,7 @@ def pushed_to_shared_branch(command: Command, switched_to: str, new_tags: list[s
         return "This can rewrite published history or push the main branch."
 
     if any(
-        word in ("--tags", "--follow-tags", "tag") or word in tags or re.match(r"(refs/tags/|v?\d+\.\d+)", word)
-        for word in arguments
+        part in ("--tags", "--follow-tags", "tag", *tags) or re.match(r"refs/tags/|v?\d+\.\d+", part) for part in parts
     ):
         return "Pushing a tag can release."
 
@@ -115,6 +117,9 @@ def needs_yes(command: Command, switched_to: str, new_tags: list[str]) -> str:
     if action in ("pr create", "pr new") and not {"--draft", "-d"} & set(words):
         return "This opens a Ready pull request, which is the user's call. Open it as a Draft."
 
+    if action in ("repo create", "repo edit") and re.search(r"--public|--visibility.public", " ".join(words)):
+        return "This makes a repository public."
+
     if action in {"release create", "release edit", "release delete", "release upload", "workflow run"}:
         return "This can release."
 
@@ -125,7 +130,12 @@ def needs_yes(command: Command, switched_to: str, new_tags: list[str]) -> str:
         action in {"pr comment", "issue comment"} and not is_bot_request(value_of(words, "-b", "--body"))
     )
 
-    if is_comment or action == "pr review" or "--add-reviewer" in words or posts_through_api(words):
+    if (
+        is_comment
+        or action == "pr review"
+        or any(word.startswith("--add-reviewer") for word in words)
+        or posts_through_api(words)
+    ):
         return "This posts as the user, who approves the exact text first."
 
     return ""

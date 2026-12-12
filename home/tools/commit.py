@@ -1,4 +1,5 @@
 import fnmatch
+import os
 import pathlib
 import re
 import shlex
@@ -17,7 +18,7 @@ def files_taken(repo: str, arguments: list[str], added: list[Added]) -> list[str
         return []
 
     stages_all = any(re.fullmatch(r"-[a-zA-Z]*a[a-zA-Z]*|--all", word) for word in arguments)
-    named = [word for word in arguments if not word.startswith("-") and pathlib.Path(repo, word).exists()]
+    named = [word for word in arguments if not word.startswith("-") and os.path.exists(os.path.join(repo, word))]
     listed = git(root, "diff", "--name-only", "--cached", "HEAD").splitlines()
     listed += git(root, "diff", "--name-only", "HEAD").splitlines() if stages_all else []
     dry_runs = [try_git(folder, "add", "--dry-run", *paths) for folder, paths in [*added, (repo, named)] if paths]

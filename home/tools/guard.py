@@ -9,11 +9,12 @@ import deletes
 import leaks
 import merges
 import shell
+from changes import root_of
 
 
 @dataclass
 class Earlier:
-    branch: str = ""
+    branches: dict[str, str] = field(default_factory=dict)
     committed: str = ""
     tags: list[str] = field(default_factory=list)
     added: list[commit.Added] = field(default_factory=list)
@@ -27,7 +28,8 @@ def git_refusal(command: shell.Command, command_line: str, earlier: Earlier) -> 
     elif subcommand == "tag":
         earlier.tags += [word for word in arguments if not word.startswith("-")]
     elif subcommand in ("switch", "checkout"):
-        earlier.branch = approvals.branch_after(directory, arguments, earlier.branch)
+        root = root_of(directory)
+        earlier.branches[root] = approvals.branch_after(directory, arguments, earlier.branches.get(root, ""))
     elif subcommand == "commit":
         files = commit.files_taken(directory, arguments, earlier.added)
         earlier.committed += leaks.committed_text(directory, command_line, files)
@@ -48,18 +50,19 @@ def decide(command_line: str, directory: str) -> tuple[str, str]:
                 "Commit hooks are the gate. Run without skipping them; if one fails for another reason, ask the user.",
             )
 
+        branch = earlier.branches.get(root_of(approvals.git_parts(command)[0]), "") if earlier.branches else ""
         merge, merge_reason = merges.decide(command)
         refusals = (
             deletes.problem(command),
             merge_reason if merge == "deny" else "",
             git_refusal(command, command_line, earlier) if command.name == "git" else "",
-            leaks.problem(command, command_line, earlier.committed, earlier.branch),
+            leaks.problem(command, command_line, earlier.committed, branch),
         )
 
         if refusal := next(filter(None, refusals), ""):
             return "deny", refusal
 
-        questions.append(merge_reason if merge == "ask" else approvals.needs_yes(command, earlier.branch, earlier.tags))
+        questions.append(merge_reason if merge == "ask" else approvals.needs_yes(command, branch, earlier.tags))
 
     question = next(filter(None, questions), "")
 

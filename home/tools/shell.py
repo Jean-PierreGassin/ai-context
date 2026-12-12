@@ -48,7 +48,6 @@ def split_words(text: str) -> Iterator[tuple[str, list[str]]]:
         is_operator = bool(token) and set(token) <= set(PUNCTUATION)
 
         if is_operator and set(token) & set("<>"):
-            words = words[:-1] if words and words[-1].isdigit() else words
             skips_next = True
         elif is_operator:
             yield token, words

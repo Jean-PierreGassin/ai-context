@@ -10,6 +10,7 @@ import urllib.parse
 import shell
 from approvals import git_parts
 from changes import SETTINGS, checkouts, setting, try_git
+from github import action_of
 
 SECRET = re.compile(
     r"\.env\b(?!\.example)|\.ssh/|\.aws/|auth\.json|keychain|secret|\bauth (token|print)"
@@ -24,7 +25,7 @@ def only_reads(verbs: list[str]) -> bool:
     )
     writing = (
         "add|apply|approve|archive|cancel|close|create|delete|deploy|destroy|disable|drop|edit|exec|execute|kill|mark|merge|move|new|patch|post|promote|purge|put|"
-        "push|remove|reply|rerun|resolve|restart|rm|rollback|save|scale|send|set|silence|stop|trigger|update|upload|write"
+        "push|remove|reply|rerun|resolve|restart|rm|rollback|save|scale|send|set|silence|start|stop|tag|terminate|trigger|untag|update|upload|write"
     )
     words = [verb.lower() for verb in verbs]
 
@@ -65,9 +66,6 @@ def is_known_command(name: str) -> bool:
     system_folders = ("/bin", "/usr/bin", "/sbin", "/usr/sbin")
     folder = str(pathlib.Path(shutil.which(name) or "/bin/none").parent)
 
-    if name == "gh":
-        return True
-
     return (
         bool(re.search(rf"(^|[^\w-]){re.escape(name)}($|[^\w-])", sources)) if sources else folder not in system_folders
     )
@@ -96,6 +94,9 @@ def is_read(command: shell.Command) -> bool:
 
     if command.name == "gh" and verbs[:1] == ["api"]:
         return is_plain_request(command.words)
+
+    if command.name == "gh":
+        return only_reads(action_of(command).split()) or action_of(command).startswith("search ")
 
     return is_known_command(command.name) and "-c" not in command.words and only_reads(verbs)
 
