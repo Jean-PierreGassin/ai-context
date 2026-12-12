@@ -157,6 +157,8 @@ elif arguments[0] in ("send", "send-key"):
     if arguments[-1] in scenario.get("screens_after_key", {}):
         scenario.setdefault("screens", {})[option("-b")] = scenario["screens_after_key"].pop(arguments[-1])
         scenario_path.write_text(json.dumps(scenario))
+elif arguments[0] == "open" and scenario.get("client_elsewhere"):
+    pass
 elif arguments[0] == "capture":
     print(scenario.get("screens", {}).get(option("-b"), ""))
 elif arguments[:2] == ["block", "call"] and arguments[-1] == "title":
@@ -212,6 +214,13 @@ print(json.dumps(answer))
         for tool in ("acli", "gh"):
             (self.stub_bin / tool).write_text(source_stub)
             (self.stub_bin / tool).chmod(0o755)
+
+        opener_stub = '#!/bin/sh\nprintf "browser %s\\n" "$*" >>"$REX_STUB_CALLS"\n'
+
+        for opener in ("open", "xdg-open"):
+            (self.stub_bin / opener).write_text(opener_stub)
+            (self.stub_bin / opener).chmod(0o755)
+
         self.scenario = self.root / "scenario.json"
         self.calls = self.root / "rex-calls"
         self.calls.touch()
@@ -470,6 +479,13 @@ print(json.dumps(answer))
         self.assertNotIn("Traceback", shown.stderr + status.stderr)
         self.assertFalse((self.state / "agents" / "orchestrate").exists())
 
+    def brief_sections(self, written: str) -> dict[str, list[str]]:
+        plain = re.sub(r'<span class="hide">(.*?)</span>', r"\1", written)
+        sections = re.findall(r"<section[^>]*>\s*<h2>(.*?)</h2>(.*?)</section>", plain, re.DOTALL)
+        items = {name: re.findall(r'<(article|div) class="(?:tile|row)">(.*?)</\1>', content, re.DOTALL) for name, content in sections}
+
+        return {name: [" | ".join(text.strip() for text in re.findall(r">([^<>]*[^<>\s][^<>]*)<", ">" + item + "<")) for _, item in listed] for name, listed in items.items()}
+
     def test_the_brief_sorts_every_track_by_what_it_needs(self) -> None:
         self.open_tabs()
         self.run_script("sessions.py", "open", str(self.repository), "Bug fix - rounding follow-up", "--track", "FIX-6", "--", "claude")
@@ -477,6 +493,8 @@ print(json.dumps(answer))
         for track_id in ("FIX-2", "FIX-3", "FIX-4", "FIX-5", "FIX-6", "FIX-7"):
             self.run_script("board.py", "track", "Billing", track_id, "--title", "Invoice <rounding>")
 
+        self.run_script("board.py", "track", "Billing", "FIX-6", "--needs", "Keep the <old> fee?", "--done", "Built and tested on a copy")
+        self.run_script("board.py", "track", "Billing", "FIX-5", "--done", "rule agreed", "--now", "rounding lines", "--next", "open the PR")
         board = self.board()
         board["windows"][1]["track"] = "FIX-6"
         board["windows"][2].update(window_id="window:third", track="FIX-3")
@@ -499,13 +517,24 @@ print(json.dumps(answer))
 
         path, summary = briefed.stdout.splitlines()
         written = pathlib.Path(path).read_text()
-        self.assertEqual((briefed.returncode, summary), (0, "2 waiting on you, 2 stale, 2 in flight, 1 done, 0 shipped"), briefed.stderr)
+        self.assertEqual((briefed.returncode, summary), (0, "3 need you, 4 in progress"), briefed.stderr)
         self.assertTrue(pathlib.Path(path).is_relative_to(self.state))
-        self.assertIn("<li>Billing | FIX-2 | Invoice &lt;rounding&gt; | tests fail on CI | stale: the session could not fix it</li>", written)
-        self.assertIn("<li>Billing | FIX-6 | Invoice &lt;rounding&gt; | blocked</li>", written)
-        self.assertIn("<li>Billing | Bug fix - invoice rounding | blocked | FIX-1</li>", written)
-        self.assertIn("<li>Billing | FIX-4 | Invoice &lt;rounding&gt; | stale: no update for over 1h</li>", written)
-        self.assertIn("<h2>Done (1)</h2><ul><li>Billing | FIX-3 | Invoice &lt;rounding&gt; | closed | tests pass, PR example/billing#3</li></ul>", written)
+        self.assertEqual(
+            self.brief_sections(written),
+            {
+                "Needs you": [
+                    "Invoice &lt;rounding&gt; | Its session could not fix it: tests fail on CI | Billing",
+                    "Keep the &lt;old&gt; fee? | Built and tested on a copy | Billing",
+                    "Bug fix - invoice rounding | Its session is waiting for an answer | Billing",
+                ],
+                "In progress": [
+                    "Invoice &lt;rounding&gt; | Billing | Done: tests pass, PR example/billing#3",
+                    "Invoice &lt;rounding&gt; | No update for over 1h | Billing",
+                    "Invoice &lt;rounding&gt; | Billing | Done: rule agreed | Now: rounding lines | Next: open the PR",
+                    "Invoice &lt;rounding&gt; | Billing",
+                ],
+            },
+        )
         self.assertEqual((again.returncode, again.stdout), (3, path + "\n"))
 
     def test_the_brief_leaves_out_a_tab_the_user_closed(self) -> None:
@@ -519,11 +548,85 @@ print(json.dumps(answer))
 
         self.assertNotIn("Feature - row labels", pathlib.Path(briefed.stdout.splitlines()[0]).read_text())
 
-    def test_the_brief_adds_what_shipped_and_came_from_production(self) -> None:
+    def test_the_brief_never_shows_stopped_work_as_running(self) -> None:
+        self.open_tabs()
+        long_line = "all tests pass on fix/rounding " + "and the fees match " * 9
+
+        for track_id, title in (("FIX-1", "Died mid work"), ("FIX-2", "Finished"), ("FIX-3", "Finished, said at length"), ("FIX-4", "Stuck")):
+            self.run_script("board.py", "track", "Billing", track_id, "--title", title)
+
+        for track_id in ("FIX-1", "FIX-2"):
+            self.run_script("board.py", "track", "Billing", track_id, "--done", "rule agreed", "--now", "rounding lines", "--next", "open the PR")
+
+        for track_id, outcome in (("FIX-2", "done"), ("FIX-3", "done"), ("FIX-4", "blocked")):
+            self.run_script("board.py", "report", "Billing", track_id, outcome, long_line)
+
+        self.write_scenario({"sessions": [AREA_SESSION], "windows": {"session:area": []}, "status": {}})
+
+        sections = self.brief_sections(pathlib.Path(self.run_script("brief.py").stdout.splitlines()[0]).read_text())
+
+        short_line = "all tests pass on fix/rounding and the fees match and the fees match and the…"
+        self.assertEqual(sections["Needs you"], [short_line + " | Stuck | Billing"])
+        self.assertEqual(
+            sections["In progress"],
+            [
+                "Died mid work | Its tab closed | Billing | Done: rule agreed | Next: open the PR",
+                "Finished | Billing | Done: rule agreed",
+                "Finished, said at length | Billing | Done: " + short_line,
+            ],
+        )
+
+    def test_the_brief_follows_progress_made_after_a_report(self) -> None:
+        self.write_scenario({"sessions": [], "windows": {}, "status": {}})
+        cases = {
+            "a withdrawn result": ("done", ["--done", "", "--now", "Redoing the fix"], {"In progress": ["Rounding | Billing | Now: Redoing the fix"]}),
+            "a step after the result": ("done", ["--next", "Merges once checks pass"], {"In progress": ["Rounding | Billing | Done: all tests pass | Next: Merges once checks pass"]}),
+            "an answered question": ("blocked", ["--now", "Wiring it"], {"In progress": ["Rounding | Billing | Now: Wiring it | Next: open the PR"]}),
+        }
+
+        for name, (outcome, progress, expected) in cases.items():
+            with self.subTest(name):
+                self.run_script("board.py", "drop", "Billing", "FIX-1")
+                self.run_script("board.py", "track", "Billing", "FIX-1", "--title", "Rounding", "--now", "Running the tests", "--next", "open the PR")
+                self.run_script("board.py", "report", "Billing", "FIX-1", outcome, "all tests pass")
+                self.run_script("board.py", "track", "Billing", "FIX-1", *progress)
+
+                page = pathlib.Path(self.run_script("brief.py").stdout.splitlines()[0]).read_text()
+
+                self.assertEqual(self.brief_sections(page), expected)
+
+        self.run_script("board.py", "drop", "Billing", "FIX-1")
+        self.run_script("board.py", "track", "Billing", "FIX-1", "--title", "Rounding")
+
+        for outcome, progress in (("first pass", ["--now", "Review fixes"]), ("second pass", ["--note", "needs you: Mark it Ready?"])):
+            self.run_script("board.py", "report", "Billing", "FIX-1", "done", outcome)
+            self.run_script("board.py", "track", "Billing", "FIX-1", *progress)
+
+        self.run_script("board.py", "track", "Billing", "FIX-1", "--needs", "")
+        again = pathlib.Path(self.run_script("brief.py").stdout.splitlines()[0]).read_text()
+        self.run_script("board.py", "track", "Billing", "FIX-1", "--done", "")
+        self.run_script("board.py", "track", "Billing", "FIX-1", "--now", "Redoing the fix")
+        withdrawn = pathlib.Path(self.run_script("brief.py").stdout.splitlines()[0]).read_text()
+
+        self.assertEqual(self.brief_sections(again), {"In progress": ["Rounding | Billing | Done: second pass"]})
+        self.assertEqual(self.brief_sections(withdrawn), {"In progress": ["Rounding | Billing | Now: Redoing the fix"]})
+
+    def test_the_brief_leaves_out_the_users_own_tab_until_it_needs_an_answer(self) -> None:
+        self.open_tabs()
+        board = self.board()
+        board["windows"][0]["adopted"] = board["windows"][1]["adopted"] = True
+        self.board_path().write_text(json.dumps(board))
+        self.write_scenario(self.tabs_scenario(["blocked"], ["working"]))
+
+        briefed = self.run_script("brief.py")
+
+        self.assertEqual(self.brief_sections(pathlib.Path(briefed.stdout.splitlines()[0]).read_text()), {"Needs you": ["Bug fix - invoice rounding | Your tab is waiting for an answer | Billing"]})
+
+    def test_the_brief_adds_what_merged_and_came_from_production(self) -> None:
         self.gate_rules('category invoices L1 example/billing\nintake command production 60 "echo"\nintake command done 60 "echo"\n')
         orchestrate_state = self.state / "agents" / "orchestrate"
         (orchestrate_state / "intake").mkdir(parents=True, exist_ok=True)
-        (orchestrate_state / "shipped.json").write_text(json.dumps({"items": [{"at": time.time(), "area": "Billing", "id": "FIX-9", "title": "Refund email", "pull_requests": ["example/billing#9 merged"]}, {"at": 0, "area": "Billing", "id": "FIX-1", "title": "Old", "pull_requests": []}]}))
+        (orchestrate_state / "shipped.json").write_text(json.dumps({"items": [{"at": time.time(), "area": "Billing", "id": "FIX-9", "title": "Refund email", "done": "Refunds send one email", "pull_requests": ["example/billing#9 merged", "example/api#2 merged"]}, {"at": time.time(), "area": "Billing", "id": "FIX-2", "title": "Dropped", "pull_requests": ["example/billing#2 closed"]}, {"at": 0, "area": "Billing", "id": "FIX-1", "title": "Old", "pull_requests": []}]}))
         (orchestrate_state / "intake" / "intake-arrivals.json").write_text(json.dumps({"items": [{"at": time.time(), "source": "production", "line": "production | NEW refund job gave up | billing#9"}, {"at": time.time(), "source": "jira", "line": "jira | FIX-10 To Do | Export"}]}))
         self.run_script("board.py", "track", "Billing", "FIX-8", "--title", "Card fees", "--pr", "example/billing#8")
         self.run_script("board.py", "report", "Billing", "FIX-8", "done", "tests pass")
@@ -535,12 +638,18 @@ print(json.dumps(answer))
         briefed = self.run_script("brief.py")
 
         written = pathlib.Path(briefed.stdout.splitlines()[0]).read_text()
-        self.assertEqual(briefed.stdout.splitlines()[1], "0 waiting on you, 1 stale, 0 in flight, 0 done, 1 shipped, 1 from production, 0 from done", briefed.stderr)
-        self.assertIn("<li>Billing | FIX-8 | Card fees | example/billing#8 | tests pass | stale: a green Draft with no decision for over a day</li>", written)
-        self.assertIn("<h2>Shipped (1)</h2><ul><li>Billing | FIX-9 | Refund email | example/billing#9 merged</li></ul>", written)
-        self.assertIn("<h2>From production (1)</h2><ul><li>production | NEW refund job gave up | billing#9</li></ul>", written)
+        self.assertEqual(briefed.stdout.splitlines()[1], "1 needs you, 1 merged, 1 from production", briefed.stderr)
+        self.assertEqual(
+            self.brief_sections(written),
+            {
+                "Needs you": ["Mark ready: Card fees | Finished and green for over a day | billing #8"],
+                "Merged": ["Refund email | Refunds send one email | billing #9 | , | api #2"],
+                "From production": ["NEW refund job gave up | billing#9"],
+            },
+        )
+        self.assertIn('<a href="https://github.com/example/billing/pull/8">billing #8</a>', written)
 
-    def test_the_brief_counts_stuck_time_from_the_report_and_only_since_the_last_brief(self) -> None:
+    def test_the_brief_leads_with_what_blocks_a_session_and_lists_only_merges_since_the_last_brief(self) -> None:
         for track_id in ("FIX-1", "FIX-2", "FIX-3", "FIX-4"):
             self.run_script("board.py", "track", "Billing", track_id, "--title", "Fees", "--pr", "example/billing#" + track_id[-1])
 
@@ -565,10 +674,62 @@ print(json.dumps(answer))
         briefed = self.run_script("brief.py")
 
         written = pathlib.Path(briefed.stdout.splitlines()[0]).read_text()
-        self.assertIn("<li>Billing | FIX-1 | Fees | example/billing#1 | needs the fee rule</li>", written.split("<h2>Stale")[0])
-        self.assertIn("<li>Billing | FIX-2 | Fees | example/billing#2 | needs the fee rule | stale: stuck for over 4h</li>", written)
-        self.assertIn("<h2>In flight (2)</h2>", written)
-        self.assertIn("<h2>Shipped (0)</h2>", written)
+        sections = self.brief_sections(written)
+        self.assertEqual(sections["Needs you"], ["needs the fee rule | Fees | billing #1", "needs the fee rule | Fees, stuck for over 4h | billing #2"])
+        self.assertEqual(sections["In progress"], ["Fees | billing #3", "Fees | billing #4"])
+        self.assertNotIn("Merged", sections)
+
+    def test_an_empty_day_shows_the_date_and_all_clear(self) -> None:
+        briefed = self.run_script("brief.py")
+
+        path, summary = briefed.stdout.splitlines()
+        written = pathlib.Path(path).read_text()
+        today = datetime.date.today()
+        self.assertEqual(summary, "all clear")
+        self.assertIn("<h1>" + today.strftime("%A") + " <span>" + str(today.day) + today.strftime(" %B") + "</span></h1>", written)
+        self.assertIn("All clear", written)
+        self.assertNotIn("<h2>", written)
+
+    def test_the_brief_is_one_file_that_asks_for_nothing_else(self) -> None:
+        self.run_script("board.py", "track", "Billing", "FIX-1", "--title", "Fees", "--now", "rounding lines")
+
+        written = pathlib.Path(self.run_script("brief.py").stdout.splitlines()[0]).read_text()
+
+        self.assertEqual(re.findall(r"<(?:link|script|img|iframe)\b|url\(|@import|\$\w+", written), [])
+
+    def opened_pages(self) -> list[str]:
+        return [line for line in self.calls.read_text().splitlines() if line.startswith("browser ")]
+
+    def test_a_new_brief_opens_once_in_the_browser(self) -> None:
+        self.environment["REX_BLOCK"] = "block:own"
+
+        briefed = self.run_script("brief.py", "--once-a-day")
+        path = briefed.stdout.splitlines()[0]
+        opened = self.opened_pages()
+        again = self.run_script("brief.py", "--once-a-day")
+
+        self.assertEqual((briefed.returncode, briefed.stderr), (0, ""))
+        self.assertEqual(opened, ["browser " + path])
+        self.assertEqual((again.returncode, self.opened_pages()), (3, opened))
+
+    def test_a_new_brief_opens_on_the_computer_the_user_is_at(self) -> None:
+        self.write_scenario({"sessions": [], "windows": {}, "status": {}, "client_elsewhere": True})
+        self.environment["REX_BLOCK"] = "block:own"
+
+        briefed = self.run_script("brief.py")
+
+        self.assertIn("open " + briefed.stdout.splitlines()[0], self.calls.read_text().splitlines())
+        self.assertEqual(self.opened_pages(), [])
+
+    def test_a_brief_that_cannot_open_is_still_written(self) -> None:
+        for opener in ("open", "xdg-open"):
+            (self.stub_bin / opener).write_text("#!/bin/sh\nexit 1\n")
+
+        briefed = self.run_script("brief.py")
+
+        self.assertEqual(briefed.returncode, 0)
+        self.assertTrue(pathlib.Path(briefed.stdout.splitlines()[0]).exists())
+        self.assertIn("could not open the page", briefed.stderr)
 
     def settings(self) -> pathlib.Path:
         return self.config / "agents" / "orchestrate"
@@ -1505,6 +1666,7 @@ print(json.dumps(answer))
     def test_clean_removes_a_finished_tracks_worktree_and_branch(self) -> None:
         main_checkout, worktree, head = self.merged_worktree("fix-1")
         self.finished_track("FIX-1", worktree, head)
+        self.run_script("board.py", "report", "Billing", "FIX-1", "done", "Refunds send one email")
         board = self.board()
         board["retired"] = [{"label": "Bug fix - invoice rounding", "folder": str(worktree), "track": "FIX-1"}]
         self.board_path().write_text(json.dumps(board))
@@ -1513,7 +1675,7 @@ print(json.dumps(answer))
 
         self.assertEqual((cleaned.returncode, cleaned.stdout), (0, "Billing | FIX-1 | cleaned, removed 1 checkout(s)\n"), cleaned.stderr)
         shipped = json.loads((self.state / "agents" / "orchestrate" / "shipped.json").read_text())["items"]
-        self.assertEqual([(item["area"], item["id"], item["pull_requests"]) for item in shipped], [("Billing", "FIX-1", ["example/billing#1 merged"])])
+        self.assertEqual([(item["area"], item["id"], item["done"], item["pull_requests"]) for item in shipped], [("Billing", "FIX-1", "Refunds send one email", ["example/billing#1 merged"])])
         self.assertFalse(worktree.exists())
         self.assertEqual(self.branches(main_checkout), ["main"])
         self.assertEqual((self.board()["tracks"], self.board()["retired"]), ([], []))
@@ -2088,7 +2250,7 @@ print(json.dumps(answer))
         self.assertIn("1 finished", answered)
         self.assertIn("needs you: Mark it Ready?", blocked)
         self.assertNotIn("need", unblocked)
-        self.assertIn("<h2>Waiting on you (1)</h2>", page)
+        self.assertEqual(self.brief_sections(page), {"Needs you": ["Mark it Ready? | Rounding | Billing"]})
 
     def test_the_panel_never_shrinks_while_its_rows_still_fit(self) -> None:
         code = "import itertools, panel; print(*itertools.accumulate((8, 4, 8, 12), lambda slots, rows: panel.steady_slots(rows, slots), initial=6))"

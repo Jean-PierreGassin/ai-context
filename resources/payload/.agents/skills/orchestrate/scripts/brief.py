@@ -3,9 +3,11 @@ from __future__ import annotations
 
 import argparse
 import datetime
-import html
 import importlib
+import os
 import pathlib
+import shutil
+import subprocess
 import sys
 from typing import Any
 
@@ -14,13 +16,14 @@ sys.dont_write_bytecode = sys.dont_write_bytecode or not sys.pycache_prefix
 sys.path.insert(0, str(SCRIPT_PATH.parent))
 
 board = importlib.import_module("board")
+brief_page = importlib.import_module("brief_page")
 sessions = importlib.import_module("sessions")
 cleanup = importlib.import_module("cleanup")
 intake = importlib.import_module("intake")
 state = importlib.import_module("agent_hooks.state")
 locations = importlib.import_module("agent_hooks.locations")
 
-NEEDS_USER_STATES = frozenset({"blocked", "error", sessions.CLOSED})
+STOPPED = {"blocked": "{whose} is waiting for an answer", "error": "{whose} stopped on an error"}
 DAY_SECONDS = 24 * 60 * 60
 
 
@@ -64,30 +67,75 @@ def stuck_since(track: dict[str, Any]) -> datetime.datetime:
     return updated_at(track)
 
 
-def section_of(track: dict[str, Any], state_name: str, stale_before: datetime.datetime, stale_hours: float) -> tuple[str, str]:
-    outcome = board.latest_report(track).get("outcome", "")
-    hours = "{:g}".format(stale_hours) + "h"
+def waiting_item(track: dict[str, Any], state_name: str, stale_hours: float) -> tuple[str, str] | None:
+    said = board.progress(track)
+    result = board.latest_report(track)
+    outcome, line = result.get("outcome", ""), board.cut(result.get("line", ""), board.PROGRESS_LIMITS["needs"])
+    title = track.get("title") or track["id"]
+
+    if said["needs"]:
+        return said["needs"], said["done"] or title
 
     if outcome == "failed":
-        return "Stale", "the session could not fix it"
+        return title, "Its session could not fix it: " + line
+
+    if outcome == "blocked":
+        is_stuck = stuck_since(track) < hours_ago(stale_hours)
+        return line or title, title + (", stuck for over " + hours_text(stale_hours) if is_stuck else "")
 
     if waiting_draft(track):
-        return "Stale", "a green Draft with no decision for over a day"
+        return "Mark ready: " + title, "Finished and green for over a day"
 
-    if outcome == "done":
-        return "Done", ""
-
-    if outcome == "blocked" or state_name in NEEDS_USER_STATES:
-        return ("Stale", "stuck for over " + hours) if stuck_since(track) < stale_before else ("Waiting on you", "")
-
-    return ("Stale", "no update for over " + hours) if updated_at(track) < stale_before else ("In flight", "")
+    return (title, STOPPED[state_name].format(whose="Its session")) if state_name in STOPPED else None
 
 
-def item_text(area: str, track: dict[str, Any], state_name: str, reason: str) -> str:
-    result_line = board.latest_report(track).get("line", "")
-    parts = [area, track["id"], track.get("title", ""), ", ".join(track.get("pull_requests", [])), board.progress_text(track), state_name, result_line, "stale: " + reason if reason else ""]
+def hours_ago(hours: float) -> datetime.datetime:
+    return datetime.datetime.now().astimezone() - datetime.timedelta(hours=hours)
 
-    return board.SEPARATOR.join(part for part in parts if part)
+
+def hours_text(hours: float) -> str:
+    return "{:g}".format(hours) + "h"
+
+
+def track_item(area: str, track: dict[str, Any], state_name: str, stale_hours: float) -> tuple[str, brief_page.Item]:
+    waiting = waiting_item(track, state_name, stale_hours)
+    pull_requests = tuple(track.get("pull_requests", []))
+
+    if waiting:
+        return brief_page.NEEDS_USER, brief_page.Item(*waiting, area, pull_requests)
+
+    is_finished = board.latest_report(track).get("outcome") == "done"
+    is_closed = state_name == sessions.CLOSED
+    said = {**board.progress(track), "done": board.done_text(track)}
+    current = ("done",) if is_finished else ("done", "next") if is_closed else ("done", "now", "next")
+    steps = tuple((name, said[name]) for name in current)
+    quiet = "No update for over " + hours_text(stale_hours) if updated_at(track) < hours_ago(stale_hours) else ""
+    about = "" if is_finished else "Its tab closed" if is_closed else quiet
+
+    return brief_page.IN_PROGRESS, brief_page.Item(track.get("title") or track["id"], about, area, pull_requests, steps)
+
+
+def tab_item(area: str, window: dict[str, Any], state_name: str) -> tuple[str, brief_page.Item] | None:
+    is_users = bool(window.get("adopted"))
+    label = window.get("label", "")
+
+    if state_name in STOPPED:
+        return brief_page.NEEDS_USER, brief_page.Item(label, STOPPED[state_name].format(whose="Your tab" if is_users else "Its session"), area)
+
+    return None if is_users or state_name == sessions.CLOSED else (brief_page.IN_PROGRESS, brief_page.Item(label, area=area))
+
+
+def merged_items(finished: list[dict[str, Any]]) -> list[brief_page.Item]:
+    merged_suffix = " merged"
+    merged = [(item, tuple(pull.removesuffix(merged_suffix) for pull in item.get("pull_requests", []) if pull.endswith(merged_suffix))) for item in finished]
+
+    return [brief_page.Item(item.get("title") or item.get("id", ""), item.get("done", ""), item.get("area", ""), pulls) for item, pulls in merged if pulls]
+
+
+def arrival_item(source: str, line: str) -> brief_page.Item:
+    name, *details = line.removeprefix(source + board.SEPARATOR).split(board.SEPARATOR)
+
+    return brief_page.Item(name, " · ".join(details))
 
 
 def track_states(tabs: list[tuple[dict[str, Any], str]]) -> dict[str, str]:
@@ -103,58 +151,39 @@ def recent(items: list[dict[str, Any]], since: float) -> list[dict[str, Any]]:
     return [item for item in items if isinstance(item, dict) and item.get("at", 0) >= since]
 
 
-def logged_sections(since: float) -> dict[str, list[str]]:
-    source_section_prefix = "From "
-    shipped = recent(state.JsonStore(board.STATE_NAME, cleanup.FINISHED_NAME).load().get("items", []), since)
+def logged_sections(since: float) -> dict[str, list[brief_page.Item]]:
+    finished = recent(state.JsonStore(board.STATE_NAME, cleanup.FINISHED_NAME).load().get("items", []), since)
     arrivals = recent(state.JsonStore(board.STATE_NAME, intake.ARRIVALS_NAME, intake.intake_directory()).load().get("items", []), since)
     configured, _ = intake.sources()
     command_sources = [arguments[0] for kind, arguments in configured if kind == intake.COMMAND_KIND]
-    sections = {
-        "Shipped": [board.SEPARATOR.join(part for part in (item.get("area", ""), item.get("id", ""), item.get("title", ""), ", ".join(item.get("pull_requests", []))) if part) for item in shipped],
-    }
+    arrived = {"From " + name: [arrival_item(name, item.get("line", "")) for item in arrivals if item.get("source") == name] for name in command_sources}
 
-    sections.update({source_section_prefix + name: [item.get("line", "") for item in arrivals if item.get("source") == name] for name in command_sources})
-
-    return sections
+    return {brief_page.MERGED: merged_items(finished), **arrived}
 
 
-def sorted_items(stale_hours: float) -> dict[str, list[str]]:
-    section_names = ("Waiting on you", "Stale", "In flight", "Done", "Shipped")
-    stale_before = datetime.datetime.now().astimezone() - datetime.timedelta(hours=stale_hours)
-    sections: dict[str, list[str]] = {name: [] for name in section_names}
+def board_sections(stale_hours: float) -> dict[str, list[brief_page.Item]]:
+    sections: dict[str, list[brief_page.Item]] = {brief_page.NEEDS_USER: [], brief_page.IN_PROGRESS: []}
 
     for stored in board.load_all():
         area = stored.get("area", "")
         tabs = tab_states(stored)
         states = track_states(tabs)
-        track_ids = {track["id"] for track in stored.get("tracks", [])}
+        tracks = stored.get("tracks", [])
+        track_ids = {track["id"] for track in tracks}
+        found = [track_item(area, track, states.get(track["id"], ""), stale_hours) for track in tracks]
+        found += [tab_item(area, window, tab_state) for window, tab_state in tabs if window.get("track") not in track_ids]
 
-        for track in stored.get("tracks", []):
-            tab_state = states.get(track["id"], "")
-            section, reason = section_of(track, tab_state, stale_before, stale_hours)
-            sections[section].append(item_text(area, track, tab_state, reason))
-
-        for window, tab_state in tabs:
-            if window.get("track") not in track_ids and not (window.get("adopted") and tab_state == sessions.CLOSED):
-                section = "Waiting on you" if tab_state in NEEDS_USER_STATES else "In flight"
-                sections[section].append(sessions.window_line(area, window, tab_state))
+        for name, item in filter(None, found):
+            sections[name].append(item)
 
     return sections
 
 
-def page(sections: dict[str, list[str]], made_at: datetime.datetime) -> str:
-    page_style = "body{font:15px/1.5 system-ui,sans-serif;max-width:60rem;margin:2rem auto;padding:0 1rem}li{margin:.3rem 0}"
-    parts = ["<!DOCTYPE html><meta charset=utf-8><title>Brief " + made_at.strftime("%Y-%m-%d") + "</title><style>" + page_style + "</style>"]
-    parts.append("<h1>Brief, " + made_at.strftime("%A %d %B %H:%M") + "</h1>")
+def summary(sections: dict[str, list[brief_page.Item]]) -> str:
+    plural_names = {brief_page.NEEDS_USER: "need you"}
+    counts = [(len(items), plural_names.get(name, name) if len(items) > 1 else name) for name, items in sections.items() if items]
 
-    for name, items in sections.items():
-        parts.append("<h2>" + name + " (" + str(len(items)) + ")</h2><ul>" + "".join("<li>" + html.escape(item) + "</li>" for item in items) + "</ul>")
-
-    return "".join(parts) + "\n"
-
-
-def summary(sections: dict[str, list[str]]) -> str:
-    return ", ".join(str(len(items)) + " " + name.lower() for name, items in sections.items())
+    return ", ".join(str(count) + " " + name[:1].lower() + name[1:] for count, name in counts) or "all clear"
 
 
 def briefs_directory() -> pathlib.Path:
@@ -165,10 +194,29 @@ def written_on(day: datetime.datetime) -> list[pathlib.Path]:
     return sorted(briefs_directory().glob("brief-" + day.strftime("%Y-%m-%d") + "-*.html"))
 
 
+def opened(command: list[str]) -> bool:
+    open_timeout_seconds = 20
+
+    if not shutil.which(command[0]):
+        return False
+
+    try:
+        return subprocess.run(command, capture_output=True, stdin=subprocess.DEVNULL, timeout=open_timeout_seconds, check=False).returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
+def open_in_browser(path: pathlib.Path) -> bool:
+    system_opener = "open" if sys.platform == "darwin" else "xdg-open"
+    is_open_elsewhere = bool(os.environ.get("REX_BLOCK")) and opened(["rex", "open", str(path)])
+
+    return is_open_elsewhere or opened([system_opener, str(path)])
+
+
 def main(arguments: list[str]) -> int:
     default_stale_hours = 4.0
     already_briefed_status = 3
-    options = argparse.ArgumentParser(description="Write the brief page from every board and print its path and a one-line summary.")
+    options = argparse.ArgumentParser(description="Write the brief page from every board, open it in the browser, and print its path and a one-line summary.")
     options.add_argument("--stale-hours", type=float, default=default_stale_hours, help="hours without an update before a track counts as stale")
     options.add_argument("--once-a-day", action="store_true", help="print today's brief and exit 3 if one was already written today")
     chosen = options.parse_args(arguments)
@@ -182,13 +230,16 @@ def main(arguments: list[str]) -> int:
 
     earlier = sorted(briefs.glob("brief-*.html"))
     since = earlier[-1].stat().st_mtime if earlier else made_at.timestamp() - DAY_SECONDS
-    sections = {**sorted_items(chosen.stale_hours), **logged_sections(since)}
+    sections = {**board_sections(chosen.stale_hours), **logged_sections(since)}
     path = briefs / ("brief-" + made_at.strftime("%Y-%m-%d-%H%M") + ".html")
-    contents = page(sections, made_at)
+    contents = brief_page.page(sections, made_at)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(contents, encoding="utf-8")
     print(path)
     print(summary(sections))
+
+    if not open_in_browser(path):
+        print("brief: could not open the page in a browser; give the user its path", file=sys.stderr)
 
     return 0
 
