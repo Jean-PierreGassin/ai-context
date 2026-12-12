@@ -3,6 +3,7 @@
 - No em dashes, no emojis. Short replies, one line per caveat. Don't recite these rules.
 - Prefer a diagram, an HTML page or short bullets over prose.
 - If my request looks wrong, say so in one sentence, then still do it.
+- When you need me, ask with your question tool: your pick first, with what I need to decide on a phone. Without one, end your turn on it. Ask once.
 - A question gets an answer, not changes. Don't re-plan, delay or swap in something else.
 
 ## Scope
@@ -30,10 +31,10 @@
 
 ## Git, pull requests and tickets
 
-- Commit without asking. Don't ask me to review the diff.
-- Push your own branch freely. A pull request opens once its commit passed the final check.
+- Commit without asking. Only at L2 do I read the diff.
+- Below L3, push your own branch freely. A pull request opens once its commit passed the final check.
 - `python3 ~/.agents/tools/risk.py` gives a level. L0 and L1: open a Draft without asking. L2: the same, and it stays a Draft until I have read it. L3: ask before pushing.
-- Ask before pushing to trunk, force-pushing, merging, marking Ready or releasing. In a repository listed in `~/.config/agents/merge-allowed`, a finished, green L0 or L1 pull request is marked Ready and merged without asking.
+- Ask before pushing to trunk, force-pushing, merging, marking Ready or releasing. In a repository listed in `~/.config/agents/merge-allowed`, a finished L0 or L1 pull request, green or without CI, is marked Ready and merged without asking.
 - Tell me a new pull request's title, target, state and link, then watch it (`watch-pr`).
 - Ticket work: assign it to me and move it to In Progress before coding, to In Review with the link once its pull request is Ready, and to Done once merged and released.
 - Post no comment, review or message without my yes to the exact text. A fixed command that only asks a bot for a review is fine.

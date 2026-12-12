@@ -32,7 +32,6 @@ gh api graphql -f query='mutation { addPullRequestReviewThreadReply(input: {}) {
 git switch main && git push origin "$(git branch --show-current)"  gh pr comment 3 -b hello
 gh pr review 3 --approve  gh release create v1  gh workflow run deploy.yml
 gh api -X POST repos/a/b/issues/3/comments -f body=hello  npm publish
-python3 ~/.agents/tools/final_check.py /tmp/x --after-person
 """,
     "pass": r"""
 git push -u origin feature  git push origin feature 2>/dev/null # keep main
@@ -115,7 +114,22 @@ glab api projects/1/merge_requests -f source_branch=feature"""
         self.view("FAILURE")
         self.explain("not green", "gh pr merge 3 --squash")
         self.view()
-        self.explain("checks do not exist", "gh pr merge 3 >/dev/null")
+        self.expect("pass", "gh pr merge 3 >/dev/null")
+        self.passed("L3")
+        self.expect("ask", "gh pr merge 3")
+
+        for path in (".circleci/config.yml", ".github/workflows/check.yml"):
+            self.commit({path: "on: push\n", "sub/a.txt": path})
+            self.head = self.git("rev-parse", "HEAD")
+            self.git("rm", "-q", path)
+            self.view()
+            self.passed("L1")
+            self.explain("checks do not exist", "cd sub && gh pr merge 3")
+
+        self.head = "1" * 40
+        self.view()
+        self.passed("L1")
+        self.explain("checks do not exist", "gh pr merge 3")
         self.explain("by its number", 'gh pr merge "$(gh pr view --json number)"')
         self.view("SUCCESS")
         self.passed("L2")
