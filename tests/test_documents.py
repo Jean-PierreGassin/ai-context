@@ -3,7 +3,7 @@ import re
 from support import TOOLS
 from test_style import StyleCase
 
-README = f"# Thing\n\n{'[a](b) ' * 60}\nIt sends bills to a bank.\n\n## Install\n\nRun.\n"
+README = f"# Thing\n\n{'[a](b) ' * 60}\nIt sends bills to a bank.\n\n## Install\n\n```sh\n# go\n```\n"
 
 
 class DocumentRulesTest(StyleCase):
@@ -27,10 +27,10 @@ class DocumentRulesTest(StyleCase):
 
     def test_prose(self) -> None:
         self.check(
-            ("a.md", "It runs \u2014 fast.\n", "1 em dash"),
-            ("a.md", "A robust tool.\n", "1 sales word"),
-            ("a.md", "## \U0001f525 Highlights\n", "1 emoji"),
-            ("a.md", "I've updated the guide.\n", "1 chat reply"),
+            ("a.md", "It \u2014 runs.\n", "1 em dash"),
+            ("a.md", "A robust x.\n", "1 sales word"),
+            ("a.md", "## \u26a0\ufe0f Highlights\n", "1 emoji"),
+            ("a.md", "I've updated it.\n", "1 chat reply"),
             ("a.md", "The game changes `robust`.\n\n```sh\n\u2014\n```\n", None),
         )
 
@@ -41,5 +41,5 @@ class DocumentRulesTest(StyleCase):
             ("README.md", README, "1 README without a li"),
             ("README.md", README[len("# Thing") :], "1 README without a title"),
             ("README.md", README.replace("sends bills", ""), "1 README without a sent"),
-            ("README.md", README.replace("Install", "Files"), "1 README without a sec"),
+            ("README.md", README.replace("Install", "Runtime"), "1 README without a sec"),
         )
