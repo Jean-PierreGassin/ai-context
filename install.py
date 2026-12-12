@@ -92,7 +92,7 @@ def undo_old_installer(home, documents):
                 group["hooks"] = [hook for hook in group["hooks"] if ".agents/hooks/" not in hook.get("command", "")]
             unmerge(hooks, {event: [group for group in groups if not group["hooks"]]}, {})
     files = {*owned["owned_skill_paths"], *owned["installed_file_hashes"], str(record.relative_to(home))}
-    ours = {SETTINGS: {"permissions": owned["owned_permissions"]}}
+    ours = {SETTINGS: {"permissions": owned.get("owned_permissions", {})}}
     return {"files": sorted(files - {".claude/statusline.sh"}), "ours": ours, "before": {}}
 
 
