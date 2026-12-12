@@ -1,0 +1,76 @@
+import fnmatch
+import os
+import pathlib
+import re
+import shlex
+import subprocess
+
+import style
+from changes import added_lines, git, last_commit, repository, root_of, setting, try_git, untracked_lines
+
+Added = tuple[str, list[str]]
+
+
+def files_taken(repo: str, arguments: list[str], added: list[Added]) -> list[str]:
+    root = root_of(repo)
+
+    if not root:
+        return []
+
+    stages_all = any(re.fullmatch(r"-[a-zA-Z]*a[a-zA-Z]*|--all", word) for word in arguments)
+    named = [word for word in arguments if not word.startswith("-") and os.path.exists(os.path.join(repo, word))]
+    listed = git(root, "diff", "--name-only", "--cached", last_commit(root)).splitlines()
+    listed += git(root, "diff", "--name-only", last_commit(root)).splitlines() if stages_all else []
+    dry_runs = [try_git(folder, "add", "--dry-run", *paths) for folder, paths in [*added, (repo, named)] if paths]
+    listed += [name for dry_run in dry_runs for name in re.findall(r"^add '(.+)'$", dry_run, re.MULTILINE)]
+
+    return [path for path in dict.fromkeys(listed) if pathlib.Path(root, path).is_file()]
+
+
+def configured(phase: str, repo: str, files: list[str]) -> list[tuple[str, list[str]]]:
+    name = repository(repo)
+    matches = []
+
+    for line in setting("commit"):
+        line_phase, repository_glob, path_glob, command = line.split(maxsplit=3)
+        paths = [path for path in files if fnmatch.fnmatch(path, path_glob)]
+
+        if line_phase == phase and paths and fnmatch.fnmatch(name, repository_glob.lower()):
+            matches.append((command, paths))
+
+    return matches
+
+
+def run(command: str, root: str, files: list[str]) -> str:
+    filled = command.replace("$FILES", shlex.join(files))
+    result = subprocess.run(filled, shell=True, cwd=root, capture_output=True, text=True, check=False)
+
+    return "" if result.returncode == 0 else f"{command}\n{(result.stdout + result.stderr).strip()}"
+
+
+def format_files(root: str, files: list[str]) -> list[str]:
+    unstaged, staged = (set(git(root, "diff", "--name-only", *how).splitlines()) for how in ([], ["--cached"]))
+
+    failures = []
+
+    for command, paths in configured("format", root, [file for file in files if not {file} & unstaged & staged]):
+        failures.append(run(command, root, paths))
+        ready = [path for path in paths if path in staged]
+        git(root, "add", "--", *ready) if ready else None
+
+    return failures
+
+
+def refusal(repo: str, files: list[str]) -> str:
+    root = root_of(repo)
+
+    if not files or try_git(root, "rev-parse", "-q", "--verify", "MERGE_HEAD"):
+        return ""
+
+    found = format_files(root, files)
+    found += [run(command, root, paths) for command, paths in configured("lint", root, files)]
+    lines = added_lines(root, last_commit(root)) | untracked_lines(root)
+    found += style.open_findings(root, {path: lines[path] for path in files if path in lines})
+    keep = "Fix each, or keep one by adding `<id> <reason>` to the file `git rev-parse --git-path agents-kept` names."
+
+    return "\n".join([keep, *filter(None, found)]) if any(found) else ""

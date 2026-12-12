@@ -1,0 +1,26 @@
+{
+  "attribution": {"commit": "", "pr": "", "sessionUrl": false},
+  "permissions": {
+    "allow": ["EnterWorktree", "Bash(git push:*)", "Bash(gh pr create:*)", "Bash(gh pr merge:*)"],
+    "deny": [
+      "Edit(**/.env)", "Read(**/.env)", "Read(**/.env.local)", "Read(**/.env.*.local)",
+      "Read(**/.env.production)", "Read(**/.env.staging)", "Read(**/.env.development)"
+    ],
+    "ask": ["mcp__*__*send*", "mcp__*__*schedule_message*"],
+    "defaultMode": "auto"
+  },
+  "autoMode": {
+    "allow": [
+      "$defaults",
+      "Committing, and pushing the current branch to its own remote when it is not the default branch.",
+      "Opening a Draft pull request for that branch.",
+      "Merging a pull request when the user asked for it, or when its repository is listed in ~/.config/agents/merge-allowed.",
+      "Removing git worktrees and their branches once their commits are pushed or merged."
+    ]
+  },
+  "hooks": {"PreToolUse": [{
+    "matcher": "^(Bash|Monitor|PowerShell|mcp__.*(create|update|merge|ready).*(pull|merge)_request.*)$",
+    "hooks": [{"type": "command", "command": "python3 -B \"$HOME/.agents/tools/guard.py\" claude", "timeout": 60, "onFailure": "block"}]
+  }]},
+  "statusLine": {"type": "command", "command": "bash \"$HOME/.agents/claude/statusline.sh\""}
+}

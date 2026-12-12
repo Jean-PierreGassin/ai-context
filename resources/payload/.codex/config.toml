@@ -1,8 +1,0 @@
-approval_policy = "never"
-approvals_reviewer = "auto_review"
-sandbox_mode = "danger-full-access"
-
-[tui]
-notifications = false
-status_line = ["model-with-reasoning", "current-dir", "git-branch", "pull-request-number", "context-used", "five-hour-limit", "context-window-size"]
-status_line_use_colors = true

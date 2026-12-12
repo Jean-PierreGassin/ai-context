@@ -1,0 +1,27 @@
+[files]
+"home/AGENTS.md" = { lines = 60, bytes = 5000 }
+"home/skills/*/SKILL.md" = { lines = 60, bytes = 5000 }
+"home/tools/*.md" = { lines = 60, bytes = 5000 }
+"home/tools/style_rules/*.py" = { lines = 150, bytes = 7500 }
+"home/tools/*.py" = { lines = 150, bytes = 7000 }
+"home/claude/*" = { lines = 170, bytes = 7500 }
+"home/codex/*" = { lines = 60, bytes = 2000 }
+"install.py" = { lines = 155, bytes = 7400 }
+"bloat.py" = { lines = 80, bytes = 3500 }
+"tests/*" = { lines = 205, bytes = 9300 }
+"README.md" = { lines = 90, bytes = 5000 }
+"limits.toml" = { lines = 40, bytes = 1500 }
+"ruff.toml" = { lines = 5, bytes = 200 }
+"LICENSE.md" = { lines = 30, bytes = 1500 }
+".gitignore" = { lines = 30, bytes = 800 }
+".githooks/*" = { lines = 10, bytes = 500 }
+".github/workflows/*" = { lines = 30, bytes = 1000 }
+
+[counts]
+"home/skills/*/SKILL.md" = 11
+"home/tools/*.py" = 32
+"hooks" = 4
+
+[totals]
+"home/*" = { lines = 3116, bytes = 133258 }
+"tests/*" = { lines = 1220, bytes = 58000 }

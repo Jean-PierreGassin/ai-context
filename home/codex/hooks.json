@@ -1,0 +1,4 @@
+{"hooks": {"PreToolUse": [{
+  "matcher": "^(Bash|mcp__.*(create|update|merge|ready).*(pull|merge)_request.*)$",
+  "hooks": [{"type": "command", "command": "python3 -B \"$HOME/.agents/tools/guard.py\" codex", "timeout": 60}]
+}]}}

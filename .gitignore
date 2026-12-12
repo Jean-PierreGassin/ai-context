@@ -1,27 +1,5 @@
-#############
-# Editor/OS #
-#############
 .DS_Store
-/.idea/
-
-########################
-# Third Party/Packages #
-########################
-/vendor/
-/composer.lock
-
-###############
-# Build/Cache #
-###############
-/.phpunit.cache/
-**/__pycache__/
-/.tmp-*/
-
-#######################
-# Local Configuration #
-#######################
-/Taskfile.yml
+__pycache__/
 /.agents/
 /.claude/
 /.codex/
-/docs/agent-work/

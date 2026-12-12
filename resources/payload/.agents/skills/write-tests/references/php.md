@@ -1,4 +1,0 @@
-- Data provider or dataset with descriptive row keys when cases differ only by input and outcome.
-- Assert the specific exception class.
-- Fix environment issues rather than skipping; any skip carries a reason.
-- At an external boundary, use a fake that records what happened.
