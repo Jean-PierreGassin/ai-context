@@ -43,6 +43,7 @@ To update: `git -C "$HOME/.local/share/ai-context" pull --ff-only && ai-context 
 | `block-sed-in-place` | Refuses `sed -i`; use Edit or Write |
 | `block-shell-edits` | Refuses file writes through a heredoc or an interpreter one-liner (`python3 -`, `node -e`, `perl -i`); use Edit or Write |
 | `broad-delete` | Refuses recursive deletes of globs, variables or shared folders |
+| `change-proof` | Records, per commit, that a Claude session ran the change, took a screenshot of it or had `code-reviewer` pass it |
 | `explain-tool-errors` | Explains BSD flags given to GNU tools |
 | `keep-cwd` | Refuses removing the folder the session runs in |
 | `merge-gate` | Denies merges in headless runs |

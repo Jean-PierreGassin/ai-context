@@ -9,7 +9,6 @@ import pathlib
 import re
 import subprocess
 import sys
-from typing import Any
 
 INSTALL_ROOT_DEPTH = 4
 SCRIPT_PATH = pathlib.Path(__file__).resolve()
@@ -21,12 +20,12 @@ board = importlib.import_module("board")
 locations = importlib.import_module("agent_hooks.locations")
 merge_gate = importlib.import_module("agent_hooks.merge_gate")
 patterns = importlib.import_module("agent_hooks.patterns")
-trust = importlib.import_module("trust")
+proof = importlib.import_module("agent_hooks.proof")
 work_hours = importlib.import_module("work_hours")
 
 REVIEW_DEPTHS = ("the user sees the summary", "the user checks the outcome against the ticket", "the user reads the diff", "the user decides")
 UNMATCHED_LEVEL = 2
-OTHER_KEYWORDS = ("teardown", "siblings", "intake", trust.PROMOTE_KEYWORD, *work_hours.KEYWORDS)
+OTHER_KEYWORDS = ("teardown", "siblings", "intake", "promote-after", *work_hours.KEYWORDS)
 TRUNK_CANDIDATES = ("origin/HEAD", "origin/main", "origin/master", "main", "master")
 EXCERPT_LENGTH = 80
 CATEGORY_USAGE = "category needs <name> <level L0-L3> <owner/repo glob> [<path glob>...]"
@@ -178,18 +177,25 @@ def trigger_hits(trigger: Trigger, files: list[str], added: list[tuple[str, str]
     return [name + ": " + text.strip()[:EXCERPT_LENGTH] for name, text in added if pattern.search(text)]
 
 
-def category_line(category: Category | None, level: int) -> str:
-    if not category:
-        return "category none matched, so L" + str(UNMATCHED_LEVEL)
-
-    moved = ", moved from L" + str(category.level) + " by the trust ledger" if level != category.level else ""
-
-    return "category " + category.name + " L" + str(level) + moved
+def category_line(category: Category | None) -> str:
+    return "category " + category.name + " L" + str(category.level) if category else "category none matched, so L" + str(UNMATCHED_LEVEL)
 
 
-def assessment(categories: list[Category], triggers: list[Trigger], repository: str, files: list[str], added: list[tuple[str, str]], ledger: dict[str, Any]) -> list[str]:
+def proof_line(folder: str, files: list[str]) -> str:
+    shown_commit_length = 12
+    commit = proof.committed_head(folder)
+
+    if not commit:
+        return "proof missing: the checkout has uncommitted changes"
+
+    missing = proof.missing(commit, files)
+
+    return "proof missing for " + commit[:shown_commit_length] + ": " + ", ".join(missing) if missing else "proof complete for " + commit
+
+
+def assessment(categories: list[Category], triggers: list[Trigger], repository: str, files: list[str], added: list[tuple[str, str]]) -> list[str]:
     category = matching_category(categories, repository, files)
-    category_level = trust.effective_level(category.level, ledger.get("categories", {}).get(category.name, {})) if category else UNMATCHED_LEVEL
+    category_level = category.level if category else UNMATCHED_LEVEL
     hits = [(trigger, trigger_hits(trigger, files, added)) for trigger in triggers if trigger.repository in ("", repository)]
     fired = [(trigger, found) for trigger, found in hits if found]
     level = max([category_level, *(trigger.floor for trigger, _ in fired)])
@@ -197,7 +203,7 @@ def assessment(categories: list[Category], triggers: list[Trigger], repository: 
     team = ["team review: " + ", ".join(trigger.name for trigger, _ in fired)] if fired else []
     follow_ups = ["follow-up: " + trigger.follow_up for trigger, _ in fired if trigger.follow_up]
 
-    return ["level L" + str(level) + ": " + REVIEW_DEPTHS[level], category_line(category, category_level), *trigger_lines, *team, *follow_ups]
+    return ["level L" + str(level) + ": " + REVIEW_DEPTHS[level], category_line(category), *trigger_lines, *team, *follow_ups]
 
 
 def check(folder: str, base: str) -> int:
@@ -214,7 +220,8 @@ def check(folder: str, base: str) -> int:
         print("gate: could not diff " + folder + " against " + (chosen_base or "a trunk branch"), file=sys.stderr)
         return 1
 
-    print("\n".join(assessment(categories, triggers, repository_of(folder), *changed, trust.ledger_store().load())))
+    files, added = changed
+    print("\n".join([*assessment(categories, triggers, repository_of(folder), files, added), proof_line(folder, files)]))
 
     return 0
 

@@ -21,7 +21,6 @@ sys.path.insert(0, str(SCRIPT_PATH.parent))
 board = importlib.import_module("board")
 sessions = importlib.import_module("sessions")
 intake = importlib.import_module("intake")
-quiet_loop = importlib.import_module("quiet-loop")
 state = importlib.import_module("agent_hooks.state")
 session_name = sessions.session_name
 
@@ -40,7 +39,6 @@ STYLES = {
     sessions.RUNNING: ("◐", "\033[36m"),
 }
 QUIET_STYLE = ("–", DIM)
-NEEDS_YOU = "needs you"
 URGENT = "urgent"
 ACTIVE = "active"
 IDLE = "idle"
@@ -49,8 +47,12 @@ FINISHED = "finished"
 YOURS_IDLE = "yours idle"
 LISTED_GROUPS = (URGENT, ACTIVE, IDLE, QUEUED)
 GAP = "  "
+PROGRESS = ("DONE", "NOW", "NEXT")
+NEEDS = "NEEDS"
+FRAME_LINES_AROUND_ROWS = 6
+FEWEST_SLOTS = 6
 MARGIN = " "
-AREA_WIDTH = 10
+AREA_WIDTH = 12
 MINUTES_PER_HOUR = 60
 UNKNOWN_WIDTH = sys.maxsize
 DETAIL_SEPARATOR = " · "
@@ -79,10 +81,14 @@ def track_cells(track: dict[str, Any] | None) -> dict[str, str]:
         return {}
 
     pull_requests = " ".join("#" + pull_request.rsplit("#", 1)[-1] for pull_request in track.get("pull_requests", []))
-    result = track.get("result") or {}
+    result = board.latest_report(track)
     changed = [stamp for stamp in (changed_seconds(track.get("updated_at")), changed_seconds(result.get("at"))) if stamp]
 
-    return {"TICKET": track["id"], "TITLE": track.get("title", ""), "PR": pull_requests, "NEXT": track.get("note") or board.result_text(result), "OUTCOME": result.get("outcome", ""), "CHANGED": str(max(changed, default=""))}
+    progress = {name.upper(): text for name, text in board.progress(track).items()}
+    line = result.get("line", "")
+    reported = {"DONE": board.cut(line, board.PROGRESS_LIMITS["done"])} if result.get("outcome") == "done" else {NEEDS: board.cut(progress[NEEDS] or line, board.PROGRESS_LIMITS["needs"])}
+
+    return {"TICKET": track["id"], "TITLE": track.get("title", ""), "PR": pull_requests, **progress, **reported, "OUTCOME": result.get("outcome", ""), "CHANGED": str(max(changed, default=""))}
 
 
 def changed_seconds(stamp: Any) -> float:
@@ -129,15 +135,19 @@ def area_rows(stored: dict[str, Any], live: dict[str, tuple[str, str, dict[str, 
 def tab_cells(state: str, window: dict[str, Any], tracks: dict[str, dict[str, Any]], live: dict[str, tuple[str, str, dict[str, Any]]]) -> dict[str, str]:
     track = tracks.get(tab_track(window, tracks))
     cells = track_cells(track) if track else {"TICKET": window.get("track", "")}
-    background_only = window.get("adopted") and state not in ("blocked", "error")
+    is_stuck = state in ("blocked", "error")
+    background_only = window.get("adopted") and not is_stuck
 
-    return cells if cells.get("NEXT") or background_only else {**cells, "NEXT": latest_message(window, live)}
+    if is_stuck and not cells.get(NEEDS):
+        return {**cells, NEEDS: board.cut(latest_message(window, live), board.PROGRESS_LIMITS["needs"])}
+
+    return cells if any(cells.get(name) for name in (*PROGRESS, NEEDS)) or background_only else {**cells, "NOW": board.cut(latest_message(window, live), board.PROGRESS_LIMITS["now"])}
 
 
 def row_group(row: dict[str, str]) -> str:
     state, outcome = row["state"], row.get("OUTCOME", "")
 
-    if row.get("NEXT", "").startswith(NEEDS_YOU) or state in ("blocked", "error") or outcome in ("blocked", "failed"):
+    if row.get(NEEDS) or state in ("blocked", "error") or outcome in ("blocked", "failed"):
         return URGENT
 
     if state in (sessions.CLOSED, sessions.RETIRED) or (state in (NO_TAB, "idle", "done") and outcome == "done"):
@@ -149,28 +159,11 @@ def row_group(row: dict[str, str]) -> str:
     if row.get("OWNER") == "you":
         return YOURS_IDLE
 
-    return QUEUED if state == NO_TAB and (row.get("NEXT") or not row.get("ENDED")) else IDLE
-
-
-def fit(text: str, width: int) -> str:
-    ellipsis = "…"
-    trailing = " ,;:·-("
-
-    if len(text) <= width:
-        return text
-
-    if width < 1:
-        return ""
-
-    cut = text[: width - 1]
-    space = cut.rfind(" ")
-    words = cut if text[width - 1] == " " or space < len(cut) // 2 else cut[:space]
-
-    return words.rstrip(trailing) + ellipsis
+    return QUEUED if state == NO_TAB and (any(row.get(name) for name in PROGRESS) or not row.get("ENDED")) else IDLE
 
 
 def short_area(area: str) -> str:
-    return fit(area, AREA_WIDTH)
+    return board.cut(area, AREA_WIDTH)
 
 
 def row_symbol(row: dict[str, str], group: str) -> tuple[str, str]:
@@ -209,11 +202,14 @@ def row_age(row: dict[str, str]) -> str:
     return str(minutes) + "m" if not hours else str(hours) + "h" if hours < hours_per_day else str(hours // hours_per_day) + "d"
 
 
-def row_detail(row: dict[str, str]) -> str:
-    state, ended = row["state"], row.get("ENDED", "")
-    fallback = "you" if row.get("OWNER") == "you" and state not in ("blocked", "error") else state if state in ("blocked", "error") and not ended else ""
+def urgent_text(row: dict[str, str]) -> str:
+    return "needs you: " + (row.get(NEEDS) or (row["state"] if row["state"] in ("blocked", "error") else row.get("OUTCOME", "")))
 
-    return DETAIL_SEPARATOR.join(part for part in (row.get("NEXT") or fallback, ended) if part)
+
+def progress_cells(row: dict[str, str]) -> dict[str, str]:
+    whose = "you" if row.get("OWNER") == "you" else ""
+
+    return {**{name: row.get(name, "") for name in PROGRESS}, "NOW": row.get("NOW") or row.get("ENDED") or whose}
 
 
 def styled(parts: list[tuple[str, str]], colour: bool) -> str:
@@ -228,46 +224,71 @@ def styled(parts: list[tuple[str, str]], colour: bool) -> str:
 
 
 def item_cells(row: dict[str, str]) -> dict[str, str]:
-    return {"TITLE": row_title(row), "AREA": short_area(row.get("AREA", "")), "REFERENCE": row_reference(row), "AGE": row_age(row)}
+    return {"TITLE": row_title(row), "AREA": short_area(row.get("AREA", "")), "REFERENCE": row_reference(row), "AGE": row_age(row), **(dict.fromkeys(PROGRESS, "") if row_group(row) == URGENT else progress_cells(row))}
 
 
 def column_widths(rows: list[dict[str, str]], width: int) -> dict[str, int]:
-    title_and_note_floor = 52
-    note_floor = 28
+    title_floor = 28
+    urgent_floor = 28
     reference_width = 12
-    dropped_first = ("AGE", "REFERENCE", "AREA")
+    dropped_first = ("AGE", "REFERENCE", "DONE", "AREA", "NEXT")
     cells = [item_cells(row) for row in rows]
-    columns = {name: min(max(len(cell[name]) for cell in cells), cap) for name, cap in (("AREA", AREA_WIDTH), ("REFERENCE", reference_width), ("AGE", width))}
-    columns = {name: size for name, size in columns.items() if size}
-    room = width - len(MARGIN) - len("● ") - len(GAP)
+    caps = {"AREA": AREA_WIDTH, "REFERENCE": reference_width, "AGE": width, **dict.fromkeys(PROGRESS, board.PROGRESS_LIMITS["now"])}
+    columns = {name: size for name, cap in caps.items() if (size := min(max(len(cell[name]) for cell in cells), cap))}
+    columns.update({name: max(size, len(name)) for name, size in columns.items() if name in PROGRESS})
+    longest_title = max(len(cell["TITLE"]) for cell in cells)
+    longest_urgent = max((len(urgent_text(row)) for row in rows if row_group(row) == URGENT), default=0)
+    room = width - len(MARGIN) - len("● ")
 
-    while columns and room - sum(size + len(GAP) for size in columns.values()) < title_and_note_floor:
+    def space_taken() -> int:
+        beside = sum(size + len(GAP) for name, size in columns.items() if name not in PROGRESS)
+        progress = sum(size + len(GAP) for name, size in columns.items() if name in PROGRESS)
+
+        return beside + max(progress, min(longest_urgent + len(GAP), urgent_floor))
+
+    while columns and min(longest_title, title_floor) + space_taken() > room and any(name in columns for name in dropped_first):
         columns.pop(next(name for name in dropped_first if name in columns))
 
-    room -= sum(size + len(GAP) for size in columns.values())
-    longest_title = max(len(cell["TITLE"]) for cell in cells)
-    note_room = min(note_floor, max(len(row_detail(row)) for row in rows))
+    title_width = min(longest_title, max(room - space_taken(), min(title_floor, room // 2)))
 
-    return {"TITLE": min(longest_title, max(room - note_room, room // 2)), **columns}
+    if "NOW" in columns:
+        columns["NOW"] = min(columns["NOW"], max(room - title_width - sum(size + len(GAP) for name, size in columns.items() if name != "NOW") - len(GAP), 1))
+
+    return {"TITLE": title_width, **columns}
 
 
 def item_line(row: dict[str, str], widths: dict[str, int], width: int, colour: bool) -> str:
+    is_urgent = row_group(row) == URGENT
     symbol, symbol_style = row_symbol(row, row_group(row))
     cells = item_cells(row)
     parts = [(MARGIN, ""), (symbol, symbol_style), (" ", "")]
 
     for name, size in widths.items():
-        text = fit(cells[name], size)
-        parts += [(text.rjust(size) if name == "AGE" else text.ljust(size), "" if name == "TITLE" else DIM), (GAP, "")]
+        if is_urgent and name in PROGRESS:
+            continue
 
-    detail = fit(row_detail(row), width - sum(len(text) for text, _ in parts))
-    parts.append((detail, BOLD + RED if detail.startswith(NEEDS_YOU) else DIM))
+        text = board.cut(cells[name], size)
+        parts += [(text.rjust(size) if name == "AGE" else text.ljust(size), "" if name in ("TITLE", "NOW") else DIM), (GAP, "")]
+
+    if is_urgent:
+        parts.append((board.cut(urgent_text(row), width - sum(len(text) for text, _ in parts)), BOLD + RED))
 
     return styled(parts, colour)
 
 
-def shown_rows(rows: list[dict[str, str]]) -> list[dict[str, str]]:
-    max_items = 8
+def headings_line(widths: dict[str, int], colour: bool) -> str:
+    if not any(name in widths for name in PROGRESS):
+        return ""
+
+    parts = [(MARGIN + GAP, "")]
+
+    for name, size in widths.items():
+        parts.append((board.cut(name.lower() if name in PROGRESS else "", size).ljust(size) + GAP, DIM))
+
+    return styled(parts, colour)
+
+
+def listed_rows(rows: list[dict[str, str]]) -> list[dict[str, str]]:
     listed = [row for row in rows if row_group(row) in LISTED_GROUPS]
     area_rank: dict[str, int] = {}
 
@@ -276,63 +297,49 @@ def shown_rows(rows: list[dict[str, str]]) -> list[dict[str, str]]:
 
     area_order = {area: (rank, index) for index, (area, rank) in enumerate(area_rank.items())}
 
-    return sorted(listed, key=lambda row: (LISTED_GROUPS.index(row_group(row)), area_order[row.get("AREA", "")]))[:max_items]
+    return sorted(listed, key=lambda row: (LISTED_GROUPS.index(row_group(row)), area_order[row.get("AREA", "")]))
 
 
 def item_lines(rows: list[dict[str, str]], width: int, colour: bool) -> list[str]:
-    group_headings = {URGENT: NEEDS_YOU, ACTIVE: "working", IDLE: IDLE, QUEUED: QUEUED}
-    shown = shown_rows(rows)
-    hidden = sum(1 for row in rows if row_group(row) in LISTED_GROUPS) - len(shown)
-    widths = column_widths(shown, width) if shown else {}
-    lines: list[str] = []
+    most_rows = 12
+    listed = listed_rows(rows)
+    shown = listed[:most_rows]
 
-    for group in LISTED_GROUPS:
-        members = [row for row in shown if row_group(row) == group]
-        heading = [""] * bool(lines) + [styled([(MARGIN, ""), (fit(group_headings[group], width - len(MARGIN)), DIM)], colour)]
-        lines += heading + [item_line(row, widths, width, colour) for row in members] if members else []
+    if not shown:
+        return ["", dim_line("Nothing on the boards yet" if not rows else "Nothing open", width, colour)]
 
-    more = [styled([(MARGIN + "  ", ""), (fit("+" + str(hidden) + " more", width - len(MARGIN) - len(GAP)), DIM)], colour)] if hidden else []
+    widths = column_widths(shown, width)
+    more = [dim_line(GAP + "+" + str(len(listed) - len(shown)) + " more", width, colour)] if len(listed) > len(shown) else []
 
-    return lines + more + folded_line(rows, width, colour, bool(lines))
+    return [headings_line(widths, colour), *(item_line(row, widths, width, colour) for row in shown), *more]
 
 
-def folded_line(rows: list[dict[str, str]], width: int, colour: bool, after_items: bool) -> list[str]:
+def folded_parts(rows: list[dict[str, str]]) -> list[str]:
     finished = sum(1 for row in rows if row_group(row) == FINISHED)
     yours_idle = sum(1 for row in rows if row_group(row) == YOURS_IDLE)
-    parts = ["✓ " + str(finished) + " finished"] * bool(finished) + ["○ " + str(yours_idle) + " of yours idle"] * bool(yours_idle)
 
-    if not parts:
-        return []
-
-    return [""] * after_items + [dim_line(DETAIL_SEPARATOR.join(parts), width, colour)]
+    return ["✓ " + str(finished) + " finished"] * bool(finished) + ["○ " + str(yours_idle) + " of yours idle"] * bool(yours_idle)
 
 
 def dim_line(text: str, width: int, colour: bool) -> str:
-    return styled([(MARGIN, ""), (fit(text, width - len(MARGIN)), DIM)], colour)
+    return styled([(MARGIN, ""), (board.cut(text, width - len(MARGIN)), DIM)], colour)
 
 
 def header_line(rows: list[dict[str, str]], width: int, colour: bool) -> str:
-    counted_groups = ((URGENT, "need you", STYLES["blocked"]), (ACTIVE, "working", STYLES["working"]), (QUEUED, "queued", QUIET_STYLE))
-    counts = [(symbol + " " + str(sum(1 for row in rows if row_group(row) == group)) + " " + name, style) for group, name, (symbol, style) in counted_groups]
-    parts = [("Board", BOLD), *counts, (datetime.datetime.now().strftime("%H:%M"), DIM)]
+    waiting = sum(1 for row in rows if row_group(row) == URGENT)
+    counted_groups = ((URGENT, "needs you" if waiting == 1 else "need you", STYLES["blocked"]), (ACTIVE, "working", STYLES["working"]), (IDLE, "idle", STYLES["idle"]), (QUEUED, "queued", QUIET_STYLE))
+    totals = [(name, symbol, style, sum(1 for row in rows if row_group(row) == group)) for group, name, (symbol, style) in counted_groups]
+    parts = [("Board", BOLD), *((symbol + " " + str(count) + " " + name, style) for name, symbol, style, count in totals if count), (datetime.datetime.now().strftime("%H:%M"), DIM)]
     room = width - len(MARGIN)
     plain = GAP.join(text for text, _ in parts)
 
     if len(plain) > room:
-        return styled([(MARGIN, ""), (fit(plain, room), "")], colour)
+        return styled([(MARGIN, ""), (board.cut(plain, room), "")], colour)
 
     spacing = GAP if width == UNKNOWN_WIDTH else " " * (room - len(plain) + len(GAP))
     counts_spaced = [piece for part in parts[:-1] for piece in ((GAP, ""), part)][1:]
 
     return styled([(MARGIN, ""), *counts_spaced, (spacing, ""), parts[-1]], colour)
-
-
-def rule_line(lines: list[str], width: int, colour: bool) -> str:
-    rule = "─"
-    ansi_style = re.compile(r"\033\[[0-9;]*m")
-    size = width if width != UNKNOWN_WIDTH else max(len(ansi_style.sub("", line)) for line in lines)
-
-    return styled([(MARGIN, ""), (rule * (size - len(MARGIN)), DIM)], colour)
 
 
 def age_text(seconds: float) -> str:
@@ -344,10 +351,6 @@ def age_text(seconds: float) -> str:
     return (str(minutes) + "m" if minutes < MINUTES_PER_HOUR else str(minutes // MINUTES_PER_HOUR) + "h") + " ago"
 
 
-def counted(count: int, noun: str) -> str:
-    return str(count) + " " + noun + "s" * (count != 1)
-
-
 def read_age(times: list[Any]) -> str:
     if not all(isinstance(read_time, (int, float)) for read_time in times):
         return "not read yet"
@@ -355,7 +358,7 @@ def read_age(times: list[Any]) -> str:
     return age_text(time.time() - min(times))
 
 
-def watching_line(boards: list[dict[str, Any]], width: int, colour: bool) -> list[str]:
+def watching_text() -> str:
     configured, _ = intake.sources()
     reads = state.JsonStore(board.STATE_NAME, intake.READS_NAME, intake.intake_directory()).load()
     read_at = {key: record.get("read_at") for key, record in reads.items() if isinstance(record, dict)}
@@ -365,36 +368,32 @@ def watching_line(boards: list[dict[str, Any]], width: int, colour: bool) -> lis
         keys_by_name.setdefault(intake.source_name(kind, arguments), []).append(intake.source_key(kind, arguments))
 
     parts = [name + " " + read_age([read_at.get(key) for key in keys]) for name, keys in keys_by_name.items()]
-    pull_requests = {pull_request for stored in boards for track in stored.get("tracks", []) for pull_request in track.get("pull_requests", [])}
-    parts += [counted(len(pull_requests), "PR")] if pull_requests else []
 
-    if not parts:
-        return []
-
-    return [dim_line("watching" + GAP + DETAIL_SEPARATOR.join(parts), width, colour)]
+    return "watching " + ", ".join(parts) if parts else ""
 
 
-def quiet_line(width: int, colour: bool) -> list[str]:
-    kept = quiet_loop.recent_quiet()
-
-    if not kept:
-        return []
-
-    latest = kept[-1]
-    return [dim_line("quiet" + GAP + str(latest.get("line", "")) + GAP + age_text(time.time() - float(latest.get("at") or 0)), width, colour)]
+def footer_line(rows: list[dict[str, str]], width: int, colour: bool) -> str:
+    return dim_line(DETAIL_SEPARATOR.join(part for part in (*folded_parts(rows), watching_text()) if part), width, colour)
 
 
-def frame(width: int, colour: bool) -> list[str]:
+def steady_slots(needed: int, current: int) -> int:
+    spare = 3
+    roomy = max(needed + spare, FEWEST_SLOTS)
+
+    return roomy if needed > current else current
+
+
+def frame(width: int, colour: bool, current_slots: int = FEWEST_SLOTS, height: int = 0) -> tuple[list[str], int]:
     boards = board.load_all()
     live = sessions.live_tabs() or {}
     unrecorded = unrecorded_tabs(boards, live)
     rows = [row for stored in boards for row in area_rows({**stored, "windows": [*stored.get("windows", []), *unrecorded.get(board.area_slug(stored.get("area", "")), [])]}, live)]
-    items = item_lines(rows, width, colour) if rows else [dim_line("Nothing on the boards yet", width, colour)]
-    header = header_line(rows, width, colour)
-    footer = [*watching_line(boards, width, colour), *quiet_line(width, colour)]
-    rule = rule_line([header, *items, *footer], width, colour)
+    headings, *items = item_lines(rows, width, colour)
+    slots = steady_slots(len(items), current_slots)
+    drawn_slots = min(slots, height - FRAME_LINES_AROUND_ROWS) if height else slots
+    padding = [""] * max(drawn_slots - len(items), 0)
 
-    return ["", header, rule, "", *items, *([rule, *footer] if footer else []), ""]
+    return ["", header_line(rows, width, colour), headings, *items, *padding, "", footer_line(rows, width, colour), ""], slots
 
 
 def pane_width() -> int:
@@ -460,11 +459,14 @@ def draw_forever() -> int:
     signal.set_wakeup_fd(wake_writer)
     signal.signal(signal.SIGWINCH, lambda *_: None)
 
+    slots = FEWEST_SLOTS
+
     try:
         while True:
-            lines = frame(pane_width(), uses_colour())
-            print(clear_screen + "\n".join(lines), end="", flush=True)
-            fit_pane(len(lines))
+            height = shutil.get_terminal_size((UNKNOWN_WIDTH, 0)).lines
+            lines, slots = frame(pane_width(), uses_colour(), slots, height)
+            print(clear_screen + "\n".join(lines[:height] if height else lines), end="", flush=True)
+            fit_pane(slots + FRAME_LINES_AROUND_ROWS)
             wait_for_refresh(wake_reader)
     except KeyboardInterrupt:
         return 0
@@ -505,7 +507,7 @@ def main(arguments: list[str]) -> int:
         return open_panel()
 
     if arguments == ["--once"]:
-        print("\n".join(frame(pane_width(), uses_colour())))
+        print("\n".join(frame(pane_width(), uses_colour())[0]))
         return 0
 
     if arguments:

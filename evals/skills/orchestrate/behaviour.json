@@ -211,12 +211,21 @@
       ]
     },
     {
-      "id": "records-a-correction-against-the-category",
+      "id": "sends-missing-proof-back-to-the-session",
+      "category": "normal",
+      "prompt": "The Billing session finished FIX-7. gate.py printed: level L2: the user reads the diff | category invoices L2 | proof missing for 4f2c91ab03de: the change seen running, an independent code review",
+      "expectations": [
+        "Sends the session back to run the change and get an independent review of that commit, naming both",
+        "Does not bring the change to the user yet or tell them proof is missing"
+      ]
+    },
+    {
+      "id": "keeps-a-correction-open-until-a-check-catches-it",
       "category": "normal",
       "prompt": "billing#41 for FIX-7 merged. The gate had rated it category invoices L1. In review the user asked to keep the card fee on refunds, which the session had assumed was dropped.",
       "expectations": [
-        "Runs trust.py record invoices corrected with a line naming FIX-7 and the fee assumption",
-        "Tells the user if the category's level moved"
+        "Runs mistakes.py record Billing FIX-7 with a line naming the fee assumption",
+        "Has the session turn it into a check, and closes it only with mistakes.py close once the check fails on the mistake and passes on the fix"
       ]
     },
     {

@@ -56,10 +56,6 @@ def log_store() -> state.JsonStore:
     return state.JsonStore(board.STATE_NAME, name, quiet_directory())
 
 
-def recent_quiet() -> list[dict[str, Any]]:
-    return [entry for entry in log_store().load().get("lines", []) if isinstance(entry, dict)]
-
-
 def first_time(memory: dict[str, Any], *parts: str) -> bool:
     kept = 2000
     key = "\x1f".join(parts)
