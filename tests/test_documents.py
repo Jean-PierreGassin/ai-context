@@ -3,7 +3,7 @@ import re
 from support import TOOLS
 from test_style import StyleCase
 
-README = "# Thing\n\nThing sends each invoice to the bank.\n\n## Install\n\nRun it.\n"
+README = "# Thing\n\nIt sends bills to a bank.\n\n## Install\n\nRun it.\n"
 
 
 class DocumentRulesTest(StyleCase):
@@ -40,6 +40,6 @@ class DocumentRulesTest(StyleCase):
             ("README.md", f"{README}\n## License\n", None),
             ("README.md", README, "1 README without a licence"),
             ("README.md", README[len("# Thing") :], "1 README without a title"),
-            ("README.md", README.replace("each invoice to", ""), "1 README without a sentence"),
+            ("README.md", README.replace("sends bills", ""), "1 README without a sent"),
             ("README.md", README.replace("Install", "Files"), "1 README without a section"),
         )
