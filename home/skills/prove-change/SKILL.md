@@ -31,6 +31,6 @@ Add `-2`, `-3` to the picture names for more than one.
 `python3 ~/.agents/tools/final_check.py <evidence folder>`
 
 - For a stacked branch, add `. <the branch it stacks on>`, here and to `risk.py`, and `--base` to `prove_tests.py`.
-- It belongs to one commit, so a new commit needs a new run.
+- A new commit needs a new run.
 - On a fail, fix every instance of that kind of problem, not only the one named.
 - Report the verdict and anything it was unsure about as they are.

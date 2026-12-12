@@ -1,9 +1,9 @@
 ---
 name: review-code
-description: Review someone else's pull request or branch against its goal and the project's standards. Your own change is judged by prove-change instead.
+description: Review someone else's pull request or branch against its goal and the project's standards. Use when asked to review one. Your own change is judged by prove-change instead.
 ---
 
-1. Check the branch out in its own worktree and install its dependencies.
+1. Check the branch out in its own worktree. Install dependencies only to reproduce a finding, after reading the install scripts.
 2. Read the goal (ticket, description), the diff, the threads already there, and the pull requests it stacks on.
 3. Have one fresh, read-only agent review the diff from the goal and the standards alone, never from the author's reasoning.
 4. Prove each finding yourself: trace it to what a user sees, or reproduce it. Take test and lint results from the pull request's own checks.

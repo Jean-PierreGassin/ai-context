@@ -33,12 +33,9 @@ def missing_data(folder: pathlib.Path) -> list[str]:
 
 
 def missing_pictures(folder: pathlib.Path) -> list[str]:
-    results = [path for path in folder.glob("result*") if path.suffix in PICTURES]
-    missing = [
-        f"{path.name} has no agreed target beside it: add {path.stem.replace('result', 'target', 1)} as a picture or .md."
-        for path in results
-        if not any(folder.glob(path.stem.replace("result", "target", 1) + ".*"))
-    ]
+    results = [path.stem for path in folder.glob("result*") if path.suffix in PICTURES]
+    targets = [stem.replace("result", "target", 1) for stem in results]
+    missing = [f"Add the agreed {name} as a picture or .md." for name in targets if not any(folder.glob(f"{name}.*"))]
 
     return missing if results else ["Something visible changed: add result.png and the agreed target.png or target.md."]
 

@@ -53,7 +53,7 @@ class RulesTest(StyleCase):
             ("a.yml", "a: 1 # b\n", "1 comment"),
             ("a.css", "/* red */\n", "1 comment"),
             ("a.lua", "local a = 1 -- b\n", "1 comment"),
-            ("a.json", '{"a": "// no"}\n', None),
+            ("a.json", '{\n  "a": "// no"\n}\n', None),
         )
 
     def test_scripts(self) -> None:
@@ -92,11 +92,8 @@ class RulesTest(StyleCase):
         self.check(
             ("a.ts", "go(1500);\n", "1 unnamed literal 1500"),
             ("a.py", "a += b * 37\n", "1 unnamed literal 37"),
-            (
-                "a.ts",
-                "go({ a: 45 });\nlet b = 45;\nb = c * 0.35 + 12;\ngo(a, 0.5, b, 255);\ngo(0.0, b, 100, a, 1.0);\n",
-                None,
-            ),
+            ("a.ts", "go({ a: 45 });\nlet b = 45;\nb = c * 0.35 + 12;\n", None),
+            ("a.ts", "go(a, 0.5, b, 255);\ngo(0.0, b, 100, a, 1.0);\n", None),
             ("a.ts", "go(12, 40, 8, 16);\nrows = [\n  [12, 4, 'grass', 9],\n  14, -3,\n];\n", None),
             ("a.ts", "go(a, 3, 37);\n", "1 unnamed literal 3"),
             ("tests/a.ts", "go(1500);\n", None),
@@ -111,11 +108,8 @@ class RulesTest(StyleCase):
             ("a.py", "def a(b):\n    c = 'x'\n    for d in b:\n        run(c)\n", None),
             ("a.py", "def a(b):\n    c = 45\n    d = 'x'\n    if b:\n        d = 'y'\n    return run(c, d)\n", None),
             ("a.ts", "function a(b) {\n  const c = b.up && !b.d;\n  if (c) {\n    run();\n  }\n}\n", "2 variable c"),
-            (
-                "a.ts",
-                "function a(b) {\n  const { c } = b;\n  const d = [];\n  d.add(c);\n  const e = b;\n  go(() => e);\n}\n",
-                None,
-            ),
+            ("a.ts", "function a(b) {\n  const { c } = b;\n  const d = [];\n  d.add(c);\n}\n", None),
+            ("a.ts", "function a(b) {\n  const e = b;\n  go(() => e);\n}\n", None),
             ("a.ts", "function a(b) {\n  const c = b.end;\n  while (b.at < c) {\n    b.go();\n  }\n}\n", None),
             ("a.py", "TOP = 3\nSEEN: list[str] = []\ndef a():\n    SEEN.append(TOP + TOP)\n", None),
             ("a.py", "KNOWN = 3\nTOP = 3\ndef a(\n    b=TOP,\n):\n    return KNOWN\n", None),
@@ -125,26 +119,14 @@ class RulesTest(StyleCase):
     def test_one_fix_leaves_no_finding(self) -> None:
         inline, local = "its value inline where it is used", "a local variable there, its number needs a name"
 
+        python, script = "def a(b):\n    {}return b > {}\n", "function a() {{\n  {}go({});\n}}\n"
+        php = PHP.format("    const int MAX = 4500;\n\n", "go(self::MAX);")
+
         for name, source, advice, fixed in (
-            (
-                "a.py",
-                "MAX = 45\ndef a(b):\n    return b > MAX\n",
-                local,
-                "def a(b):\n    most = 45\n    return b > most\n",
-            ),
-            ("a.py", "NAME = 'x'\ndef a(b):\n    return b + NAME\n", inline, "def a(b):\n    return b + 'x'\n"),
-            (
-                "a.ts",
-                "const MAX = 4500;\nfunction a() {\n  go(MAX);\n}\n",
-                local,
-                "function a() {\n  const most = 4500;\n  go(most);\n}\n",
-            ),
-            (
-                "A.php",
-                PHP.format("    const int MAX = 4500;\n\n", "go(self::MAX);"),
-                local,
-                PHP.format("", "$most = 4500;\n\n        go($most);"),
-            ),
+            ("a.py", "MAX = 45\n" + python.format("", "MAX"), local, python.format("most = 45\n    ", "most")),
+            ("a.py", "NAME = 'x'\n" + python.format("", "NAME"), inline, python.format("", "'x'")),
+            ("a.ts", "const MAX = 45;\n" + script.format("", "MAX"), local, script.format("const a = 45;\n  ", "a")),
+            ("A.php", php, local, PHP.format("", "$most = 4500;\n\n        go($most);")),
         ):
             with self.subTest(source):
                 self.assertIn(f"{advice})", str(self.found(name, source)))

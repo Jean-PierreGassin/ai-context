@@ -26,11 +26,10 @@ class RiskTest(ToolTest):
                 self.commit(files)
                 self.assertTrue(self.tool("risk").stdout.startswith(wanted))
 
-        self.assertIn("follow-up: tell the owner", self.tool("risk").stdout)
+        self.prints("follow-up: tell the owner", "risk")
 
     def test_without_settings_the_user_reads_the_diff(self) -> None:
         self.commit({"app.txt": "two\n"})
-
         self.assertTrue(self.tool("risk").stdout.startswith("L2: "))
 
 
@@ -41,12 +40,12 @@ class RecipeTest(ToolTest):
         self.assertIn("owner-thing.md\n\nNo recipe yet.", missing.stdout)
 
         self.write({"verify/owner-thing.md": "Start: make run\n"}, self.settings)
-        self.assertIn("Start: make run", self.tool("recipe").stdout)
+        self.prints("Start: make run", "recipe")
 
         self.write({"verify/owner-thing.md": "- `Data files:` `totals/*`, `fees/*`\n"}, self.settings)
         self.commit({"totals/a.txt": "1\n"})
         self.write({"goal.md": "x", "run.txt": "x"}, self.folder)
-        self.assertIn("Data changed: add old", self.tool("final_check", str(self.folder)).stdout)
+        self.prints("Data changed: add old", "final_check", str(self.folder))
 
         self.write({"verify/owner-thing.md": "step\n" * 61}, self.settings)
         self.assertEqual(1, self.tool("recipe").returncode)
@@ -56,9 +55,9 @@ class ProveTestsTest(ToolTest):
     def test_passing_without_the_change_proves_nothing(self) -> None:
         self.commit({"app.txt": "two\n", "tests/test_app.sh": "grep -q two app.txt\n", "tests/test_any.sh": "true\n"})
 
-        self.assertIn("proven: the tests fail", self.tool("prove_tests", "sh", "tests/test_app.sh").stdout)
-        self.assertIn("not proven", self.tool("prove_tests", "sh", "tests/test_any.sh").stdout)
-        self.assertIn("fail with the change too", self.tool("prove_tests", "sh", "missing.sh").stdout)
+        self.prints("proven: the tests fail", "prove_tests", "sh", "tests/test_app.sh")
+        self.prints("not proven", "prove_tests", "sh", "tests/test_any.sh")
+        self.prints("fail with the change too", "prove_tests", "sh", "missing.sh")
         self.assertEqual("", self.git("status", "--porcelain"))
 
     def test_no_stale_python_cache_is_used(self) -> None:
@@ -66,7 +65,7 @@ class ProveTestsTest(ToolTest):
         self.git("push", "-q", "origin", "HEAD:main")
         self.commit({"app.py": "A = 2\n"})
         test = (sys.executable, "-c", "import app; assert app.A == 2")
-        self.assertIn("proven: the tests fail", self.tool("prove_tests", *test).stdout)
+        self.prints("proven: the tests fail", "prove_tests", *test)
         subprocess.run(test, cwd=self.repo, check=True)
 
 
@@ -79,15 +78,15 @@ class RemoveWorktreeTest(ToolTest):
 
     def test_it_removes_only_saved_work(self) -> None:
         self.write({"new.txt": "x\n"}, self.tree)
-        self.assertIn("uncommitted", self.tool("remove_worktree", str(self.tree)).stdout)
+        self.prints("uncommitted", "remove_worktree", str(self.tree))
 
         self.git("add", "-A", at=self.tree)
         self.git("commit", "-qm", "x", at=self.tree)
-        self.assertIn("on no remote", self.tool("remove_worktree", str(self.tree)).stdout)
-        self.assertIn("main checkout", self.tool("remove_worktree", str(self.repo)).stdout)
+        self.prints("on no remote", "remove_worktree", str(self.tree))
+        self.prints("main checkout", "remove_worktree", str(self.repo))
 
         self.program("gh", f"echo {self.git('rev-parse', 'HEAD', at=self.tree)}")
-        self.assertIn("removed", self.tool("remove_worktree", str(self.tree)).stdout)
+        self.prints("removed", "remove_worktree", str(self.tree))
         self.assertFalse(self.tree.exists())
         self.assertEqual("", self.git("branch", "--list", "side"))
 
@@ -117,7 +116,6 @@ class WatchPrTest(ToolTest):
 
     def test_without_access_it_says_so(self) -> None:
         self.program("gh", "echo 'not logged in' >&2; exit 4")
-
         self.assertIn("not logged in", self.watch().stderr)
 
 
@@ -133,6 +131,7 @@ class BloatTest(ToolTest):
 
     def test_every_way_past_the_caps_is_caught(self) -> None:
         self.assertEqual("within limits\n", self.tool("bloat").stdout)
+        wider = {"limits.toml": self.limits.replace("lines = 3", "lines = 9")}
 
         for files, wanted in (
             ({"app.txt": "a\n" * 4}, "app.txt: 4 lines, the cap is 3"),
@@ -140,10 +139,10 @@ class BloatTest(ToolTest):
             ({"b.txt": "a\na\n", "c.txt": "a\n"}, "3 of *.txt, the cap is 2"),
             ({"app.txt": "a\na\na\n", "b.txt": "a\na\na\n"}, "total *.txt: 6 lines, the cap is 5"),
             ({"notes.md": "a\n"}, "notes.md: no cap"),
-            ({"limits.toml": self.limits.replace("lines = 3", "lines = 9"), "app.txt": "a\n" * 4}, "app.txt: 4 lines"),
-            ({"limits.toml": self.limits.replace("lines = 3", "lines = 9"), "app.txt": "b\n"}, "of its own"),
+            (wider | {"app.txt": "a\n" * 4}, "app.txt: 4 lines"),
+            (wider | {"app.txt": "b\n"}, "of its own"),
         ):
             with self.subTest(wanted):
                 self.git("reset", "-q", "--hard", "main")
                 self.commit(files)
-                self.assertIn(wanted, self.tool("bloat").stdout)
+                self.prints(wanted, "bloat")

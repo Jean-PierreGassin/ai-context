@@ -4,10 +4,12 @@ description: Write, edit or refactor code. Use for implementation, bug fixes and
 ---
 
 1. Read the code next to the change.
-2. Write the failing check first (`write-tests`, or a command and its expected output) and see it fail for the right reason.
+2. Write the failing check first (`write-tests`, or a command and its expected output) and see it fail for the right reason. For a refactor, the checks that cover it stay green.
 3. Make the smallest change that can ship alone, then loop until the check passes. Never loosen the check.
 4. Commit (`git-commit`).
 5. Finish with `prove-change`.
+
+For a bug, reproduce it and trace the cause first. Fix that, not the place where it shows.
 
 ## Taste
 
@@ -18,11 +20,11 @@ description: Write, edit or refactor code. Use for implementation, bug fixes and
 - No forwarding methods and no moves that change nothing.
 - Variants of one concept share a shape.
 - Guard clauses first.
-- A value used once goes inline, without a name.
+- A value used once goes inline, without a name. A number that does not explain itself gets one, right where it is used.
 - Group a step's short assignments, put blank lines between steps, and never pad to align.
 - Use domain words. Name collections by meaning (`acceptedInvoices`) and put units in names (`timeoutSeconds`).
 - Reuse existing constants, enums, columns, tables and settings. Add one only when none can serve.
-- Over 40 lines, 4 parameters, 3 returns or 5 constructor dependencies: look for a seam.
+- Over 50 lines, 4 parameters or 5 constructor dependencies: look for a seam.
 - User-facing copy matches the copy near it.
 - Vue: `computed` for derived state, `watch` only for outside effects, `ref` over `reactive`.
 - TypeScript: `undefined` for absence, narrow instead of asserting.

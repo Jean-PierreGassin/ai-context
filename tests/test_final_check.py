@@ -1,6 +1,5 @@
 import json
 import os
-import pathlib
 
 from support import ToolTest
 
@@ -25,6 +24,9 @@ class FinalCheckTest(ToolTest):
 
         return done.returncode, done.stdout
 
+    def expect(self, wanted: str, *arguments: str) -> None:
+        self.assertIn(wanted, self.check(*arguments)[1])
+
     def change(self, files: dict[str, str]) -> None:
         self.commit(files)
         self.write({"run.txt": "$ cat app.txt\ntwo\n"}, self.evidence)
@@ -32,49 +34,48 @@ class FinalCheckTest(ToolTest):
     def test_a_pass_belongs_to_one_commit(self) -> None:
         self.change({"app.txt": "two\n"})
         self.assertEqual((0, "final check: pass\n"), self.check())
-        self.assertIn("final check passed", self.tool("risk").stdout)
+        self.prints("final check passed", "risk")
 
         os.utime(self.evidence / "run.txt", (0, 0))
         self.commit({"app.txt": "three\n"})
-        self.assertIn("final check missing", self.tool("risk").stdout)
-        self.assertIn("run.txt is older than the commit", self.check()[1])
+        self.prints("final check missing", "risk")
+        self.expect("run.txt is older than the commit")
 
     def test_untidy_work_is_not_judged(self) -> None:
         self.change({"app.txt": "two\n"})
         self.write({"app.txt": "three\n"})
-
-        self.assertIn("Commit everything first", self.check()[1])
+        self.expect("Commit everything first")
 
         self.change({"a.ts": "const a = 1; // b\n"})
-        self.assertIn("a.ts:1 comment", self.check()[1])
+        self.expect("a.ts:1 comment")
 
     def test_visible_changes_need_pictures(self) -> None:
         self.change({"page.css": "p { color: red }\n"})
-        self.assertIn("add result.png and the agreed target.png", self.check()[1])
+        self.expect("add result.png and the agreed target.png")
 
         self.write({"result.png": "x"}, self.evidence)
-        self.assertIn("result.png has no agreed target", self.check()[1])
+        self.expect("Add the agreed target as")
 
         self.write({"target.md": "A red paragraph.\n"}, self.evidence)
-        self.assertEqual(0, self.check()[0])
+        self.expect("final check: pass")
 
     def test_data_changes_need_approval(self) -> None:
         self.write({"verify/owner-thing.md": "Data files: totals/*\n"}, self.settings)
         self.change({"totals/sum.py": "print(2)\n"})
-        self.assertIn("Data changed: add old", self.check()[1])
+        self.expect("Data changed: add old")
 
         self.write({"old/out.txt": "a 1\nb 1\n", "new/out.txt": "a 1\nb 2\n", "input.txt": "x.csv\n"}, self.evidence)
-        self.assertIn("Not in approved.txt: out.txt: +b 2", self.check()[1])
+        self.expect("Not in approved.txt: out.txt: +b 2")
 
         self.write({"approved.txt": "out.txt: -b 1\nout.txt: +b 2\n"}, self.evidence)
-        self.assertEqual(0, self.check()[0])
+        self.expect("final check: pass")
 
     def test_a_changed_calculation_needs_a_comparison(self) -> None:
         self.change({"app.txt": "two\n"})
         self.reviewer("pass", changes_data=True)
-        self.assertIn("It changes data or a calculation: add old/, new/", self.check()[1])
+        self.expect("It changes data or a calculation: add old/, new/")
         self.write({"old/out.txt": "1\n", "new/out.txt": "1\n", "input.txt": "x.csv\n"}, self.evidence)
-        self.assertEqual(0, self.check()[0])
+        self.expect("final check: pass")
         self.assertIn('"changes_data": true', max((self.state / "final-check").iterdir()).read_text())
 
     def test_three_failed_rounds_stop(self) -> None:
@@ -84,9 +85,9 @@ class FinalCheckTest(ToolTest):
         for _ in range(3):
             self.assertEqual((1, "final check: fail\n- It prints one.\n"), self.check())
 
-        self.assertIn("final check: stopped", self.check()[1])
+        self.expect("final check: stopped")
         self.reviewer("pass")
-        self.assertEqual(0, self.check("--after-person")[0])
+        self.expect("final check: pass", "--after-person")
 
     def test_the_reviewer_sees_what_was_waved_through(self) -> None:
         self.write({"verify/owner-thing.md": "Run it.\nCompare the totals.\n"}, self.settings)
@@ -95,7 +96,7 @@ class FinalCheckTest(ToolTest):
         self.write({"verify/owner-thing.md": "Run it.\n"}, self.settings)
         self.write({"agents-kept": "abc12345 The name comes from the API.\n"}, self.repo / ".git")
         self.check()
-        asked = pathlib.Path(self.folder, "asked.txt").read_text()
+        asked = (self.folder / "asked.txt").read_text()
 
         self.assertIn("removed since the last passed check:\nCompare the totals.", asked)
         self.assertIn("abc12345 The name comes from the API.", asked)
@@ -104,7 +105,7 @@ class FinalCheckTest(ToolTest):
         self.change({"app.txt": "two\n"})
         self.program("claude", "exit 1")
         self.assertIn("no answer", self.tool("final_check", str(self.evidence)).stderr)
-        self.assertIn("final check missing", self.tool("risk").stdout)
+        self.prints("final check missing", "risk")
 
     def test_codex_is_asked_next(self) -> None:
         self.change({"app.txt": "two\n"})
@@ -113,4 +114,4 @@ class FinalCheckTest(ToolTest):
         find_output = 'while [ "$1" != --output-last-message ]; do shift; done'
         self.program("codex", f"{find_output}\necho '{answer}' > \"$2\"")
 
-        self.assertEqual(0, self.check()[0])
+        self.expect("final check: pass")

@@ -6,7 +6,7 @@ from functools import cached_property
 from changes import try_git
 from style_rules.blocks import Block, brace_blocks
 from style_rules.indents import indented_blocks
-from style_rules.lexer import BRACED, SCRIPTS, Lexed, blanked, lex
+from style_rules.lexer import ACROSS_LINES, BRACED, SCRIPTS, Lexed, blanked, lex
 
 Hit = tuple[int, str]
 
@@ -40,6 +40,12 @@ class SourceFile:
         return "".join(piece if index % 2 else blanked(piece) for index, piece in enumerate(pieces))
 
     @cached_property
+    def prose(self) -> str:
+        code = r"^(?P<fence>[ \t]*(?:```|~~~)).*?^(?P=fence)|`[^`\n]+`|\]\([^)\n]*\)|<[^>\n]+>|https?://\S+"
+
+        return re.sub(code, lambda found: blanked(found[0]), self.source, flags=ACROSS_LINES)
+
+    @cached_property
     def blocks(self) -> list[Block]:
         if self.path.endswith(BRACE_FILES) and not self.path.endswith(".blade.php"):
             return brace_blocks(self.logic)
@@ -56,7 +62,10 @@ class SourceFile:
 
     @property
     def is_generated(self) -> bool:
-        return bool(GENERATED_NAME.search(self.path) or GENERATED_HEADER.match(self.source))
+        attribute = try_git(self.repo, "check-attr", "linguist-generated", "--", self.path)
+        names = re.search(r": (set|true)$", attribute) or GENERATED_NAME.search(self.path)
+
+        return bool(names or GENERATED_HEADER.match(self.source))
 
     def line_at(self, offset: int) -> int:
         return self.source.count("\n", 0, offset) + 1

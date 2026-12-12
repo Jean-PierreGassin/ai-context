@@ -54,8 +54,7 @@ def source_files():
     for target, folder in folders.items():
         paths = [path for path in sorted((SOURCE / folder).rglob("*")) if "__pycache__" not in path.parts]
         files |= {f"{target}/{path.relative_to(SOURCE / folder)}": read_file(path) for path in paths if path.is_file()}
-    copies = {".agents/claude/statusline.sh": "claude/statusline.sh", ".codex/rules/review.rules": "codex/review.rules"}
-    return files | {target: read_file(SOURCE / path) for target, path in copies.items()}
+    return files | {".codex/rules/review.rules": read_file(SOURCE / "codex/review.rules")}
 
 
 def merge(current, ours):
@@ -101,8 +100,6 @@ def update(home, files):
     previous = documents.pop(MANIFEST, None) or undo_old_installer(home, documents)
     unmerge(documents, previous["ours"], previous["before"])
     ours = {path: read_document(SOURCE / path[1:]) for path in MERGED if files}
-    if files and "statusLine" in documents.get(SETTINGS, {}):
-        ours[SETTINGS].pop("statusLine", None)
     replaced = {path: {key: old[key] for key in ours[path] if key in old} for path, old in documents.items() if ours}
     before = read_targets(home, [*MERGED, MANIFEST, *previous["files"], *files])
     found = {path: before[path][0].decode() for path in files if before[path] and path not in previous["files"]}

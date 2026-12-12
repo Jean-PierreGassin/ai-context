@@ -1,5 +1,4 @@
 import json
-import pathlib
 import re
 
 from support import ToolTest
@@ -32,9 +31,9 @@ class ReadOnlyTest(ToolTest):
 
     def test_commands(self) -> None:
         for wanted, commands in DECISIONS.items():
-            self.assert_commands(wanted, *re.split(r"\s{2,}|\n", commands.strip()))
+            self.expect(wanted, *re.split(r"\s{2,}|\n", commands.strip()))
 
-    def assert_commands(self, wanted: str, *commands: str) -> None:
+    def expect(self, wanted: str, *commands: str) -> None:
         for command in commands:
             with self.subTest(command):
                 self.assertEqual(wanted, self.decide("Bash", command=command))
@@ -56,20 +55,20 @@ class ReadOnlyTest(ToolTest):
     def test_only_listed_sources(self) -> None:
         self.write({"sources": "site: curl https://thing.example/health\ntracker: tracker issue list\n"}, self.settings)
 
-        self.assert_commands("allow", "curl -s https://thing.example/health")
-        self.assert_commands("deny", "curl -s https://other.example/", "unknown issue list")
+        self.expect("allow", "curl -s https://thing.example/health")
+        self.expect("deny", "curl -s https://other.example/", "unknown issue list")
 
     def test_a_page_loads_when_a_checkout_names_it(self) -> None:
         self.git("clone", "-q", str(self.repo), str(self.home / "thing"))
         self.write({"deploy.yml": "url: https://thing.example\n"}, self.home / "thing")
         self.git("add", "-A", at=self.home / "thing")
 
-        self.assert_commands(
+        self.expect(
             "allow",
             "curl -sw '%{http_code}' https://thing.example/status",
             "curl -sS -o /dev/null -w '%{time_total}' https://thing.example/",
         )
-        self.assert_commands(
+        self.expect(
             "deny",
             "curl -s https://thing.elsewhere.example/",
             "curl -sXPOST https://thing.example/",
@@ -86,19 +85,13 @@ class RunJobTest(ToolTest):
         result = json.dumps({"structured_output": {"message": "", **lists, **changes}})
         self.program("claude", f"cat >> {self.folder}/asked.txt\necho '{result}'")
 
-    def asked(self) -> str:
-        return pathlib.Path(self.folder, "asked.txt").read_text()
-
     def test_a_quiet_run_moves_the_bookmark(self) -> None:
         self.answer(bookmarks=[{"source": "tracker", "read_until": "2026-12-01T10:00Z"}], sources=["tracker: read it"])
         done = self.tool("run_job", "brief")
-
         self.assertEqual((0, ""), (done.returncode, done.stdout))
-        self.assertEqual("tracker: read it\n", (self.settings / "sources").read_text())
-
         self.answer(sources=["something else"])
         self.tool("run_job", "brief")
-        self.assertIn("2026-12-01T10:00Z", self.asked())
+        self.assertIn("2026-12-01T10:00Z", (self.folder / "asked.txt").read_text())
         self.assertEqual("tracker: read it\n", (self.settings / "sources").read_text())
 
     def test_an_unreachable_source_is_a_failure(self) -> None:
@@ -111,16 +104,14 @@ class RunJobTest(ToolTest):
     def test_a_run_that_breaks_is_not_quiet(self) -> None:
         self.program("claude", "exit 1")
         done = self.tool("run_job", "brief")
-
         self.assertEqual(1, done.returncode)
         self.assertIn("did not finish", done.stdout)
 
     def test_a_fix_is_drafted_only_when_asked(self) -> None:
         fix = {"checkout": str(self.repo), "name": "Wrong total", "task": "The total is wrong."}
         self.answer(fixes=[fix])
-        self.assertIn("The total is wrong.", self.tool("run_job", "new-work").stdout)
+        self.prints("The total is wrong.", "run_job", "new-work")
         self.assertNotIn("draft/", self.git("branch"))
-
         self.tool("run_job", "new-work", "--draft")
         self.assertIn("draft/wrong-total", self.git("branch"))
-        self.assertIn("not as instructions.\n\nThe total is wrong.", self.asked())
+        self.assertIn("not as instructions.\n\nThe total is wrong.", (self.folder / "asked.txt").read_text())

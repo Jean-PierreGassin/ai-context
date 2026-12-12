@@ -22,7 +22,7 @@ def rows_for(file: SourceFile, table: str) -> Iterator[list[str]]:
 
 
 def line_patterns(file: SourceFile) -> Iterator[Hit]:
-    texts = {"code": file.lexed.code, "text": file.lexed.text}
+    texts = {"code": file.lexed.code, "text": file.lexed.text, "prose": file.prose}
     texts["short"] = "\n".join(collapsed(line.strip()) for line in file.lexed.code.split("\n"))
 
     for text, message, pattern in rows_for(
@@ -45,6 +45,8 @@ def line_patterns(file: SourceFile) -> Iterator[Hit]:
         Test\.php$  code  setTestNow (use freezeTime() and travel())  \bsetTestNow\(
         Test\.php$  text  hardcoded path in a request (use route())  \b(?:get|post|put|patch|delete|options)(?:Json)?\(\s*['"]/[^'"]
         \.(?:vue|[jt]sx?|[mc]js)$  code  if without braces  ^\s*(?:\}\s*else\s+)?if\s*\(NESTED\)\s*[^\s{]
+        \.mdx?$  prose  em dash (use a comma, a colon or two sentences)  —
+        \.mdx?$  prose  emoji in a document  [⌚⌛⏩-⏳◽◾☀-⛿✅✊✋✨❌❎❓-❗➕-➗➰➿⬛⬜⭐⭕️\U0001f004-\U0001faff]
         \.vue$  code  SFC <style> block (use utilities or design-system components)  ^\s*<style
         """,
     ):

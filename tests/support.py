@@ -10,6 +10,13 @@ TOOLS = pathlib.Path(__file__).parents[1] / "home" / "tools"
 sys.path.insert(0, str(TOOLS))
 
 
+def write_files(root: pathlib.Path, files: dict[str, str]) -> None:
+    for name, text in files.items():
+        path = root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+
+
 class ToolTest(unittest.TestCase):
     def setUp(self) -> None:
         folder = tempfile.TemporaryDirectory()
@@ -42,10 +49,7 @@ class ToolTest(unittest.TestCase):
         return done.stdout.strip()
 
     def write(self, files: dict[str, str], root: pathlib.Path | None = None) -> None:
-        for name, text in files.items():
-            path = (root or self.repo) / name
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(text)
+        write_files(root or self.repo, files)
 
     def commit(self, files: dict[str, str], message: str = "change") -> str:
         self.write(files)
@@ -67,6 +71,9 @@ class ToolTest(unittest.TestCase):
             command, cwd=self.repo, env=self.environment, input=text, capture_output=True, text=True, check=False
         )
 
+    def prints(self, wanted: str, *command: str, text: str = "") -> None:
+        self.assertIn(wanted, self.tool(*command, text=text).stdout)
+
 
 class GuardCase(ToolTest):
     def decide(self, command: str, agent: str = "claude") -> tuple[str, str]:
@@ -76,3 +83,11 @@ class GuardCase(ToolTest):
         output = json.loads(done.stdout or '{"hookSpecificOutput": {}}')["hookSpecificOutput"]
 
         return output.get("permissionDecision", "pass"), output.get("permissionDecisionReason", "")
+
+    def expect(self, wanted: str, *commands: str) -> None:
+        for command in commands:
+            with self.subTest(command):
+                self.assertEqual(wanted, self.decide(command)[0])
+
+    def explain(self, wanted: str, command: str) -> None:
+        self.assertIn(wanted, self.decide(command)[1])
