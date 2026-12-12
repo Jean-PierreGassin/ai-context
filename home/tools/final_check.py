@@ -37,7 +37,7 @@ def main() -> int:
         records.save({**record, "verdict": "reopened"})
 
     if records.failed_rounds(name, branch) > 2:
-        return report("stopped", ["Three rounds failed. Show the user. If they say go on, add --after-person."])
+        return report("stopped", ["Three rounds failed. Ask the user. After their yes, add --after-person."])
 
     if try_git(root, "status", "--porcelain"):
         return report("not run", ["Commit everything first: the result belongs to one exact commit."])

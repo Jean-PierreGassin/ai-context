@@ -84,9 +84,6 @@ def needs_yes(command: Command, switched_to: str, new_tags: list[str]) -> str:
     if "publish" in words and command.name in ("npm", "pnpm", "yarn", "cargo", "uv") and "--dry-run" not in words:
         return "This publishes a release."
 
-    if command.name.startswith("python") and "--after-person" in words:
-        return "Only the user can reopen the final check after three failed rounds."
-
     if command.name != "gh":
         return ""
 
