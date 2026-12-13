@@ -1,44 +1,39 @@
 import contextlib
 import json
-import os
-import pathlib
 import re
 import sys
-import tempfile
 
 import pane
+import panes
+from changes import root_of
 
 
-def repository_of(path: pathlib.Path) -> pathlib.Path | None:
-    return next((folder for folder in (path, *path.parents) if (folder / ".git").exists()), None)
+def is_unnamed() -> bool:
+    tab = panes.own_tab()["window_id"]
+    labels = {
+        window["window_id"]: window["label"]
+        for window in panes.rex("session", "inspect", panes.PANE, "--json")["windows"]
+    }
 
-
-def touched(event: dict) -> str:
-    given = event.get("tool_input") or {}
-    files = [str(given.get(name) or "") for name in ("file_path", "path")]
-    words = re.split(r"[\s'\"=;|&()<>]+", str(given.get("command") or ""))
-
-    for word in filter(None, [*files, *words]):
-        path = pathlib.Path(os.path.abspath(os.path.join(event["cwd"], os.path.expanduser(word))))
-        found = repository_of(path) if os.path.exists(path) else None
-
-        if found and not str(found).startswith(f"{pathlib.Path.home()}/."):
-            return str(found)
-
-    return ""
+    return bool(re.fullmatch(r"Window [0-9a-f]{8}", labels[tab]))
 
 
 def main() -> None:
     event = json.load(sys.stdin)
-    settled = pathlib.Path(tempfile.gettempdir(), f"agent-settled-{event['session_id']}")
+    name, folder = event["hook_event_name"], event["cwd"]
 
-    if not pane.PANE or not (folder := touched(event)):
-        return
+    with contextlib.suppress(panes.NoPaneError, LookupError):
+        if not panes.PANE or not is_unnamed():
+            return
 
-    with contextlib.suppress(SystemExit, FileExistsError, pane.NoPaneError, LookupError, TypeError, ValueError):
-        settled.touch(exist_ok=False)
-
-        if "pane.py move" not in str(event["tool_input"]):
+        if name == "UserPromptSubmit":
+            ask = (
+                "This chat's tab has no name yet. Once the request says what the work is, run "
+                "`python3 ~/.agents/tools/pane.py move <repository folder> '<title>'`. The title is one to four plain "
+                "words for what this chat is for, such as `Orchestrator` or `Login timeout`."
+            )
+            print(json.dumps({"hookSpecificOutput": {"hookEventName": name, "additionalContext": ask}}))
+        elif root_of(folder):
             pane.move(folder)
 
 

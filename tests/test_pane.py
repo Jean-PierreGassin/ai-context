@@ -11,7 +11,7 @@ from support import TOOLS, ToolTest
 
 
 class PaneTest(ToolTest):
-    def rex(self, *labels: str, home: str = "", size: tuple[int, int] = (224, 78)) -> None:
+    def rex(self, *labels: str, home: str = "", size: tuple[int, int] = (224, 78), tab: str = "") -> None:
         panes = [{"label": label, "block_id": f"old{at}"} for at, label in enumerate(labels)]
         layout = {"rect": [0, 0, 1, 1 / (len(panes) + 1)], "block_id": "mine"}
 
@@ -21,7 +21,7 @@ class PaneTest(ToolTest):
 
         answers = {
             "block ls": {"blocks": panes},
-            "session inspect": {"windows": [{"window_id": "tab", "layers": [{"layout": layout}]}]},
+            "session inspect": {"windows": [{"window_id": "tab", "label": tab, "layers": [{"layout": layout}]}]},
             "block call": {"columns": size[0], "rows": size[1] // (len(panes) + 1)},
             "split": {"block_ids": ["new"]},
             "whoami": {"window_id": "tab", "session_id": "here"},
@@ -132,39 +132,31 @@ class PaneTest(ToolTest):
 
         self.assertIn("not in a Git repository", self.tool("pane", "move", str(self.home), "x").stderr)
 
-    def touch(self, session: str, at: pathlib.Path | None = None, **tool_input: str) -> str:
+    def settle(self, event: str, folder: pathlib.Path, tab: str = "Window 0d615774") -> str:
         (self.folder / "asked").write_text("")
-        self.environment["TMPDIR"] = str(self.folder)
-        event = {"session_id": session, "cwd": str(at or self.folder), "tool_input": tool_input}
-        self.assertEqual("", self.tool("settle", text=json.dumps(event)).stderr)
+        self.rex(home="Thing", tab=tab)
+        done = self.tool("settle", text=json.dumps({"hook_event_name": event, "cwd": str(folder)}))
+        self.assertEqual((0, ""), (done.returncode, done.stderr))
 
-        return self.asked()
+        return done.stdout + self.asked()
 
-    def test_a_chat_moves_once_to_the_first_repository_it_touches(self) -> None:
+    def test_an_unnamed_tab_follows_its_chat_and_a_named_one_stays(self) -> None:
+        (self.repo / "docs").mkdir()
+        moved = self.settle("CwdChanged", self.repo / "docs")
+        self.assertIn("window move tab -s here --to home\n", moved)
+        self.assertNotIn("rename", moved)
+        self.assertNotIn("move", self.settle("CwdChanged", self.home))
+        self.assertNotIn("move", self.settle("CwdChanged", self.repo, tab="Orchestrator"))
+
+        self.assertIn("has no name yet", self.settle("UserPromptSubmit", self.repo))
+        self.assertNotIn("has no name yet", self.settle("UserPromptSubmit", self.repo, tab="Orchestrator"))
+
+        self.program("rex", "exit 1")
+        event = json.dumps({"hook_event_name": "CwdChanged", "cwd": str(self.repo)})
+        self.assertEqual(("", ""), (self.tool("settle", text=event).stdout, self.tool("settle", text=event).stderr))
+
+    def test_a_title_says_what_the_chat_is_for(self) -> None:
         self.rex(home="Thing")
-        self.git("init", "-q", str(self.home / ".settings"))
-        self.write({".agents/rules.md": "x"}, self.home / ".settings")
 
-        for chat, command in enumerate(("ls -la", "cat ~/.settings/.agents/rules.md", "cat missing/thing.txt")):
-            self.assertEqual("", self.touch(f"other{chat}", command=command))
-
-        self.git("clone", "-q", str(self.repo), str(self.folder / "My shop"))
-        shop = str(self.folder / "My shop" / "app.txt")
-
-        for chat, given in enumerate(({"file_path": f"{self.repo}/app.txt"}, {"command": f"cd {self.repo} && ls"})):
-            self.assertIn("--to home", self.touch(f"chat{chat}", at=self.folder / "My shop", **given))
-
-        self.assertIn("new My shop", self.touch("shop", at=self.repo, file_path=shop))
-
-        for command in ("", "git status", "cat ~/.settings/.agents/rules.md"):
-            self.assertEqual("", self.touch("inside", at=self.repo, command=command))
-
-        self.assertIn("new My shop", self.touch("inside", at=self.repo, file_path=shop))
-        self.assertEqual("", self.touch("told", command="python3 ~/.agents/tools/pane.py move thing 'Fix it'"))
-        self.assertEqual("", self.touch("told", command="cat thing/app.txt"))
-
-        asked = self.touch("a", command="cat thing/app.txt")
-        self.assertIn("window move tab -s here --to home", asked)
-        self.assertNotIn("rename", asked)
-        self.assertNotIn("--focus", asked)
-        self.assertEqual("", self.touch("a", command="cat thing/app.txt"))
+        for title in ("KEY-12 Login timeout", "key-12", "Make the login wait a bit longer"):
+            self.assertIn("without a ticket number", self.tool("pane", "move", str(self.repo), title).stderr)

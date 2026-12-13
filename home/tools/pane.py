@@ -1,6 +1,7 @@
 import contextlib
 import os
 import pathlib
+import re
 import signal
 import subprocess
 import sys
@@ -59,7 +60,14 @@ def run(kind: str, name: str, command: list[str]) -> int:
     return code if code >= 0 else signal_base - code
 
 
-def move(folder: str, label: str = "") -> int:
+def move(folder: str, title: str = "") -> int:
+    most_words = 4
+
+    if re.match(r"[A-Za-z]+-\d", title) or len(title.split()) > most_words:
+        raise SystemExit(
+            "Give a title of one to four plain words that says what the chat is for, without a ticket number."
+        )
+
     shared = try_git(folder, "rev-parse", "--path-format=absolute", "--git-common-dir")
 
     if not shared:
@@ -72,8 +80,8 @@ def move(folder: str, label: str = "") -> int:
     name = path.parent.name if path.name == ".git" else path.stem
     here = own_tab()
 
-    if label:
-        rex("window", "rename", here["window_id"], label)
+    if title:
+        rex("window", "rename", here["window_id"], title)
 
     sessions = rex("ls", "--json")["sessions"]
     homes = [session["session_id"] for session in sessions if (session.get("label") or "").lower() == name.lower()]
@@ -89,10 +97,10 @@ if __name__ == "__main__":
     match sys.argv[1:]:
         case [("run" | "follow") as kind, label, "--", *command] if command:
             sys.exit(run(kind, label, command))
-        case ["move", folder, *label]:
+        case ["move", folder, *title]:
             try:
-                sys.exit(move(folder, " ".join(label)))
+                sys.exit(move(folder, " ".join(title)))
             except NoPaneError as error:
                 sys.exit(f"The tab stays where it is: {error}")
         case _:
-            sys.exit("usage: pane.py run|follow <label> -- <command> | pane.py move <repository folder> [label]")
+            sys.exit("usage: pane.py run|follow <label> -- <command> | pane.py move <repository folder> [title]")
