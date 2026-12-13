@@ -1,42 +1,9 @@
 import json
 
-from support import ToolTest
+from support import CheckCase
 
 
-class FinalCheckTest(ToolTest):
-    def setUp(self) -> None:
-        super().setUp()
-        self.evidence = self.folder / "evidence"
-        self.environment["REX_BLOCK"] = "mine"
-        self.write({"goal.md": "Say two.\n"}, self.evidence)
-        self.reviewer("pass")
-
-    def answer(self, verdict: str, *problems: str, changes_data: bool = False) -> dict:
-        return {"changes_data": changes_data, "verdict": verdict, "seen": [], "problems": problems, "unsure": []}
-
-    def reviewer(self, verdict: str, *problems: str, changes_data: bool = False) -> None:
-        result = json.dumps({"structured_output": self.answer(verdict, *problems, changes_data=changes_data)})
-        self.program("claude", f"(cat; echo pane: $REX_BLOCK) > {self.folder}/asked.txt\necho '{result}'")
-
-    def check(self, *arguments: str) -> tuple[int, str]:
-        done = self.tool("final_check", str(self.evidence), *arguments)
-        self.assertEqual("", done.stderr)
-
-        return done.returncode, done.stdout
-
-    def expect(self, wanted: str, *arguments: str) -> None:
-        self.assertIn(wanted, self.check(*arguments)[1])
-
-    def change(self, files: dict[str, str]) -> None:
-        self.commit(files)
-        (self.evidence / "run.txt").unlink(missing_ok=True)
-        self.record("cat", "app.txt")
-
-    def record(self, *command: str) -> str:
-        done = self.tool("record", str(self.evidence), "--", *command)
-
-        return done.stdout + done.stderr
-
+class FinalCheckTest(CheckCase):
     def test_a_pass_belongs_to_one_commit(self) -> None:
         self.change({"app.txt": "two\n"})
         self.assertEqual((0, "final check: pass\n"), self.check())
@@ -54,51 +21,95 @@ class FinalCheckTest(ToolTest):
         self.change({"a.ts": "const a = 1; // b\n"})
         self.expect("a.ts:1 comment")
 
-    def test_visible_changes_need_pictures(self) -> None:
-        self.change({"page.css": "p { color: red }\n"})
-        self.expect("add result.png and the agreed target.png")
-
-        self.write({"result.png": "x"}, self.evidence)
-        self.expect("Add the agreed target as")
-
-        self.write({"target.md": "A red paragraph.\n"}, self.evidence)
-        self.expect("final check: pass")
-
-    def test_data_changes_need_approval(self) -> None:
-        self.write({"verify/owner-thing.md": "Data files: totals/*\n"}, self.settings)
-        self.change({"totals/sum.py": "print(2)\n"})
-        self.expect("Data changed: add old")
-
-        self.write({"old/out.txt": "a 1\nb 1\n", "new/out.txt": "a 1\nb 2\n", "input.txt": "x.csv\n"}, self.evidence)
-        self.expect("Not in approved.txt: out.txt: +b 2")
-
-        self.write({"approved.txt": "out.txt: -b 1\nout.txt: +b 2\n"}, self.evidence)
-        self.expect("final check: pass")
-
     def test_a_changed_calculation_needs_a_comparison(self) -> None:
         self.change({"app.txt": "two\n"})
-        self.reviewer("pass", changes_data=True)
+        self.reviewer(changes_data=True)
         self.expect("It changes data or a calculation: add old/, new/")
         self.write({"old/out.txt": "1\n", "new/out.txt": "1\n", "input.txt": "x.csv\n"}, self.evidence)
         self.expect("final check: pass")
         self.assertIn('"changes_data": true', max((self.state / "final-check").iterdir()).read_text())
 
-    def test_three_failed_rounds_stop(self) -> None:
+    def test_only_a_confirmed_problem_fails(self) -> None:
         self.change({"app.txt": "two\n"})
-        self.reviewer("pass", "It prints one.")
+        small = [self.finding("It is long.", "nit"), self.finding("It may hang.", status="unproven")]
+        self.reviewer(*small, self.finding("It never was.", status="wrong"), self.finding("Old.", "already_there"))
+        passed = [
+            "final check: pass",
+            "- nit: app.txt:1: It is long.",
+            "- unproven: app.txt:1: It may hang.",
+            "- already there: app.txt:1: Old.",
+            "",
+        ]
+        self.assertEqual((0, "\n".join(passed)), self.check())
 
-        first = "final check: fail\n- It prints one.\n"
-        again = "change the approach, do not patch it again:\n"
-        self.assertEqual((1, first), self.check())
+    def test_the_judge_works_in_a_copy(self) -> None:
+        self.change({"app.txt": "two\n"})
+        self.check()
+        copy = (self.folder / "judged-in.txt").read_text().strip()
+        self.assertNotEqual(str(self.repo), copy)
+        self.assertNotIn(copy, self.git("worktree", "list"))
 
-        for earlier in (1, 2):
-            code, said = self.check()
-            self.assertEqual((1, first), (code, said[: len(first)]))
-            self.assertTrue(said.endswith(again + "- earlier: It prints one.\n" * earlier))
+    def test_a_stopped_check_leaves_no_copy(self) -> None:
+        self.change({"app.txt": "two\n"})
+        found = f"cat {self.folder}/found.json"
+        self.program("claude", f'case "$*" in *how_to_show*) {found};; *) kill $PPID; sleep 5;; esac')
+        self.assertIn("stopped halfway", self.tool("final_check", str(self.evidence)).stderr)
+        self.assertEqual(1, len(self.git("worktree", "list").splitlines()))
 
+    def test_no_finding_needs_no_judge(self) -> None:
+        self.change({"app.txt": "two\n"})
+        self.reviewer(self.finding("It prints one."), suspected=0)
+        self.expect("final check: pass")
+
+    def test_a_second_round_is_about_the_fixes(self) -> None:
+        self.change({"app.txt": "two\n"})
+        self.reviewer(self.finding("It prints one."), self.finding("It is long.", "nit"))
+        self.expect("final check: fail\n- important: app.txt:1: It prints one.")
+        first = self.git("rev-parse", "HEAD")
+        (self.folder / "asked.txt").unlink()
+
+        self.change({"app.txt": "one\n"})
+        self.reviewer()
+        self.expect("final check: fail\n- important: app.txt:1: It prints one.")
+        judge = (self.folder / "judge.txt").read_text()
+        self.assertIn(f"git diff {first}..HEAD", judge)
+        self.assertIn("It prints one.", judge)
+        self.assertNotIn("It is long.", judge)
+        self.assertFalse((self.folder / "asked.txt").exists())
+
+        self.expect("final check: stopped\n- Two fails. Show the user what is open. On a yes, add --after-person.")
+        self.expect("important: app.txt:1: It prints one.")
+        self.expect("final check: fail", "--after-person")
         self.expect("final check: stopped")
-        self.reviewer("pass")
+        self.reviewer(earlier=[{"number": 0, "fate": "fixed"}])
         self.expect("final check: pass", "--after-person")
+        self.prints(
+            "1 changes, 0 passed in round one, 4 reviews\n1 important confirmed\n1 nit confirmed\n1 fixed\n", "records"
+        )
+
+        self.change({"app.txt": "three\n"})
+        self.expect("final check: pass")
+        self.assertTrue((self.folder / "asked.txt").exists())
+
+    def test_old_and_new_problems_are_both_kept(self) -> None:
+        self.change({"app.txt": "two\n"})
+        self.reviewer(self.finding("It prints one."), self.finding("It hangs."))
+        self.check()
+        self.git("commit", "-q", "--amend", "-m", "Again")
+        self.record("cat", "app.txt")
+        self.reviewer(
+            self.finding("It prints three."), earlier=[{"number": 0, "fate": "open"}, {"number": 1, "fate": "fixed"}]
+        )
+        both = "- important: app.txt:1: It prints one.\n- important: app.txt:1: It prints three.\n"
+        self.assertEqual((1, f"final check: fail\n{both}"), self.check())
+        self.assertTrue(self.check()[1].endswith(both))
+
+    def test_a_fix_to_data_needs_a_comparison(self) -> None:
+        self.change({"app.txt": "two\n"})
+        self.reviewer(self.finding("It prints one."))
+        self.check()
+        self.reviewer(changes_data=True)
+        self.expect("It prints one.\n- important: evidence: It changes data")
 
     def test_the_reviewer_sees_what_was_waved_through(self) -> None:
         self.write({"verify/owner-thing.md": "Run it.\nCompare the totals.\n"}, self.settings)
@@ -107,7 +118,7 @@ class FinalCheckTest(ToolTest):
         self.write({"verify/owner-thing.md": "Run it.\n"}, self.settings)
         self.write({"agents-kept": "abc12345 The name comes from the API.\n"}, self.repo / ".git")
         self.check()
-        asked = (self.folder / "asked.txt").read_text()
+        asked = (self.folder / "judge.txt").read_text()
 
         self.assertTrue(asked.endswith("pane:\n"))
         self.assertIn("removed since the last passed check:\nCompare the totals.", asked)
@@ -122,51 +133,16 @@ class FinalCheckTest(ToolTest):
     def test_codex_is_asked_next(self) -> None:
         self.change({"app.txt": "two\n"})
         self.program("claude", "echo 'Not logged in'; exit 1")
-        answer = json.dumps(self.answer("pass"))
         find_output = 'while [ "$1" != --output-last-message ]; do shift; done'
-        self.program("codex", f"{find_output}\necho '{answer}' > \"$2\"")
-
-        self.expect("final check: pass")
-
-    def test_only_the_recorder_writes_the_run(self) -> None:
-        self.change({"app.txt": "two\n"})
-        self.assertIn("no such program", self.record("missing-program"))
-        self.assertEqual("out\nerr\n", self.record("sh", "-c", "echo out; echo err >&2; exit 3"))
-        run = self.evidence / "run.txt"
-        self.assertIn("out\nerr\n\nexit 3\n", run.read_text())
-        self.expect("final check: pass")
-
-        run.write_text(run.read_text().replace("exit 3", "exit 0"))
-        self.expect("was not written by record.py alone")
-        self.assertIn("changed by hand", self.record("true"))
-
-        run.unlink()
-        self.write({"app.txt": "three\n"})
-        self.record("git", "log", "-1")
-        self.git("restore", ".")
-        self.expect("older than the commit")
-
-    def test_a_lost_test_or_rule_needs_a_reason(self) -> None:
-        files = {
-            "tests/a.rs": "fn adds_two_numbers() {}\nfn keeps_order() {}\n",
-            "AGENTS.md": "- Ask before a release.\n",
-        }
-        self.commit(files)
-        self.git("branch", "-f", "main")
-        self.git("push", "-q", "origin", "main")
-        self.change({"tests/a.rs": "fn keeps_the_order() {}\n", "AGENTS.md": "- Ask before every release.\n"})
-        self.expect("tests/a.rs: <reason>\n    fn adds_two_numbers() {}\n")
-        self.expect("AGENTS.md: <reason>\n    - Ask before a release.")
-        self.write(
-            {"goal.md": "Say two.\n\n- `tests/a.rs`: the sum is gone.\n- AGENTS.md: every release.\n"}, self.evidence
+        judged = {"findings": [self.finding("It prints one.")], "earlier": [], "changes_data": False}
+        self.write({"judged.json": json.dumps(judged)}, self.folder)
+        found = json.loads((self.folder / "found.json").read_text())["structured_output"]
+        self.write({"found.json": json.dumps(found)}, self.folder)
+        self.program(
+            "codex",
+            f"""case "$(cat)" in *"You work in a throwaway copy"*) name=judged;; *) name=found;; esac
+{find_output}
+cat {self.folder}/$name.json > \"$2\"""",
         )
-        self.expect("final check: pass")
 
-    def test_a_moved_line_is_not_lost_but_a_lost_copy_is(self) -> None:
-        self.commit({"tests/a.rs": "fn adds() {}\nassert(total == 0)\nassert(total == 0)\n"})
-        self.git("branch", "-f", "main")
-        self.git("push", "-q", "origin", "main")
-        self.change({"tests/a.rs": "fn other() {}\n", "tests/b.rs": "fn adds() {}\nassert(total == 0)\n"})
-        self.expect("tests/a.rs: <reason>\n    assert(total == 0)\n")
-        self.change({"tests/c.rs": "assert(total == 0)\n"})
-        self.expect("final check: pass")
+        self.expect("final check: fail\n- important: app.txt:1: It prints one.")

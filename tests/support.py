@@ -91,3 +91,54 @@ class GuardCase(ToolTest):
 
     def explain(self, wanted: str, command: str) -> None:
         self.assertIn(wanted, self.decide(command)[1])
+
+
+class CheckCase(ToolTest):
+    def setUp(self) -> None:
+        super().setUp()
+        self.evidence = self.folder / "evidence"
+        self.environment["REX_BLOCK"] = "mine"
+        self.write({"goal.md": "Say two.\n"}, self.evidence)
+        self.reviewer()
+
+    def finding(self, problem: str, severity: str = "important", status: str = "confirmed") -> dict:
+        return {"place": "app.txt:1", "problem": problem, "status": status, "severity": severity, "proof": ""}
+
+    def reviewer(
+        self, *findings: dict, suspected: int = 1, changes_data: bool = False, earlier: list | None = None
+    ) -> None:
+        suspects = [{"place": "app.txt:1", "problem": "Maybe.", "how_to_show": "cat app.txt"}] * suspected
+        answers = {
+            "found": {"findings": suspects, "changes_data": changes_data},
+            "judged": {"findings": [*findings], "earlier": earlier or [], "changes_data": changes_data},
+        }
+
+        for name, answer in answers.items():
+            self.write({f"{name}.json": json.dumps({"structured_output": answer})}, self.folder)
+
+        self.program(
+            "claude",
+            f"""case "$*" in
+*how_to_show*) cat >> {self.folder}/asked.txt; cat {self.folder}/found.json;;
+*) (cat; echo pane: $REX_BLOCK) > {self.folder}/judge.txt; pwd > {self.folder}/judged-in.txt; cat {self.folder}/judged.json;;
+esac""",
+        )
+
+    def check(self, *arguments: str) -> tuple[int, str]:
+        done = self.tool("final_check", str(self.evidence), *arguments)
+        self.assertEqual("", done.stderr)
+
+        return done.returncode, done.stdout
+
+    def expect(self, wanted: str, *arguments: str) -> None:
+        self.assertIn(wanted, self.check(*arguments)[1])
+
+    def change(self, files: dict[str, str]) -> None:
+        self.commit(files)
+        (self.evidence / "run.txt").unlink(missing_ok=True)
+        self.record("cat", "app.txt")
+
+    def record(self, *command: str) -> str:
+        done = self.tool("record", str(self.evidence), "--", *command)
+
+        return done.stdout + done.stderr
