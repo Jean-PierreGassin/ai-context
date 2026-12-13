@@ -1,5 +1,6 @@
 import argparse
 import pathlib
+import signal
 import sys
 
 import evidence
@@ -88,4 +89,5 @@ def main() -> int:
 
 
 if __name__ == "__main__":
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit("final check: stopped halfway"))
     sys.exit(main())

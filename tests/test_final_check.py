@@ -49,6 +49,13 @@ class FinalCheckTest(CheckCase):
         self.assertNotEqual(str(self.repo), copy)
         self.assertNotIn(copy, self.git("worktree", "list"))
 
+    def test_a_stopped_check_leaves_no_copy(self) -> None:
+        self.change({"app.txt": "two\n"})
+        found = f"cat {self.folder}/found.json"
+        self.program("claude", f'case "$*" in *how_to_show*) {found};; *) kill $PPID; sleep 5;; esac')
+        self.assertIn("stopped halfway", self.tool("final_check", str(self.evidence)).stderr)
+        self.assertEqual(1, len(self.git("worktree", "list").splitlines()))
+
     def test_no_finding_needs_no_judge(self) -> None:
         self.change({"app.txt": "two\n"})
         self.reviewer(self.finding("It prints one."), suspected=0)
