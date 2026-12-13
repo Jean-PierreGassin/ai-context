@@ -43,9 +43,14 @@ def summary() -> str:
             branches.setdefault((record["repository"], record["branch"]), []).append(record["verdict"])
 
     first = sum(verdicts[0] == "pass" for verdicts in branches.values())
-    fates = collections.Counter(old["fate"] for record in matching() for old in record.get("earlier", []))
+    fates = collections.Counter(
+        old["fate"] for record in matching() for old in record.get("earlier", []) if old["fate"] != "open"
+    )
     kinds = collections.Counter(
-        f"{found['severity']} {found['status']}" for record in matching() for found in record.get("findings", [])
+        f"{found['severity']} {found['status']}"
+        for record in matching()
+        for found in record.get("findings", [])
+        if "fate" not in found
     )
     counts = [f"{count} {kind}" for kind, count in [*kinds.most_common(), *fates.most_common()]]
     total = sum(map(len, branches.values()))

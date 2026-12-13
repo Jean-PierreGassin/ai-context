@@ -141,7 +141,9 @@ esac""",
         self.expect("final check: stopped")
         self.reviewer(earlier=[{"number": 0, "fate": "fixed"}])
         self.expect("final check: pass", "--after-person")
-        self.prints("1 changes, 0 passed in round one, 4 reviews", "records")
+        self.prints(
+            "1 changes, 0 passed in round one, 4 reviews\n1 important confirmed\n1 nit confirmed\n1 fixed\n", "records"
+        )
 
         self.change({"app.txt": "three\n"})
         self.expect("final check: pass")
