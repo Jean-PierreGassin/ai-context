@@ -32,5 +32,5 @@ Add `-2`, `-3` to the picture names for more than one.
 
 - For a stacked branch, add `. <the branch it stacks on>`, here and to `risk.py`, and `--base` to `prove_tests.py`.
 - A new commit needs a new run.
-- On a fail, fix every instance of that kind of problem, not only the one named.
+- On a fail, fix every instance of that kind of problem, not only the one named. Keep going while each fail names a new problem. Ask the user when the same one comes back, or when the tool stops you after eight fails in a row.
 - Report the verdict and anything it was unsure about as they are.

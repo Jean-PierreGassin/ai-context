@@ -78,11 +78,11 @@ class FinalCheckTest(ToolTest):
         self.expect("final check: pass")
         self.assertIn('"changes_data": true', max((self.state / "final-check").iterdir()).read_text())
 
-    def test_three_failed_rounds_stop(self) -> None:
+    def test_eight_failed_rounds_stop(self) -> None:
         self.change({"app.txt": "two\n"})
         self.reviewer("pass", "It prints one.")
 
-        for _ in range(3):
+        for _ in range(8):
             self.assertEqual((1, "final check: fail\n- It prints one.\n"), self.check())
 
         self.expect("final check: stopped")

@@ -16,7 +16,7 @@
 
 - A repository's own checks and docs beat work or plugin skills, which beat my skills, which beat existing code.
 - Work in small, independent pull requests that target trunk. Stack only what cannot ship alone, one level at most.
-- Define done first: a failing test, or a command and its expected output. Loop until it passes. Stop only at green, at a decision that is mine, or after three failed tries, with what you ruled out.
+- Define done first: a failing test, or a command and its expected output. Loop until it passes. Stop only at green, at a decision that is mine, or after three failed tries at the same problem, with what you ruled out.
 - Sync with the target branch before implementing, reviewing or pushing. Add commits to published history, never rewrite it.
 - Before a pull request, run the repository's format, lint, static analysis and change-scoped tests. Leave the full suite to CI.
 - When I correct something a tool could check, make it a check in my own tools the same session: show it flags the mistake and passes the fix. In a team repository, propose it instead. Written rules are for judgement only.

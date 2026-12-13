@@ -10,6 +10,8 @@ import risk
 import style
 from changes import changed_files, merge_base, repository, root_of, try_git
 
+MOST_FAILS = 8
+
 
 def report(verdict: str, problems: list[str]) -> int:
     most = 30
@@ -36,8 +38,8 @@ def main() -> int:
     if options.after_person:
         records.save({**record, "verdict": "reopened"})
 
-    if records.failed_rounds(name, branch) > 2:
-        return report("stopped", ["Three fails. Ask the user. On a yes, add --after-person."])
+    if records.failed_rounds(name, branch) >= MOST_FAILS:
+        return report("stopped", [f"{MOST_FAILS} fails in a row. Ask the user. On a yes, add --after-person."])
 
     if try_git(root, "status", "--porcelain"):
         return report("not run", ["Commit everything first: the result belongs to one exact commit."])
