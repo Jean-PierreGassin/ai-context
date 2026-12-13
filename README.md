@@ -70,7 +70,7 @@ The rules and skills are plain Markdown, so any agent that reads `AGENTS.md` and
 ## Know the limits
 
 - The review sends your diff and evidence to the reviewing agent's provider, which may not be the one you work with.
-- The guard sees only commands that go through an agent. It is not a sandbox, and a shell command can still read a `.env` file.
+- The guard sees only commands that go through an agent. It is not a sandbox, and a script can still read a `.env` file.
 - The rules are opinionated. They come from one developer's way of working, with small pull requests on GitHub.
 
 ## Contributing
