@@ -72,7 +72,7 @@ Any other agent that reads `AGENTS.md` and `SKILL.md` files gets the rules and s
 
 ## Contributing
 
-Everything that gets installed is in `home/`. Run the tests with `python3 -m unittest discover -s tests`. To check file sizes on each commit, run `git config core.hooksPath .githooks`. Each file has a size cap in `limits.toml`, so that every file stays quick to read. Split a file that outgrows its cap, or raise the cap in a pull request of its own.
+Everything that gets installed is in `home/`. Run the tests with `python3 -m tests`. To check file sizes on each commit, run `git config core.hooksPath .githooks`. Each file has a size cap in `limits.toml`, so that every file stays quick to read. Split a file that outgrows its cap, or raise the cap in a pull request of its own.
 
 ## License
 

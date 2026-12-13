@@ -12,7 +12,7 @@ First say in `changes_data` whether the change affects data, a calculation or a 
 Fail the change when any of these holds:
 
 - The goal is not met, or the evidence does not show that it is met. Tests that pass are not proof that the feature works.
-- `run.txt` is not a real run of the changed behaviour: no command, no output, an error, or output that does not match the goal or the code.
+- `run.txt` is not a real run of the changed behaviour: no command, no output, an error, or output that does not match the goal or the code. An entry from an older commit of this branch still counts, unless `git diff <that commit>..HEAD` touches what it shows.
 - A picture differs from its target. Compare point by point: name each thing the target asks for, then what the picture shows there, including outline, angle and proportion. Zoom in on edges and tips. A near miss is a miss.
 - Old and new output differ in a way the goal does not ask for, the input is not real, or the new output is wrong. Recalculate a few rows by hand. A line in `approved.txt` that the goal does not explain is a problem too.
 - The diff has a bug you can trace to a wrong result, loses behaviour nobody asked to lose, or changes something outside the goal.
