@@ -1,5 +1,6 @@
 import fcntl
 import json
+import math
 import os
 import pathlib
 import subprocess
@@ -39,25 +40,29 @@ def areas(layout: dict) -> dict[str, list[float]]:
     return areas(layout["split"]["before"]) | areas(layout["split"]["after"])
 
 
-def sizes(tab: str) -> dict[str, tuple[float, float]]:
-    windows = rex("session", "inspect", PANE, "--json")["windows"]
-    layers = next(window["layers"] for window in windows if window["window_id"] == tab)
-    shares = {pane: rect[2:] for layer in layers for pane, rect in areas(layer["layout"]).items()}
+def shares(tab: str) -> dict[str, list[float]]:
+    windows = {window["window_id"]: window for window in rex("session", "inspect", PANE, "--json")["windows"]}
+    layouts = [areas(layer["layout"]) for layer in windows[tab]["layers"]]
+
+    return {pane: rect[2:] for layout in layouts for pane, rect in layout.items()}
+
+
+def tab_size(tab: str) -> tuple[float, float]:
     own = json.loads(rex("block", "call", "-b", PANE, "size"))
-    width, height = shares[PANE]
+    width, height = shares(tab)[PANE]
 
-    return {pane: (own["columns"] * x / width, own["rows"] * y / height) for pane, (x, y) in shares.items()}
+    return own["columns"] / width, own["rows"] / height
 
 
-def place(kind: str, tab: str, others: list[str]) -> list[str]:
-    found = sizes(tab)
-    anchor = max(others or [PANE], key=lambda pane: found[pane][0] * found[pane][1])
-    columns, rows = found[anchor]
+def place(kind: str, tab: str, size: tuple[float, float], others: list[str]) -> list[str]:
+    found = shares(tab)
+    anchor = max([pane for pane in others if pane in found] or [PANE], key=lambda pane: math.prod(found[pane]))
+    columns, rows = (whole * share for whole, share in zip(size, found[anchor], strict=True))
     readable = {"run": 80, "follow": 110}[kind]
     fewest_rows = 8
     halves = 2
 
-    if columns >= halves * readable and (others or kind == "run"):
+    if columns >= halves * readable and (anchor != PANE or kind == "run"):
         return ["-b", anchor, "--split=right"]
 
     if rows < halves * fewest_rows:
@@ -72,11 +77,19 @@ def leave_running(script: str, *arguments: str, holding: Sequence[int] = ()) -> 
 
 
 def show(kind: str, name: str, log: str) -> str:
+    try:
+        return open_pane(kind, name, log)
+    except (LookupError, TypeError, ValueError) as error:
+        raise NoPaneError(f"unexpected answer: {error}") from error
+
+
+def open_pane(kind: str, name: str, log: str) -> str:
     label = f"{kind}: {name}"
     tab = own_tab()["window_id"]
 
     with pathlib.Path(tempfile.gettempdir(), "agent-panes.lock").open("w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
+        size = tab_size(tab)
         others = []
 
         for block in rex("block", "ls", "-s", PANE, "-w", tab, "--json")["blocks"]:
@@ -87,7 +100,7 @@ def show(kind: str, name: str, log: str) -> str:
             elif shown.startswith(f"{kind}: "):
                 others.append(block["block_id"])
 
-        split = ["split", *place(kind, tab, others), "--focus=false", "--shell=none", "--json", "--label", label]
+        split = ["split", *place(kind, tab, size, others), "--focus=false", "--shell=none", "--json", "--label", label]
 
         pane = rex(*split, "--", "tail", "-n", "+1", "-f", log)["block_ids"][0]
         leave_running("sleep 0.5", holding=[lock.fileno()])

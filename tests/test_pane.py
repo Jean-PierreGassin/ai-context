@@ -42,8 +42,10 @@ class PaneTest(ToolTest):
         shown = self.tool("pane", *command)
         self.program("rex", "exit 1")
         broken = self.tool("pane", *command)
+        self.program("rex", """echo '{"window_id": "tab", "windows": [], "blocks": []}'""")
+        strange = self.tool("pane", *command)
 
-        for done in (plain, shown, broken):
+        for done in (plain, shown, broken, strange):
             self.assertEqual((3, "out kept\nerr\n", ""), (done.returncode, done.stdout, done.stderr))
 
         self.assertIn("block ls -s mine -w tab --json\nblock close old0\n", self.asked())
@@ -54,7 +56,8 @@ class PaneTest(ToolTest):
         self.rex()
         self.program("sleep", f'echo "sleep $1" >> {self.folder}/asked')
         self.assertEqual(0, self.tool("pane", "run", "tests", "--", "true").returncode)
-        self.assertTrue(self.becomes(lambda: self.asked().endswith("sleep 5\nblock close new\n")))
+        self.assertTrue(self.becomes(lambda: "block close new" in self.asked()))
+        self.assertIn("sleep 5\n", self.asked().partition("block close new")[0])
         self.assertIn("No such file", self.tool("pane", "run", "tests", "--", "missing").stderr)
 
     def test_a_pane_goes_where_its_lines_fit(self) -> None:
@@ -66,7 +69,12 @@ class PaneTest(ToolTest):
             ("follow", ("follow: prod",), (200, 78), "split -b old0 --split=below"),
             ("run", ("run: lint", "shell"), (150, 78), "split -b old0 --split=below"),
             ("follow", ("shell", "run: lint"), (224, 78), "split -b mine --split=below"),
-            ("run", ("failed: lint",), (224, 78), "block close old0\nsession inspect mine --json\n"),
+            (
+                "run",
+                ("failed: lint",),
+                (224, 78),
+                "block close old0\nsession inspect mine --json\nsplit -b mine --split=right",
+            ),
         ):
             with self.subTest(wanted, kind=kind):
                 self.rex(*labels, size=size)
