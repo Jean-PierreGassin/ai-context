@@ -26,8 +26,17 @@ def rex(*arguments: str) -> Any:
         raise NoPaneError(getattr(error, "stderr", "") or str(error)) from error
 
 
+def own_tab() -> dict[str, str]:
+    found = rex("whoami", "--json")
+
+    if "window_id" not in found:
+        raise NoPaneError("this pane no longer exists")
+
+    return found
+
+
 def show(label: str, log: str) -> str:
-    tab = rex("whoami", "--json")["window_id"]
+    tab = own_tab()["window_id"]
 
     for block in rex("block", "ls", "-s", PANE, "-w", tab, "--json")["blocks"]:
         if block.get("label") == label:
@@ -91,7 +100,7 @@ def move(folder: str, label: str) -> int:
 
     path = pathlib.Path(shared)
     name = path.parent.name if path.name == ".git" else path.stem
-    here = rex("whoami", "--json")
+    here = own_tab()
     rex("window", "rename", here["window_id"], label)
     sessions = rex("ls", "--json")["sessions"]
     homes = [session["session_id"] for session in sessions if (session.get("label") or "").lower() == name.lower()]

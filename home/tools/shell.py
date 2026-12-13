@@ -81,7 +81,9 @@ def unwrap(words: list[str], variables: dict[str, str]) -> tuple[list[str], dict
     return words, environment
 
 
-def commands(text: str, directory: str, variables: dict[str, str] | None = None) -> Iterator[Command]:
+def commands(
+    text: str, directory: str, variables: dict[str, str] | None = None, inherited: dict[str, str] | None = None
+) -> Iterator[Command]:
     variables = {} if variables is None else variables
     text = hide_literals(text)
 
@@ -91,7 +93,7 @@ def commands(text: str, directory: str, variables: dict[str, str] | None = None)
         result = root_of(directory) if inner == "git rev-parse --show-toplevel" else UNKNOWN
         text = text[: found.start()] + result + text[found.end() :]
 
-    outer, exported = [], {}
+    outer, exported = [], dict(inherited or {})
 
     for operator, raw_words in split_words(text):
         words, environment = unwrap(raw_words, variables)
@@ -109,12 +111,15 @@ def commands(text: str, directory: str, variables: dict[str, str] | None = None)
         elif command.name == "cd" and UNKNOWN not in words[-1] and words[-1] != "-":
             directory = resolve(directory, words[-1] if len(words) > 1 else "~")
         elif command.name in SHELLS | {"eval"} and (script := script_of(words)):
-            yield from commands(script, directory, variables)
+            yield from commands(script, directory, variables, command.environment)
         else:
             yield command
 
             if "--" in words and (command.name in ("op", "rex") or any(word.endswith("pane.py") for word in words)):
-                yield from commands(shlex.join(words[words.index("--") + 1 :]), directory, variables)
+                split = words.index("--")
+                given = [ASSIGNMENT.fullmatch(word.removeprefix("--env=")) for word in words[:split]]
+                passed = command.environment | dict(match.groups() for match in given if match)
+                yield from commands(shlex.join(words[split + 1 :]), directory, variables, passed)
 
         outer += [directory] * operator.count("(")
 

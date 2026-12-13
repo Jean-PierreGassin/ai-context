@@ -13,6 +13,9 @@ D="$HOME"; rm -rf "$D"  cd ~/code && rm -rf thing  rm -rf ../..  cat <(rm -rf ~)
 cd "$(git rev-parse --show-toplevel)" && git commit --no-verify -m x  find ~ -delete  find -L ~ -delete
 HUSKY=0; export HUSKY; git commit -m x  sudo -u root rm -rf ~  timeout 5 rm -rf ~
 echo x | xargs -n 1 rm -rf ~
+HUSKY=0 python3 ~/.agents/tools/pane.py run commit -- git commit -m x  HUSKY=0 bash -c 'git commit -m x'
+export SKIP=x; rex run -- git commit -m x  rex run --env HUSKY=0 -- git commit -m x
+rex run --env=HUSKY=0 -- git commit -m x  LEFTHOOK=0 op run -- sh -c 'git commit -m x'
 """,
     "ask": r"""
 git push origin main  git switch main && git push origin @  git switch main && git push -o ci.skip origin
@@ -47,6 +50,7 @@ git commit -m 'explain --no-verify' --allow-empty  echo 'git push --force'
 gh pr comment 3 -b '@reviewbot review'  gh api repos/a/b/pulls/3/comments  grep -rn no-verify .
 rm -rf node_modules dist  rm -rf ~/code/thing/build  D=$(mktemp -d); rm -rf "$D/copy"
 python3 ~/.agents/tools/pane.py run tests -- make test  rex split -b x -- make test
+rex run -- git commit -m x
 """,
 }
 
