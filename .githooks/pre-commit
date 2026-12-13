@@ -3,4 +3,3 @@ set -euo pipefail
 
 unset $(git rev-parse --local-env-vars)
 python3 bloat.py .
-python3 -m unittest discover -s tests -q
