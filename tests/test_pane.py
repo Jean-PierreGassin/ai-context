@@ -1,5 +1,6 @@
 import json
 import os
+import pathlib
 import signal
 import subprocess
 import sys
@@ -131,10 +132,10 @@ class PaneTest(ToolTest):
 
         self.assertIn("not in a Git repository", self.tool("pane", "move", str(self.home), "x").stderr)
 
-    def touch(self, session: str, **tool_input: str) -> str:
+    def touch(self, session: str, at: pathlib.Path | None = None, **tool_input: str) -> str:
         (self.folder / "asked").write_text("")
         self.environment["TMPDIR"] = str(self.folder)
-        event = {"session_id": session, "cwd": str(self.folder), "tool_input": tool_input}
+        event = {"session_id": session, "cwd": str(at or self.folder), "tool_input": tool_input}
         self.assertEqual("", self.tool("settle", text=json.dumps(event)).stderr)
 
         return self.asked()
@@ -147,10 +148,19 @@ class PaneTest(ToolTest):
         for chat, command in enumerate(("ls -la", "cat ~/.settings/.agents/rules.md", "cat missing/thing.txt")):
             self.assertEqual("", self.touch(f"other{chat}", command=command))
 
-        for chat, given in enumerate(({"file_path": f"{self.repo}/app.txt"}, {"command": "cd thing && ls"})):
-            self.assertIn("--to home", self.touch(f"chat{chat}", **given))
+        self.git("clone", "-q", str(self.repo), str(self.folder / "My shop"))
+        shop = str(self.folder / "My shop" / "app.txt")
+
+        for chat, given in enumerate(({"file_path": f"{self.repo}/app.txt"}, {"command": f"cd {self.repo} && ls"})):
+            self.assertIn("--to home", self.touch(f"chat{chat}", at=self.folder / "My shop", **given))
+
+        self.assertIn("new My shop", self.touch("shop", at=self.repo, file_path=shop))
+        self.assertIn("--to home", self.touch("inside", at=self.repo, command="git status"))
+        self.assertEqual("", self.touch("told", command="python3 ~/.agents/tools/pane.py move thing 'Fix it'"))
+        self.assertEqual("", self.touch("told", command="cat thing/app.txt"))
 
         asked = self.touch("a", command="cat thing/app.txt")
-        self.assertIn("window move tab -s here --to home --focus", asked)
+        self.assertIn("window move tab -s here --to home", asked)
         self.assertNotIn("rename", asked)
+        self.assertNotIn("--focus", asked)
         self.assertEqual("", self.touch("a", command="cat thing/app.txt"))

@@ -80,7 +80,7 @@ def move(folder: str, label: str = "") -> int:
 
     if here["session_id"] not in homes:
         home = homes[0] if homes else rex("new", name, "--json", "--", "true")["session_id"]
-        rex("window", "move", here["window_id"], "-s", here["session_id"], "--to", home, "--focus")
+        rex("window", "move", here["window_id"], "-s", here["session_id"], "--to", home)
 
     return 0
 

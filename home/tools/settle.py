@@ -15,9 +15,10 @@ def repository_of(path: pathlib.Path) -> pathlib.Path | None:
 
 def touched(event: dict) -> str:
     given = event.get("tool_input") or {}
-    said = " ".join(str(given.get(name) or "") for name in ("file_path", "path", "command"))
+    files = [str(given.get(name) or "") for name in ("file_path", "path")]
+    words = re.split(r"[\s'\"=;|&()<>]+", str(given.get("command") or ""))
 
-    for word in ["", *re.split(r"[\s'\"=;|&()<>]+", said)]:
+    for word in [*filter(None, [*files, *words]), "."]:
         path = pathlib.Path(os.path.abspath(os.path.join(event["cwd"], os.path.expanduser(word))))
         found = repository_of(path) if os.path.exists(path) else None
 
@@ -36,7 +37,9 @@ def main() -> None:
 
     with contextlib.suppress(SystemExit, FileExistsError, pane.NoPaneError, LookupError, TypeError, ValueError):
         settled.touch(exist_ok=False)
-        pane.move(folder)
+
+        if "pane.py move" not in str(event["tool_input"]):
+            pane.move(folder)
 
 
 if __name__ == "__main__":
