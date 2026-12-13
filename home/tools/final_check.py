@@ -12,12 +12,35 @@ from changes import changed_files, merge_base, repository, root_of, try_git
 
 
 def report(verdict: str, problems: list[str]) -> int:
-    most = 30
-    shown = [f"- {problem}" for problem in problems[:most]]
-    hidden = [f"and {len(problems) - most} more"] if len(problems) > most else []
-    print("\n".join([f"final check: {verdict}", *shown, *hidden]))
+    print("\n".join([f"final check: {verdict}", *(f"- {problem}" for problem in problems)]))
 
     return 0 if verdict == "pass" else 1
+
+
+def describe(found: dict) -> str:
+    sort = found["severity"].replace("_", " ") if found["status"] == "confirmed" else found["status"]
+    proof = f" Shown by: {found['proof']}" if found["proof"] else ""
+
+    return f"{sort}: {found['place']}: {found['problem']}{proof}"
+
+
+def judge(root: str, folder: pathlib.Path, record: dict, base: str, last: dict) -> int:
+    lost = "\n".join(records.lost_recipe_lines(record["repository"], record["recipe"]))
+    kept = "\n".join(f"{key} {reason}" for key, reason in style.kept(root).items())
+    facts = [
+        f"Base commit: {base}\nDiff: git diff {base}...HEAD",
+        f"Recipe lines removed since the last passed check:\n{lost}" if lost else "",
+        f"Kept style findings:\n{kept}" if kept else "",
+    ]
+    answer = reviewer.review(root, folder, facts, last)
+
+    if "missing" in answer:
+        return report("not run", [answer["missing"]])
+
+    verdict = "fail" if any(map(reviewer.is_blocking, answer["findings"])) else "pass"
+    records.save({**record, **answer, "verdict": verdict, "goal": (folder / "goal.md").read_text()})
+
+    return report(verdict, [describe(found) for found in answer["findings"] if found["status"] != "wrong"])
 
 
 def main() -> int:
@@ -36,8 +59,11 @@ def main() -> int:
     if options.after_person:
         records.save({**record, "verdict": "reopened"})
 
-    if records.failed_rounds(name, branch) > 2:
-        return report("stopped", ["Three fails. Ask the user. On a yes, add --after-person."])
+    last = records.last_review(name, branch)
+
+    if records.failed_rounds(name, branch) > 1:
+        still_open = [describe(found) for found in last.get("findings", []) if reviewer.is_blocking(found)]
+        return report("stopped", ["Two fails. Show the user what is open. On a yes, add --after-person.", *still_open])
 
     if try_git(root, "status", "--porcelain"):
         return report("not run", ["Commit everything first: the result belongs to one exact commit."])
@@ -50,11 +76,7 @@ def main() -> int:
     if missing := evidence.missing(folder, changed_files(root, base), record["recipe"], committed_at):
         return report("not run", missing)
 
-    lost, kept = records.lost_recipe_lines(name, record["recipe"]), style.kept(root)
-    answer = reviewer.review(root, base, folder, lost, kept)
-    records.save({**record, "verdict": answer["verdict"], "changes_data": answer["changes_data"]})
-
-    return report(answer["verdict"], [*answer["problems"], *(f"unsure: {note}" for note in answer["unsure"])])
+    return judge(root, folder, record, base, last)
 
 
 if __name__ == "__main__":

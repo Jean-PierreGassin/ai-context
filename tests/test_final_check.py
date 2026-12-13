@@ -9,14 +9,28 @@ class FinalCheckTest(ToolTest):
         super().setUp()
         self.evidence = self.folder / "evidence"
         self.write({"goal.md": "Say two.\n"}, self.evidence)
-        self.reviewer("pass")
+        self.reviewer()
 
-    def answer(self, verdict: str, *problems: str, changes_data: bool = False) -> dict:
-        return {"changes_data": changes_data, "verdict": verdict, "seen": [], "problems": problems, "unsure": []}
+    def finding(self, problem: str, severity: str = "important", status: str = "confirmed") -> dict:
+        return {"place": "app.txt:1", "problem": problem, "status": status, "severity": severity, "proof": ""}
 
-    def reviewer(self, verdict: str, *problems: str, changes_data: bool = False) -> None:
-        result = json.dumps({"structured_output": self.answer(verdict, *problems, changes_data=changes_data)})
-        self.program("claude", f"cat > {self.folder}/asked.txt\necho '{result}'")
+    def reviewer(self, *findings: dict, suspected: int = 1, changes_data: bool = False) -> None:
+        suspects = [{"place": "app.txt:1", "problem": "Maybe.", "how_to_show": "cat app.txt"}] * suspected
+        answers = {
+            "found": {"findings": suspects, "changes_data": changes_data},
+            "judged": {"findings": [*findings], "earlier": []},
+        }
+
+        for name, answer in answers.items():
+            self.write({f"{name}.json": json.dumps({"structured_output": answer})}, self.folder)
+
+        self.program(
+            "claude",
+            f"""case "$*" in
+*how_to_show*) cat >> {self.folder}/asked.txt; cat {self.folder}/found.json;;
+*) cat > {self.folder}/judge.txt; pwd > {self.folder}/judged-in.txt; cat {self.folder}/judged.json;;
+esac""",
+        )
 
     def check(self, *arguments: str) -> tuple[int, str]:
         done = self.tool("final_check", str(self.evidence), *arguments)
@@ -72,22 +86,57 @@ class FinalCheckTest(ToolTest):
 
     def test_a_changed_calculation_needs_a_comparison(self) -> None:
         self.change({"app.txt": "two\n"})
-        self.reviewer("pass", changes_data=True)
+        self.reviewer(changes_data=True)
         self.expect("It changes data or a calculation: add old/, new/")
         self.write({"old/out.txt": "1\n", "new/out.txt": "1\n", "input.txt": "x.csv\n"}, self.evidence)
         self.expect("final check: pass")
         self.assertIn('"changes_data": true', max((self.state / "final-check").iterdir()).read_text())
 
-    def test_three_failed_rounds_stop(self) -> None:
+    def test_only_an_important_confirmed_problem_fails(self) -> None:
         self.change({"app.txt": "two\n"})
-        self.reviewer("pass", "It prints one.")
+        small = [self.finding("It is long.", "nit"), self.finding("It may hang.", status="unproven")]
+        self.reviewer(*small, self.finding("It never was.", status="wrong"), self.finding("Old.", "already_there"))
+        passed = [
+            "final check: pass",
+            "- nit: app.txt:1: It is long.",
+            "- unproven: app.txt:1: It may hang.",
+            "- already there: app.txt:1: Old.",
+            "",
+        ]
+        self.assertEqual((0, "\n".join(passed)), self.check())
 
-        for _ in range(3):
-            self.assertEqual((1, "final check: fail\n- It prints one.\n"), self.check())
+    def test_the_judge_works_in_a_copy_that_goes_away(self) -> None:
+        self.change({"app.txt": "two\n"})
+        self.check()
+        copy = (self.folder / "judged-in.txt").read_text().strip()
+        self.assertNotEqual(str(self.repo), copy)
+        self.assertNotIn(copy, self.git("worktree", "list"))
 
-        self.expect("final check: stopped")
-        self.reviewer("pass")
+    def test_nothing_found_needs_no_judge(self) -> None:
+        self.change({"app.txt": "two\n"})
+        self.reviewer(self.finding("It prints one."), suspected=0)
+        self.expect("final check: pass")
+
+    def test_a_second_round_looks_at_the_fixes_and_is_the_last(self) -> None:
+        self.change({"app.txt": "two\n"})
+        self.reviewer(self.finding("It prints one."), self.finding("It is long.", "nit"))
+        self.expect("final check: fail\n- important: app.txt:1: It prints one.")
+        first = self.git("rev-parse", "HEAD")
+        (self.folder / "asked.txt").unlink()
+
+        self.change({"app.txt": "one\n"})
+        self.expect("final check: fail")
+        judge = (self.folder / "judge.txt").read_text()
+        self.assertIn(f"git diff {first}..HEAD", judge)
+        self.assertIn("It prints one.", judge)
+        self.assertNotIn("It is long.", judge)
+        self.assertFalse((self.folder / "asked.txt").exists())
+
+        self.expect("final check: stopped\n- Two fails. Show the user what is open. On a yes, add --after-person.")
+        self.expect("important: app.txt:1: It prints one.")
+        self.reviewer()
         self.expect("final check: pass", "--after-person")
+        self.prints("1 changes, 0 passed in round one, 3 reviews", "records")
 
     def test_the_reviewer_sees_what_was_waved_through(self) -> None:
         self.write({"verify/owner-thing.md": "Run it.\nCompare the totals.\n"}, self.settings)
@@ -96,7 +145,7 @@ class FinalCheckTest(ToolTest):
         self.write({"verify/owner-thing.md": "Run it.\n"}, self.settings)
         self.write({"agents-kept": "abc12345 The name comes from the API.\n"}, self.repo / ".git")
         self.check()
-        asked = (self.folder / "asked.txt").read_text()
+        asked = (self.folder / "judge.txt").read_text()
 
         self.assertIn("removed since the last passed check:\nCompare the totals.", asked)
         self.assertIn("abc12345 The name comes from the API.", asked)
@@ -110,8 +159,8 @@ class FinalCheckTest(ToolTest):
     def test_codex_is_asked_next(self) -> None:
         self.change({"app.txt": "two\n"})
         self.program("claude", "echo 'Not logged in'; exit 1")
-        answer = json.dumps(self.answer("pass"))
         find_output = 'while [ "$1" != --output-last-message ]; do shift; done'
+        answer = json.dumps({"findings": [], "changes_data": False})
         self.program("codex", f"{find_output}\necho '{answer}' > \"$2\"")
 
         self.expect("final check: pass")

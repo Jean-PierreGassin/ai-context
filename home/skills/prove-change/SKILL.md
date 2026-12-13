@@ -1,6 +1,6 @@
 ---
 name: prove-change
-description: Prove a finished change works by running the real thing, then have one fresh reviewer judge the evidence. Use before reporting work done, opening a pull request or claiming a fix works.
+description: Prove a finished change works by running the real thing, then have fresh agents look for bugs and reproduce them. Use before reporting work done, opening a pull request or claiming a fix works.
 ---
 
 ## 1. Read the recipe
@@ -19,18 +19,20 @@ Change a recipe only when one of its steps steered you wrong. Never drop a check
 
 Commit first, then use an empty folder outside the repository:
 
-- `goal.md`: the user's request in their own words, what counts as done, and anything they approved.
+- `goal.md`: the user's request in their own words, what counts as done, and anything they approved. Promise only what they asked for, and don't rewrite it between rounds to fit the result.
 - `run.txt`: the commands you ran on the real thing and their output. For a bug, the problem before and gone after.
 - Something visible: `result.png`, and `target.png` or `target.md` with what was agreed. Look at both yourself, zoomed in, and fix what differs first.
 - Data or calculations: `input.txt` says which real input was used, `old/` and `new/` hold the output before and after. Put each line of the difference you can explain in `approved.txt`, exactly as printed.
 
 Add `-2`, `-3` to the picture names for more than one.
 
-## 3. Ask the reviewer
+## 3. Ask for the review
 
 `python3 ~/.agents/tools/final_check.py <evidence folder>`
 
 - For a stacked branch, add `. <the branch it stacks on>`, here and to `risk.py`, and `--base` to `prove_tests.py`.
 - A new commit needs a new run.
-- On a fail, fix every instance of that kind of problem, not only the one named.
-- Report the verdict and anything it was unsure about as they are.
+- The first round looks at everything: three agents search for problems, and a fourth tries to reproduce each one. Only a confirmed problem that matters in real use fails the change.
+- On a fail, fix every `important` one in one go, with the same mistake elsewhere. Change nothing else: leave a `nit` unless it is one line.
+- The second round checks only those fixes, and is the last. If it fails, show the user what is open and whether the design itself is the cause.
+- Report the verdict and everything it lists as they are. `python3 ~/.agents/tools/records.py` shows how many rounds changes take.

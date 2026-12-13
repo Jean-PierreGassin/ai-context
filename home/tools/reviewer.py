@@ -1,41 +1,103 @@
+import concurrent.futures
+import json
 import pathlib
+import re
+import tempfile
 
 import headless
+from changes import try_git
 from evidence import PICTURES
 
+TOOLS = pathlib.Path(__file__).parent
+TEXT = {"type": "string"}
 
-def schema() -> dict:
-    texts = {"type": "array", "items": {"type": "string"}}
-    seen = {**texts, "description": "What each evidence file shows, one line per file"}
-    data = {"type": "boolean", "description": "Whether data, a calculation or a stored value changes"}
-    verdict = {"type": "string", "enum": ["pass", "fail"]}
 
-    return headless.strict_object(
-        {"changes_data": data, "seen": seen, "problems": texts, "unsure": texts, "verdict": verdict}
+def choice(*options: str) -> dict:
+    return {"type": "string", "enum": [*options]}
+
+
+def listed(**properties: dict) -> dict:
+    return {"type": "array", "items": headless.strict_object(properties)}
+
+
+def angles() -> dict[str, str]:
+    start, *parts = re.split(r"^## (?=\w+$)", (TOOLS / "review_find.md").read_text(), flags=re.MULTILINE)
+
+    return {part.partition("\n")[0]: start + part for part in parts}
+
+
+def find(root: str, facts: str, pictures: list[str]) -> dict:
+    schema = headless.strict_object(
+        {"findings": listed(place=TEXT, problem=TEXT, how_to_show=TEXT), "changes_data": {"type": "boolean"}}
     )
 
+    def look(angle: str) -> dict:
+        shown = tuple(pictures) if angle == "goal" else ()
+        way = headless.Way(shown, is_cheap=True)
 
-def brief(base: str, folder: pathlib.Path, lost: list[str], kept: dict[str, str]) -> str:
-    files = [str(path) for path in sorted(folder.rglob("*")) if path.is_file()]
-    parts = [
-        pathlib.Path(__file__).with_suffix(".md").read_text(),
-        f"Base commit: {base}\nDiff: git diff {base}...HEAD",
-        "Evidence files:\n" + "\n".join(files),
-        "Recipe lines removed since the last passed check:\n" + "\n".join(lost) if lost else "",
-        "Kept style findings:\n" + "\n".join(f"{key} {reason}" for key, reason in kept.items()) if kept else "",
-    ]
+        return headless.ask(root, f"{angles()[angle]}\n\n{facts}", schema, way)
 
-    return "\n\n".join(part for part in parts if part)
+    with concurrent.futures.ThreadPoolExecutor() as pool:
+        answers = dict(zip(angles(), pool.map(look, angles()), strict=True))
+
+    if not all(answers.values()):
+        return {}
+
+    return {
+        "findings": [found for answer in answers.values() for found in answer["findings"]],
+        "changes_data": answers["goal"]["changes_data"],
+    }
 
 
-def review(root: str, base: str, folder: pathlib.Path, lost: list[str], kept: dict[str, str]) -> dict:
+def verify(root: str, text: str, pictures: list[str]) -> dict:
+    status, severity = choice("confirmed", "unproven", "wrong"), choice("important", "nit", "already_there")
+    schema = headless.strict_object(
+        {
+            "findings": listed(place=TEXT, problem=TEXT, status=status, severity=severity, proof=TEXT),
+            "earlier": listed(place=TEXT, problem=TEXT, fate=choice("fixed", "open", "wrong")),
+        }
+    )
+
+    with tempfile.TemporaryDirectory() as folder:
+        copy = f"{folder}/copy"
+        try_git(root, "worktree", "add", "--quiet", "--detach", copy, "HEAD")
+
+        try:
+            return headless.ask(copy, text, schema, headless.Way(tuple(pictures), runs_code=True))
+        finally:
+            try_git(root, "worktree", "remove", "--force", copy)
+
+
+def review(root: str, folder: pathlib.Path, facts: list[str], last: dict) -> dict:
     pictures = [str(path) for path in sorted(folder.rglob("*")) if path.suffix in PICTURES]
-    answer = headless.ask(root, brief(base, folder, lost, kept), schema(), pictures)
+    files = [str(path) for path in sorted(folder.rglob("*")) if path.is_file()]
+    known = "\n\n".join([*filter(None, facts), "Evidence files:\n" + "\n".join(files)])
+    rules = (TOOLS / "review_verify.md").read_text()
+    found = {"changes_data": last["changes_data"]} if last else find(root, known, pictures)
+
+    if found.get("changes_data") and not ((folder / "old").is_dir() and (folder / "new").is_dir()):
+        return found | {
+            "missing": "It changes data or a calculation: add old/, new/ and input.txt from one real input."
+        }
+
+    if found and not last and not found["findings"]:
+        return found | {"earlier": []}
+
+    if last:
+        earlier = json.dumps([old for old in last["findings"] if is_blocking(old)], indent=1)
+        again = (TOOLS / "review_again.md").read_text()
+        since = f"Changed since: git diff {last['commit']}..HEAD\nEarlier goal:\n{last['goal']}"
+        task = f"{again}\n\n{since}\n\nEarlier findings:\n{earlier}"
+    else:
+        task = f"Findings to check:\n{json.dumps(found.get('findings', []), indent=1)}"
+
+    answer = verify(root, f"{rules}\n\n{known}\n\n{task}", pictures) if found else {}
 
     if not answer:
         raise SystemExit("final check: no answer from the reviewer. In a sandbox, run it outside.")
 
-    if answer["changes_data"] and not ((folder / "old").is_dir() and (folder / "new").is_dir()):
-        answer["problems"] += ["It changes data or a calculation: add old/, new/ and input.txt from one real input."]
+    return found | answer
 
-    return answer | {"verdict": "fail" if answer["problems"] else answer["verdict"]}
+
+def is_blocking(found: dict) -> bool:
+    return found["status"] == "confirmed" and found["severity"] == "important"
