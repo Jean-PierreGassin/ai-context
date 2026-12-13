@@ -15,7 +15,7 @@ description: Draft, open and edit pull requests. Use when writing a title, body 
 - Body: the template below when the repository has none. Keep it short, and drop every section that has nothing to say.
 
 ```text
-This pull request <what it does and what it should achieve>. It was needed because <the problem, and what it caused>. <What stays the same, if a reader could wonder.>
+This pull request <what it does and what it should achieve>. It was needed because <the problem, and what it caused>.
 
 - [KEY-123](link), preview, earlier pull request
 
