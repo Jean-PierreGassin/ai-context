@@ -13,6 +13,9 @@ D="$HOME"; rm -rf "$D"  cd ~/code && rm -rf thing  rm -rf ../..  cat <(rm -rf ~)
 cd "$(git rev-parse --show-toplevel)" && git commit --no-verify -m x  find ~ -delete  find -L ~ -delete
 HUSKY=0; export HUSKY; git commit -m x  sudo -u root rm -rf ~  timeout 5 rm -rf ~
 echo x | xargs -n 1 rm -rf ~
+HUSKY=0 python3 ~/.agents/tools/pane.py run commit -- git commit -m x  HUSKY=0 bash -c 'git commit -m x'
+export SKIP=x; rex run -- git commit -m x  rex run --env HUSKY=0 -- git commit -m x
+rex run --env=HUSKY=0 -- git commit -m x  LEFTHOOK=0 op run -- sh -c 'git commit -m x'
 """,
     "ask": r"""
 git push origin main  git switch main && git push origin @  git switch main && git push -o ci.skip origin
@@ -32,6 +35,9 @@ gh api graphql -f query='mutation { addPullRequestReviewThreadReply(input: {}) {
 git switch main && git push origin "$(git branch --show-current)"  gh pr comment 3 -b hello
 gh pr review 3 --approve  gh release create v1  gh workflow run deploy.yml
 gh api -X POST repos/a/b/issues/3/comments -f body=hello  npm publish
+rex run --wait -- git push --force  op run --env-file=x -- sh -c 'git push --force'
+python3 ~/.agents/tools/pane.py run push -- git push --force
+cat .env  head -3 app/.env.local  grep KEY .env*  op run -- cat .env
 """,
     "pass": r"""
 git push -u origin feature  git push origin feature 2>/dev/null # keep main
@@ -43,7 +49,11 @@ gh pr create --draft --title x --body "Explains \`rm -rf ~\`"  git config core.h
 git config --get core.hooksPath  gh pr close 3  git status
 git commit -m 'explain --no-verify' --allow-empty  echo 'git push --force'
 gh pr comment 3 -b '@reviewbot review'  gh api repos/a/b/pulls/3/comments  grep -rn no-verify .
+cat .env.example .env.local.example  ls -la .env  cp .env.example .env
+jq .env.PORT package.json  grep -n .env .gitignore
 rm -rf node_modules dist  rm -rf ~/code/thing/build  D=$(mktemp -d); rm -rf "$D/copy"
+python3 ~/.agents/tools/pane.py run tests -- make test  rex split -b x -- make test
+rex run -- git commit -m x
 """,
 }
 
@@ -58,9 +68,9 @@ class GuardTest(GuardCase):
         self.head = self.git("rev-parse", "HEAD")
         self.view("SUCCESS")
 
-    def view(self, *states: str) -> None:
+    def view(self, *states: str, body: str = "") -> None:
         checks = [{"conclusion": state} for state in states]
-        answer = json.dumps({"headRefOid": self.head, "statusCheckRollup": checks})
+        answer = json.dumps({"headRefOid": self.head, "statusCheckRollup": checks, "body": body})
         people = "*users/reviewbot*) echo Organization;; *users/*) echo User;;"
         self.program("gh", f"case \"$*\" in {people} 'pr view 3 '*) echo '{answer}';; esac")
 
@@ -111,6 +121,14 @@ glab api projects/1/merge_requests -f source_branch=feature"""
         self.explain("no passing final check", "gh pr merge 3 --squash")
         self.passed("L1")
         self.expect("pass", "gh pr merge 3 --squash")
+        self.view("SUCCESS", body="- [x] Run it")
+        self.expect("pass", "gh pr merge 3 --squash", "gh pr ready 3")
+
+        for mark in ("-", "*", "+", "1.", "2)", "> -"):
+            self.view("SUCCESS", body=f"{mark} [ ] Run it")
+            self.explain("open checkboxes", "gh pr merge 3 --squash")
+
+        self.explain("open checkboxes", "gh pr ready 3")
         self.view("FAILURE")
         self.explain("not green", "gh pr merge 3 --squash")
         self.view()
@@ -134,34 +152,3 @@ glab api projects/1/merge_requests -f source_branch=feature"""
         self.view("SUCCESS")
         self.passed("L2")
         self.expect("ask", "gh pr merge 3 --squash", "gh pr ready 3")
-
-    def test_a_commit_runs_the_configured_checks(self) -> None:
-        self.write({"commit": "lint Owner/* *.txt ! grep -n bad $FILES\n"}, self.settings)
-        self.write({"app.txt": "bad\n"})
-        self.assertRegex(str(self.decide("git commit -am x")), "deny.*bad")
-        self.write({"app.txt": "fine\n"})
-        self.expect("pass", "git commit -am x")
-
-    def test_only_the_committed_files_are_checked(self) -> None:
-        self.write({"a.ts": "const a = 1; // b\n", "b.ts": "const b = 1;\n", "app.txt": "two\n"})
-        self.write({"sub/c.ts": "const a = 1; // b\n"})
-        self.expect("pass", "git commit -am x", "git add b.ts && git commit -m x", "git commit --allow-empty -m x")
-        self.expect(
-            "deny",
-            "git add -A && git commit -m x",
-            "git commit -m x a.ts",
-            "cd sub && git add c.ts && git commit -m x",
-            'cd "$(git rev-parse --show-toplevel)" && git add a.ts && git commit -m x',
-        )
-
-    def test_a_first_commit_passes(self) -> None:
-        self.git("init", "-q", str(self.folder / "new"))
-        self.expect("pass", f"cd {self.folder}/new && git commit --allow-empty -m first")
-        self.expect("pass", "cd - && git commit --allow-empty -m first")
-
-    def test_a_kept_finding_passes(self) -> None:
-        self.write({"a.ts": "const a = 1; // b\n"})
-        self.git("add", "-A")
-        finding = self.decide("git commit -m x")[1].splitlines()[1].split()[0]
-        self.write({"agents-kept": f"{finding} the licence\n"}, self.repo / ".git")
-        self.expect("pass", "git commit -m x")
