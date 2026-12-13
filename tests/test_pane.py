@@ -148,8 +148,8 @@ class PaneTest(ToolTest):
         self.assertNotIn("move", self.settle("CwdChanged", self.home))
         self.assertNotIn("move", self.settle("CwdChanged", self.repo, tab="Orchestrator"))
 
-        self.assertIn("has no name yet", self.settle("UserPromptSubmit", self.repo))
-        self.assertNotIn("has no name yet", self.settle("UserPromptSubmit", self.repo, tab="Orchestrator"))
+        self.assertIn("has no title", self.settle("UserPromptSubmit", self.repo))
+        self.assertNotIn("has no title", self.settle("UserPromptSubmit", self.repo, tab="Orchestrator"))
 
         self.program("rex", "exit 1")
         event = json.dumps({"hook_event_name": "CwdChanged", "cwd": str(self.repo)})

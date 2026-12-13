@@ -28,9 +28,10 @@ def main() -> None:
 
         if name == "UserPromptSubmit":
             ask = (
-                "This chat's tab has no name yet. Once the request says what the work is, run "
-                "`python3 ~/.agents/tools/pane.py move <repository folder> '<title>'`. The title is one to four plain "
-                "words for what this chat is for, such as `Orchestrator` or `Login timeout`."
+                "This chat's tab has no title. If the request says what the work is, give it one now, before anything "
+                "else: `python3 ~/.agents/tools/pane.py move <repository folder> '<title>'`. It only moves and labels the "
+                "tab, so do it for read-only requests too. Title: one to four plain words that show at a glance what this "
+                "chat is for, such as `Orchestrator` or `Login timeout`."
             )
             print(json.dumps({"hookSpecificOutput": {"hookEventName": name, "additionalContext": ask}}))
         elif root_of(folder):
