@@ -123,6 +123,7 @@ class BloatTest(ToolTest):
     def setUp(self) -> None:
         super().setUp()
         self.limits = '[files]\n"*.txt" = { lines = 3, bytes = 40 }\n"limits.toml" = { lines = 9, bytes = 900 }\n'
+        self.limits += '"*.json" = { lines = 9, bytes = 900 }\n[counts]\nhooks = 1\n'
         self.git("switch", "-q", "main")
         self.commit({"limits.toml": self.limits})
         self.git("push", "-q", "origin", "main")
@@ -136,6 +137,7 @@ class BloatTest(ToolTest):
             ({"app.txt": "a\n" * 4}, "app.txt: 4 lines, the cap is 3"),
             ({"app.txt": "a; " * 20}, "app.txt: 60 bytes, the cap is 40"),
             ({f"{number}.txt": "a\na\na\n" for number in range(20)}, "within limits"),
+            ({"home/codex/hooks.json": '{"hooks": {"Stop": [{"hooks": [{}, {}]}]}}'}, "2 hooks, the cap is 1"),
             ({"notes.md": "a\n"}, "notes.md: no cap"),
             (wider | {"app.txt": "a\n" * 4}, "app.txt: 4 lines"),
             (wider | {"app.txt": "b\n"}, "of its own"),
