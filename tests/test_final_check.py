@@ -14,11 +14,13 @@ class FinalCheckTest(ToolTest):
     def finding(self, problem: str, severity: str = "important", status: str = "confirmed") -> dict:
         return {"place": "app.txt:1", "problem": problem, "status": status, "severity": severity, "proof": ""}
 
-    def reviewer(self, *findings: dict, suspected: int = 1, changes_data: bool = False) -> None:
+    def reviewer(
+        self, *findings: dict, suspected: int = 1, changes_data: bool = False, earlier: list | None = None
+    ) -> None:
         suspects = [{"place": "app.txt:1", "problem": "Maybe.", "how_to_show": "cat app.txt"}] * suspected
         answers = {
             "found": {"findings": suspects, "changes_data": changes_data},
-            "judged": {"findings": [*findings], "earlier": []},
+            "judged": {"findings": [*findings], "earlier": earlier or []},
         }
 
         for name, answer in answers.items():
@@ -134,9 +136,22 @@ esac""",
 
         self.expect("final check: stopped\n- Two fails. Show the user what is open. On a yes, add --after-person.")
         self.expect("important: app.txt:1: It prints one.")
+        self.expect("final check: fail", "--after-person")
+        self.expect("final check: stopped")
         self.reviewer()
         self.expect("final check: pass", "--after-person")
-        self.prints("1 changes, 0 passed in round one, 3 reviews", "records")
+        self.prints("1 changes, 0 passed in round one, 4 reviews", "records")
+
+        self.change({"app.txt": "three\n"})
+        self.expect("final check: pass")
+        self.assertTrue((self.folder / "asked.txt").exists())
+
+    def test_an_earlier_problem_that_stays_open_fails(self) -> None:
+        self.change({"app.txt": "two\n"})
+        self.reviewer(self.finding("It prints one."))
+        self.check()
+        self.reviewer(earlier=[{"place": "app.txt:1", "problem": "It prints one.", "fate": "open"}])
+        self.expect("final check: fail\n- important: app.txt:1: It prints one.")
 
     def test_the_reviewer_sees_what_was_waved_through(self) -> None:
         self.write({"verify/owner-thing.md": "Run it.\nCompare the totals.\n"}, self.settings)

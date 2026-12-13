@@ -2,7 +2,7 @@ import collections
 import json
 import time
 
-from changes import STATE
+from changes import STATE, try_git
 
 RECORDS = STATE / "final-check"
 
@@ -19,17 +19,19 @@ def passed_level(commit: str) -> str:
     return found[-1]["level"] if found and found[-1]["verdict"] == "pass" else ""
 
 
-def last_review(name: str, branch: str) -> dict:
+def failed_review(root: str, name: str, branch: str) -> dict:
     found = [record for record in matching(repository=name, branch=branch) if "findings" in record]
+    last = found[-1] if found and found[-1]["verdict"] == "fail" else {}
 
-    return found[-1] if found else {}
+    return last if last and try_git(root, "merge-base", last["commit"], "HEAD") == last["commit"] else {}
 
 
 def failed_rounds(name: str, branch: str) -> int:
     count = 0
 
     for record in matching(repository=name, branch=branch):
-        count = count + 1 if record["verdict"] == "fail" else 0
+        counted = {"fail": count + 1, "reopened": min(count, 1)}
+        count = counted.get(record["verdict"], 0)
 
     return count
 
