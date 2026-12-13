@@ -35,7 +35,7 @@ class PaneTest(ToolTest):
         for done in (plain, shown, broken):
             self.assertEqual((3, "out kept\nerr\n", ""), (done.returncode, done.stdout, done.stderr))
 
-        self.assertIn("block close old\nsplit -b mine", self.asked())
+        self.assertIn("block ls -s mine -w tab --json\nblock close old\nsplit -b mine", self.asked())
         self.assertNotIn("close new", self.asked())
 
     def test_a_pane_closes_when_the_command_passes(self) -> None:

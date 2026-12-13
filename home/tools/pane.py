@@ -27,7 +27,9 @@ def rex(*arguments: str) -> Any:
 
 
 def show(label: str, log: str) -> str:
-    for block in rex("block", "ls", "-s", PANE, "--json")["blocks"]:
+    tab = rex("whoami", "--json")["window_id"]
+
+    for block in rex("block", "ls", "-s", PANE, "-w", tab, "--json")["blocks"]:
         if block.get("label") == label:
             rex("block", "close", block["block_id"])
 
@@ -39,7 +41,7 @@ def show(label: str, log: str) -> str:
 
 def run(name: str, command: list[str]) -> int:
     pane = ""
-    code = 0
+    code = None
     signal_base = 128
     most = 65536
     settings = {"stdout": subprocess.PIPE, "stderr": subprocess.STDOUT, "start_new_session": True}
@@ -49,14 +51,8 @@ def run(name: str, command: list[str]) -> int:
     except OSError as error:
         raise SystemExit(str(error)) from error
 
-    def stop(*_: object) -> None:
-        with contextlib.suppress(OSError):
-            os.killpg(process.pid, signal.SIGTERM)
-
-        sys.exit("stopped")
-
-    signal.signal(signal.SIGTERM, stop)
-    signal.signal(signal.SIGINT, stop)
+    for number in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+        signal.signal(number, lambda *_: sys.exit("stopped"))
 
     with tempfile.NamedTemporaryFile(delete=False) as log:
         try:
@@ -70,10 +66,14 @@ def run(name: str, command: list[str]) -> int:
 
             code = process.wait()
         finally:
-            if not pane or code == 0:
+            if code is None:
+                with contextlib.suppress(OSError):
+                    os.killpg(process.pid, signal.SIGTERM)
+
+            if not pane or not code:
                 pathlib.Path(log.name).unlink()
 
-            if pane and code == 0:
+            if pane and not code:
                 with contextlib.suppress(NoPaneError):
                     rex("block", "close", pane)
 
@@ -89,7 +89,8 @@ def move(folder: str, label: str) -> int:
     if not PANE:
         return 0
 
-    name = pathlib.Path(shared).parent.name
+    path = pathlib.Path(shared)
+    name = path.parent.name if path.name == ".git" else path.stem
     here = rex("whoami", "--json")
     rex("window", "rename", here["window_id"], label)
     sessions = rex("ls", "--json")["sessions"]
