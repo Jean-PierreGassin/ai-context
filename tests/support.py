@@ -28,7 +28,7 @@ class ToolTest(unittest.TestCase):
         self.programs = self.folder / "bin"
         self.programs.mkdir()
         self.settings.mkdir(parents=True)
-        kept = {name: value for name, value in os.environ.items() if not name.startswith(("GIT_", "XDG_"))}
+        kept = {name: value for name, value in os.environ.items() if not name.startswith(("GIT_", "XDG_", "REX_"))}
         roles = [f"GIT_{role}" for role in ("AUTHOR", "COMMITTER")]
         identity = {f"{role}_{key}": "t@example.com" for role in roles for key in ("NAME", "EMAIL")}
         python = pathlib.Path(sys.executable).parent
