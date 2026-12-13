@@ -62,7 +62,7 @@ To run a job, use `python3 ~/.agents/tools/run_job.py` with `brief`, `production
 
 Everything goes to `~/.agents`. `home/tools/agents.toml` lists what each supported agent needs besides that, such as the settings that turn on the guard. To add an agent, add an entry, its settings file and a size cap. Some agents keep the guard off until you trust it once.
 
-Any other agent gets the rules and skills only. If it doesn't read `~/.agents` by itself, point it at `AGENTS.md` and `skills` in there. The review needs one of the agents in `home/tools/headless.py`.
+Any other agent gets the rules and skills only. If it doesn't read `~/.agents`, point it at `AGENTS.md` and `skills` in there. The review needs one of the agents in `home/tools/headless.py`.
 
 ## Know the limits
 
