@@ -31,7 +31,7 @@ Before and after, only when something visible changes.
 
 ## Other notes
 
-What is left for later, where to look first, kept style findings with their reason, and the rollback when `git revert` is not enough.
+What is left for later. For review: where to look first, what is mechanical and what proves it. Kept style findings with their reason. For a bug: whether data needs a fix or a retry. The rollback, when `git revert` is not enough.
 ```
 
 - Open with prose a newcomer understands, without a heading: "This pull request reduces the memory the export uses between 9:00 and 17:00. It was needed because containers ran out of memory and crashed, which also held up the queues."
