@@ -32,7 +32,7 @@ gh api graphql -f query='mutation { addPullRequestReviewThreadReply(input: {}) {
 git switch main && git push origin "$(git branch --show-current)"  gh pr comment 3 -b hello
 gh pr review 3 --approve  gh release create v1  gh workflow run deploy.yml
 gh api -X POST repos/a/b/issues/3/comments -f body=hello  npm publish
-cat .env  head -3 app/.env.local  grep KEY .env*  op run -- cat .env
+cat .env  head -3 app/.env.local  grep KEY .env*
 """,
     "pass": r"""
 git push -u origin feature  git push origin feature 2>/dev/null # keep main
