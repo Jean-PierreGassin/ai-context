@@ -87,13 +87,15 @@ class FinalCheckTest(ToolTest):
         self.change({"app.txt": "two\n"})
         self.reviewer("pass", "It prints one.")
 
-        found: list[str] = []
+        first = "final check: fail\n- It prints one.\n"
+        again = "change the approach, do not patch it again:\n"
+        self.assertEqual((1, first), self.check())
 
-        for _ in range(3):
-            found.append(self.check()[1])
+        for earlier in (1, 2):
+            code, said = self.check()
+            self.assertEqual((1, first), (code, said[: len(first)]))
+            self.assertTrue(said.endswith(again + "- earlier: It prints one.\n" * earlier))
 
-        self.assertEqual("final check: fail\n- It prints one.\n", found[0])
-        self.assertIn("change the approach", found[1])
         self.expect("final check: stopped")
         self.reviewer("pass")
         self.expect("final check: pass", "--after-person")
@@ -140,7 +142,7 @@ class FinalCheckTest(ToolTest):
 
         run.unlink()
         self.write({"app.txt": "three\n"})
-        self.record("cat", "app.txt")
+        self.record("git", "log", "-1")
         self.git("restore", ".")
         self.expect("older than the commit")
 
@@ -153,7 +155,9 @@ class FinalCheckTest(ToolTest):
         self.git("branch", "-f", "main")
         self.git("push", "-q", "origin", "main")
         self.change({"tests/a.rs": "fn keeps_the_order() {}\n", "AGENTS.md": "- Ask before every release.\n"})
-        self.expect("tests/a.rs lost 1 lines, such as: fn adds_two_numbers() {}")
-        self.assertNotIn("AGENTS.md lost", self.check()[1])
-        self.write({"goal.md": "Say two.\n\n- `tests/a.rs`: the sum is gone.\n"}, self.evidence)
+        self.expect("tests/a.rs lost or changed 2 lines, such as: fn adds_two_numbers() {}")
+        self.expect("AGENTS.md lost or changed 1 lines")
+        self.write(
+            {"goal.md": "Say two.\n\n- `tests/a.rs`: the sum is gone.\n- AGENTS.md: every release.\n"}, self.evidence
+        )
         self.expect("final check: pass")

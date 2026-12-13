@@ -12,7 +12,7 @@ No recipe yet? Find out how the project runs, do it once, and write down only wh
 - Start: the command, the address, how to sign in (where the secret lives, never the secret).
 - Check: the commands and real inputs that show the main behaviour.
 - `Visual files:` and `Data files:` followed by globs, for changes that need pictures or an old and new comparison.
-- `Rule files:` followed by globs, for texts whose lost lines need a reason. Tests, `AGENTS.md` and `SKILL.md` always do.
+- `Rule files:` followed by globs, for other texts that hold rules. When a line of a test, an `AGENTS.md`, a `SKILL.md` or one of these goes or changes, `goal.md` gives the reason: `<file>: <reason>`.
 
 Change a recipe only when one of its steps steered you wrong. Never drop a check to get a change through.
 
