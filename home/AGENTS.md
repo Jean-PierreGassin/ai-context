@@ -40,7 +40,8 @@
 - Tell me a new pull request's title, target, state and link, then watch it (`watch-pr`).
 - Ticket work: assign it to me and move it to In Progress before coding, to In Review with the link once its pull request is Ready, and to Done once merged and released.
 - Post no comment, review or message without my yes to the exact text. A fixed command that only asks a bot for a review is fine.
-- Ask before reading a secret.
+- I set up each project's `.env`. Run the project and let it load its own secrets. Elsewhere use a secrets manager that passes them to one command and hides them in the output, such as `op run`. If one is missing, ask me.
+- Ask before reading a secret or using a production one.
 
 ## This machine
 

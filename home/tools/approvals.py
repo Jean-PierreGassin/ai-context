@@ -75,6 +75,16 @@ def posts_through_api(words: list[str]) -> bool:
     return bool(posts) and writes_through_api(words)
 
 
+def prints_env_file(command: Command) -> bool:
+    printers = "awk|base64|bat|cat|cut|diff|grep|head|jq|less|more|nl|od|rg|sed|sort|strings|tac|tail|xxd"
+    env_file = r"(.*/)?\.env([.*?{\[].*)?(?<!example)(?<!sample)(?<!template)(?<!dist)(?<!schema)"
+
+    files = [word for word in command.words[1:] if not word.startswith("-")]
+    files = files[1:] if command.name in ("awk", "grep", "jq", "rg", "sed") else files
+
+    return bool(re.fullmatch(printers, command.name)) and any(re.fullmatch(env_file, word) for word in files)
+
+
 def needs_yes(command: Command, switched_to: str, new_tags: list[str]) -> str:
     words = command.words
 
@@ -83,6 +93,9 @@ def needs_yes(command: Command, switched_to: str, new_tags: list[str]) -> str:
 
     if "publish" in words and command.name in ("npm", "pnpm", "yarn", "cargo", "uv") and "--dry-run" not in words:
         return "This publishes a release."
+
+    if prints_env_file(command):
+        return "This prints secrets."
 
     if command.name != "gh":
         return ""
