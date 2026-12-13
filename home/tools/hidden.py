@@ -1,4 +1,5 @@
 import base64
+import contextlib
 import json
 import os
 import pathlib
@@ -38,7 +39,7 @@ def looks_like_production(path: str, values: dict[str, str]) -> bool:
 def is_ordinary(name: str, value: str) -> bool:
     secret_name = re.compile(r"KEY|SECRET|TOKEN|PASS|PW|CRED|AUTH|DSN|SALT|PRIVATE|WEBHOOK|SIGN")
     plain = r"[A-Za-z]{0,8}|\d{0,10}|.{0,3}|(?:https?://)?(?:localhost|127\.0\.0\.1)(?::\d+)?/?"
-    word = r"(?:[A-Z]?[a-z]{1,16}|[A-Z]{1,16}|\d{1,4})"
+    word = r"(?:[A-Z]?[a-z]{1,16}|[A-Z]{1,16}|\d{1,5})"
     words = rf"(?:https?://|[./])?{word}(?:[ ._:/-]{word})*/?"
 
     if re.search(r"://.*/.", value) and not re.fullmatch(plain, value):
@@ -47,23 +48,15 @@ def is_ordinary(name: str, value: str) -> bool:
     return bool(re.fullmatch(plain if secret_name.search(name.upper()) else f"{plain}|{words}", value))
 
 
-def leaves(value: str) -> list[str]:
-    waiting, found = [value], []
+def leaves(item: object) -> list[str]:
+    if isinstance(item, str) and item.strip()[:1] in ("{", "["):
+        with contextlib.suppress(ValueError):
+            return leaves(json.loads(item))
 
-    while waiting:
-        item = waiting.pop()
+    if isinstance(item, (dict, list)):
+        return [leaf for inner in (item.values() if isinstance(item, dict) else item) for leaf in leaves(inner)]
 
-        if isinstance(item, (dict, list)):
-            waiting += item.values() if isinstance(item, dict) else item
-        elif isinstance(item, str) and item.strip()[:1] in ("{", "["):
-            try:
-                waiting.append(json.loads(item))
-            except ValueError:
-                found.append(item)
-        else:
-            found.append(json.dumps(item) if not isinstance(item, str) else item)
-
-    return found
+    return [item if isinstance(item, str) else json.dumps(item)]
 
 
 def parts(name: str, value: str) -> tuple[set[str], set[str]]:
