@@ -1,5 +1,6 @@
 import json
 import os
+import pathlib
 import signal
 import subprocess
 import sys
@@ -10,7 +11,7 @@ from support import TOOLS, ToolTest
 
 
 class PaneTest(ToolTest):
-    def rex(self, *labels: str, home: str = "", size: tuple[int, int] = (224, 78)) -> None:
+    def rex(self, *labels: str, home: str = "", size: tuple[int, int] = (224, 78), tab: str = "") -> None:
         panes = [{"label": label, "block_id": f"old{at}"} for at, label in enumerate(labels)]
         layout = {"rect": [0, 0, 1, 1 / (len(panes) + 1)], "block_id": "mine"}
 
@@ -20,7 +21,7 @@ class PaneTest(ToolTest):
 
         answers = {
             "block ls": {"blocks": panes},
-            "session inspect": {"windows": [{"window_id": "tab", "layers": [{"layout": layout}]}]},
+            "session inspect": {"windows": [{"window_id": "tab", "label": tab, "layers": [{"layout": layout}]}]},
             "block call": {"columns": size[0], "rows": size[1] // (len(panes) + 1)},
             "split": {"block_ids": ["new"]},
             "whoami": {"window_id": "tab", "session_id": "here"},
@@ -130,3 +131,32 @@ class PaneTest(ToolTest):
                 self.assertIn(wanted, self.asked())
 
         self.assertIn("not in a Git repository", self.tool("pane", "move", str(self.home), "x").stderr)
+
+    def settle(self, event: str, folder: pathlib.Path, tab: str = "Window 0d615774") -> str:
+        (self.folder / "asked").write_text("")
+        self.rex(home="Thing", tab=tab)
+        done = self.tool("settle", text=json.dumps({"hook_event_name": event, "cwd": str(folder)}))
+        self.assertEqual((0, ""), (done.returncode, done.stderr))
+
+        return done.stdout + self.asked()
+
+    def test_an_unnamed_tab_follows_its_chat_and_a_named_one_stays(self) -> None:
+        (self.repo / "docs").mkdir()
+        moved = self.settle("CwdChanged", self.repo / "docs")
+        self.assertIn("window move tab -s here --to home\n", moved)
+        self.assertNotIn("rename", moved)
+        self.assertNotIn("move", self.settle("CwdChanged", self.home))
+        self.assertNotIn("move", self.settle("CwdChanged", self.repo, tab="Orchestrator"))
+
+        self.assertIn("has no title", self.settle("UserPromptSubmit", self.repo))
+        self.assertNotIn("has no title", self.settle("UserPromptSubmit", self.repo, tab="Orchestrator"))
+
+        self.program("rex", "exit 1")
+        event = json.dumps({"hook_event_name": "CwdChanged", "cwd": str(self.repo)})
+        self.assertEqual(("", ""), (self.tool("settle", text=event).stdout, self.tool("settle", text=event).stderr))
+
+    def test_a_title_says_what_the_chat_is_for(self) -> None:
+        self.rex(home="Thing")
+
+        for title in ("KEY-12 Login timeout", "key-12", "Make the login wait a bit longer"):
+            self.assertIn("without a ticket number", self.tool("pane", "move", str(self.repo), title).stderr)
