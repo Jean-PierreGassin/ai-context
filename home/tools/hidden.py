@@ -10,7 +10,8 @@ from leaks import SECRET
 
 
 def read(path: str) -> dict[str, str]:
-    line = r"^[ \t]*(?:export[ \t]+)?([A-Za-z_]\w*)[ \t]*=[ \t]*(\"(?:\\.|[^\"\\])*\"|'[^']*'|[^\n#]*?)[ \t]*(?:#.*)?$"
+    quoted = r"\"(?:\\.|[^\"\\])*\"|'[^']*'"
+    line = rf"^[ \t]*(?:export[ \t]+)?([A-Za-z_]\w*)[ \t]*=[ \t]*({quoted}|(?<==)#[^\n]*?|(?!#)[^\n]*?)[ \t]*(?:[ \t]#.*)?$"
     values: dict[str, str] = {}
 
     for name, raw in re.findall(line, pathlib.Path(path).read_text(), re.MULTILINE):
@@ -28,7 +29,8 @@ def read(path: str) -> dict[str, str]:
 
 
 def looks_like_production(path: str, values: dict[str, str]) -> bool:
-    named = re.search(r"(?:^|[^a-z])(?:prod|production|live)(?:[^a-z]|$)", pathlib.Path(path).name.lower())
+    place = "/".join(pathlib.Path(path).resolve().parts[-2:]).lower()
+    named = re.search(r"(?:^|[^a-z])(?:prod|production|live)(?:[^a-z]|$)", place)
     environment = [
         value for name, value in values.items() if name in ("APP_ENV", "NODE_ENV", "RAILS_ENV", "ENVIRONMENT")
     ]
@@ -38,27 +40,31 @@ def looks_like_production(path: str, values: dict[str, str]) -> bool:
 
 
 def is_common(value: str) -> bool:
-    return bool(re.fullmatch(r"[a-z]{0,8}|\d{0,5}|.{0,3}", value))
+    local_address = r"(?:https?://)?(?:localhost|127\.0\.0\.1)(?::\d+)?[a-z/]*"
+
+    return bool(re.fullmatch(rf"[a-z]{{0,8}}|\d{{0,5}}|.{{0,3}}|{local_address}", value))
 
 
 def is_secret(name: str, value: str) -> bool:
     telling_names = re.compile(r"KEY|SECRET|TOKEN|PASS|PWD|CRED|AUTH|DSN|SALT|PRIVATE|WEBHOOK|SIGN")
     random_text = re.compile(r"(?!/)(?=.*\d)(?=.*[A-Za-z])[\w+/=-]{16,}")
-    is_telling = telling_names.search(name.upper()) or SECRET.search(value) or random_text.fullmatch(value)
 
-    return bool(is_telling) and not is_common(value)
+    return bool(telling_names.search(name.upper()) or SECRET.search(value) or random_text.fullmatch(value))
 
 
-def spellings(values: dict[str, str]) -> dict[bytes, bytes]:
+def secrets(values: dict[str, str]) -> list[tuple[str, str]]:
     passwords = {name: re.search(r"://[^/\s:@]*:([^@\s]+)@", value) for name, value in values.items()}
-    found = [(name, value) for name, value in values.items() if is_secret(name, value)]
-    found += [(name, match[1]) for name, match in passwords.items() if match and not is_common(match[1])]
+    found = [(name, value) for name, value in values.items() if value and is_secret(name, value)]
+
+    return found + [(name, match[1]) for name, match in passwords.items() if match]
+
+
+def spellings(found: list[tuple[str, str]]) -> dict[bytes, bytes]:
     hidden = {}
 
     for name, value in found:
         encoded = base64.b64encode(value.encode()).decode().rstrip("=")
         long_lines = [line for line in value.split("\n") if not is_common(line)]
-
         in_json = json.dumps(value)[1:-1]
         forms = [value, urllib.parse.quote(value, safe=""), in_json, in_json.replace("/", "\\/"), value.encode().hex()]
 
@@ -97,11 +103,9 @@ def load(path: str, is_allowed: bool) -> tuple[dict[str, str], dict[bytes, bytes
     if looks_like_production(path, values) and not is_allowed:
         raise SystemExit(f"{path} looks like production. Ask the user. On a yes, add --production before the label.")
 
-    plain = [
-        name for name, value in values.items() if value and is_common(value) and re.search("PASS|SECRET|TOKEN", name)
-    ]
+    found = secrets(values)
 
-    if plain:
+    if plain := sorted({name for name, value in found if is_common(value)}):
         print(f"Too plain to hide in the output: {', '.join(plain)}", file=sys.stderr)
 
-    return values, spellings(values)
+    return values, spellings([(name, value) for name, value in found if not is_common(value)])
