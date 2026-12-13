@@ -53,7 +53,7 @@ def missing(folder: pathlib.Path, files: list[str], recipe_text: str, committed_
     if matches_any(files, visual + recipe.globs(recipe_text, "visual")) or any(folder.glob("result*")):
         found += missing_pictures(folder)
 
-    proofs = [*folder.glob("run.txt"), *folder.glob("result*"), *(folder / "new").rglob("*")]
+    proofs = [*folder.glob("result*"), *(folder / "new").rglob("*")]
     found += [
         f"{path.name} is older than the commit: run it again."
         for path in proofs

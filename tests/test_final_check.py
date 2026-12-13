@@ -1,5 +1,4 @@
 import json
-import os
 
 from support import ToolTest
 
@@ -30,14 +29,19 @@ class FinalCheckTest(ToolTest):
 
     def change(self, files: dict[str, str]) -> None:
         self.commit(files)
-        self.write({"run.txt": "$ cat app.txt\ntwo\n"}, self.evidence)
+        (self.evidence / "run.txt").unlink(missing_ok=True)
+        self.record("cat", "app.txt")
+
+    def record(self, *command: str) -> str:
+        done = self.tool("record", str(self.evidence), "--", *command)
+
+        return done.stdout + done.stderr
 
     def test_a_pass_belongs_to_one_commit(self) -> None:
         self.change({"app.txt": "two\n"})
         self.assertEqual((0, "final check: pass\n"), self.check())
         self.prints("final check passed", "risk")
 
-        os.utime(self.evidence / "run.txt", (0, 0))
         self.commit({"app.txt": "three\n"})
         self.prints("final check missing", "risk")
         self.expect("run.txt is older than the commit")
@@ -83,9 +87,13 @@ class FinalCheckTest(ToolTest):
         self.change({"app.txt": "two\n"})
         self.reviewer("pass", "It prints one.")
 
-        for _ in range(3):
-            self.assertEqual((1, "final check: fail\n- It prints one.\n"), self.check())
+        found: list[str] = []
 
+        for _ in range(3):
+            found.append(self.check()[1])
+
+        self.assertEqual("final check: fail\n- It prints one.\n", found[0])
+        self.assertIn("change the approach", found[1])
         self.expect("final check: stopped")
         self.reviewer("pass")
         self.expect("final check: pass", "--after-person")
@@ -116,4 +124,36 @@ class FinalCheckTest(ToolTest):
         find_output = 'while [ "$1" != --output-last-message ]; do shift; done'
         self.program("codex", f"{find_output}\necho '{answer}' > \"$2\"")
 
+        self.expect("final check: pass")
+
+    def test_only_the_recorder_writes_the_run(self) -> None:
+        self.change({"app.txt": "two\n"})
+        self.assertIn("no such program", self.record("missing-program"))
+        self.assertEqual("out\nerr\n", self.record("sh", "-c", "echo out; echo err >&2; exit 3"))
+        run = self.evidence / "run.txt"
+        self.assertIn("out\nerr\n\nexit 3\n", run.read_text())
+        self.expect("final check: pass")
+
+        run.write_text(run.read_text().replace("exit 3", "exit 0"))
+        self.expect("was not written by record.py alone")
+        self.assertIn("changed by hand", self.record("true"))
+
+        run.unlink()
+        self.write({"app.txt": "three\n"})
+        self.record("cat", "app.txt")
+        self.git("restore", ".")
+        self.expect("older than the commit")
+
+    def test_a_lost_test_or_rule_needs_a_reason(self) -> None:
+        files = {
+            "tests/a.rs": "fn adds_two_numbers() {}\nfn keeps_order() {}\n",
+            "AGENTS.md": "- Ask before a release.\n",
+        }
+        self.commit(files)
+        self.git("branch", "-f", "main")
+        self.git("push", "-q", "origin", "main")
+        self.change({"tests/a.rs": "fn keeps_the_order() {}\n", "AGENTS.md": "- Ask before every release.\n"})
+        self.expect("tests/a.rs lost 1 lines, such as: fn adds_two_numbers() {}")
+        self.assertNotIn("AGENTS.md lost", self.check()[1])
+        self.write({"goal.md": "Say two.\n\n- `tests/a.rs`: the sum is gone.\n"}, self.evidence)
         self.expect("final check: pass")

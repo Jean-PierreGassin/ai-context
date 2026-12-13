@@ -4,7 +4,9 @@ import sys
 
 import evidence
 import recipe
+import record as recording
 import records
+import removed
 import reviewer
 import risk
 import style
@@ -46,15 +48,23 @@ def main() -> int:
         return report("not run", findings)
 
     committed_at = int(try_git(root, "log", "-1", "--format=%ct"))
+    missing = evidence.missing(folder, changed_files(root, base), record["recipe"], committed_at)
+    missing += recording.problems(folder / "run.txt", commit)
+    goal = (folder / "goal.md").read_text() if (folder / "goal.md").is_file() else ""
 
-    if missing := evidence.missing(folder, changed_files(root, base), record["recipe"], committed_at):
+    if missing := missing + removed.without_reason(root, base, recipe.globs(record["recipe"], "rule"), goal):
         return report("not run", missing)
 
     lost, kept = records.lost_recipe_lines(name, record["recipe"]), style.kept(root)
     answer = reviewer.review(root, base, folder, lost, kept)
-    records.save({**record, "verdict": answer["verdict"], "changes_data": answer["changes_data"]})
+    earlier = records.failed_problems(name, branch) if answer["verdict"] == "fail" else []
+    records.save({**record, **{key: answer[key] for key in ("verdict", "changes_data", "problems")}})
+    again = [
+        "Failed before on this branch. If a problem is of the same kind, change the approach, do not patch it again:"
+    ]
+    notes = [f"unsure: {note}" for note in answer["unsure"]]
 
-    return report(answer["verdict"], [*answer["problems"], *(f"unsure: {note}" for note in answer["unsure"])])
+    return report(answer["verdict"], [*answer["problems"], *notes, *(again + earlier if earlier else [])])
 
 
 if __name__ == "__main__":
