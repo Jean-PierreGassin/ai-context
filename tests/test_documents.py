@@ -8,7 +8,7 @@ class DocumentRulesTest(StyleCase):
             with self.subTest(path.name):
                 self.assertNotRegex(
                     path.read_text(),
-                    r"(?i)\b(?:claude|codex|anthropic|openai|cursor|copilot|gemini|windsurf)\b",
+                    r"(?i)\b(?:claude|codex|anthropic|openai|cursor|copilot|gemini|antigravity|windsurf)\b",
                 )
 
     def test_json(self) -> None:

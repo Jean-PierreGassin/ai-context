@@ -3,6 +3,7 @@ import pathlib
 import re
 import tempfile
 
+from changes import agents
 from shell import UNKNOWN, Command, resolve
 
 HOME = pathlib.Path.home().resolve()
@@ -27,7 +28,8 @@ def targets(command: Command) -> list[str]:
 
 
 def why_protected(path: pathlib.Path) -> str:
-    shared = ("", ".agents", ".claude", ".codex", ".config", ".local/share", ".local/state")
+    installed = {target.split("/")[0] for agent in agents().values() for target in agent["files"]}
+    shared = {"", ".config", ".local/share", ".local/state", *installed}
 
     if path in SCRATCH_ROOTS or re.search(r"/claude-\d+(/s)?$", str(path)):
         return "every session's scratch files"

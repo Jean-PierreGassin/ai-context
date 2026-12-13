@@ -4,6 +4,7 @@ import os
 import pathlib
 import re
 import subprocess
+import tomllib
 
 HOME = pathlib.Path.home()
 SETTINGS = pathlib.Path(os.environ.get("XDG_CONFIG_HOME", HOME / ".config")) / "agents"
@@ -36,6 +37,10 @@ def output_of(command: list[str], directory: str = ".") -> str:
 
 def hook_answer(**permission: str) -> str:
     return json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", **permission}})
+
+
+def agents() -> dict[str, dict]:
+    return tomllib.loads(pathlib.Path(__file__).with_name("agents.toml").read_text())
 
 
 def matches_any(files: list[str], patterns: list[str]) -> bool:

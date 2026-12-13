@@ -10,11 +10,11 @@ if sys.version_info < oldest:
     raise SystemExit(f"ai-context needs Python 3.12 or newer. `python3` is {sys.version.split()[0]} here.")
 
 from home.codex import top_level_keys as codex
+from home.tools.changes import agents
 
 SOURCE = Path(__file__).resolve().parent / "home"
-MANIFEST = ".local/state/ai-context/manifest.json"
-SNAPSHOTS = ".local/state/ai-context/minimal-snapshots"
-SETTINGS, HOOKS, CONFIG = MERGED = (".claude/settings.json", ".codex/hooks.json", ".codex/config.toml")
+MANIFEST, SNAPSHOTS = (f".local/state/ai-context/{name}" for name in ("manifest.json", "minimal-snapshots"))
+SETTINGS, HOOKS = ".claude/settings.json", ".codex/hooks.json"
 
 
 def read_file(path):
@@ -53,12 +53,11 @@ def read_document(path):
 
 
 def source_files():
-    files = dict.fromkeys((".agents/AGENTS.md", ".codex/AGENTS.md"), read_file(SOURCE / "AGENTS.md"))
-    files[".claude/CLAUDE.md"] = (b"@~/.agents/AGENTS.md\n", 0o644)
-    for target, folder in {".agents/skills": "skills", ".claude/skills": "skills", ".agents/tools": "tools"}.items():
-        paths = [path for path in sorted((SOURCE / folder).rglob("*")) if "__pycache__" not in path.parts]
-        files |= {f"{target}/{path.relative_to(SOURCE / folder)}": read_file(path) for path in paths if path.is_file()}
-    return files | {".codex/rules/review.rules": read_file(SOURCE / "codex/review.rules")}
+    files, entries = {}, [entry for agent in agents().values() for entry in agent["files"].items()]
+    for target, root in [(Path(target), SOURCE / source) for target, source in entries]:
+        paths = [path for path in (root, *sorted(root.rglob("*"))) if "__pycache__" not in path.parts]
+        files |= {str(target / path.relative_to(root)): read_file(path) for path in paths if path.is_file()}
+    return files
 
 
 def merge(current, ours):
@@ -100,19 +99,20 @@ def undo_old_installer(home, documents):
 
 
 def update(home, files):
-    documents = {path: read_document(home / path) for path in (*MERGED, MANIFEST) if (home / path).exists()}
+    merged = [path for agent in agents().values() for path in agent.get("settings", [])]
+    documents = {path: read_document(home / path) for path in (*merged, MANIFEST) if (home / path).exists()}
     previous = documents.pop(MANIFEST, None) or undo_old_installer(home, documents)
     unmerge(documents, previous["ours"], previous["before"])
-    ours = {path: read_document(SOURCE / path[1:]) for path in MERGED if files}
+    ours = {path: read_document(SOURCE / path[1:]) for path in merged if files}
     replaced = {path: {key: old[key] for key in ours[path] if key in old} for path, old in documents.items() if ours}
-    before = read_targets(home, [*MERGED, MANIFEST, *previous["files"], *files])
+    before = read_targets(home, [*merged, MANIFEST, *previous["files"], *files])
     found = {path: before[path][0].decode() for path in files if before[path] and path not in previous["files"]}
     theirs = previous.get("theirs", {}) | found
     kept = {path: text for path, text in theirs.items() if path in files}
     manifest = {MANIFEST: {"files": [*files], "ours": ours, "before": replaced, "theirs": kept}} if files else {}
     after = dict.fromkeys(before) | {path: (text.encode(), 0o644) for path, text in theirs.items()} | files
     for path, document in (merge(documents, ours) | manifest).items():
-        text = codex.write(home / path, document) if path == CONFIG else json.dumps(document, indent=2) + "\n"
+        text = codex.write(home / path, document) if path.endswith(".toml") else json.dumps(document, indent=2) + "\n"
         after[path] = (text.encode(), before[path][1] if before[path] else 0o600)
     changes = {path: content for path, content in after.items() if content != before[path]}
     if not changes:

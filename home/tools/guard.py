@@ -1,16 +1,15 @@
-import json
-import os
 import sys
 from dataclasses import dataclass, field
 
 import approvals
 import commit
 import deletes
+import events
 import hook_skips
 import leaks
 import merges
 import shell
-from changes import hook_answer, root_of
+from changes import root_of
 
 
 @dataclass
@@ -68,20 +67,14 @@ def decide(command_line: str, directory: str) -> tuple[str, str]:
 
 
 def main(agent: str) -> None:
-    event = json.load(sys.stdin)
-    command_line = event.get("tool_input", {}).get("command") or ""
-    decision, reason = decide(command_line, event.get("cwd") or os.getcwd())
+    event = events.read(sys.stdin.read())
+    decision, reason = decide(event.command_line, event.directory)
 
-    if event["tool_name"].startswith("mcp__"):
+    if event.opens_request:
         decision, reason = "deny", "Use gh or glab, so the final check is read."
 
-    if not decision:
-        return
-
-    if decision == "ask" and agent == "codex":
-        decision, reason = "deny", f"{reason} Give the user the exact command to run themselves."
-
-    print(hook_answer(permissionDecision=decision, permissionDecisionReason=reason))
+    if decision:
+        print(event.answer(agent, decision, reason))
 
 
 if __name__ == "__main__":

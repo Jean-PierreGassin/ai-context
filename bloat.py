@@ -9,14 +9,17 @@ sys.path.insert(0, str(pathlib.Path(__file__).parent / "home" / "tools"))
 from changes import git, merge_base, root_of, try_git
 
 LIMITS = "limits.toml"
-HOOK_FILES = ("home/claude/settings.json", "home/codex/hooks.json")
 
 
-def hook_count(root: pathlib.Path) -> int:
-    files = [root / name for name in HOOK_FILES if (root / name).is_file()]
-    events = [event for file in files for event in json.loads(file.read_text()).get("hooks", {}).values()]
+def hook_count(part: object) -> int:
+    if isinstance(part, list):
+        return sum(map(hook_count, part))
 
-    return sum(len(group["hooks"]) for event in events for group in event)
+    if isinstance(part, dict):
+        found = part.get("hooks")
+        return sum(map(hook_count, part.values())) + (len(found) if isinstance(found, list) else 0)
+
+    return 0
 
 
 def problems(root: pathlib.Path, limits: dict) -> list[str]:
@@ -38,7 +41,8 @@ def problems(root: pathlib.Path, limits: dict) -> list[str]:
         else:
             found.append(f"{path}: no cap in {LIMITS} covers this file")
 
-    hooks, most = hook_count(root), limits["counts"]["hooks"]
+    settings = [json.loads(path.read_text()) for path in root.glob("home/*/**/*.json")]
+    hooks, most = hook_count(settings), limits["counts"]["hooks"]
 
     return [*found, f"{hooks} hooks, the cap is {most}"] if hooks > most else found
 
