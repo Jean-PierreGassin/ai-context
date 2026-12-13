@@ -12,6 +12,7 @@ No recipe yet? Find out how the project runs, do it once, and write down only wh
 - Start: the command, the address, how to sign in (where the secret lives, never the secret).
 - Check: the commands and real inputs that show the main behaviour.
 - `Visual files:` and `Data files:` followed by globs, for changes that need pictures or an old and new comparison.
+- `Rule files:` followed by globs, for other texts that hold rules. When a line of a test, an `AGENTS.md`, a `SKILL.md` or one of these goes or changes, `goal.md` gives the reason: `<file>: <reason>`.
 
 Change a recipe only when one of its steps steered you wrong. Never drop a check to get a change through.
 
@@ -20,11 +21,13 @@ Change a recipe only when one of its steps steered you wrong. Never drop a check
 Commit first, then use an empty folder outside the repository:
 
 - `goal.md`: the user's request in their own words, what counts as done, and anything they approved.
-- `run.txt`: the commands you ran on the real thing and their output. For a bug, the problem before and gone after.
+- `run.txt`: what you ran on the real thing. Only `python3 ~/.agents/tools/record.py <evidence folder> -- <command>` writes it. For a bug, the problem before and gone after. Your own remarks go in `notes.txt`.
 - Something visible: `result.png`, and `target.png` or `target.md` with what was agreed. Look at both yourself, zoomed in, and fix what differs first.
 - Data or calculations: `input.txt` says which real input was used, `old/` and `new/` hold the output before and after. Put each line of the difference you can explain in `approved.txt`, exactly as printed.
 
 Add `-2`, `-3` to the picture names for more than one.
+
+Then try to break the change, and record that too. Where they apply: run it twice, interrupt it halfway, run two at once, start it from another folder, leave out an input.
 
 ## 3. Ask the reviewer
 
@@ -32,5 +35,5 @@ Add `-2`, `-3` to the picture names for more than one.
 
 - For a stacked branch, add `. <the branch it stacks on>`, here and to `risk.py`, and `--base` to `prove_tests.py`.
 - A new commit needs a new run.
-- On a fail, fix every instance of that kind of problem, not only the one named.
+- On a fail, fix every instance of that kind of problem, not only the one named. The same kind twice means the design is wrong: change it, such as a fixed list of what is allowed instead of guesses at what is not.
 - Report the verdict and anything it was unsure about as they are.

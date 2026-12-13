@@ -27,6 +27,12 @@ def failed_rounds(name: str, branch: str) -> int:
     return count
 
 
+def failed_problems(name: str, branch: str) -> list[str]:
+    failed = matching(repository=name, branch=branch, verdict="fail")
+
+    return [f"earlier: {problem}" for record in failed for problem in record.get("problems", [])]
+
+
 def lost_recipe_lines(name: str, text: str) -> list[str]:
     passed = matching(repository=name, verdict="pass")
     earlier = passed[-1]["recipe"].splitlines() if passed else []
