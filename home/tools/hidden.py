@@ -7,17 +7,18 @@ import urllib.parse
 
 import env_file
 
+SECRET_NAME = re.compile(r"KEY|SECRET|TOKEN|PASS|PW|CRED|AUTH|DSN|SALT|PRIVATE|WEBHOOK|SIGN")
+
 
 def is_ordinary(name: str, value: str) -> bool:
-    secret_name = re.compile(r"KEY|SECRET|TOKEN|PASS|PW|CRED|AUTH|DSN|SALT|PRIVATE|WEBHOOK|SIGN")
-    plain = r"[A-Za-z]{0,8}|\d{0,10}|.{0,3}|(?:https?://)?(?:localhost|127\.0\.0\.1)(?::\d+)?/?"
-    word = r"(?:[A-Z]?[a-z]{1,16}|[A-Z]{1,16}|\d{1,5})"
-    words = rf"(?:https?://|[./])?{word}(?:[ ._:/-]{word})*/?"
+    plain = r"[A-Za-z]{0,8}|\d{0,10}|.{0,3}|(?:[a-z]+://)?(?:localhost|127\.0\.0\.1)(?::\d+)?/?"
+    word = r"(?:[A-Z]?[a-z]{1,16}|[A-Z]{1,16}|v?\d{1,5})"
+    words = rf"(?:[a-z]+://|[./])?{word}(?:[ ._:/-]{word})*/?"
 
     if re.search(r"://.*/.", value) and not re.fullmatch(plain, value):
         return False
 
-    return bool(re.fullmatch(plain if secret_name.search(name.upper()) else f"{plain}|{words}", value))
+    return bool(re.fullmatch(plain if SECRET_NAME.search(name.upper()) else f"{plain}|{words}", value))
 
 
 def leaves(item: object) -> list[str]:
@@ -42,6 +43,7 @@ def parts(name: str, value: str) -> tuple[set[str], set[str]]:
         guarded |= {*re.findall(r"=([^&;,\s]+)", text)}
         pieces |= {*text.replace("\\n", "\n").split("\n"), *re.split(r"[/:@?&=;,\s\"'`{}()<>|\[\]]+", text)}
 
+    guarded |= {piece for piece in pieces if SECRET_NAME.search(name.upper()) and not re.fullmatch(".{0,3}", piece)}
     guarded |= {urllib.parse.unquote(piece) for piece in guarded}
     pieces |= {urllib.parse.unquote(piece) for piece in pieces}
     shown = {piece for piece in guarded if piece and is_ordinary("PASSWORD", piece)}

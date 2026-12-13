@@ -21,6 +21,7 @@ class SecretsTest(ToolTest):
             "CACHE_URL=redis://u:secret@localhost/1",
             "AUTH_HOST=localhost",
             "LATER=a#b # ours",
+            "API_TOKENS=sunshine,rainbow",
             "EMPTY_KEY= # none",
         ]
         self.write({"shop.env": "\n".join(lines)})
@@ -50,13 +51,15 @@ for whole in (key, base64.b64encode(f"user:{key}".encode()).decode()):
         shown = done.stdout.replace("<API_KEY hidden>=", "<K>").replace("<API_KEY hidden>", "<K>")
         shown = shown.replace("<DB_PASSWORD hidden>", "<P>").replace("<DATABASE_URL hidden>", "<U>")
         self.assertEqual(wanted, shown.split("\n"))
-        visible = "APP_NAME, AUTH_DRIVER, DB_USER, MAIL_PASSWORD, mail_pwd, AUTH_HOST, LATER, CACHE_URL (a part of it)"
+        visible = "APP_NAME, AUTH_DRIVER, DB_USER, MAIL_PASSWORD, mail_pwd, AUTH_HOST, LATER, CACHE_URL (a part of it), API_TOKENS (a part of it)"
         self.assertEqual(f"Visible in the output, because the value is plain: {visible}\n", done.stderr)
 
     def test_only_plain_values_stay_visible(self) -> None:
         for value, piece, is_visible in (
             ("Demo Shop", "Demo Shop", True),
             ("eu-west-1", "eu-west-1", True),
+            ("v1.2.3", "v1.2.3", True),
+            ("redis://localhost:6379", "redis://localhost:6379", True),
             ("https://api.example.com", "https://api.example.com", True),
             ("eyJhbGci.eyJzdWIi.abc123", "eyJhbGci.eyJzdWIi.abc123", False),
             ("https://hooks.example.com/services/T0/abc123", "abc123", False),
