@@ -2,7 +2,7 @@
 
 ai-context gives AI coding agents one set of working rules, and stops them from opening a pull request until they have shown that the change works.
 
-It is for developers who let agents commit, push and open pull requests, and who want to read results instead of watching every step. You install it once per computer, and every project uses it.
+It is for developers who let agents commit, push and open pull requests, and want to read results, not watch every step. Install it once per computer, and every project uses it.
 
 This is what an agent sees when it tries to skip the proof:
 
@@ -13,7 +13,7 @@ deny: This commit has no passing final check.
       (prove-change says what goes in it).
 ```
 
-To pass, the agent runs the change for real and saves what happened. Fresh model sessions then look for bugs and compare the evidence with your request. Another one reproduces what they found, and only a real problem stops the change. The result counts for that one commit.
+To pass, the agent runs the change and saves what happened. Fresh model sessions then look for bugs and compare the evidence with your request. Another one tries each finding, and only a real problem stops the change. The result counts for one commit.
 
 ## What you get
 
