@@ -14,7 +14,7 @@ Read every changed function with its callers. Look for wrong results, crashes, h
 
 ## goal
 
-Compare the goal with the evidence. Is each point of the goal met, and does `run.txt` show a real run of it: a command, its output, no error, and a match with the code? Passing tests alone are not proof. Open every picture and compare it with its target point by point: outline, angle, proportion; a near miss is a miss. Where old and new output differ, the goal must explain each difference, also those in `approved.txt`, and the input must be real; recalculate a few rows by hand. Say in `changes_data` whether the change alters stored data or the result of a calculation people already use, whatever the file is called. A total, date, rounding or filter counts. A new calculation, a check, a tool's own messages, wording and layout do not.
+Compare the goal with the evidence. Is each point of the goal met, and does `run.txt` show a real run of it: a command, its output, no error, and a match with the code? An entry from an older commit of this branch still counts, unless `git diff <that commit>..HEAD` touches what it shows. Passing tests alone are not proof. Open every picture and compare it with its target point by point: outline, angle, proportion; a near miss is a miss. Where old and new output differ, the goal must explain each difference, also those in `approved.txt`, and the input must be real; recalculate a few rows by hand. Say in `changes_data` whether the change alters stored data or the result of a calculation people already use, whatever the file is called. A total, date, rounding or filter counts. A new calculation, a check, a tool's own messages, wording and layout do not.
 
 ## rules
 

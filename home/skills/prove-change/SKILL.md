@@ -34,7 +34,7 @@ Then try to break the change, and record that too. Where they apply: run it twic
 `python3 ~/.agents/tools/final_check.py <evidence folder>`
 
 - For a stacked branch, add `. <the branch it stacks on>`, here and to `risk.py`, and `--base` to `prove_tests.py`.
-- A new commit needs a new run.
+- After a fix, record the tests again and what the fix touches. Keep the other entries in `run.txt`: each names its commit.
 - The first round looks at everything: three agents search for problems, and a fourth tries to reproduce each one. Only a confirmed problem that matters in real use fails the change.
 - On a fail, fix every `important` one in one go, with the same mistake elsewhere. Change nothing else: leave a `nit` unless it is one line.
 - The same kind of problem twice means the design is wrong: change it, such as a fixed list of what is allowed instead of guesses at what is not.
