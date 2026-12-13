@@ -1,7 +1,9 @@
 import base64
 import json
+import os
 import pathlib
 import re
+import sys
 import urllib.parse
 
 from leaks import SECRET
@@ -18,7 +20,7 @@ def read(path: str) -> dict[str, str]:
             value = value.replace("\\n", "\n").replace('\\"', '"')
 
         if raw[:1] != "'":
-            value = re.sub(r"\$\{(\w+)\}", lambda match: values.get(match[1], ""), value)
+            value = re.sub(r"\$\{(\w+)\}", lambda match: values.get(match[1], os.environ.get(match[1], "")), value)
 
         values[name] = value
 
@@ -41,7 +43,7 @@ def is_common(value: str) -> bool:
 
 def is_secret(name: str, value: str) -> bool:
     telling_names = re.compile(r"KEY|SECRET|TOKEN|PASS|PWD|CRED|AUTH|DSN|SALT|PRIVATE|WEBHOOK|SIGN")
-    random_text = re.compile(r"(?=.*\d)(?=.*[A-Za-z])[\w+/=-]{16,}")
+    random_text = re.compile(r"(?!/)(?=.*\d)(?=.*[A-Za-z])[\w+/=-]{16,}")
     is_telling = telling_names.search(name.upper()) or SECRET.search(value) or random_text.fullmatch(value)
 
     return bool(is_telling) and not is_common(value)
@@ -57,7 +59,10 @@ def spellings(values: dict[str, str]) -> dict[bytes, bytes]:
         encoded = base64.b64encode(value.encode()).decode().rstrip("=")
         long_lines = [line for line in value.split("\n") if not is_common(line)]
 
-        for spelling in (value, urllib.parse.quote(value, safe=""), encoded, json.dumps(value)[1:-1], *long_lines):
+        in_json = json.dumps(value)[1:-1]
+        forms = [value, urllib.parse.quote(value, safe=""), in_json, in_json.replace("/", "\\/"), value.encode().hex()]
+
+        for spelling in (*forms, encoded, encoded.translate(str.maketrans("+/", "-_")), *long_lines):
             hidden[spelling.encode()] = f"<{name} hidden>".encode()
 
     return dict(sorted(hidden.items(), key=lambda pair: -len(pair[0])))
@@ -80,6 +85,8 @@ def hide(text: bytes, hidden: dict[bytes, bytes]) -> tuple[bytes, bytes]:
     longest = max(map(len, hidden), default=1) - 1
     starts = range(max(0, len(text) - longest), len(text))
     start = next((index for index in starts if any(word.startswith(text[index:]) for word in hidden)), len(text))
+    unfinished = re.search(rb"[A-Za-z0-9+/=]{1,4096}\Z", text) if hidden else None
+    start = min(start, unfinished.start()) if unfinished else start
 
     return text[:start], text[start:]
 
@@ -89,5 +96,12 @@ def load(path: str, is_allowed: bool) -> tuple[dict[str, str], dict[bytes, bytes
 
     if looks_like_production(path, values) and not is_allowed:
         raise SystemExit(f"{path} looks like production. Ask the user. On a yes, add --production before the label.")
+
+    plain = [
+        name for name, value in values.items() if value and is_common(value) and re.search("PASS|SECRET|TOKEN", name)
+    ]
+
+    if plain:
+        print(f"Too plain to hide in the output: {', '.join(plain)}", file=sys.stderr)
 
     return values, spellings(values)

@@ -83,7 +83,12 @@ class PaneTest(ToolTest):
             f'export API_KEY="{key}" # ours',
             "DB_PASSWORD='p@ss word!'",
         ]
-        lines += ["DB_USER=shop", "DATABASE_URL=postgres://${DB_USER}:hunter2secret@localhost/shop"]
+        lines += [
+            "DB_USER=shop",
+            "DATABASE_URL=postgres://${DB_USER}:hunter2secret@localhost/shop",
+            "PLACE=${HOME}/x",
+            "MAIL_PASSWORD=sunshine",
+        ]
         self.write({"shop.env": "\n".join(lines)})
         script = """
 import base64, json, os, sys, time, urllib.parse
@@ -91,22 +96,27 @@ key = os.environ["API_KEY"]
 print(os.environ["APP_NAME"], os.environ["AUTH_DRIVER"], len(key))
 print(key, urllib.parse.quote(key, safe=""), json.dumps(os.environ["DB_PASSWORD"]), os.environ["DATABASE_URL"])
 print(base64.b64encode(key.encode()).decode(), base64.b64encode(f"user:{key}".encode()).decode())
-sys.stdout.write(key[:7])
-sys.stdout.flush()
-time.sleep(0.2)
-print(key[7:])
+print(key.encode().hex(), key.replace("/", chr(92) + "/"), os.environ["PLACE"])
+for whole in (key, base64.b64encode(f"user:{key}".encode()).decode()):
+    sys.stdout.write(whole[:13])
+    sys.stdout.flush()
+    time.sleep(0.2)
+    print(whole[13:])
 """
         done = self.tool("pane", "run", "--secrets", "shop.env", "x", "--", sys.executable, "-c", script)
         wanted = [
             "Demo Shop local 20",
             '<K> <K> "<P>" postgres://shop:<U>@localhost/shop',
             "<K> <K>",
+            f"<K> <K> {self.home}/x",
+            "<K>",
             "<K>",
             "",
         ]
         shown = done.stdout.replace("<API_KEY hidden>=", "<K>").replace("<API_KEY hidden>", "<K>")
         shown = shown.replace("<DB_PASSWORD hidden>", "<P>").replace("<DATABASE_URL hidden>", "<U>")
         self.assertEqual(wanted, shown.split("\n"))
+        self.assertEqual("Too plain to hide in the output: MAIL_PASSWORD\n", done.stderr)
 
     def test_production_secrets_need_the_user(self) -> None:
         self.write(

@@ -39,7 +39,7 @@
 - Tell me a new pull request's title, target, state and link, then watch it (`watch-pr`).
 - Ticket work: assign it to me and move it to In Progress before coding, to In Review with the link once its pull request is Ready, and to Done once merged and released.
 - Post no comment, review or message without my yes to the exact text. A fixed command that only asks a bot for a review is fine.
-- Use development secrets without seeing them: `pane.py run --secrets <env file> <label> -- <command>` gives them to a program and hides them in its output. Ask before reading one yourself or using a production one.
+- Use development secrets without seeing them: `pane.py run --secrets <env file> <label> -- <command>` gives them to a program and hides them in its output, or names the ones too plain to hide. Ask before reading one yourself or using a production one.
 
 ## This machine
 

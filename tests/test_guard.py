@@ -50,6 +50,7 @@ git config --get core.hooksPath  gh pr close 3  git status
 git commit -m 'explain --no-verify' --allow-empty  echo 'git push --force'
 gh pr comment 3 -b '@reviewbot review'  gh api repos/a/b/pulls/3/comments  grep -rn no-verify .
 rm -rf node_modules dist  rm -rf ~/code/thing/build  D=$(mktemp -d); rm -rf "$D/copy"
+python3 ~/.agents/tools/pane.py run install -- npm install --production
 python3 ~/.agents/tools/pane.py run tests -- make test  rex split -b x -- make test
 rex run -- git commit -m x
 """,

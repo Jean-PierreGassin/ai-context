@@ -84,7 +84,9 @@ def needs_yes(command: Command, switched_to: str, new_tags: list[str]) -> str:
     if "publish" in words and command.name in ("npm", "pnpm", "yarn", "cargo", "uv") and "--dry-run" not in words:
         return "This publishes a release."
 
-    if any(word.endswith("pane.py") for word in words) and "--production" in words:
+    own_words = words[: words.index("--")] if "--" in words else words
+
+    if any(word.endswith("pane.py") for word in own_words) and "--production" in own_words:
         return "This uses production secrets."
 
     if command.name != "gh":
