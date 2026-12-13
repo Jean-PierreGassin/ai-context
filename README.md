@@ -13,7 +13,7 @@ deny: This commit has no passing final check.
       (prove-change says what goes in it).
 ```
 
-To pass, the agent runs the change for real and saves what happened. Other model sessions, which did not write the code, then look for bugs and compare the evidence with your request. One more session has to reproduce what they found, and only a real problem stops the change. The result counts for that one commit.
+To pass, the agent runs the change for real and saves what happened. Fresh model sessions then look for bugs and compare the evidence with your request. Another one reproduces what they found, and only a real problem stops the change. The result counts for that one commit.
 
 ## What you get
 
