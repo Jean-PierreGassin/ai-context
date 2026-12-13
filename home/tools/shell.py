@@ -1,5 +1,6 @@
 import os
 import re
+import shlex
 from collections.abc import Iterator
 from dataclasses import dataclass
 
@@ -111,6 +112,9 @@ def commands(text: str, directory: str, variables: dict[str, str] | None = None)
             yield from commands(script, directory, variables)
         else:
             yield command
+
+            if "--" in words and (command.name in ("op", "rex") or any(word.endswith("pane.py") for word in words)):
+                yield from commands(shlex.join(words[words.index("--") + 1 :]), directory, variables)
 
         outer += [directory] * operator.count("(")
 
