@@ -125,6 +125,21 @@ for whole in (key, base64.b64encode(f"user:{key}".encode()).decode()):
             "Too plain to hide in the output: AUTH_DRIVER, AUTH_HOST, CACHE_URL, MAIL_PASSWORD, mail_pwd\n", done.stderr
         )
 
+    def test_secrets_inside_a_longer_value_are_hidden(self) -> None:
+        for value, wanted in (
+            ("postgres://db/shop?user=u&password=hunter2x", "postgres://db/shop?user=u&password=<A hidden>"),
+            ("https://tokenABC99@host/x", "https://<A hidden>@host/x"),
+            ("AccountName=a;AccountKey=abcDEF123+/==;End=z", "AccountName=a;AccountKey=<A hidden>;End=z"),
+            ("postgres://u:hunter2@secret9@h/d", "postgres://u:<A hidden>@h/d"),
+            ("redis://u:first1234@a,redis://u:other5678@b", "redis://u:<A hidden>@a,redis://u:<A hidden>@b"),
+            ("postgres://u:with/slash1@h/d", "<A hidden>"),
+            ("https://example.com/a?page=2", "https://example.com/a?page=2"),
+        ):
+            with self.subTest(value):
+                self.write({"a.env": f"A='{value}'"})
+                done = self.tool("pane", "run", "--secrets", "a.env", "x", "--", "printenv", "A")
+                self.assertEqual((f"{wanted}\n", ""), (done.stdout, done.stderr))
+
     def test_production_secrets_need_the_user(self) -> None:
         self.write(
             {"a.env": "API_KEY=sk_live_abcdef", "b.env": "APP_ENV=production", "prod.env": "A=1", "c.env": "A=1"}

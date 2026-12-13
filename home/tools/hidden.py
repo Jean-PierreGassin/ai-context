@@ -53,12 +53,23 @@ def is_secret(name: str, value: str) -> bool:
     return bool(telling_names.search(name.upper()) or SECRET.search(value) or random_text.fullmatch(value))
 
 
-def secrets(values: dict[str, str]) -> list[tuple[str, str]]:
-    passwords = {name: re.search(r"://[^/\s:@]*:([^@\s]+)@", value) for name, value in values.items()}
-    found = [(name, value) for name, value in values.items() if value and is_secret(name, value)]
+def parts(value: str) -> list[str]:
+    sign_ins = re.findall(r"://([^/\s?#]*)@", value)
+    found = [sign_in.partition(":")[2] or sign_in for sign_in in sign_ins]
+    found += [word for name, word in re.findall(r"([\w.-]+)=([^&;,\s]+)", value) if is_secret(name, word)]
 
-    for name, match in passwords.items():
-        found += [(name, word) for word in {match[1], urllib.parse.unquote(match[1])}] if match else []
+    if "://" in value and "@" in value and not sign_ins:
+        found.append(value)
+
+    return found
+
+
+def secrets(values: dict[str, str]) -> list[tuple[str, str]]:
+    found = []
+
+    for name, value in values.items():
+        words = [value, *parts(value)] if is_secret(name, value) else parts(value)
+        found += [(name, form) for word in words if word for form in sorted({word, urllib.parse.unquote(word)})]
 
     return found
 
@@ -71,8 +82,8 @@ def written_as(value: str) -> bytes:
         in_json = json.dumps(character)[1:-1].encode()
         percent = b"".join(b"%%%02x" % byte for byte in raw)
         forms = {raw, in_json, b"\\" + raw if character == "/" else raw, b"+" if character == " " else raw}
-        forms.add(b"\\u%04x" % ord(character))
-        characters.append(b"(?:" + b"|".join(map(re.escape, sorted(forms))) + b"|(?i:" + percent + b"))")
+        in_hex = percent + b"|" + re.escape(b"\\u%04x" % ord(character))
+        characters.append(b"(?:" + b"|".join(map(re.escape, sorted(forms))) + b"|(?i:" + in_hex + b"))")
 
     return b"".join(characters) + b"|(?i:" + value.encode().hex().encode() + b")"
 
