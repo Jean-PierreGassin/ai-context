@@ -155,8 +155,8 @@ class FinalCheckTest(ToolTest):
         self.git("branch", "-f", "main")
         self.git("push", "-q", "origin", "main")
         self.change({"tests/a.rs": "fn keeps_the_order() {}\n", "AGENTS.md": "- Ask before every release.\n"})
-        self.expect("tests/a.rs lost or changed 2 lines, such as: fn adds_two_numbers() {}")
-        self.expect("AGENTS.md lost or changed 1 lines")
+        self.expect("tests/a.rs: <reason>\n    fn adds_two_numbers() {}\n")
+        self.expect("AGENTS.md: <reason>\n    - Ask before a release.")
         self.write(
             {"goal.md": "Say two.\n\n- `tests/a.rs`: the sum is gone.\n- AGENTS.md: every release.\n"}, self.evidence
         )
@@ -167,6 +167,6 @@ class FinalCheckTest(ToolTest):
         self.git("branch", "-f", "main")
         self.git("push", "-q", "origin", "main")
         self.change({"tests/a.rs": "fn other() {}\n", "tests/b.rs": "fn adds() {}\nassert(total == 0)\n"})
-        self.expect("tests/a.rs lost or changed 1 lines, such as: assert(total == 0)")
+        self.expect("tests/a.rs: <reason>\n    assert(total == 0)\n")
         self.change({"tests/c.rs": "assert(total == 0)\n"})
         self.expect("final check: pass")

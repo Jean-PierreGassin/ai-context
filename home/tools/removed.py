@@ -34,8 +34,7 @@ def without_reason(root: str, base: str, rule_files: list[str], goal: str) -> li
     reasons = {path.strip("`") for path, _, reason in explained if reason.strip()}
 
     return [
-        f"{path} lost or changed {len(lines)} lines, such as: {max(lines, key=len)}. "
-        f"Say why in goal.md, on a line of its own: {path}: <reason>"
+        "\n    ".join([f"{path} lost or changed lines. Say why in goal.md for all of them: {path}: <reason>", *lines])
         for path, lines in gone.items()
         if lines and path not in reasons
     ]
