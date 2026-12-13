@@ -21,7 +21,7 @@
 - Sync with the target branch before implementing, reviewing or pushing. Add commits to published history, never rewrite it.
 - Before a pull request, run the repository's format, lint, static analysis and change-scoped tests. Leave the full suite to CI.
 - When I correct something a tool could check, make it a check in my own tools the same session: show it flags the mistake and passes the fix. In a team repository, propose it instead. Written rules are for judgement only.
-- Run tests, builds, servers and watchers through `python3 ~/.agents/tools/pane.py run <label> -- <command>`. I can watch them where the terminal has panes, and you get the normal output and exit code. Stop what you started before reporting.
+- Run tests and builds through `python3 ~/.agents/tools/pane.py run <label> -- <command>`, and servers, watchers and logs through `pane.py follow` in the same way, each with its own label. I can watch them where the terminal has panes, and you get the normal output and exit code. Stop what you started before reporting.
 - Started outside a repository? Once you know which one the work belongs to, run `python3 ~/.agents/tools/pane.py move <its folder> '<what you are doing>'` and work there.
 - Reading that splits into independent parts may go to helper agents without asking. `parallel-work` says when, how many and on which model.
 - When a task is done, remove its worktrees, branches, scratch files and test databases.
