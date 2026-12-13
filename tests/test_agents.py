@@ -38,6 +38,13 @@ class AgentsTest(ToolTest):
         self.assertEqual({}, self.call("run_command", CommandLine="make test"))
         self.assertEqual("force_ask", self.call("run_command", CommandLine="git push --force")["decision"])
         self.assertEqual("deny", self.call("run_command", CommandLine="git commit --no-verify")["decision"])
+        self.git("clone", "-q", str(self.repo), str(self.home / "code"))
+
+        for folder, wanted in {str(self.home): "deny", "~": "deny", "../home": "deny", "": None}.items():
+            with self.subTest(folder):
+                found = self.call("run_command", CommandLine="rm -rf code", Cwd=folder)
+                self.assertEqual(wanted, found.get("decision"))
+
         self.assertEqual("deny", self.call("mcp_github_create_pull_request")["decision"])
         self.assertEqual("deny", self.call("call_mcp_tool", ToolName="merge_pull_request")["decision"])
         self.assertEqual({}, self.call("call_mcp_tool", ToolName="list_issues"))

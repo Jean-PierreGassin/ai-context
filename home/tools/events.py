@@ -31,4 +31,6 @@ def read(text: str) -> Event:
     connector = given.get("ToolName") or call.get("name") or event.get("tool_name", "")
     opens_request = bool(re.search("(create|update|merge|ready).*(pull|merge)_request", connector))
 
-    return Event(command_line, event.get("cwd") or os.getcwd(), opens_request, bool(call))
+    directory = os.path.join(event.get("cwd") or os.getcwd(), os.path.expanduser(given.get("Cwd") or ""))
+
+    return Event(command_line, directory, opens_request, bool(call))
