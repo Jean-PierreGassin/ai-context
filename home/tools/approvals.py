@@ -79,7 +79,10 @@ def prints_env_file(command: Command) -> bool:
     printers = "awk|base64|bat|cat|cut|diff|grep|head|jq|less|more|nl|od|rg|sed|sort|strings|tac|tail|xxd"
     env_file = r"(.*/)?\.env([.*?{\[].*)?(?<!example)(?<!sample)(?<!template)(?<!dist)(?<!schema)"
 
-    return bool(re.fullmatch(printers, command.name)) and any(re.fullmatch(env_file, word) for word in command.words)
+    files = [word for word in command.words[1:] if not word.startswith("-")]
+    files = files[1:] if command.name in ("awk", "grep", "jq", "rg", "sed") else files
+
+    return bool(re.fullmatch(printers, command.name)) and any(re.fullmatch(env_file, word) for word in files)
 
 
 def needs_yes(command: Command, switched_to: str, new_tags: list[str]) -> str:
