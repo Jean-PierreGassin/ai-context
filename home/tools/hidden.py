@@ -1,0 +1,93 @@
+import base64
+import json
+import pathlib
+import re
+import urllib.parse
+
+from leaks import SECRET
+
+
+def read(path: str) -> dict[str, str]:
+    line = r"^[ \t]*(?:export[ \t]+)?([A-Za-z_]\w*)[ \t]*=[ \t]*(\"(?:\\.|[^\"\\])*\"|'[^']*'|[^\n#]*?)[ \t]*(?:#.*)?$"
+    values: dict[str, str] = {}
+
+    for name, raw in re.findall(line, pathlib.Path(path).read_text(), re.MULTILINE):
+        value = raw[1:-1] if raw[:1] in ("'", '"') else raw
+
+        if raw[:1] == '"':
+            value = value.replace("\\n", "\n").replace('\\"', '"')
+
+        if raw[:1] != "'":
+            value = re.sub(r"\$\{(\w+)\}", lambda match: values.get(match[1], ""), value)
+
+        values[name] = value
+
+    return values
+
+
+def looks_like_production(path: str, values: dict[str, str]) -> bool:
+    named = re.search(r"(?:^|[^a-z])(?:prod|production|live)(?:[^a-z]|$)", pathlib.Path(path).name.lower())
+    environment = [
+        value for name, value in values.items() if name in ("APP_ENV", "NODE_ENV", "RAILS_ENV", "ENVIRONMENT")
+    ]
+    live_keys = [value for value in values.values() if re.search(r"(?:^|[-_])live[-_]", value)]
+
+    return bool(named or live_keys or any(re.match("prod|live", value.lower()) for value in environment))
+
+
+def is_common(value: str) -> bool:
+    return bool(re.fullmatch(r"[a-z]{0,8}|\d{0,5}|.{0,3}", value))
+
+
+def is_secret(name: str, value: str) -> bool:
+    telling_names = re.compile(r"KEY|SECRET|TOKEN|PASS|PWD|CRED|AUTH|DSN|SALT|PRIVATE|WEBHOOK|SIGN")
+    random_text = re.compile(r"(?=.*\d)(?=.*[A-Za-z])[\w+/=-]{16,}")
+    is_telling = telling_names.search(name.upper()) or SECRET.search(value) or random_text.fullmatch(value)
+
+    return bool(is_telling) and not is_common(value)
+
+
+def spellings(values: dict[str, str]) -> dict[bytes, bytes]:
+    passwords = {name: re.search(r"://[^/\s:@]*:([^@\s]+)@", value) for name, value in values.items()}
+    found = [(name, value) for name, value in values.items() if is_secret(name, value)]
+    found += [(name, match[1]) for name, match in passwords.items() if match and not is_common(match[1])]
+    hidden = {}
+
+    for name, value in found:
+        encoded = base64.b64encode(value.encode()).decode().rstrip("=")
+        long_lines = [line for line in value.split("\n") if not is_common(line)]
+
+        for spelling in (value, urllib.parse.quote(value, safe=""), encoded, json.dumps(value)[1:-1], *long_lines):
+            hidden[spelling.encode()] = f"<{name} hidden>".encode()
+
+    return dict(sorted(hidden.items(), key=lambda pair: -len(pair[0])))
+
+
+def hide(text: bytes, hidden: dict[bytes, bytes]) -> tuple[bytes, bytes]:
+    def hide_decoded(match: re.Match[bytes]) -> bytes:
+        group = 4
+        usable = match[1] if len(match[1]) % group != 1 else match[1][:-1]
+        decoded = base64.b64decode(usable + b"=" * (-len(usable) % group))
+
+        return next((name for spelling, name in hidden.items() if spelling in decoded), match[0])
+
+    for spelling, name in hidden.items():
+        text = text.replace(spelling, name)
+
+    if hidden:
+        text = re.sub(rb"([A-Za-z0-9+/]{8,})={0,2}", hide_decoded, text)
+
+    longest = max(map(len, hidden), default=1) - 1
+    starts = range(max(0, len(text) - longest), len(text))
+    start = next((index for index in starts if any(word.startswith(text[index:]) for word in hidden)), len(text))
+
+    return text[:start], text[start:]
+
+
+def load(path: str, is_allowed: bool) -> tuple[dict[str, str], dict[bytes, bytes]]:
+    values = read(path)
+
+    if looks_like_production(path, values) and not is_allowed:
+        raise SystemExit(f"{path} looks like production. Ask the user. On a yes, add --production before the label.")
+
+    return values, spellings(values)

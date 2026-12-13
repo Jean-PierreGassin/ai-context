@@ -75,6 +75,52 @@ class PaneTest(ToolTest):
 
         self.fail("the inner process still runs")
 
+    def test_secrets_reach_the_program_and_not_the_output(self) -> None:
+        key = "sk_test_abcDEF123+/="
+        lines = [
+            "APP_NAME=Demo Shop",
+            "AUTH_DRIVER=local",
+            f'export API_KEY="{key}" # ours',
+            "DB_PASSWORD='p@ss word!'",
+        ]
+        lines += ["DB_USER=shop", "DATABASE_URL=postgres://${DB_USER}:hunter2secret@localhost/shop"]
+        self.write({"shop.env": "\n".join(lines)})
+        script = """
+import base64, json, os, sys, time, urllib.parse
+key = os.environ["API_KEY"]
+print(os.environ["APP_NAME"], os.environ["AUTH_DRIVER"], len(key))
+print(key, urllib.parse.quote(key, safe=""), json.dumps(os.environ["DB_PASSWORD"]), os.environ["DATABASE_URL"])
+print(base64.b64encode(key.encode()).decode(), base64.b64encode(f"user:{key}".encode()).decode())
+sys.stdout.write(key[:7])
+sys.stdout.flush()
+time.sleep(0.2)
+print(key[7:])
+"""
+        done = self.tool("pane", "run", "--secrets", "shop.env", "x", "--", sys.executable, "-c", script)
+        wanted = [
+            "Demo Shop local 20",
+            '<K> <K> "<P>" postgres://shop:<U>@localhost/shop',
+            "<K> <K>",
+            "<K>",
+            "",
+        ]
+        shown = done.stdout.replace("<API_KEY hidden>=", "<K>").replace("<API_KEY hidden>", "<K>")
+        shown = shown.replace("<DB_PASSWORD hidden>", "<P>").replace("<DATABASE_URL hidden>", "<U>")
+        self.assertEqual(wanted, shown.split("\n"))
+
+    def test_production_secrets_need_the_user(self) -> None:
+        self.write(
+            {"a.env": "API_KEY=sk_live_abcdef", "b.env": "APP_ENV=production", "prod.env": "A=1", "c.env": "A=1"}
+        )
+
+        for name, wanted in (("a", 1), ("b", 1), ("prod", 1), ("c", 0)):
+            with self.subTest(name):
+                done = self.tool("pane", "run", "--secrets", f"{name}.env", "x", "--", "true")
+                self.assertEqual(wanted, done.returncode)
+
+        done = self.tool("pane", "run", "--secrets", "b.env", "--production", "x", "--", "true")
+        self.assertEqual(0, done.returncode)
+
     def test_a_crash_gives_the_code_a_shell_gives(self) -> None:
         self.assertEqual(137, self.tool("pane", "run", "x", "--", "sh", "-c", "kill -9 $$").returncode)
 

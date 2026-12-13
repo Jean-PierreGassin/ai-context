@@ -37,6 +37,7 @@ gh pr review 3 --approve  gh release create v1  gh workflow run deploy.yml
 gh api -X POST repos/a/b/issues/3/comments -f body=hello  npm publish
 rex run --wait -- git push --force  op run --env-file=x -- sh -c 'git push --force'
 python3 ~/.agents/tools/pane.py run push -- git push --force
+python3 ~/.agents/tools/pane.py run --secrets x.env --production app -- make run
 """,
     "pass": r"""
 git push -u origin feature  git push origin feature 2>/dev/null # keep main

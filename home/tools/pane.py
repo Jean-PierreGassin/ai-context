@@ -6,8 +6,9 @@ import signal
 import subprocess
 import sys
 import tempfile
-from typing import Any
+from typing import IO, Any
 
+import hidden
 from changes import try_git
 
 PANE = os.environ.get("REX_BLOCK", "")
@@ -48,15 +49,23 @@ def show(label: str, log: str) -> str:
     return rex(*place)["block_ids"][0]
 
 
-def run(name: str, command: list[str]) -> int:
+def write(text: bytes, log: IO[bytes]) -> None:
+    for target in (log, sys.stdout.buffer):
+        target.write(text)
+        target.flush()
+
+
+def run(name: str, command: list[str], secrets: str = "", is_production: bool = False) -> int:
     pane = ""
+    kept_back = b""
     code = None
     signal_base = 128
     most = 65536
+    values, spellings = hidden.load(secrets, is_production) if secrets else ({}, {})
     settings = {"stdout": subprocess.PIPE, "stderr": subprocess.STDOUT, "start_new_session": True}
 
     try:
-        process = subprocess.Popen(command, env=os.environ | {"PYTHONUNBUFFERED": "1"}, **settings)
+        process = subprocess.Popen(command, env=os.environ | values | {"PYTHONUNBUFFERED": "1"}, **settings)
     except OSError as error:
         raise SystemExit(str(error)) from error
 
@@ -69,9 +78,10 @@ def run(name: str, command: list[str]) -> int:
                 pane = show(f"agent: {name}", log.name) if PANE else ""
 
             while part := os.read(process.stdout.fileno(), most):
-                for target in (log, sys.stdout.buffer):
-                    target.write(part)
-                    target.flush()
+                shown, kept_back = hidden.hide(kept_back + part, spellings)
+                write(shown, log)
+
+            write(kept_back, log)
 
             code = process.wait()
         finally:
@@ -116,10 +126,16 @@ if __name__ == "__main__":
     match sys.argv[1:]:
         case ["run", label, "--", *command] if command:
             sys.exit(run(label, command))
+        case ["run", "--secrets", file, label, "--", *command] if command:
+            sys.exit(run(label, command, file))
+        case ["run", "--secrets", file, "--production", label, "--", *command] if command:
+            sys.exit(run(label, command, file, True))
         case ["move", folder, label]:
             try:
                 sys.exit(move(folder, label))
             except NoPaneError as error:
                 sys.exit(f"The tab stays where it is: {error}")
         case _:
-            sys.exit("usage: pane.py run <label> -- <command> | pane.py move <repository folder> <label>")
+            sys.exit(
+                "usage: pane.py run [--secrets <env file>] <label> -- <command> | pane.py move <repository folder> <label>"
+            )
