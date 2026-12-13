@@ -1,3 +1,5 @@
+import collections
+
 from changes import git, is_test, matches_any
 
 
@@ -20,8 +22,14 @@ def without_reason(root: str, base: str, rule_files: list[str], goal: str) -> li
     changed = changed_lines(root, base)
     patterns = ["*AGENTS.md", "*CLAUDE.md", "*SKILL.md", *rule_files]
     watched = {path: lines for path, lines in changed.items() if is_test(path) or matches_any([path], patterns)}
-    added = {line for lines in watched.values() for line in lines["+"]}
-    gone = {path: [line for line in lines["-"] if line not in added] for path, lines in watched.items()}
+    added = collections.Counter(line for lines in watched.values() for line in lines["+"])
+    gone: dict[str, list[str]] = {path: [] for path in watched}
+
+    for path, line in ((path, line) for path, lines in watched.items() for line in lines["-"]):
+        if added[line]:
+            added[line] -= 1
+        else:
+            gone[path].append(line)
     explained = [line.strip("-* `").partition(":") for line in goal.splitlines()]
     reasons = {path.strip("`") for path, _, reason in explained if reason.strip()}
 

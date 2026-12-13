@@ -161,3 +161,12 @@ class FinalCheckTest(ToolTest):
             {"goal.md": "Say two.\n\n- `tests/a.rs`: the sum is gone.\n- AGENTS.md: every release.\n"}, self.evidence
         )
         self.expect("final check: pass")
+
+    def test_a_moved_line_is_not_lost_but_a_lost_copy_is(self) -> None:
+        self.commit({"tests/a.rs": "fn adds() {}\nassert(total == 0)\nassert(total == 0)\n"})
+        self.git("branch", "-f", "main")
+        self.git("push", "-q", "origin", "main")
+        self.change({"tests/a.rs": "fn other() {}\n", "tests/b.rs": "fn adds() {}\nassert(total == 0)\n"})
+        self.expect("tests/a.rs lost or changed 1 lines, such as: assert(total == 0)")
+        self.change({"tests/c.rs": "assert(total == 0)\n"})
+        self.expect("final check: pass")
