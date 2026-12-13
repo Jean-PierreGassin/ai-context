@@ -1,51 +1,13 @@
 import contextlib
-import json
 import os
 import pathlib
 import signal
 import subprocess
 import sys
 import tempfile
-from typing import Any
 
 from changes import try_git
-
-PANE = os.environ.get("REX_BLOCK", "")
-
-
-class NoPaneError(Exception):
-    pass
-
-
-def rex(*arguments: str) -> Any:
-    try:
-        result = subprocess.run(["rex", *arguments], capture_output=True, text=True, check=True, timeout=10)
-
-        return json.loads(result.stdout) if "--json" in arguments else result.stdout
-    except (OSError, subprocess.SubprocessError, ValueError) as error:
-        raise NoPaneError(getattr(error, "stderr", "") or str(error)) from error
-
-
-def own_tab() -> dict[str, str]:
-    found = rex("whoami", "--json")
-
-    if "window_id" not in found:
-        raise NoPaneError("this pane no longer exists")
-
-    return found
-
-
-def show(label: str, log: str) -> str:
-    tab = own_tab()["window_id"]
-
-    for block in rex("block", "ls", "-s", PANE, "-w", tab, "--json")["blocks"]:
-        if block.get("label") == label:
-            rex("block", "close", block["block_id"])
-
-    place = f"split -b {PANE} --split=below --ratio=30 --focus=false --shell=none --json --label".split()
-    place += [label, "--", "tail", "-n", "+1", "-f", log]
-
-    return rex(*place)["block_ids"][0]
+from panes import PANE, NoPaneError, finish, own_tab, rex, show
 
 
 def stop(process: int) -> None:
@@ -61,7 +23,7 @@ def stop(process: int) -> None:
             os.kill(int(member), signal.SIGTERM)
 
 
-def run(name: str, command: list[str]) -> int:
+def run(kind: str, name: str, command: list[str]) -> int:
     pane = ""
     code = None
     signal_base = 128
@@ -79,7 +41,7 @@ def run(name: str, command: list[str]) -> int:
     with tempfile.NamedTemporaryFile(delete=False) as log:
         try:
             with contextlib.suppress(NoPaneError):
-                pane = show(f"agent: {name}", log.name) if PANE else ""
+                pane = show(kind, name, log.name) if PANE else ""
 
             while part := os.read(process.stdout.fileno(), most):
                 for target in (log, sys.stdout.buffer):
@@ -91,12 +53,8 @@ def run(name: str, command: list[str]) -> int:
             if code is None:
                 stop(process.pid)
 
-            if not pane or not code:
-                pathlib.Path(log.name).unlink()
-
-            if pane and not code:
-                with contextlib.suppress(NoPaneError):
-                    rex("block", "close", pane)
+            with contextlib.suppress(NoPaneError):
+                finish(pane, name, log.name, code) if pane else pathlib.Path(log.name).unlink()
 
     return code if code >= 0 else signal_base - code
 
@@ -126,12 +84,12 @@ def move(folder: str, label: str) -> int:
 
 if __name__ == "__main__":
     match sys.argv[1:]:
-        case ["run", label, "--", *command] if command:
-            sys.exit(run(label, command))
+        case [("run" | "follow") as kind, label, "--", *command] if command:
+            sys.exit(run(kind, label, command))
         case ["move", folder, label]:
             try:
                 sys.exit(move(folder, label))
             except NoPaneError as error:
                 sys.exit(f"The tab stays where it is: {error}")
         case _:
-            sys.exit("usage: pane.py run <label> -- <command> | pane.py move <repository folder> <label>")
+            sys.exit("usage: pane.py run|follow <label> -- <command> | pane.py move <repository folder> <label>")
