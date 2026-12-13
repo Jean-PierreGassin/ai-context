@@ -19,7 +19,7 @@ To pass, the agent runs the change for real and saves what happened. A second mo
 
 - **Rules:** one page on scope, proof, Git and when to ask you.
 - **Skills:** twelve short guides, for work such as planning, testing, writing documentation and reviewing. An agent loads one when it needs it.
-- **A guard:** it refuses commands that destroy work, skip Git hooks or leak secrets. It asks you about GitHub releases, force pushes, pushes to the main branch, comments and reviews on GitHub, and merges you have not allowed.
+- **A guard:** it refuses commands that destroy work, skip Git hooks or leak secrets. It asks you about GitHub releases, force pushes, pushes to the main branch, comments and reviews on GitHub, printing a `.env` file, and merges you have not allowed.
 - **Style checks:** your formatters, your linters and a set of house rules check the lines that each commit changes.
 - **Jobs:** read-only runs that sort new work, check production or write a short brief. You start or schedule them yourself.
 
@@ -70,7 +70,7 @@ The rules and skills are plain Markdown, so any agent that reads `AGENTS.md` and
 ## Know the limits
 
 - The review sends your diff and evidence to the reviewing agent's provider, which may not be the one you work with.
-- The guard sees only commands that go through an agent. It is not a sandbox, and a shell command can still read a `.env` file.
+- The guard sees only commands that go through an agent. It is not a sandbox, and a script or a redirect can still read a `.env` file.
 - The rules are opinionated. They come from one developer's way of working, with small pull requests on GitHub.
 
 ## Contributing

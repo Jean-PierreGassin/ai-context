@@ -32,6 +32,7 @@ gh api graphql -f query='mutation { addPullRequestReviewThreadReply(input: {}) {
 git switch main && git push origin "$(git branch --show-current)"  gh pr comment 3 -b hello
 gh pr review 3 --approve  gh release create v1  gh workflow run deploy.yml
 gh api -X POST repos/a/b/issues/3/comments -f body=hello  npm publish
+cat .env  head -3 app/.env.local  grep KEY .env*
 """,
     "pass": r"""
 git push -u origin feature  git push origin feature 2>/dev/null # keep main
@@ -43,6 +44,8 @@ gh pr create --draft --title x --body "Explains \`rm -rf ~\`"  git config core.h
 git config --get core.hooksPath  gh pr close 3  git status
 git commit -m 'explain --no-verify' --allow-empty  echo 'git push --force'
 gh pr comment 3 -b '@reviewbot review'  gh api repos/a/b/pulls/3/comments  grep -rn no-verify .
+cat .env.example .env.local.example  ls -la .env  cp .env.example .env
+jq .env.PORT package.json  grep -n .env .gitignore
 rm -rf node_modules dist  rm -rf ~/code/thing/build  D=$(mktemp -d); rm -rf "$D/copy"
 """,
 }
