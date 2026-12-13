@@ -115,7 +115,9 @@ def commands(
         else:
             yield command
 
-            if "--" in words and (command.name in ("op", "rex") or any(word.endswith("pane.py") for word in words)):
+            if "--" in words and (
+                command.name in ("op", "rex") or any(word.endswith(("pane.py", "record.py")) for word in words)
+            ):
                 split = words.index("--")
                 given = [ASSIGNMENT.fullmatch(word.removeprefix("--env=")) for word in words[:split]]
                 passed = command.environment | dict(match.groups() for match in given if match)
