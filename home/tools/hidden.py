@@ -36,8 +36,8 @@ def looks_like_production(path: str, values: dict[str, str]) -> bool:
 
 
 def is_ordinary(name: str, value: str) -> bool:
-    secret_name = re.compile(r"KEY|SECRET|TOKEN|PASS|PWD|CRED|AUTH|DSN|SALT|PRIVATE|WEBHOOK|SIGN")
-    plain = r"[A-Za-z]{0,8}|\d{0,10}|.{0,3}|(?:https?://)?(?:localhost|127\.0\.0\.1)(?::\d+)?[a-z/]*"
+    secret_name = re.compile(r"KEY|SECRET|TOKEN|PASS|PW|CRED|AUTH|DSN|SALT|PRIVATE|WEBHOOK|SIGN")
+    plain = r"[A-Za-z]{0,8}|\d{0,10}|.{0,3}|(?:https?://)?(?:localhost|127\.0\.0\.1)(?::\d+)?/?"
     word = r"(?:[A-Z]?[a-z]{1,16}|[A-Z]{1,16}|\d{1,4})"
     words = rf"(?:https?://|[./])?{word}(?:[ ._:/-]{word})*/?"
 
@@ -47,13 +47,16 @@ def is_ordinary(name: str, value: str) -> bool:
     return bool(re.fullmatch(plain if secret_name.search(name.upper()) else f"{plain}|{words}", value))
 
 
-def parts(name: str, value: str) -> set[str]:
-    sign_ins = re.findall(r"://([^/\s?#]*)@", value)
+def parts(name: str, value: str) -> tuple[set[str], set[str]]:
+    sign_ins = [sign_in.rpartition(":")[2] for sign_in in re.findall(r"://([^/\s?#]*)@", value)]
+    sign_ins += [sign_in.partition(":")[2] for sign_in in re.findall(r"://([^/\s?#]*)@", value)]
+    guarded = {piece for piece in (*sign_ins, *re.findall(r"=([^&;,\s]+)", value)) if piece}
     pieces = {value, *value.replace("\\n", "\n").split("\n"), *re.split(r"[/:@?&=;,\s]+", value)}
-    pieces |= {sign_in.partition(":")[2] for sign_in in sign_ins} | set(re.findall(r"=([^&;,\s]+)", value))
+    guarded |= {urllib.parse.unquote(piece) for piece in guarded}
     pieces |= {urllib.parse.unquote(piece) for piece in pieces}
+    shown = {piece for piece in guarded if is_ordinary("PASSWORD", piece)}
 
-    return {piece for piece in pieces if not is_ordinary(name, piece)}
+    return {piece for piece in pieces if not is_ordinary(name, piece)} | (guarded - shown), shown
 
 
 def written_as(value: str) -> bytes:
@@ -72,7 +75,7 @@ def written_as(value: str) -> bytes:
 
 class Hider:
     def __init__(self, values: dict[str, str]) -> None:
-        found = [(name, piece) for name, value in values.items() for piece in sorted(parts(name, value))]
+        found = [(name, piece) for name, value in values.items() for piece in sorted(parts(name, value)[0])]
         longest_first = sorted(found, key=lambda pair: -len(pair[1]))
         self.patterns = [(re.compile(written_as(piece)), f"<{name} hidden>".encode()) for name, piece in longest_first]
         self.waiting = b""
@@ -111,7 +114,12 @@ def load(path: str, is_allowed: bool) -> tuple[dict[str, str], Hider]:
     if looks_like_production(path, values) and not is_allowed:
         raise SystemExit(f"{path} looks like production. Ask the user. On a yes, add --production before the label.")
 
-    if visible := [name for name, value in values.items() if value and is_ordinary(name, value)]:
-        print(f"Visible in the output, because the value is plain: {', '.join(visible)}", file=sys.stderr)
+    visible = [name for name, value in values.items() if value and is_ordinary(name, value)]
+    partly = [
+        f"{name} (a part of it)" for name, value in values.items() if name not in visible and parts(name, value)[1]
+    ]
+
+    if visible or partly:
+        print(f"Visible in the output, because the value is plain: {', '.join(visible + partly)}", file=sys.stderr)
 
     return values, Hider(values)

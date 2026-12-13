@@ -121,7 +121,7 @@ for whole in (key, base64.b64encode(f"user:{key}".encode()).decode()):
         shown = done.stdout.replace("<API_KEY hidden>=", "<K>").replace("<API_KEY hidden>", "<K>")
         shown = shown.replace("<DB_PASSWORD hidden>", "<P>").replace("<DATABASE_URL hidden>", "<U>")
         self.assertEqual(wanted, shown.split("\n"))
-        visible = "APP_NAME, AUTH_DRIVER, DB_USER, MAIL_PASSWORD, mail_pwd, AUTH_HOST, LATER"
+        visible = "APP_NAME, AUTH_DRIVER, DB_USER, MAIL_PASSWORD, mail_pwd, AUTH_HOST, LATER, CACHE_URL (a part of it)"
         self.assertEqual(f"Visible in the output, because the value is plain: {visible}\n", done.stderr)
 
     def test_only_plain_values_stay_visible(self) -> None:
@@ -136,6 +136,7 @@ for whole in (key, base64.b64encode(f"user:{key}".encode()).decode()):
             ("AccountName=a;AccountKey=abcDEF123+/==;End=z", "abcDEF123+/==", False),
             ("postgres://u:hunter2@secret9@h/d", "hunter2@secret9", False),
             ("postgres://u:p%40ssWord9@h/d", "p@ssWord9", False),
+            ("postgres://u:correct-horse@h/d", "correct-horse", False),
         ):
             with self.subTest(value):
                 self.write({"a.env": f"A='{value}'"})
