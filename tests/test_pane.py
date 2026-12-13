@@ -101,7 +101,7 @@ key = os.environ["API_KEY"]
 print(os.environ["APP_NAME"], os.environ["AUTH_DRIVER"], len(key), os.environ["LATER"], [os.environ["EMPTY_KEY"]])
 print(key, urllib.parse.quote(key, safe=""), json.dumps(os.environ["DB_PASSWORD"]), os.environ["DATABASE_URL"])
 print(base64.b64encode(key.encode()).decode(), base64.b64encode(f"user:{key}".encode()).decode())
-print(key.encode().hex(), key.replace("/", chr(92) + "/"), os.environ["PLACE"])
+print(key.encode().hex(), key.replace("/", chr(92) + "/"), os.environ["PLACE"] == os.environ["HOME"] + "/x")
 for whole in (key, base64.b64encode(f"user:{key}".encode()).decode()):
     sys.stdout.write(whole[:13])
     sys.stdout.flush()
@@ -111,9 +111,9 @@ for whole in (key, base64.b64encode(f"user:{key}".encode()).decode()):
         done = self.tool("pane", "run", "--secrets", "shop.env", "x", "--", sys.executable, "-c", script)
         wanted = [
             "Demo Shop local 20 a#b ['']",
-            '<K> <K> "<P>" postgres://shop:<U>@localhost/shop',
+            '<K> <K> "<P>" <U>',
             "<K> <K>",
-            f"<K> <K> {self.home}/x",
+            "<K> <K> True",
             "<K>",
             "<K>",
             "",
@@ -121,24 +121,29 @@ for whole in (key, base64.b64encode(f"user:{key}".encode()).decode()):
         shown = done.stdout.replace("<API_KEY hidden>=", "<K>").replace("<API_KEY hidden>", "<K>")
         shown = shown.replace("<DB_PASSWORD hidden>", "<P>").replace("<DATABASE_URL hidden>", "<U>")
         self.assertEqual(wanted, shown.split("\n"))
-        self.assertEqual(
-            "Too plain to hide in the output: AUTH_DRIVER, AUTH_HOST, CACHE_URL, MAIL_PASSWORD, mail_pwd\n", done.stderr
-        )
+        visible = "APP_NAME, AUTH_DRIVER, DB_USER, MAIL_PASSWORD, mail_pwd, AUTH_HOST, LATER"
+        self.assertEqual(f"Visible in the output, because the value is plain: {visible}\n", done.stderr)
 
-    def test_secrets_inside_a_longer_value_are_hidden(self) -> None:
-        for value, wanted in (
-            ("postgres://db/shop?user=u&password=hunter2x", "postgres://db/shop?user=u&password=<A hidden>"),
-            ("https://tokenABC99@host/x", "https://<A hidden>@host/x"),
-            ("AccountName=a;AccountKey=abcDEF123+/==;End=z", "AccountName=a;AccountKey=<A hidden>;End=z"),
-            ("postgres://u:hunter2@secret9@h/d", "postgres://u:<A hidden>@h/d"),
-            ("redis://u:first1234@a,redis://u:other5678@b", "redis://u:<A hidden>@a,redis://u:<A hidden>@b"),
-            ("postgres://u:with/slash1@h/d", "<A hidden>"),
-            ("https://example.com/a?page=2", "https://example.com/a?page=2"),
+    def test_only_plain_values_stay_visible(self) -> None:
+        for value, piece, is_visible in (
+            ("Demo Shop", "Demo Shop", True),
+            ("eu-west-1", "eu-west-1", True),
+            ("https://api.example.com", "https://api.example.com", True),
+            ("eyJhbGci.eyJzdWIi.abc123", "eyJhbGci.eyJzdWIi.abc123", False),
+            ("https://hooks.example.com/services/T0/abc123", "abc123", False),
+            ("postgres://db/shop?user=u&password=hunter2x", "hunter2x", False),
+            ("https://tokenABC99@host/x", "tokenABC99", False),
+            ("AccountName=a;AccountKey=abcDEF123+/==;End=z", "abcDEF123+/==", False),
+            ("postgres://u:hunter2@secret9@h/d", "hunter2@secret9", False),
+            ("postgres://u:p%40ssWord9@h/d", "p@ssWord9", False),
         ):
             with self.subTest(value):
                 self.write({"a.env": f"A='{value}'"})
-                done = self.tool("pane", "run", "--secrets", "a.env", "x", "--", "printenv", "A")
-                self.assertEqual((f"{wanted}\n", ""), (done.stdout, done.stderr))
+                done = self.tool("pane", "run", "--secrets", "a.env", "x", "--", "printf", "%s\\n", value, piece)
+                self.assertEqual(
+                    "" if is_visible else "<A hidden>\n<A hidden>\n", done.stdout.replace(f"{value}\n", "")
+                )
+                self.assertEqual(is_visible, "plain: A\n" in done.stderr)
 
     def test_production_secrets_need_the_user(self) -> None:
         self.write(

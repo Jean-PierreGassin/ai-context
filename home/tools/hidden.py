@@ -6,8 +6,6 @@ import re
 import sys
 import urllib.parse
 
-from leaks import SECRET
-
 
 def read(path: str) -> dict[str, str]:
     quoted = r"\"(?:\\.|[^\"\\])*\"|'[^']*'"
@@ -32,46 +30,30 @@ def read(path: str) -> dict[str, str]:
 def looks_like_production(path: str, values: dict[str, str]) -> bool:
     place = "/".join(pathlib.Path(path).resolve().parts[-2:]).lower()
     named = re.search(r"(?:^|[^a-z])(?:prod|production|live)(?:[^a-z]|$)", place)
-    environment = [
-        value for name, value in values.items() if name in ("APP_ENV", "NODE_ENV", "RAILS_ENV", "ENVIRONMENT")
-    ]
-    live_keys = [value for value in values.values() if re.search(r"(?:^|[-_])live[-_]", value)]
+    telling = re.compile(r"(?i:prod|production|live)|(?:.*[-_])?live[-_].*", re.DOTALL)
 
-    return bool(named or live_keys or any(re.match("prod|live", value.lower()) for value in environment))
+    return bool(named or any(map(telling.fullmatch, values.values())))
 
 
-def is_common(value: str) -> bool:
-    local_address = r"(?:https?://)?(?:localhost|127\.0\.0\.1)(?::\d+)?[a-z/]*"
+def is_ordinary(name: str, value: str) -> bool:
+    secret_name = re.compile(r"KEY|SECRET|TOKEN|PASS|PWD|CRED|AUTH|DSN|SALT|PRIVATE|WEBHOOK|SIGN")
+    plain = r"[A-Za-z]{0,8}|\d{0,10}|.{0,3}|(?:https?://)?(?:localhost|127\.0\.0\.1)(?::\d+)?[a-z/]*"
+    word = r"(?:[A-Z]?[a-z]{1,16}|[A-Z]{1,16}|\d{1,4})"
+    words = rf"(?:https?://|[./])?{word}(?:[ ._:/-]{word})*/?"
 
-    return bool(re.fullmatch(rf"[a-z]{{0,8}}|\d{{0,5}}|.{{0,3}}|{local_address}", value))
+    if re.search(r"://.*/.", value) and not re.fullmatch(plain, value):
+        return False
+
+    return bool(re.fullmatch(plain if secret_name.search(name.upper()) else f"{plain}|{words}", value))
 
 
-def is_secret(name: str, value: str) -> bool:
-    telling_names = re.compile(r"KEY|SECRET|TOKEN|PASS|PWD|CRED|AUTH|DSN|SALT|PRIVATE|WEBHOOK|SIGN")
-    random_text = re.compile(r"(?!/)(?=.*\d)(?=.*[A-Za-z])[\w+/=-]{16,}")
-
-    return bool(telling_names.search(name.upper()) or SECRET.search(value) or random_text.fullmatch(value))
-
-
-def parts(value: str) -> list[str]:
+def parts(name: str, value: str) -> set[str]:
     sign_ins = re.findall(r"://([^/\s?#]*)@", value)
-    found = [sign_in.partition(":")[2] or sign_in for sign_in in sign_ins]
-    found += [word for name, word in re.findall(r"([\w.-]+)=([^&;,\s]+)", value) if is_secret(name, word)]
+    pieces = {value, *value.replace("\\n", "\n").split("\n"), *re.split(r"[/:@?&=;,\s]+", value)}
+    pieces |= {sign_in.partition(":")[2] for sign_in in sign_ins} | set(re.findall(r"=([^&;,\s]+)", value))
+    pieces |= {urllib.parse.unquote(piece) for piece in pieces}
 
-    if "://" in value and "@" in value and not sign_ins:
-        found.append(value)
-
-    return found
-
-
-def secrets(values: dict[str, str]) -> list[tuple[str, str]]:
-    found = []
-
-    for name, value in values.items():
-        words = [value, *parts(value)] if is_secret(name, value) else parts(value)
-        found += [(name, form) for word in words if word for form in sorted({word, urllib.parse.unquote(word)})]
-
-    return found
+    return {piece for piece in pieces if not is_ordinary(name, piece)}
 
 
 def written_as(value: str) -> bytes:
@@ -89,21 +71,18 @@ def written_as(value: str) -> bytes:
 
 
 class Hider:
-    def __init__(self, found: list[tuple[str, str]]) -> None:
-        lines = [
-            (name, line)
-            for name, value in found
-            for line in {value, *value.replace("\\n", "\n").split("\n")}
-            if not is_common(line)
-        ]
-        longest_first = sorted(lines, key=lambda pair: -len(pair[1]))
-        self.patterns = [(re.compile(written_as(line)), f"<{name} hidden>".encode()) for name, line in longest_first]
+    def __init__(self, values: dict[str, str]) -> None:
+        found = [(name, piece) for name, value in values.items() for piece in sorted(parts(name, value))]
+        longest_first = sorted(found, key=lambda pair: -len(pair[1]))
+        self.patterns = [(re.compile(written_as(piece)), f"<{name} hidden>".encode()) for name, piece in longest_first]
         self.waiting = b""
 
     def hide(self, text: bytes) -> bytes:
         def hide_decoded(match: re.Match[bytes]) -> bytes:
             group = 4
-            run = match[0].rstrip(b"=").replace(b"\\", b"").translate(bytes.maketrans(b"-_", b"+/"))
+            run = urllib.parse.unquote_to_bytes(match[0].rstrip(b"=").replace(b"\\", b"")).translate(
+                bytes.maketrans(b"-_", b"+/")
+            )
             runs = [run[offset:] for offset in range(group)]
             decoded = [base64.b64decode(part[: len(part) - (len(part) % group == 1)] + b"==") for part in runs]
             found = (name for pattern, name in self.patterns if any(map(pattern.search, decoded)))
@@ -113,7 +92,7 @@ class Hider:
         for pattern, name in self.patterns:
             text = pattern.sub(name, text)
 
-        return re.sub(rb"(?:[A-Za-z0-9+/_-]|\\/){6,}={0,2}", hide_decoded, text) if self.patterns else text
+        return re.sub(rb"(?:[A-Za-z0-9+/_-]|\\/|%2[BbFf]){6,}={0,2}", hide_decoded, text) if self.patterns else text
 
     def feed(self, part: bytes) -> bytes:
         text = self.waiting + part
@@ -132,9 +111,7 @@ def load(path: str, is_allowed: bool) -> tuple[dict[str, str], Hider]:
     if looks_like_production(path, values) and not is_allowed:
         raise SystemExit(f"{path} looks like production. Ask the user. On a yes, add --production before the label.")
 
-    found = secrets(values)
+    if visible := [name for name, value in values.items() if value and is_ordinary(name, value)]:
+        print(f"Visible in the output, because the value is plain: {', '.join(visible)}", file=sys.stderr)
 
-    if plain := sorted({name for name, value in found if is_common(value)}):
-        print(f"Too plain to hide in the output: {', '.join(plain)}", file=sys.stderr)
-
-    return values, Hider([(name, value) for name, value in found if not is_common(value)])
+    return values, Hider(values)
