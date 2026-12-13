@@ -140,6 +140,11 @@ for whole in (key, base64.b64encode(f"user:{key}".encode()).decode()):
             ('{"user":"u","password":"hunter2x"}', "hunter2x", False),
             ('{"password": "correct-horse"}', "correct-horse", False),
             ("[one|hunter2x](abc123)", "hunter2x", False),
+            (r'{"a":{"key":"abcDEF12\/3ghi"}}', "abcDEF12/3ghi", False),
+            (r'{"password":"hunter\u00269secret"}', "hunter&9secret", False),
+            (r'{"password":"p\"correct-horse"}', 'p"correct-horse', False),
+            ('["sunshine","correct-horse"]', "correct-horse", False),
+            ("user:correct-horse@tcp(localhost:3306)/shop", "correct-horse", False),
         ):
             with self.subTest(value):
                 self.write({"a.env": f"A='{value}'"})

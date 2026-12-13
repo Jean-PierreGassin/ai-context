@@ -47,18 +47,43 @@ def is_ordinary(name: str, value: str) -> bool:
     return bool(re.fullmatch(plain if secret_name.search(name.upper()) else f"{plain}|{words}", value))
 
 
+def leaves(value: str) -> list[str]:
+    waiting, found = [value], []
+
+    while waiting:
+        item = waiting.pop()
+
+        if isinstance(item, (dict, list)):
+            waiting += item.values() if isinstance(item, dict) else item
+        elif isinstance(item, str) and item.strip()[:1] in ("{", "["):
+            try:
+                waiting.append(json.loads(item))
+            except ValueError:
+                found.append(item)
+        else:
+            found.append(json.dumps(item) if not isinstance(item, str) else item)
+
+    return found
+
+
 def parts(name: str, value: str) -> tuple[set[str], set[str]]:
-    sign_ins = [sign_in.rpartition(":")[2] for sign_in in re.findall(r"://([^/\s?#]*)@", value)]
-    sign_ins += [sign_in.partition(":")[2] for sign_in in re.findall(r"://([^/\s?#]*)@", value)]
-    in_json = re.findall(r"\"\s*:\s*\"((?:\\.|[^\"\\])+)\"", value)
-    guarded = {piece for piece in (*sign_ins, *in_json, *re.findall(r"=([^&;,\s]+)", value)) if piece}
-    pieces = {value, *value.replace("\\n", "\n").split("\n")}
-    pieces |= set(re.split(r"[/:@?&=;,\s\"'`{}()<>|\[\]]+", value))
+    inner = leaves(value)
+    guarded = set() if inner == [value] else {*inner}
+    pieces = {value}
+
+    for text in inner:
+        sign_ins = re.findall(r"(?:://|^[^/\s:@]*(?=:))([^/\s?#]*)@", text)
+        guarded |= {piece for sign_in in sign_ins for piece in (sign_in.rpartition(":")[2], sign_in.partition(":")[2])}
+        guarded |= {*re.findall(r"=([^&;,\s]+)", text)}
+        pieces |= {*text.replace("\\n", "\n").split("\n"), *re.split(r"[/:@?&=;,\s\"'`{}()<>|\[\]]+", text)}
+
     guarded |= {urllib.parse.unquote(piece) for piece in guarded}
     pieces |= {urllib.parse.unquote(piece) for piece in pieces}
-    shown = {piece for piece in guarded if is_ordinary("PASSWORD", piece)}
+    shown = {piece for piece in guarded if piece and is_ordinary("PASSWORD", piece)}
 
-    return {piece for piece in pieces if not is_ordinary(name, piece)} | (guarded - shown), shown
+    unusual = {piece for piece in pieces if not is_ordinary(name, piece)}
+
+    return (unusual | guarded) - shown - {""}, shown
 
 
 def written_as(value: str) -> bytes:
