@@ -60,7 +60,7 @@ def run(name: str, command: list[str], secrets: str = "", is_production: bool = 
     code = None
     signal_base = 128
     most = 65536
-    values, hider = hidden.load(secrets, is_production) if secrets else ({}, hidden.Hider({}))
+    values, hider = hidden.load(secrets, is_production) if secrets else ({}, hidden.Hider([]))
     settings = {"stdout": subprocess.PIPE, "stderr": subprocess.STDOUT, "start_new_session": True}
 
     try:

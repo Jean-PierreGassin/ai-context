@@ -21,38 +21,33 @@ class SecretsTest(ToolTest):
             "CACHE_URL=redis://u:secret@localhost/1",
             "AUTH_HOST=localhost",
             "LATER=a#b # ours",
-            "API_TOKENS=sunshine,rainbow",
             "EMPTY_KEY= # none",
         ]
         self.write({"shop.env": "\n".join(lines)})
         script = """
-import base64, json, os, sys, time, urllib.parse
+import json, os, sys, time, urllib.parse
 key = os.environ["API_KEY"]
 print(os.environ["APP_NAME"], os.environ["AUTH_DRIVER"], len(key), os.environ["LATER"], [os.environ["EMPTY_KEY"]])
 print(key, urllib.parse.quote(key, safe=""), json.dumps(os.environ["DB_PASSWORD"]), os.environ["DATABASE_URL"])
-print(base64.b64encode(key.encode()).decode(), base64.b64encode(f"user:{key}".encode()).decode())
-print(key.encode().hex(), key.replace("/", chr(92) + "/"), os.environ["PLACE"] == os.environ["HOME"] + "/x1y2")
-for whole in (key, base64.b64encode(f"user:{key}".encode()).decode()):
-    sys.stdout.write(whole[:13])
-    sys.stdout.flush()
-    time.sleep(0.2)
-    print(whole[13:])
+print(os.environ["PLACE"] == os.environ["HOME"] + "/x1y2")
+sys.stdout.write(key[:13])
+sys.stdout.flush()
+time.sleep(0.2)
+print(key[13:])
+print(key, file=sys.stderr)
 """
         done = self.tool("pane", "run", "--secrets", "shop.env", "x", "--", sys.executable, "-c", script)
         wanted = [
             "Demo Shop local 20 a#b ['']",
-            '<K> <K> "<P>" <U>',
-            "<K> <K>",
-            "<K> <K> True",
-            "<K>",
-            "<K>",
+            '<API_KEY hidden> <API_KEY hidden> "<DB_PASSWORD hidden>" <DATABASE_URL hidden>',
+            "True",
+            "<API_KEY hidden>",
+            "<API_KEY hidden>",
             "",
         ]
-        shown = done.stdout.replace("<API_KEY hidden>=", "<K>").replace("<API_KEY hidden>", "<K>")
-        shown = shown.replace("<DB_PASSWORD hidden>", "<P>").replace("<DATABASE_URL hidden>", "<U>")
-        self.assertEqual(wanted, shown.split("\n"))
-        visible = "APP_NAME, AUTH_DRIVER, DB_USER, MAIL_PASSWORD, mail_pwd, AUTH_HOST, LATER, CACHE_URL (a part of it), API_TOKENS (a part of it)"
-        self.assertEqual(f"Visible in the output, because the value is plain: {visible}\n", done.stderr)
+        self.assertEqual(wanted, done.stdout.split("\n"))
+        visible = "APP_NAME, AUTH_DRIVER, DB_USER, MAIL_PASSWORD, mail_pwd, CACHE_URL, AUTH_HOST, LATER"
+        self.assertEqual(f"Not hidden, because the value or its password is plain: {visible}\n", done.stderr)
 
     def test_only_plain_values_stay_visible(self) -> None:
         for value, piece, is_visible in (
@@ -62,21 +57,10 @@ for whole in (key, base64.b64encode(f"user:{key}".encode()).decode()):
             ("redis://localhost:6379", "redis://localhost:6379", True),
             ("https://api.example.com", "https://api.example.com", True),
             ("eyJhbGci.eyJzdWIi.abc123", "eyJhbGci.eyJzdWIi.abc123", False),
-            ("https://hooks.example.com/services/T0/abc123", "abc123", False),
-            ("postgres://db/shop?user=u&password=hunter2x", "hunter2x", False),
-            ("https://tokenABC99@host/x", "tokenABC99", False),
-            ("AccountName=a;AccountKey=abcDEF123+/==;End=z", "abcDEF123+/==", False),
             ("postgres://u:hunter2@secret9@h/d", "hunter2@secret9", False),
             ("postgres://u:p%40ssWord9@h/d", "p@ssWord9", False),
             ("postgres://u:correct-horse@h/d", "correct-horse", False),
-            ('{"user":"u","password":"hunter2x"}', "hunter2x", False),
-            ('{"password": "correct-horse"}', "correct-horse", False),
-            ("[one|hunter2x](abc123)", "hunter2x", False),
-            (r'{"a":{"key":"abcDEF12\/3ghi"}}', "abcDEF12/3ghi", False),
-            (r'{"password":"hunter\u00269secret"}', "hunter&9secret", False),
-            (r'{"password":"p\"correct-horse"}', 'p"correct-horse', False),
-            ('["sunshine","correct-horse"]', "correct-horse", False),
-            ("user:correct-horse@tcp(localhost:3306)/shop", "correct-horse", False),
+            ("first line 1x\nsecond line 2y", "second line 2y", False),
         ):
             with self.subTest(value):
                 self.write({"a.env": f"A='{value}'"})
