@@ -5,7 +5,7 @@ import re
 
 def read(path: str) -> dict[str, str]:
     start = r"^[ \t]*(?:export[ \t]+)?([A-Za-z_]\w*)[ \t]*=[ \t]*"
-    quoted = r"(\"(?:\\.|[^\"\\])*\"|'[^']*')[ \t]*;?[ \t]*(?:#.*)?$"
+    quoted = r"(\"(?:\\.|[^\"\\])*\"|'[^']*')[ \t]*;?(?:[ \t]+#.*|[ \t]*)$"
     bare = r"((?<==)#[^\n]*?|(?!#)[^\n]*?)[ \t]*(?:[ \t]#.*)?$"
     values: dict[str, str] = {}
 
@@ -23,7 +23,9 @@ def read(path: str) -> dict[str, str]:
         raw = in_quotes or plain
 
         if plain[:1] in ("'", '"'):
-            raise SystemExit(f"{path}: {name} has text after its closing quote, or no closing quote.")
+            raise SystemExit(
+                f"{path}: {name} is quoted in a way this tool does not read. Use one pair of quotes, then nothing or a space and a comment."
+            )
 
         special = {"'": r"(?!)()()", '"': r"\\(.)|\$\{(\w+)\}"}.get(raw[:1], r"(?!)()|\$\{(\w+)\}")
         values[name] = re.sub(special, unescape, in_quotes[1:-1] or plain)

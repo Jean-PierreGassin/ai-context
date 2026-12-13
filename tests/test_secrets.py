@@ -63,6 +63,8 @@ print(key, file=sys.stderr)
             ("p@ss word!/1", "p%40ss%20word!%2F1", False),
             ("p@ss word!/1", "p%40ss%20word%21/1", False),
             ("p@ss word!/1", r"p@ss word!\/1", False),
+            ('pässw"ord1', r"pässw\"ord1", False),
+            ('pässw"ord1', r"p\u00e4ssw\"ord1", False),
             ("first line 1x\nsecond line 2y", "second line 2y", False),
         ):
             with self.subTest(value):
@@ -80,9 +82,8 @@ print(key, file=sys.stderr)
         )
         self.assertEqual("{ }\n<A hidden>\n", done.stdout)
 
-    def test_a_value_is_read_as_a_shell_reads_it(self) -> None:
+    def test_a_value_is_read_or_refused(self) -> None:
         for line, wanted in (
-            ('A="abc"#note', "abc"),
             ('export A="abc"; # note', "abc"),
             ("A='a b' # note", "a b"),
             ("A=a#b # note", "a#b"),
@@ -94,9 +95,9 @@ print(key, file=sys.stderr)
                 done = self.tool("pane", "run", "--secrets", "a.env", "x", "--", "sh", "-c", 'printf %s "$A" | wc -c')
                 self.assertEqual(len(wanted), int(done.stdout))
 
-        for line in ('A="abc', "A='abc'def"):
+        for line in ('A="abc', "A='abc'def", 'A="abc"#note', 'A="abc\\\nd"'):
             self.write({"a.env": line})
-            self.assertIn("A has text", self.tool("pane", "run", "--secrets", "a.env", "x", "--", "true").stderr)
+            self.assertIn("A is quoted", self.tool("pane", "run", "--secrets", "a.env", "x", "--", "true").stderr)
 
     def test_production_secrets_need_the_user(self) -> None:
         self.write(
