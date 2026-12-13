@@ -14,7 +14,7 @@ Read every changed function with its callers. Look for wrong results, crashes, h
 
 ## goal
 
-Compare the goal with the evidence. Is each point of the goal met, and does `run.txt` show a real run of it? Open every picture and compare it with its target point by point: outline, angle, proportion; a near miss is a miss. Where old and new output differ, the goal must explain each difference; recalculate a few rows by hand. Say in `changes_data` whether the change affects data, a calculation or a stored value, whatever the file is called. Wording and layout do not count.
+Compare the goal with the evidence. Is each point of the goal met, and does `run.txt` show a real run of it? Open every picture and compare it with its target point by point: outline, angle, proportion; a near miss is a miss. Where old and new output differ, the goal must explain each difference; recalculate a few rows by hand. Say in `changes_data` whether the change alters stored data or the result of a calculation people already use, whatever the file is called. A new calculation, a check, a tool's own messages, wording and layout do not count.
 
 ## rules
 
