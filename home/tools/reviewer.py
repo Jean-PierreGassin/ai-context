@@ -55,6 +55,7 @@ def verify(root: str, text: str, pictures: list[str]) -> dict:
         {
             "findings": listed(place=TEXT, problem=TEXT, status=status, severity=severity, proof=TEXT),
             "earlier": listed(number={"type": "integer"}, fate=choice("fixed", "open", "wrong")),
+            "changes_data": {"type": "boolean"},
         }
     )
 
@@ -68,6 +69,10 @@ def verify(root: str, text: str, pictures: list[str]) -> dict:
             try_git(root, "worktree", "remove", "--force", copy)
 
 
+def lacks_comparison(answer: dict, folder: pathlib.Path) -> bool:
+    return answer.get("changes_data", False) and not ((folder / "old").is_dir() and (folder / "new").is_dir())
+
+
 def review(root: str, folder: pathlib.Path, facts: list[str], last: dict) -> dict:
     pictures = [str(path) for path in sorted(folder.rglob("*")) if path.suffix in PICTURES]
     files = [str(path) for path in sorted(folder.rglob("*")) if path.is_file()]
@@ -75,10 +80,10 @@ def review(root: str, folder: pathlib.Path, facts: list[str], last: dict) -> dic
     rules = (TOOLS / "review_verify.md").read_text()
     found = {"changes_data": last["changes_data"]} if last else find(root, known, pictures)
 
-    if found.get("changes_data") and not ((folder / "old").is_dir() and (folder / "new").is_dir()):
-        return found | {
-            "missing": "It changes data or a calculation: add old/, new/ and input.txt from one real input."
-        }
+    missing = "It changes data or a calculation: add old/, new/ and input.txt from one real input."
+
+    if lacks_comparison(found, folder):
+        return {"missing": missing}
 
     if found and not last and not found["findings"]:
         return found | {"earlier": []}
@@ -96,6 +101,9 @@ def review(root: str, folder: pathlib.Path, facts: list[str], last: dict) -> dic
 
     if not answer:
         raise SystemExit("final check: no answer from the reviewer. In a sandbox, run it outside.")
+
+    if lacks_comparison(answer, folder):
+        return {"missing": missing}
 
     if last:
         fates = {old["number"]: old["fate"] for old in answer["earlier"]}

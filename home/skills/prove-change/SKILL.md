@@ -22,7 +22,7 @@ Commit first, then use an empty folder outside the repository:
 - `goal.md`: the user's request in their own words, what counts as done, and anything they approved. Promise only what they asked for, and don't rewrite it between rounds to fit the result.
 - `run.txt`: the commands you ran on the real thing and their output. For a bug, the problem before and gone after.
 - Something visible: `result.png`, and `target.png` or `target.md` with what was agreed. Look at both yourself, zoomed in, and fix what differs first.
-- Data or calculations: `input.txt` says which real input was used, `old/` and `new/` hold the output before and after. Put each line of the difference you can explain in `approved.txt`, exactly as printed.
+- Existing data or results that change: `input.txt` says which real input was used, `old/` and `new/` hold the output before and after. Put each line of the difference you can explain in `approved.txt`, exactly as printed.
 
 Add `-2`, `-3` to the picture names for more than one.
 

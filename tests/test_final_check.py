@@ -20,7 +20,7 @@ class FinalCheckTest(ToolTest):
         suspects = [{"place": "app.txt:1", "problem": "Maybe.", "how_to_show": "cat app.txt"}] * suspected
         answers = {
             "found": {"findings": suspects, "changes_data": changes_data},
-            "judged": {"findings": [*findings], "earlier": earlier or []},
+            "judged": {"findings": [*findings], "earlier": earlier or [], "changes_data": changes_data},
         }
 
         for name, answer in answers.items():
@@ -65,7 +65,7 @@ esac""",
         self.change({"a.ts": "const a = 1; // b\n"})
         self.expect("a.ts:1 comment")
 
-    def test_visible_changes_need_pictures(self) -> None:
+    def test_visible_work_needs_pictures(self) -> None:
         self.change({"page.css": "p { color: red }\n"})
         self.expect("add result.png and the agreed target.png")
 
@@ -94,7 +94,7 @@ esac""",
         self.expect("final check: pass")
         self.assertIn('"changes_data": true', max((self.state / "final-check").iterdir()).read_text())
 
-    def test_only_an_important_confirmed_problem_fails(self) -> None:
+    def test_only_a_confirmed_problem_fails(self) -> None:
         self.change({"app.txt": "two\n"})
         small = [self.finding("It is long.", "nit"), self.finding("It may hang.", status="unproven")]
         self.reviewer(*small, self.finding("It never was.", status="wrong"), self.finding("Old.", "already_there"))
@@ -107,19 +107,19 @@ esac""",
         ]
         self.assertEqual((0, "\n".join(passed)), self.check())
 
-    def test_the_judge_works_in_a_copy_that_goes_away(self) -> None:
+    def test_the_judge_works_in_a_copy(self) -> None:
         self.change({"app.txt": "two\n"})
         self.check()
         copy = (self.folder / "judged-in.txt").read_text().strip()
         self.assertNotEqual(str(self.repo), copy)
         self.assertNotIn(copy, self.git("worktree", "list"))
 
-    def test_nothing_found_needs_no_judge(self) -> None:
+    def test_no_finding_needs_no_judge(self) -> None:
         self.change({"app.txt": "two\n"})
         self.reviewer(self.finding("It prints one."), suspected=0)
         self.expect("final check: pass")
 
-    def test_a_second_round_looks_at_the_fixes_and_is_the_last(self) -> None:
+    def test_a_second_round_is_about_the_fixes(self) -> None:
         self.change({"app.txt": "two\n"})
         self.reviewer(self.finding("It prints one."), self.finding("It is long.", "nit"))
         self.expect("final check: fail\n- important: app.txt:1: It prints one.")
@@ -162,6 +162,13 @@ esac""",
         self.assertEqual((1, f"final check: fail\n{both}"), self.check())
         self.assertTrue(self.check()[1].endswith(both))
 
+    def test_a_fix_to_data_needs_a_comparison(self) -> None:
+        self.change({"app.txt": "two\n"})
+        self.reviewer(self.finding("It prints one."))
+        self.check()
+        self.reviewer(changes_data=True)
+        self.expect("It changes data or a calculation")
+
     def test_the_reviewer_sees_what_was_waved_through(self) -> None:
         self.write({"verify/owner-thing.md": "Run it.\nCompare the totals.\n"}, self.settings)
         self.change({"app.txt": "two\n"})
@@ -184,7 +191,7 @@ esac""",
         self.change({"app.txt": "two\n"})
         self.program("claude", "echo 'Not logged in'; exit 1")
         find_output = 'while [ "$1" != --output-last-message ]; do shift; done'
-        judged = {"findings": [self.finding("It prints one.")], "earlier": []}
+        judged = {"findings": [self.finding("It prints one.")], "earlier": [], "changes_data": False}
         self.write({"judged.json": json.dumps(judged)}, self.folder)
         found = json.loads((self.folder / "found.json").read_text())["structured_output"]
         self.write({"found.json": json.dumps(found)}, self.folder)

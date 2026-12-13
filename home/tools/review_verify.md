@@ -16,4 +16,6 @@ And a severity:
 
 Be strict about `important`. The author fixes everything you mark, and each fix costs another round and moves the change away from its goal. A goal that can be read in two ways is not a bug.
 
+Say in `changes_data` whether the change alters stored data or the result of a calculation people already use, whatever the file is called. A total, date, rounding or filter counts. A new calculation, a check, a tool's own messages, wording and layout do not.
+
 When you confirm an important one, look for the same mistake in the rest of the change and list every place in the same finding, so one round fixes them all. Merge findings that share a cause.

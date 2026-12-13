@@ -14,8 +14,13 @@ Read every changed function with its callers. Look for wrong results, crashes, h
 
 ## goal
 
-Compare the goal with the evidence. Is each point of the goal met, and does `run.txt` show a real run of it? Open every picture and compare it with its target point by point: outline, angle, proportion; a near miss is a miss. Where old and new output differ, the goal must explain each difference; recalculate a few rows by hand. Say in `changes_data` whether the change alters stored data or the result of a calculation people already use, whatever the file is called. A new calculation, a check, a tool's own messages, wording and layout do not count.
+Compare the goal with the evidence. Is each point of the goal met, and does `run.txt` show a real run of it: a command, its output, no error, and a match with the code? Passing tests alone are not proof. Open every picture and compare it with its target point by point: outline, angle, proportion; a near miss is a miss. Where old and new output differ, the goal must explain each difference, also those in `approved.txt`, and the input must be real; recalculate a few rows by hand. Say in `changes_data` whether the change alters stored data or the result of a calculation people already use, whatever the file is called. A total, date, rounding or filter counts. A new calculation, a check, a tool's own messages, wording and layout do not.
 
 ## rules
 
-Compare the change with the repository's own written rules (`AGENTS.md`, `CLAUDE.md`, `REVIEW.md`) as they were at the base commit, and quote the rule. Look for tests, checks or recipe lines that were dropped, skipped or loosened without the user's approval quoted in `goal.md`, kept style findings whose reason is not true, and changed documents that say something false or leave their reader unable to act.
+Compare the change with the repository's own written rules (`AGENTS.md`, `CLAUDE.md`, `REVIEW.md`) as they were at the base commit, and quote the rule. Then look for:
+
+- changes outside the goal
+- tests, checks or recipe lines that were dropped, skipped or loosened without the user's approval quoted in `goal.md`
+- kept style findings whose reason is not true
+- changed documents that say something false or fail their reader: the point comes late, purposes are mixed, they assume what the reader cannot know, or they tell how they were made. A README tells a newcomer what the thing is, who it suits and how to start.
