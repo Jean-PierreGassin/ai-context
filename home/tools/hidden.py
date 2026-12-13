@@ -79,7 +79,12 @@ def written_as(value: str) -> bytes:
 
 class Hider:
     def __init__(self, found: list[tuple[str, str]]) -> None:
-        lines = [(name, line) for name, value in found for line in {value, *value.split("\n")} if not is_common(line)]
+        lines = [
+            (name, line)
+            for name, value in found
+            for line in {value, *value.replace("\\n", "\n").split("\n")}
+            if not is_common(line)
+        ]
         longest_first = sorted(lines, key=lambda pair: -len(pair[1]))
         self.patterns = [(re.compile(written_as(line)), f"<{name} hidden>".encode()) for name, line in longest_first]
         self.waiting = b""
@@ -87,15 +92,17 @@ class Hider:
     def hide(self, text: bytes) -> bytes:
         def hide_decoded(match: re.Match[bytes]) -> bytes:
             group = 4
-            usable = match[1] if len(match[1]) % group != 1 else match[1][:-1]
-            decoded = base64.b64decode(usable.translate(bytes.maketrans(b"-_", b"+/")) + b"=" * (-len(usable) % group))
+            run = match[0].rstrip(b"=").replace(b"\\", b"").translate(bytes.maketrans(b"-_", b"+/"))
+            runs = [run[offset:] for offset in range(group)]
+            decoded = [base64.b64decode(part[: len(part) - (len(part) % group == 1)] + b"==") for part in runs]
+            found = (name for pattern, name in self.patterns if any(map(pattern.search, decoded)))
 
-            return next((name for pattern, name in self.patterns if pattern.search(decoded)), match[0])
+            return next(found, match[0])
 
         for pattern, name in self.patterns:
             text = pattern.sub(name, text)
 
-        return re.sub(rb"([A-Za-z0-9+/_-]{6,})={0,2}", hide_decoded, text) if self.patterns else text
+        return re.sub(rb"(?:[A-Za-z0-9+/_-]|\\/){6,}={0,2}", hide_decoded, text) if self.patterns else text
 
     def feed(self, part: bytes) -> bytes:
         text = self.waiting + part
