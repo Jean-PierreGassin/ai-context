@@ -127,7 +127,8 @@ esac""",
         (self.folder / "asked.txt").unlink()
 
         self.change({"app.txt": "one\n"})
-        self.expect("final check: fail")
+        self.reviewer()
+        self.expect("final check: fail\n- important: app.txt:1: It prints one.")
         judge = (self.folder / "judge.txt").read_text()
         self.assertIn(f"git diff {first}..HEAD", judge)
         self.assertIn("It prints one.", judge)
@@ -138,7 +139,7 @@ esac""",
         self.expect("important: app.txt:1: It prints one.")
         self.expect("final check: fail", "--after-person")
         self.expect("final check: stopped")
-        self.reviewer()
+        self.reviewer(earlier=[{"number": 0, "fate": "fixed"}])
         self.expect("final check: pass", "--after-person")
         self.prints("1 changes, 0 passed in round one, 4 reviews", "records")
 
@@ -146,12 +147,18 @@ esac""",
         self.expect("final check: pass")
         self.assertTrue((self.folder / "asked.txt").exists())
 
-    def test_an_earlier_problem_that_stays_open_fails(self) -> None:
+    def test_old_and_new_problems_are_both_kept(self) -> None:
         self.change({"app.txt": "two\n"})
-        self.reviewer(self.finding("It prints one."))
+        self.reviewer(self.finding("It prints one."), self.finding("It hangs."))
         self.check()
-        self.reviewer(earlier=[{"place": "app.txt:1", "problem": "It prints one.", "fate": "open"}])
-        self.expect("final check: fail\n- important: app.txt:1: It prints one.")
+        self.git("commit", "-q", "--amend", "-m", "Again")
+        os.utime(self.evidence / "run.txt")
+        self.reviewer(
+            self.finding("It prints three."), earlier=[{"number": 0, "fate": "open"}, {"number": 1, "fate": "fixed"}]
+        )
+        both = "- important: app.txt:1: It prints one.\n- important: app.txt:1: It prints three.\n"
+        self.assertEqual((1, f"final check: fail\n{both}"), self.check())
+        self.assertTrue(self.check()[1].endswith(both))
 
     def test_the_reviewer_sees_what_was_waved_through(self) -> None:
         self.write({"verify/owner-thing.md": "Run it.\nCompare the totals.\n"}, self.settings)
@@ -175,7 +182,15 @@ esac""",
         self.change({"app.txt": "two\n"})
         self.program("claude", "echo 'Not logged in'; exit 1")
         find_output = 'while [ "$1" != --output-last-message ]; do shift; done'
-        answer = json.dumps({"findings": [], "changes_data": False})
-        self.program("codex", f"{find_output}\necho '{answer}' > \"$2\"")
+        judged = {"findings": [self.finding("It prints one.")], "earlier": []}
+        self.write({"judged.json": json.dumps(judged)}, self.folder)
+        found = json.loads((self.folder / "found.json").read_text())["structured_output"]
+        self.write({"found.json": json.dumps(found)}, self.folder)
+        self.program(
+            "codex",
+            f"""case "$(cat)" in *"You work in a throwaway copy"*) name=judged;; *) name=found;; esac
+{find_output}
+cat {self.folder}/$name.json > \"$2\"""",
+        )
 
-        self.expect("final check: pass")
+        self.expect("final check: fail\n- important: app.txt:1: It prints one.")

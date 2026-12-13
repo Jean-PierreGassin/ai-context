@@ -39,15 +39,8 @@ def judge(root: str, folder: pathlib.Path, record: dict, base: str, last: dict) 
     if "missing" in answer:
         return report("not run", [answer["missing"]])
 
-    still_open = [
-        {**old, "status": "confirmed", "severity": "important", "proof": ""}
-        for old in answer["earlier"]
-        if old["fate"] == "open"
-    ]
-    blocking = [*filter(reviewer.is_blocking, answer["findings"])] or still_open
-    others = [found for found in answer["findings"] if found not in blocking]
-    answer["findings"] = [*blocking, *others]
-    verdict = "fail" if blocking else "pass"
+    answer["findings"].sort(key=reviewer.is_blocking, reverse=True)
+    verdict = "fail" if any(map(reviewer.is_blocking, answer["findings"])) else "pass"
     records.save({**record, **answer, "verdict": verdict, "goal": (folder / "goal.md").read_text()})
 
     return report(verdict, [describe(found) for found in answer["findings"] if found["status"] != "wrong"])
@@ -69,7 +62,7 @@ def main() -> int:
     if options.after_person:
         records.save({**record, "verdict": "reopened"})
 
-    last = records.failed_review(root, name, branch)
+    last = records.failed_review(name, branch)
 
     if records.failed_rounds(name, branch) > 1:
         still_open = [describe(found) for found in last.get("findings", []) if reviewer.is_blocking(found)]

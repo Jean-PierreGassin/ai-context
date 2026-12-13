@@ -54,7 +54,7 @@ def verify(root: str, text: str, pictures: list[str]) -> dict:
     schema = headless.strict_object(
         {
             "findings": listed(place=TEXT, problem=TEXT, status=status, severity=severity, proof=TEXT),
-            "earlier": listed(place=TEXT, problem=TEXT, fate=choice("fixed", "open", "wrong")),
+            "earlier": listed(number={"type": "integer"}, fate=choice("fixed", "open", "wrong")),
         }
     )
 
@@ -84,7 +84,8 @@ def review(root: str, folder: pathlib.Path, facts: list[str], last: dict) -> dic
         return found | {"earlier": []}
 
     if last:
-        earlier = json.dumps([old for old in last["findings"] if is_blocking(old)], indent=1)
+        before = [old for old in last["findings"] if is_blocking(old)]
+        earlier = json.dumps([{"number": number, **old} for number, old in enumerate(before)], indent=1)
         again = (TOOLS / "review_again.md").read_text()
         since = f"Changed since: git diff {last['commit']}..HEAD\nEarlier goal:\n{last['goal']}"
         task = f"{again}\n\n{since}\n\nEarlier findings:\n{earlier}"
@@ -95,6 +96,11 @@ def review(root: str, folder: pathlib.Path, facts: list[str], last: dict) -> dic
 
     if not answer:
         raise SystemExit("final check: no answer from the reviewer. In a sandbox, run it outside.")
+
+    if last:
+        fates = {old["number"]: old["fate"] for old in answer["earlier"]}
+        answer["earlier"] = [{**old, "fate": fates.get(number, "open")} for number, old in enumerate(before)]
+        answer["findings"] = [old for old in answer["earlier"] if old["fate"] == "open"] + answer["findings"]
 
     return found | answer
 
