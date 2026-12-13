@@ -75,7 +75,7 @@ def main() -> int:
     options = parser.parse_args()
     path = STATE / "jobs" / f"{options.job}.json"
     memory = json.loads(path.read_text()) if path.is_file() else {}
-    answer = headless.ask(str(HOME), prompt_for(options.job, memory), schema(), budget=options.budget)
+    answer = headless.ask(str(HOME), prompt_for(options.job, memory), schema(), headless.Way(budget=options.budget))
 
     if not answer:
         print(f"{options.job} did not finish, so nothing was checked.")

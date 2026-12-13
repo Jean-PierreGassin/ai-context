@@ -2,7 +2,7 @@
 
 ai-context gives AI coding agents one set of working rules, and stops them from opening a pull request until they have shown that the change works.
 
-It is for developers who let agents commit, push and open pull requests, and who want to read results instead of watching every step. You install it once per computer, and every project uses it.
+It is for developers who let agents commit, push and open pull requests, and want to read results, not watch every step. Install it once per computer for every project.
 
 This is what an agent sees when it tries to skip the proof:
 
@@ -13,7 +13,7 @@ deny: This commit has no passing final check.
       (prove-change says what goes in it).
 ```
 
-To pass, the agent runs the change for real and saves what happened. A second model session, which did not write the code, then compares that evidence with your request. The result counts for that one commit.
+To pass, the agent runs the change and saves what happened. Fresh sessions then look for bugs and compare the evidence with your request. Another one tries each finding, and only a real problem stops the change. The result counts for one commit.
 
 ## What you get
 
@@ -60,7 +60,7 @@ To run a job, use `python3 ~/.agents/tools/run_job.py` with `brief`, `production
 
 ## Which agents work
 
-Each folder in `home/` that carries an agent's name is a supported one: it gets the rules, the skills and the guard, and it can review the evidence. Some agents keep the guard off until you trust it once.
+Each folder in `home/` that carries an agent's name is a supported one: it gets the rules, the skills and the guard, and it can review changes. Some agents keep the guard off until you trust it once.
 
 Any other agent that reads `AGENTS.md` and `SKILL.md` files gets the rules and skills only. Point it at `~/.agents/AGENTS.md` and `~/.agents/skills`. Nothing enforces them there, and the review still needs a supported agent on the same computer.
 

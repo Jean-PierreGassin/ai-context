@@ -1,3 +1,4 @@
+import collections
 import json
 import time
 
@@ -18,19 +19,43 @@ def passed_level(commit: str) -> str:
     return found[-1]["level"] if found and found[-1]["verdict"] == "pass" else ""
 
 
+def failed_review(name: str, branch: str) -> dict:
+    found = [record for record in matching(repository=name, branch=branch) if "findings" in record]
+
+    return found[-1] if found and found[-1]["verdict"] == "fail" else {}
+
+
 def failed_rounds(name: str, branch: str) -> int:
     count = 0
 
     for record in matching(repository=name, branch=branch):
-        count = count + 1 if record["verdict"] == "fail" else 0
+        counted = {"fail": count + 1, "reopened": min(count, 1)}
+        count = counted.get(record["verdict"], 0)
 
     return count
 
 
-def failed_problems(name: str, branch: str) -> list[str]:
-    failed = matching(repository=name, branch=branch, verdict="fail")
+def summary() -> str:
+    branches: dict[tuple[str, str], list[str]] = {}
 
-    return [f"earlier: {problem}" for record in failed for problem in record.get("problems", [])]
+    for record in matching():
+        if record["verdict"] in ("pass", "fail"):
+            branches.setdefault((record["repository"], record["branch"]), []).append(record["verdict"])
+
+    first = sum(verdicts[0] == "pass" for verdicts in branches.values())
+    fates = collections.Counter(
+        old["fate"] for record in matching() for old in record.get("earlier", []) if old["fate"] != "open"
+    )
+    kinds = collections.Counter(
+        f"{found['severity']} {found['status']}"
+        for record in matching()
+        for found in record.get("findings", [])
+        if "fate" not in found
+    )
+    counts = [f"{count} {kind}" for kind, count in [*kinds.most_common(), *fates.most_common()]]
+    total = sum(map(len, branches.values()))
+
+    return "\n".join([f"{len(branches)} changes, {first} passed in round one, {total} reviews", *counts])
 
 
 def lost_recipe_lines(name: str, text: str) -> list[str]:
@@ -43,3 +68,7 @@ def lost_recipe_lines(name: str, text: str) -> list[str]:
 def save(record: dict) -> None:
     RECORDS.mkdir(parents=True, exist_ok=True)
     (RECORDS / f"{time.time_ns()}.json").write_text(json.dumps(record, indent=2))
+
+
+if __name__ == "__main__":
+    print(summary())
