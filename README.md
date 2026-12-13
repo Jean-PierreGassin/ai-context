@@ -26,7 +26,7 @@ To pass, the agent runs the change for real and saves what happened. A second mo
 
 ## Install
 
-You need Git, Python 3.12 or newer as `python3`, and an agent from the [list below](#supported-agents). Pull requests also need `gh`, signed in.
+You need Git, Python 3.12 or newer as `python3`, and a [coding agent that fits](#which-agents-work). Pull requests also need `gh`, signed in.
 
 ```sh
 git clone https://github.com/Jean-PierreGassin/ai-context.git
@@ -58,15 +58,11 @@ It works without settings: finished work then waits for you as a draft pull requ
 
 To run a job, use `python3 ~/.agents/tools/run_job.py` with `brief`, `production-check` or `new-work`.
 
-## Supported agents
+## Which agents work
 
-| Agent | Rules and skills | Guard | Reviews the evidence |
-|---|---|---|---|
-| Claude Code | Yes | Yes | First choice |
-| Codex | Yes | Yes, after you trust it once | If the first gives no answer |
-| Others | Point them at `~/.agents/AGENTS.md` and `~/.agents/skills` | No | No |
+Each folder in `home/` that carries an agent's name is a supported one: it gets the rules, the skills and the guard, and it can review the evidence. Some agents keep the guard off until you trust it once.
 
-The rules and skills are plain Markdown, so any agent that reads `AGENTS.md` and `SKILL.md` files can follow them. Without the guard, nothing enforces them.
+Any other agent that reads `AGENTS.md` and `SKILL.md` files gets the rules and skills only. Point it at `~/.agents/AGENTS.md` and `~/.agents/skills`. Nothing enforces them there, and the review still needs a supported agent on the same computer.
 
 ## Know the limits
 
