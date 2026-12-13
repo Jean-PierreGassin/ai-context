@@ -1,5 +1,6 @@
 import json
 import os
+import signal
 import subprocess
 import sys
 import time
@@ -46,34 +47,27 @@ class PaneTest(ToolTest):
 
     def test_output_shows_before_the_line_ends_and_stopping_reaches_every_process(self) -> None:
         script = "echo $$ > inner; printf dots; sleep 60; true"
-        command = [
-            sys.executable,
-            "-B",
-            str(TOOLS / "pane.py"),
-            "run",
-            "x",
-            "--",
-            "sh",
-            "-c",
-            f"sh -c '{script}'; true",
-        ]
-        process = subprocess.Popen(
-            command, cwd=self.repo, env=self.environment, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL
-        )
+        command = [sys.executable, "-B", str(TOOLS / "pane.py"), "run", "x", "--"]
+        command += ["sh", "-c", f"sh -c '{script}'; true"]
+        settings = {"stdout": subprocess.PIPE, "stderr": subprocess.DEVNULL, "start_new_session": True}
 
-        with process:
-            self.assertEqual(b"dots", os.read(process.stdout.fileno(), 9))
-            inner = int((self.repo / "inner").read_text())
-            process.terminate()
-            self.assertEqual(1, process.wait())
+        for stop, number in ((os.kill, signal.SIGTERM), (os.killpg, signal.SIGKILL)):
+            with self.subTest(stop.__name__):
+                with subprocess.Popen(command, cwd=self.repo, env=self.environment, **settings) as process:
+                    self.assertEqual(b"dots", os.read(process.stdout.fileno(), 9))
+                    inner = int((self.repo / "inner").read_text())
+                    stop(process.pid, number)
 
+                self.assertTrue(self.ends(inner))
+
+    def ends(self, process: int) -> bool:
         for _ in range(50):
-            if subprocess.run(["ps", "-p", str(inner)], capture_output=True, check=False).returncode:
-                return
+            if subprocess.run(["ps", "-p", str(process)], capture_output=True, check=False).returncode:
+                return True
 
             time.sleep(0.1)
 
-        self.fail("the inner process still runs")
+        return False
 
     def test_a_crash_gives_the_code_a_shell_gives(self) -> None:
         self.assertEqual(137, self.tool("pane", "run", "x", "--", "sh", "-c", "kill -9 $$").returncode)

@@ -48,12 +48,25 @@ def show(label: str, log: str) -> str:
     return rex(*place)["block_ids"][0]
 
 
+def stop(process: int) -> None:
+    listed = subprocess.run(["ps", "-axo", "pid=,ppid="], capture_output=True, text=True, check=False).stdout
+    parents = [line.split() for line in listed.splitlines()]
+    family = [str(process)]
+
+    for parent in family:
+        family += [child for child, its_parent in parents if its_parent == parent]
+
+    for member in family:
+        with contextlib.suppress(OSError):
+            os.kill(int(member), signal.SIGTERM)
+
+
 def run(name: str, command: list[str]) -> int:
     pane = ""
     code = None
     signal_base = 128
     most = 65536
-    settings = {"stdout": subprocess.PIPE, "stderr": subprocess.STDOUT, "start_new_session": True}
+    settings = {"stdout": subprocess.PIPE, "stderr": subprocess.STDOUT}
 
     try:
         process = subprocess.Popen(command, env=os.environ | {"PYTHONUNBUFFERED": "1"}, **settings)
@@ -76,8 +89,7 @@ def run(name: str, command: list[str]) -> int:
             code = process.wait()
         finally:
             if code is None:
-                with contextlib.suppress(OSError):
-                    os.killpg(process.pid, signal.SIGTERM)
+                stop(process.pid)
 
             if not pane or not code:
                 pathlib.Path(log.name).unlink()
