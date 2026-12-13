@@ -21,6 +21,7 @@
 - Before a pull request, run the repository's format, lint, static analysis and change-scoped tests. Leave the full suite to CI.
 - When I correct something a tool could check, make it a check in my own tools the same session: show it flags the mistake and passes the fix. In a team repository, propose it instead. Written rules are for judgement only.
 - Run servers and watchers where I can see them if the terminal offers panes, without taking focus. Stop what you started before reporting.
+- Reading that splits into independent parts may go to helper agents without asking. `parallel-work` says when, how many and on which model.
 - When a task is done, remove its worktrees, branches, scratch files and test databases.
 
 ## Proof
