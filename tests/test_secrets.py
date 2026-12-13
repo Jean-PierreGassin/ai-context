@@ -60,6 +60,9 @@ print(key, file=sys.stderr)
             ("postgres://u:hunter2@secret9@h/d", "hunter2@secret9", False),
             ("postgres://u:p%40ssWord9@h/d", "p@ssWord9", False),
             ("postgres://u:correct-horse@h/d", "correct-horse", False),
+            ("p@ss word!/1", "p%40ss%20word!%2F1", False),
+            ("p@ss word!/1", "p%40ss%20word%21/1", False),
+            ("p@ss word!/1", r"p@ss word!\/1", False),
             ("first line 1x\nsecond line 2y", "second line 2y", False),
         ):
             with self.subTest(value):
@@ -69,6 +72,13 @@ print(key, file=sys.stderr)
                     "" if is_visible else "<A hidden>\n<A hidden>\n", done.stdout.replace(f"{value}\n", "")
                 )
                 self.assertEqual(is_visible, "plain: A\n" in done.stderr)
+
+    def test_a_short_line_of_a_value_is_not_hidden_elsewhere(self) -> None:
+        self.write({"a.env": 'A=\'{\n  "key": "abcDEF12"\n}\''})
+        done = self.tool(
+            "pane", "run", "--secrets", "a.env", "x", "--", "printf", "%s\\n", "{ }", '  "key": "abcDEF12"'
+        )
+        self.assertEqual("{ }\n<A hidden>\n", done.stdout)
 
     def test_a_value_is_read_as_a_shell_reads_it(self) -> None:
         for line, wanted in (

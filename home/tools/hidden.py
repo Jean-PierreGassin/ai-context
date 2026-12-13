@@ -34,12 +34,17 @@ def secrets_in(values: dict[str, str]) -> tuple[list[tuple[str, str]], list[str]
 
 class Hider:
     def __init__(self, hidden: list[tuple[str, str]]) -> None:
+        def forms(piece: str) -> set[str]:
+            in_json = json.dumps(piece)[1:-1]
+            in_addresses = {urllib.parse.quote(piece, safe=safe) for safe in ("", "/", "!'()*")}
+
+            return {piece, urllib.parse.unquote(piece), in_json, in_json.replace("/", "\\/"), *in_addresses}
+
         written = {
             form.encode(): f"<{name} hidden>".encode()
             for name, piece in hidden
-            for line in (piece, *piece.splitlines())
-            for form in (line, urllib.parse.quote(line, safe=""), urllib.parse.unquote(line), json.dumps(line)[1:-1])
-            if form
+            for line in (piece, *(line for line in piece.splitlines() if not is_ordinary(name, line.strip())))
+            for form in forms(line)
         }
         self.written = sorted(written.items(), key=lambda pair: -len(pair[0]))
         self.waiting = b""
