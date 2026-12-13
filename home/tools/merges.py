@@ -62,7 +62,7 @@ def decide(command: Command, branch: str, has_new_commit: bool) -> tuple[str, st
     if is_allowed and not is_green:
         return "deny", "Its checks are not green yet."
 
-    if is_allowed and re.search(r"^\s*[-*] \[ \]", pull_request.get("body") or "", re.MULTILINE):
+    if is_allowed and re.search(r"^[\s>]*(?:[-*+]|\d+[.)])\s+\[ \]", pull_request.get("body") or "", re.MULTILINE):
         return (
             "deny",
             "Its description has open checkboxes. Do and tick each, or list under Other notes what stays open.",

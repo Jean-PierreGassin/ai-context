@@ -113,8 +113,11 @@ glab api projects/1/merge_requests -f source_branch=feature"""
         self.expect("pass", "gh pr merge 3 --squash")
         self.view("SUCCESS", body="- [x] Run it")
         self.expect("pass", "gh pr merge 3 --squash", "gh pr ready 3")
-        self.view("SUCCESS", body="- [ ] Run it")
-        self.explain("open checkboxes", "gh pr merge 3 --squash")
+
+        for mark in ("-", "*", "+", "1.", "2)", "> -"):
+            self.view("SUCCESS", body=f"{mark} [ ] Run it")
+            self.explain("open checkboxes", "gh pr merge 3 --squash")
+
         self.explain("open checkboxes", "gh pr ready 3")
         self.view("FAILURE")
         self.explain("not green", "gh pr merge 3 --squash")

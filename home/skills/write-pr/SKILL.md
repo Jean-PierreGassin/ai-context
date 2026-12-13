@@ -36,7 +36,7 @@ What is left for later. For review: where to look first, what is mechanical and 
 
 - Open with prose a newcomer understands, without a heading: "This pull request reduces the memory the export uses between 9:00 and 17:00. It was needed because containers ran out of memory and crashed, which also held up the queues."
 - Test steps are for a person to follow. Tick the ones you ran yourself on the real thing. A step nobody can run yet goes under Other notes with the reason. For a bug, start with how to reproduce it.
-- After every push, and before Ready, read the description against the diff again: correct the prose, untick steps that the push could have broken, run them and tick them. The same goes for checkboxes in a repository's own template, except the ones meant for a reviewer.
+- After every push, and before Ready, read the description against the diff again: correct the prose, untick steps that the push could have broken, run them and tick them. The same goes for checkboxes in a repository's own template. Leave the ones meant for a reviewer to them.
 - Leave out suite counts, CI results, session history and a retelling of the diff. Leave blocks that bots add alone.
 - Link every reference. Name tickets or roles, never colleagues.
 - Replies go out as the user: their voice, no commit hashes.
