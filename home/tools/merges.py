@@ -47,7 +47,7 @@ def decide(command: Command, branch: str, has_new_commit: bool) -> tuple[str, st
 
     chosen = plain_words(command)[len(("pr", "merge")) :]
     in_repository = ["-R", target_repository(command)] if chosen else []
-    view = ["gh", "pr", "view", *chosen, *in_repository, "--json", "headRefOid,statusCheckRollup"]
+    view = ["gh", "pr", "view", *chosen, *in_repository, "--json", "headRefOid,statusCheckRollup,body"]
     found = output_of(view, command.directory)
 
     if not found:
@@ -61,6 +61,12 @@ def decide(command: Command, branch: str, has_new_commit: bool) -> tuple[str, st
 
     if is_allowed and not is_green:
         return "deny", "Its checks are not green yet."
+
+    if is_allowed and re.search(r"^\s*[-*] \[ \]", pull_request.get("body") or "", re.MULTILINE):
+        return (
+            "deny",
+            "Its description has open checkboxes. Do and tick each, or list under Other notes what stays open.",
+        )
 
     if not level and (is_allowed or action == "pr ready"):
         return "deny", UNPROVEN

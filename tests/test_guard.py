@@ -58,9 +58,9 @@ class GuardTest(GuardCase):
         self.head = self.git("rev-parse", "HEAD")
         self.view("SUCCESS")
 
-    def view(self, *states: str) -> None:
+    def view(self, *states: str, body: str = "") -> None:
         checks = [{"conclusion": state} for state in states]
-        answer = json.dumps({"headRefOid": self.head, "statusCheckRollup": checks})
+        answer = json.dumps({"headRefOid": self.head, "statusCheckRollup": checks, "body": body})
         people = "*users/reviewbot*) echo Organization;; *users/*) echo User;;"
         self.program("gh", f"case \"$*\" in {people} 'pr view 3 '*) echo '{answer}';; esac")
 
@@ -111,6 +111,11 @@ glab api projects/1/merge_requests -f source_branch=feature"""
         self.explain("no passing final check", "gh pr merge 3 --squash")
         self.passed("L1")
         self.expect("pass", "gh pr merge 3 --squash")
+        self.view("SUCCESS", body="- [x] Run it")
+        self.expect("pass", "gh pr merge 3 --squash", "gh pr ready 3")
+        self.view("SUCCESS", body="- [ ] Run it")
+        self.explain("open checkboxes", "gh pr merge 3 --squash")
+        self.explain("open checkboxes", "gh pr ready 3")
         self.view("FAILURE")
         self.explain("not green", "gh pr merge 3 --squash")
         self.view()
