@@ -57,11 +57,10 @@ def write(text: bytes, log: IO[bytes]) -> None:
 
 def run(name: str, command: list[str], secrets: str = "", is_production: bool = False) -> int:
     pane = ""
-    kept_back = b""
     code = None
     signal_base = 128
     most = 65536
-    values, spellings = hidden.load(secrets, is_production) if secrets else ({}, {})
+    values, hider = hidden.load(secrets, is_production) if secrets else ({}, hidden.Hider([]))
     settings = {"stdout": subprocess.PIPE, "stderr": subprocess.STDOUT, "start_new_session": True}
 
     try:
@@ -78,10 +77,9 @@ def run(name: str, command: list[str], secrets: str = "", is_production: bool = 
                 pane = show(f"agent: {name}", log.name) if PANE else ""
 
             while part := os.read(process.stdout.fileno(), most):
-                shown, kept_back = hidden.hide(kept_back + part, spellings)
-                write(shown, log)
+                write(hider.feed(part), log)
 
-            write(kept_back, log)
+            write(hider.finish(), log)
 
             code = process.wait()
         finally:

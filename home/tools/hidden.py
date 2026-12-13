@@ -14,16 +14,17 @@ def read(path: str) -> dict[str, str]:
     line = rf"^[ \t]*(?:export[ \t]+)?([A-Za-z_]\w*)[ \t]*=[ \t]*({quoted}|(?<==)#[^\n]*?|(?!#)[^\n]*?)[ \t]*(?:[ \t]#.*)?$"
     values: dict[str, str] = {}
 
+    def unescape(match: re.Match[str]) -> str:
+        escaped, name = match.groups()
+
+        if name:
+            return values.get(name, os.environ.get(name, ""))
+
+        return {"n": "\n", "r": "\r", "t": "\t"}.get(escaped, escaped if escaped in '"\\$`' else match[0])
+
     for name, raw in re.findall(line, pathlib.Path(path).read_text(), re.MULTILINE):
-        value = raw[1:-1] if raw[:1] in ("'", '"') else raw
-
-        if raw[:1] == '"':
-            value = value.replace("\\n", "\n").replace('\\"', '"')
-
-        if raw[:1] != "'":
-            value = re.sub(r"\$\{(\w+)\}", lambda match: values.get(match[1], os.environ.get(match[1], "")), value)
-
-        values[name] = value
+        special = {"'": r"(?!)()()", '"': r"\\(.)|\$\{(\w+)\}"}.get(raw[:1], r"(?!)()|\$\{(\w+)\}")
+        values[name] = re.sub(special, unescape, raw[1:-1] if raw[:1] in ("'", '"') else raw)
 
     return values
 
@@ -56,48 +57,58 @@ def secrets(values: dict[str, str]) -> list[tuple[str, str]]:
     passwords = {name: re.search(r"://[^/\s:@]*:([^@\s]+)@", value) for name, value in values.items()}
     found = [(name, value) for name, value in values.items() if value and is_secret(name, value)]
 
-    return found + [(name, match[1]) for name, match in passwords.items() if match]
+    for name, match in passwords.items():
+        found += [(name, word) for word in {match[1], urllib.parse.unquote(match[1])}] if match else []
+
+    return found
 
 
-def spellings(found: list[tuple[str, str]]) -> dict[bytes, bytes]:
-    hidden = {}
+def written_as(value: str) -> bytes:
+    characters = []
 
-    for name, value in found:
-        encoded = base64.b64encode(value.encode()).decode().rstrip("=")
-        long_lines = [line for line in value.split("\n") if not is_common(line)]
-        in_json = json.dumps(value)[1:-1]
-        forms = [value, urllib.parse.quote(value, safe=""), in_json, in_json.replace("/", "\\/"), value.encode().hex()]
+    for character in value:
+        raw = character.encode()
+        in_json = json.dumps(character)[1:-1].encode()
+        percent = b"".join(b"%%%02x" % byte for byte in raw)
+        forms = {raw, in_json, b"\\" + raw if character == "/" else raw, b"+" if character == " " else raw}
+        forms.add(b"\\u%04x" % ord(character))
+        characters.append(b"(?:" + b"|".join(map(re.escape, sorted(forms))) + b"|(?i:" + percent + b"))")
 
-        for spelling in (*forms, encoded, encoded.translate(str.maketrans("+/", "-_")), *long_lines):
-            hidden[spelling.encode()] = f"<{name} hidden>".encode()
-
-    return dict(sorted(hidden.items(), key=lambda pair: -len(pair[0])))
-
-
-def hide(text: bytes, hidden: dict[bytes, bytes]) -> tuple[bytes, bytes]:
-    def hide_decoded(match: re.Match[bytes]) -> bytes:
-        group = 4
-        usable = match[1] if len(match[1]) % group != 1 else match[1][:-1]
-        decoded = base64.b64decode(usable + b"=" * (-len(usable) % group))
-
-        return next((name for spelling, name in hidden.items() if spelling in decoded), match[0])
-
-    for spelling, name in hidden.items():
-        text = text.replace(spelling, name)
-
-    if hidden:
-        text = re.sub(rb"([A-Za-z0-9+/]{8,})={0,2}", hide_decoded, text)
-
-    longest = max(map(len, hidden), default=1) - 1
-    starts = range(max(0, len(text) - longest), len(text))
-    start = next((index for index in starts if any(word.startswith(text[index:]) for word in hidden)), len(text))
-    unfinished = re.search(rb"[A-Za-z0-9+/=]{1,4096}\Z", text) if hidden else None
-    start = min(start, unfinished.start()) if unfinished else start
-
-    return text[:start], text[start:]
+    return b"".join(characters) + b"|(?i:" + value.encode().hex().encode() + b")"
 
 
-def load(path: str, is_allowed: bool) -> tuple[dict[str, str], dict[bytes, bytes]]:
+class Hider:
+    def __init__(self, found: list[tuple[str, str]]) -> None:
+        lines = [(name, line) for name, value in found for line in {value, *value.split("\n")} if not is_common(line)]
+        longest_first = sorted(lines, key=lambda pair: -len(pair[1]))
+        self.patterns = [(re.compile(written_as(line)), f"<{name} hidden>".encode()) for name, line in longest_first]
+        self.waiting = b""
+
+    def hide(self, text: bytes) -> bytes:
+        def hide_decoded(match: re.Match[bytes]) -> bytes:
+            group = 4
+            usable = match[1] if len(match[1]) % group != 1 else match[1][:-1]
+            decoded = base64.b64decode(usable.translate(bytes.maketrans(b"-_", b"+/")) + b"=" * (-len(usable) % group))
+
+            return next((name for pattern, name in self.patterns if pattern.search(decoded)), match[0])
+
+        for pattern, name in self.patterns:
+            text = pattern.sub(name, text)
+
+        return re.sub(rb"([A-Za-z0-9+/_-]{6,})={0,2}", hide_decoded, text) if self.patterns else text
+
+    def feed(self, part: bytes) -> bytes:
+        text = self.waiting + part
+        cut = max(text.rfind(b"\n"), text.rfind(b"\r")) + 1 if self.patterns else len(text)
+        self.waiting = text[cut:]
+
+        return self.hide(text[:cut])
+
+    def finish(self) -> bytes:
+        return self.hide(self.waiting)
+
+
+def load(path: str, is_allowed: bool) -> tuple[dict[str, str], Hider]:
     values = read(path)
 
     if looks_like_production(path, values) and not is_allowed:
@@ -108,4 +119,4 @@ def load(path: str, is_allowed: bool) -> tuple[dict[str, str], dict[bytes, bytes
     if plain := sorted({name for name, value in found if is_common(value)}):
         print(f"Too plain to hide in the output: {', '.join(plain)}", file=sys.stderr)
 
-    return values, spellings([(name, value) for name, value in found if not is_common(value)])
+    return values, Hider([(name, value) for name, value in found if not is_common(value)])
