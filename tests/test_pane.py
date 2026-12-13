@@ -155,7 +155,11 @@ class PaneTest(ToolTest):
             self.assertIn("--to home", self.touch(f"chat{chat}", at=self.folder / "My shop", **given))
 
         self.assertIn("new My shop", self.touch("shop", at=self.repo, file_path=shop))
-        self.assertIn("--to home", self.touch("inside", at=self.repo, command="git status"))
+
+        for command in ("", "git status", "cat ~/.settings/.agents/rules.md"):
+            self.assertEqual("", self.touch("inside", at=self.repo, command=command))
+
+        self.assertIn("new My shop", self.touch("inside", at=self.repo, file_path=shop))
         self.assertEqual("", self.touch("told", command="python3 ~/.agents/tools/pane.py move thing 'Fix it'"))
         self.assertEqual("", self.touch("told", command="cat thing/app.txt"))
 
