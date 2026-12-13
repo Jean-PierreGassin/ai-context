@@ -26,7 +26,7 @@ To pass, the agent runs the change for real and saves what happened. A second mo
 
 ## Install
 
-You need Git, Python 3.12 or newer as `python3`, and a coding agent ([which ones work](#which-agents-work)). Pull requests also need `gh`, signed in.
+You need Git, Python 3.12 or newer as `python3`, and a [coding agent that fits](#which-agents-work). Pull requests also need `gh`, signed in.
 
 ```sh
 git clone https://github.com/Jean-PierreGassin/ai-context.git
@@ -63,7 +63,7 @@ To run a job, use `python3 ~/.agents/tools/run_job.py` with `brief`, `production
 | Part | What the agent needs |
 |---|---|
 | Rules and skills | It reads `AGENTS.md` and `SKILL.md` files |
-| Guard | It can run a hook before each command |
+| Guard | It can run a hook before each command. Some ask you to trust it once |
 | Evidence review | It can answer one prompt from the command line and return JSON |
 
 The installer sets up the agents that have a folder in `home/`. Point any other agent at `~/.agents/AGENTS.md` and `~/.agents/skills`. Without the guard, nothing enforces the rules.
