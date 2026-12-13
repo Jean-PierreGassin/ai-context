@@ -1,0 +1,25 @@
+[baseline.files]
+".agents/AGENTS.md" = "AGENTS.md"
+".agents/skills" = "skills"
+".agents/tools" = "tools"
+
+[claude]
+settings = [".claude/settings.json"]
+
+[claude.files]
+".claude/CLAUDE.md" = "claude/CLAUDE.md"
+".claude/skills" = "skills"
+
+[codex]
+settings = [".codex/hooks.json", ".codex/config.toml"]
+can_ask = false
+
+[codex.files]
+".codex/AGENTS.md" = "AGENTS.md"
+".codex/rules" = "codex/rules"
+
+[antigravity]
+settings = [".gemini/config/hooks.json"]
+
+[antigravity.files]
+".gemini/AGENTS.md" = "AGENTS.md"

@@ -29,7 +29,9 @@ FILES = {
     "claude/settings.json": json.dumps(OUR_SETTINGS),
     "codex/hooks.json": json.dumps({"hooks": {"PreToolUse": [OUR_GROUP]}}),
     "codex/config.toml": "sandbox = 1\n",
-    "codex/review.rules": "rule",
+    "codex/rules/review.rules": "rule",
+    "claude/CLAUDE.md": "@~/.agents/AGENTS.md\n",
+    "gemini/config/hooks.json": json.dumps({"ai-context": {"PreToolUse": [OUR_GROUP]}}),
 }
 
 
@@ -77,6 +79,7 @@ class InstallTest(unittest.TestCase):
         for path, text in {
             ".agents/AGENTS.md": "rules",
             ".codex/AGENTS.md": "rules",
+            ".gemini/AGENTS.md": "rules",
             ".claude/CLAUDE.md": "@~/.agents/AGENTS.md\n",
             ".agents/skills/plan/SKILL.md": "plan",
             ".claude/skills/plan/SKILL.md": "plan",

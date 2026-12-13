@@ -1,0 +1,16 @@
+{
+  "ai-context": {
+    "PreToolUse": [
+      {
+        "matcher": "^(run_command|call_mcp_tool|mcp_.*(create|update|merge|ready).*(pull|merge)_request.*)$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 -B \"$HOME/.agents/tools/guard.py\" antigravity || echo '{\"decision\": \"deny\", \"reason\": \"The guard is broken. Ask the user.\"}'",
+            "timeout": 60
+          }
+        ]
+      }
+    ]
+  }
+}

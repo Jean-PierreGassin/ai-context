@@ -1,6 +1,7 @@
 import collections
+import pathlib
 
-from changes import git, is_test, matches_any
+from changes import agents, git, is_test, matches_any
 
 
 def changed_lines(root: str, base: str) -> dict[str, dict[str, list[str]]]:
@@ -20,7 +21,8 @@ def changed_lines(root: str, base: str) -> dict[str, dict[str, list[str]]]:
 
 def without_reason(root: str, base: str, rule_files: list[str], goal: str) -> list[str]:
     changed = changed_lines(root, base)
-    patterns = ["*AGENTS.md", "*CLAUDE.md", "*SKILL.md", *rule_files]
+    installed = {pathlib.Path(target).name for agent in agents().values() for target in agent["files"]}
+    patterns = [*(f"*{name}" for name in installed if name.endswith(".md")), "*SKILL.md", *rule_files]
     watched = {path: lines for path, lines in changed.items() if is_test(path) or matches_any([path], patterns)}
     added = collections.Counter(line for lines in watched.values() for line in lines["+"])
     gone: dict[str, list[str]] = {path: [] for path in watched}
