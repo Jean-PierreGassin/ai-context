@@ -4,7 +4,9 @@ import sys
 
 import evidence
 import recipe
+import record as recording
 import records
+import removed
 import reviewer
 import risk
 import style
@@ -75,8 +77,11 @@ def main() -> int:
         return report("not run", findings)
 
     committed_at = int(try_git(root, "log", "-1", "--format=%ct"))
+    missing = evidence.missing(folder, changed_files(root, base), record["recipe"], committed_at)
+    missing += recording.problems(folder / "run.txt", commit)
+    goal = (folder / "goal.md").read_text() if (folder / "goal.md").is_file() else ""
 
-    if missing := evidence.missing(folder, changed_files(root, base), record["recipe"], committed_at):
+    if missing := missing + removed.without_reason(root, base, recipe.globs(record["recipe"], "rule"), goal):
         return report("not run", missing)
 
     return judge(root, folder, record, base, last)

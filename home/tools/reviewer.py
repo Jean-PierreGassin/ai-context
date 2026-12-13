@@ -102,13 +102,15 @@ def review(root: str, folder: pathlib.Path, facts: list[str], last: dict) -> dic
     if not answer:
         raise SystemExit("final check: no answer from the reviewer. In a sandbox, run it outside.")
 
-    if lacks_comparison(answer, folder):
-        return {"missing": missing}
-
     if last:
         fates = {old["number"]: old["fate"] for old in answer["earlier"]}
         answer["earlier"] = [{**old, "fate": fates.get(number, "open")} for number, old in enumerate(before)]
         answer["findings"] = [old for old in answer["earlier"] if old["fate"] == "open"] + answer["findings"]
+
+    if lacks_comparison(answer, folder):
+        answer["findings"].append(
+            {"place": "evidence", "problem": missing, "status": "confirmed", "severity": "important", "proof": ""}
+        )
 
     return found | answer
 

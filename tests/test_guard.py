@@ -37,6 +37,8 @@ gh pr review 3 --approve  gh release create v1  gh workflow run deploy.yml
 gh api -X POST repos/a/b/issues/3/comments -f body=hello  npm publish
 rex run --wait -- git push --force  op run --env-file=x -- sh -c 'git push --force'
 python3 ~/.agents/tools/pane.py run push -- git push --force
+python3 ~/.agents/tools/record.py /tmp/evidence -- git push --force
+python3 ~/.agents/tools/record.py /tmp/evidence -- cat .env
 cat .env  head -3 app/.env.local  grep KEY .env*  op run -- cat .env
 """,
     "pass": r"""
@@ -52,7 +54,7 @@ gh pr comment 3 -b '@reviewbot review'  gh api repos/a/b/pulls/3/comments  grep 
 cat .env.example .env.local.example  ls -la .env  cp .env.example .env
 jq .env.PORT package.json  grep -n .env .gitignore
 rm -rf node_modules dist  rm -rf ~/code/thing/build  D=$(mktemp -d); rm -rf "$D/copy"
-python3 ~/.agents/tools/pane.py run tests -- make test  rex split -b x -- make test
+python3 ~/.agents/tools/pane.py run tests -- make test  python3 ~/.agents/tools/record.py /tmp/evidence -- make test  rex split -b x -- make test
 rex run -- git commit -m x
 """,
 }

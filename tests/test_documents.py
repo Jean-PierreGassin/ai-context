@@ -1,15 +1,15 @@
-import re
-
 from support import TOOLS
 from test_style import StyleCase
 
 
 class DocumentRulesTest(StyleCase):
     def test_products(self) -> None:
-        readme = re.sub(r"(?ms)^## Supported agents\n.*?(?=^## )", "", (TOOLS.parents[1] / "README.md").read_text())
-
-        for text in (readme, *(path.read_text() for path in TOOLS.parent.rglob("*.md"))):
-            self.assertNotRegex(text, r"(?i)\b(?:claude(?!\.md)|codex|cursor|copilot|gemini|windsurf)\b")
+        for path in (TOOLS.parents[1] / "README.md", *TOOLS.parent.rglob("*.md")):
+            with self.subTest(path.name):
+                self.assertNotRegex(
+                    path.read_text(),
+                    r"(?i)\b(?:claude|codex|anthropic|openai|cursor|copilot|gemini|windsurf)\b",
+                )
 
     def test_json(self) -> None:
         packed = '{\n  "a": ["x", "y"],\n  "b": {"c": 1},\n  "d": [1, -2.5],\n  "e": [],\n  "f": {}\n}\n'

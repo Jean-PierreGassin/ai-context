@@ -48,6 +48,39 @@
           }
         ]
       }
+    ],
+    "CwdChanged": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 -B \"$HOME/.agents/tools/settle.py\"",
+            "timeout": 20
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 -B \"$HOME/.agents/tools/settle.py\"",
+            "timeout": 20
+          }
+        ]
+      }
     ]
+  },
+  "extraKnownMarketplaces": {
+    "claude-inline-images": {
+      "source": {
+        "source": "github",
+        "repo": "STiXzoOR/claude-inline-images"
+      }
+    }
+  },
+  "enabledPlugins": {
+    "inline-images@claude-inline-images": true
   }
 }

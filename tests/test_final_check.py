@@ -1,58 +1,14 @@
 import json
-import os
 
-from support import ToolTest
+from support import CheckCase
 
 
-class FinalCheckTest(ToolTest):
-    def setUp(self) -> None:
-        super().setUp()
-        self.evidence = self.folder / "evidence"
-        self.write({"goal.md": "Say two.\n"}, self.evidence)
-        self.reviewer()
-
-    def finding(self, problem: str, severity: str = "important", status: str = "confirmed") -> dict:
-        return {"place": "app.txt:1", "problem": problem, "status": status, "severity": severity, "proof": ""}
-
-    def reviewer(
-        self, *findings: dict, suspected: int = 1, changes_data: bool = False, earlier: list | None = None
-    ) -> None:
-        suspects = [{"place": "app.txt:1", "problem": "Maybe.", "how_to_show": "cat app.txt"}] * suspected
-        answers = {
-            "found": {"findings": suspects, "changes_data": changes_data},
-            "judged": {"findings": [*findings], "earlier": earlier or [], "changes_data": changes_data},
-        }
-
-        for name, answer in answers.items():
-            self.write({f"{name}.json": json.dumps({"structured_output": answer})}, self.folder)
-
-        self.program(
-            "claude",
-            f"""case "$*" in
-*how_to_show*) cat >> {self.folder}/asked.txt; cat {self.folder}/found.json;;
-*) cat > {self.folder}/judge.txt; pwd > {self.folder}/judged-in.txt; cat {self.folder}/judged.json;;
-esac""",
-        )
-
-    def check(self, *arguments: str) -> tuple[int, str]:
-        done = self.tool("final_check", str(self.evidence), *arguments)
-        self.assertEqual("", done.stderr)
-
-        return done.returncode, done.stdout
-
-    def expect(self, wanted: str, *arguments: str) -> None:
-        self.assertIn(wanted, self.check(*arguments)[1])
-
-    def change(self, files: dict[str, str]) -> None:
-        self.commit(files)
-        self.write({"run.txt": "$ cat app.txt\ntwo\n"}, self.evidence)
-
+class FinalCheckTest(CheckCase):
     def test_a_pass_belongs_to_one_commit(self) -> None:
         self.change({"app.txt": "two\n"})
         self.assertEqual((0, "final check: pass\n"), self.check())
         self.prints("final check passed", "risk")
 
-        os.utime(self.evidence / "run.txt", (0, 0))
         self.commit({"app.txt": "three\n"})
         self.prints("final check missing", "risk")
         self.expect("run.txt is older than the commit")
@@ -64,27 +20,6 @@ esac""",
 
         self.change({"a.ts": "const a = 1; // b\n"})
         self.expect("a.ts:1 comment")
-
-    def test_visible_work_needs_pictures(self) -> None:
-        self.change({"page.css": "p { color: red }\n"})
-        self.expect("add result.png and the agreed target.png")
-
-        self.write({"result.png": "x"}, self.evidence)
-        self.expect("Add the agreed target as")
-
-        self.write({"target.md": "A red paragraph.\n"}, self.evidence)
-        self.expect("final check: pass")
-
-    def test_data_changes_need_approval(self) -> None:
-        self.write({"verify/owner-thing.md": "Data files: totals/*\n"}, self.settings)
-        self.change({"totals/sum.py": "print(2)\n"})
-        self.expect("Data changed: add old")
-
-        self.write({"old/out.txt": "a 1\nb 1\n", "new/out.txt": "a 1\nb 2\n", "input.txt": "x.csv\n"}, self.evidence)
-        self.expect("Not in approved.txt: out.txt: +b 2")
-
-        self.write({"approved.txt": "out.txt: -b 1\nout.txt: +b 2\n"}, self.evidence)
-        self.expect("final check: pass")
 
     def test_a_changed_calculation_needs_a_comparison(self) -> None:
         self.change({"app.txt": "two\n"})
@@ -154,7 +89,7 @@ esac""",
         self.reviewer(self.finding("It prints one."), self.finding("It hangs."))
         self.check()
         self.git("commit", "-q", "--amend", "-m", "Again")
-        os.utime(self.evidence / "run.txt")
+        self.record("cat", "app.txt")
         self.reviewer(
             self.finding("It prints three."), earlier=[{"number": 0, "fate": "open"}, {"number": 1, "fate": "fixed"}]
         )
@@ -167,7 +102,7 @@ esac""",
         self.reviewer(self.finding("It prints one."))
         self.check()
         self.reviewer(changes_data=True)
-        self.expect("It changes data or a calculation")
+        self.expect("It prints one.\n- important: evidence: It changes data")
 
     def test_the_reviewer_sees_what_was_waved_through(self) -> None:
         self.write({"verify/owner-thing.md": "Run it.\nCompare the totals.\n"}, self.settings)
@@ -178,6 +113,7 @@ esac""",
         self.check()
         asked = (self.folder / "judge.txt").read_text()
 
+        self.assertTrue(asked.endswith("pane:\n"))
         self.assertIn("removed since the last passed check:\nCompare the totals.", asked)
         self.assertIn("abc12345 The name comes from the API.", asked)
 

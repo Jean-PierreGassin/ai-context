@@ -18,7 +18,7 @@ Compare the goal with the evidence. Is each point of the goal met, and does `run
 
 ## rules
 
-Compare the change with the repository's own written rules (`AGENTS.md`, `CLAUDE.md`, `REVIEW.md`) as they were at the base commit, and quote the rule. Then look for:
+Compare the change with the repository's own written rules for agents and reviews, such as `AGENTS.md` or `REVIEW.md`, as they were at the base commit, and quote the rule. Then look for:
 
 - changes outside the goal
 - tests, checks or recipe lines that were dropped, skipped or loosened without the user's approval quoted in `goal.md`
