@@ -60,13 +60,9 @@ To run a job, use `python3 ~/.agents/tools/run_job.py` with `brief`, `production
 
 ## Which agents work
 
-| Part | What the agent needs |
-|---|---|
-| Rules and skills | It reads `AGENTS.md` and `SKILL.md` files |
-| Guard | It can run a hook before each command. Some ask you to trust it once |
-| Evidence review | It can answer one prompt from the command line and return JSON |
+Each folder in `home/` that carries an agent's name is a supported one: it gets the rules, the skills and the guard, and it can review the evidence. The guard may ask you to trust it once.
 
-The installer sets up the agents that have a folder in `home/`. Point any other agent at `~/.agents/AGENTS.md` and `~/.agents/skills`. Without the guard, nothing enforces the rules.
+Any other agent that reads `AGENTS.md` and `SKILL.md` files gets the rules and skills only. Point it at `~/.agents/AGENTS.md` and `~/.agents/skills`. Nothing enforces them there, and the review still needs a supported agent on the same computer.
 
 ## Know the limits
 
