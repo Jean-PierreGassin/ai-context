@@ -60,7 +60,7 @@ To run a job, use `python3 ~/.agents/tools/run_job.py` with `brief`, `production
 
 ## Which agents work
 
-Each folder in `home/` that carries an agent's name is a supported one: it gets the rules, the skills and the guard, and it can review the evidence. The guard may ask you to trust it once.
+Each folder in `home/` that carries an agent's name is a supported one: it gets the rules, the skills and the guard, and it can review the evidence. Some agents keep the guard off until you trust it once.
 
 Any other agent that reads `AGENTS.md` and `SKILL.md` files gets the rules and skills only. Point it at `~/.agents/AGENTS.md` and `~/.agents/skills`. Nothing enforces them there, and the review still needs a supported agent on the same computer.
 
