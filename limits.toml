@@ -6,6 +6,8 @@
 "home/tools/*.py" = { lines = 150, bytes = 7000 }
 "home/claude/*" = { lines = 170, bytes = 7500 }
 "home/codex/*" = { lines = 60, bytes = 2000 }
+"home/gemini/*" = { lines = 60, bytes = 2000 }
+"home/tools/*.toml" = { lines = 60, bytes = 2000 }
 "install.py" = { lines = 155, bytes = 7400 }
 "bloat.py" = { lines = 80, bytes = 3500 }
 "tests/*" = { lines = 205, bytes = 9300 }
@@ -18,4 +20,4 @@
 ".github/workflows/*" = { lines = 30, bytes = 1000 }
 
 [counts]
-"hooks" = 4
+"hooks" = 5
