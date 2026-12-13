@@ -49,5 +49,16 @@
         ]
       }
     ]
+  },
+  "extraKnownMarketplaces": {
+    "claude-inline-images": {
+      "source": {
+        "source": "github",
+        "repo": "STiXzoOR/claude-inline-images"
+      }
+    }
+  },
+  "enabledPlugins": {
+    "inline-images@claude-inline-images": true
   }
 }
