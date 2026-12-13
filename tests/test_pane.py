@@ -1,6 +1,10 @@
 import json
+import os
+import subprocess
+import sys
+import time
 
-from support import ToolTest
+from support import TOOLS, ToolTest
 
 
 class PaneTest(ToolTest):
@@ -39,6 +43,40 @@ class PaneTest(ToolTest):
         self.assertEqual(0, self.tool("pane", "run", "tests", "--", "true").returncode)
         self.assertIn("block close new", self.asked())
         self.assertIn("No such file", self.tool("pane", "run", "tests", "--", "missing").stderr)
+
+    def test_output_shows_before_the_line_ends_and_stopping_reaches_every_process(self) -> None:
+        script = "echo $$ > inner; printf dots; sleep 60; true"
+        command = [
+            sys.executable,
+            "-B",
+            str(TOOLS / "pane.py"),
+            "run",
+            "x",
+            "--",
+            "sh",
+            "-c",
+            f"sh -c '{script}'; true",
+        ]
+        process = subprocess.Popen(
+            command, cwd=self.repo, env=self.environment, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL
+        )
+
+        with process:
+            self.assertEqual(b"dots", os.read(process.stdout.fileno(), 9))
+            inner = int((self.repo / "inner").read_text())
+            process.terminate()
+            self.assertEqual(1, process.wait())
+
+        for _ in range(50):
+            if subprocess.run(["ps", "-p", str(inner)], capture_output=True, check=False).returncode:
+                return
+
+            time.sleep(0.1)
+
+        self.fail("the inner process still runs")
+
+    def test_a_crash_gives_the_code_a_shell_gives(self) -> None:
+        self.assertEqual(137, self.tool("pane", "run", "x", "--", "sh", "-c", "kill -9 $$").returncode)
 
     def test_a_tab_moves_to_the_session_of_its_repository(self) -> None:
         self.git("worktree", "add", "-q", str(self.folder / "other"), "main")
