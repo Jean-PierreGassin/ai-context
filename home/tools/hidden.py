@@ -1,39 +1,11 @@
 import base64
 import contextlib
 import json
-import os
-import pathlib
 import re
 import sys
 import urllib.parse
 
-
-def read(path: str) -> dict[str, str]:
-    quoted = r"\"(?:\\.|[^\"\\])*\"|'[^']*'"
-    line = rf"^[ \t]*(?:export[ \t]+)?([A-Za-z_]\w*)[ \t]*=[ \t]*({quoted}|(?<==)#[^\n]*?|(?!#)[^\n]*?)[ \t]*(?:[ \t]#.*)?$"
-    values: dict[str, str] = {}
-
-    def unescape(match: re.Match[str]) -> str:
-        escaped, name = match.groups()
-
-        if name:
-            return values.get(name, os.environ.get(name, ""))
-
-        return {"n": "\n", "r": "\r", "t": "\t"}.get(escaped, escaped if escaped in '"\\$`' else match[0])
-
-    for name, raw in re.findall(line, pathlib.Path(path).read_text(), re.MULTILINE):
-        special = {"'": r"(?!)()()", '"': r"\\(.)|\$\{(\w+)\}"}.get(raw[:1], r"(?!)()|\$\{(\w+)\}")
-        values[name] = re.sub(special, unescape, raw[1:-1] if raw[:1] in ("'", '"') else raw)
-
-    return values
-
-
-def looks_like_production(path: str, values: dict[str, str]) -> bool:
-    place = "/".join(pathlib.Path(path).resolve().parts[-2:]).lower()
-    named = re.search(r"(?:^|[^a-z])(?:prod|production|live)(?:[^a-z]|$)", place)
-    telling = re.compile(r"(?i:prod|production|live)|(?:.*[-_])?live[-_].*", re.DOTALL)
-
-    return bool(named or any(map(telling.fullmatch, values.values())))
+import env_file
 
 
 def is_ordinary(name: str, value: str) -> bool:
@@ -129,9 +101,9 @@ class Hider:
 
 
 def load(path: str, is_allowed: bool) -> tuple[dict[str, str], Hider]:
-    values = read(path)
+    values = env_file.read(path)
 
-    if looks_like_production(path, values) and not is_allowed:
+    if env_file.looks_like_production(path, values) and not is_allowed:
         raise SystemExit(f"{path} looks like production. Ask the user. On a yes, add --production before the label.")
 
     visible = [name for name, value in values.items() if value and is_ordinary(name, value)]
