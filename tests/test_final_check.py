@@ -8,6 +8,7 @@ class FinalCheckTest(ToolTest):
     def setUp(self) -> None:
         super().setUp()
         self.evidence = self.folder / "evidence"
+        self.environment["REX_BLOCK"] = "mine"
         self.write({"goal.md": "Say two.\n"}, self.evidence)
         self.reviewer("pass")
 
@@ -16,7 +17,7 @@ class FinalCheckTest(ToolTest):
 
     def reviewer(self, verdict: str, *problems: str, changes_data: bool = False) -> None:
         result = json.dumps({"structured_output": self.answer(verdict, *problems, changes_data=changes_data)})
-        self.program("claude", f"cat > {self.folder}/asked.txt\necho '{result}'")
+        self.program("claude", f"(cat; echo pane: $REX_BLOCK) > {self.folder}/asked.txt\necho '{result}'")
 
     def check(self, *arguments: str) -> tuple[int, str]:
         done = self.tool("final_check", str(self.evidence), *arguments)
@@ -98,6 +99,7 @@ class FinalCheckTest(ToolTest):
         self.check()
         asked = (self.folder / "asked.txt").read_text()
 
+        self.assertTrue(asked.endswith("pane:\n"))
         self.assertIn("removed since the last passed check:\nCompare the totals.", asked)
         self.assertIn("abc12345 The name comes from the API.", asked)
 

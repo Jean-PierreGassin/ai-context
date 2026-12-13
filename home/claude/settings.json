@@ -48,6 +48,19 @@
           }
         ]
       }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": ".*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 -B \"$HOME/.agents/tools/settle.py\"",
+            "timeout": 60,
+            "async": true
+          }
+        ]
+      }
     ]
   }
 }

@@ -1,4 +1,5 @@
 import json
+import os
 import pathlib
 import shutil
 import subprocess
@@ -15,7 +16,9 @@ def strict_object(properties: dict) -> dict:
 
 
 def run(command: list[str], folder: str, text: str) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(command, cwd=folder, input=text, capture_output=True, text=True, check=False)
+    no_pane = {name: value for name, value in os.environ.items() if name != "REX_BLOCK"}
+
+    return subprocess.run(command, cwd=folder, env=no_pane, input=text, capture_output=True, text=True, check=False)
 
 
 def ask_claude(folder: str, text: str, schema: dict, budget: float) -> str:

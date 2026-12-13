@@ -130,3 +130,27 @@ class PaneTest(ToolTest):
                 self.assertIn(wanted, self.asked())
 
         self.assertIn("not in a Git repository", self.tool("pane", "move", str(self.home), "x").stderr)
+
+    def touch(self, session: str, **tool_input: str) -> str:
+        (self.folder / "asked").write_text("")
+        self.environment["TMPDIR"] = str(self.folder)
+        event = {"session_id": session, "cwd": str(self.folder), "tool_input": tool_input}
+        self.assertEqual("", self.tool("settle", text=json.dumps(event)).stderr)
+
+        return self.asked()
+
+    def test_a_chat_moves_once_to_the_first_repository_it_touches(self) -> None:
+        self.rex(home="Thing")
+        self.git("init", "-q", str(self.home / ".settings"))
+        self.write({".agents/rules.md": "x"}, self.home / ".settings")
+
+        for chat, command in enumerate(("ls -la", "cat ~/.settings/.agents/rules.md", "cat missing/thing.txt")):
+            self.assertEqual("", self.touch(f"other{chat}", command=command))
+
+        for chat, given in enumerate(({"file_path": f"{self.repo}/app.txt"}, {"command": "cd thing && ls"})):
+            self.assertIn("--to home", self.touch(f"chat{chat}", **given))
+
+        asked = self.touch("a", command="cat thing/app.txt")
+        self.assertIn("window move tab -s here --to home --focus", asked)
+        self.assertNotIn("rename", asked)
+        self.assertEqual("", self.touch("a", command="cat thing/app.txt"))
