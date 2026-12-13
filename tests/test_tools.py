@@ -1,8 +1,9 @@
 import json
 import subprocess
 import sys
+import unittest
 
-from support import ToolTest
+from support import TOOLS, ToolTest
 
 
 class RiskTest(ToolTest):
@@ -146,3 +147,13 @@ class BloatTest(ToolTest):
                 self.git("reset", "-q", "--hard", "main")
                 self.commit(files)
                 self.prints(wanted, "bloat")
+
+
+class NamesTest(unittest.TestCase):
+    def test_texts_fit_any_agent(self) -> None:
+        root = TOOLS.parents[1]
+        texts = [root / "README.md", root / "home" / "AGENTS.md", *(root / "home").glob("[st]*/**/*.md")]
+
+        for text in texts:
+            with self.subTest(text.relative_to(root)):
+                self.assertNotRegex(text.read_text().lower(), r"claude|codex|anthropic|openai|gemini|cursor\b")

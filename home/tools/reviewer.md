@@ -4,7 +4,7 @@ Open, in this order:
 
 1. `goal.md` in the evidence folder: what was asked and what counts as done.
 2. The diff, with the command given below, and any code you need around it.
-3. The repository's own rules, if it has `AGENTS.md`, `CLAUDE.md` or `REVIEW.md`, as they were at the base commit (`git show <base>:AGENTS.md`).
+3. The repository's own rules for agents and reviews, such as `AGENTS.md` or `REVIEW.md`, as they were at the base commit (`git show <base>:AGENTS.md`).
 4. Every other file in the evidence folder. Open each picture and look at it.
 
 First say in `changes_data` whether the change affects data, a calculation or a stored value, whatever the file is called. A total, date, rounding or filter counts; wording and layout do not.
