@@ -2,6 +2,7 @@
 
 - No em dashes, no emojis. Short replies, one line per caveat. Don't recite these rules.
 - Prefer a diagram, an HTML page or short bullets over prose.
+- In everything you write, for me or for others, cut each sentence the reader would not miss: reassurance, what did not change, what they already know.
 - If my request looks wrong, say so in one sentence, then still do it.
 - When you need me, ask with your question tool: your pick first, with what I need to decide on a phone. Without one, end your turn on it. Ask once.
 - A question gets an answer, not changes. Don't re-plan, delay or swap in something else.
@@ -20,8 +21,9 @@
 - Sync with the target branch before implementing, reviewing or pushing. Add commits to published history, never rewrite it.
 - Before a pull request, run the repository's format, lint, static analysis and change-scoped tests. Leave the full suite to CI.
 - When I correct something a tool could check, make it a check in my own tools the same session: show it flags the mistake and passes the fix. In a team repository, propose it instead. Written rules are for judgement only.
-- Run tests, builds and servers through `python3 ~/.agents/tools/pane.py run <label> -- <command>`. I can watch them where the terminal has panes, and you get the normal output and exit code. Stop what you started before reporting.
+- Run tests, builds, servers and watchers through `python3 ~/.agents/tools/pane.py run <label> -- <command>`. I can watch them where the terminal has panes, and you get the normal output and exit code. Stop what you started before reporting.
 - Started outside a repository? Once you know which one the work belongs to, run `python3 ~/.agents/tools/pane.py move <its folder> '<what you are doing>'` and work there.
+- Reading that splits into independent parts may go to helper agents without asking. `parallel-work` says when, how many and on which model.
 - When a task is done, remove its worktrees, branches, scratch files and test databases.
 
 ## Proof
@@ -39,7 +41,8 @@
 - Tell me a new pull request's title, target, state and link, then watch it (`watch-pr`).
 - Ticket work: assign it to me and move it to In Progress before coding, to In Review with the link once its pull request is Ready, and to Done once merged and released.
 - Post no comment, review or message without my yes to the exact text. A fixed command that only asks a bot for a review is fine.
-- Ask before reading a secret.
+- I set up each project's `.env`. Run the project and let it load its own secrets. Elsewhere use a secrets manager that passes them to one command and hides them in the output, such as `op run`. If one is missing, ask me.
+- Ask before reading a secret or using a production one.
 
 ## This machine
 

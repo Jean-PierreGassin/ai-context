@@ -12,27 +12,30 @@ description: Draft, open and edit pull requests. Use when writing a title, body 
 
 - The repository's enforced template and conventions win. Recent history alone is not a convention.
 - Title: short and plain, ticket key first when there is one, then the area if the repository has several. A bug fix leads with the behaviour it restores. No emoji, no `fix:` prefix unless the repository asks for it.
-- Body: the shortest true answer under each heading, one line per point. Don't restate the diff, the ticket or another section.
+- Body: the template below when the repository has none. Keep it short, and drop every section that has nothing to say.
 
 ```text
-Ticket: [KEY-123](link)
+This pull request <what it does and what it should achieve>. It was needed because <the problem, and what it caused>.
 
-**Description:** why it exists, what it leaves, what stays the same.
+- [KEY-123](link), preview, earlier pull request
 
-**Reproduction:** steps, for bugs only.
+## Designs
 
-**Changes:** what behaves differently, without identifiers or paths.
+Before and after, only when something visible changes.
 
-**Testing:** what was run by hand, where, and which cases. For a bug, whether data needs a fix or a retry.
+## Test steps
 
-**Review focus:** where to look, what is mechanical and what proves it.
+- [ ] Go to `/a-page`
+- [ ] Press "Save"
+- [ ] You should see ...
 
-**Kept findings:** `path:line`: reason, for each style finding kept.
+## Other notes
 
-**Rollback:** only when `git revert` is not enough.
+What is left for later. For review: where to look first, what is mechanical and what proves it. Kept style findings with their reason. For a bug: whether data needs a fix or a retry. The rollback, when `git revert` is not enough.
 ```
 
-- Leave out suite counts, CI results, checkboxes and session history.
-- Add before and after screenshots for anything visible. Leave blocks that bots add alone.
+- Open with prose a newcomer understands, without a heading: "This pull request reduces the memory the export uses between 9:00 and 17:00. It was needed because containers ran out of memory and crashed, which also held up the queues."
+- Test steps are for a person to follow. Tick the ones you ran yourself on the real thing, and say what could not be tested. For a bug, start with how to reproduce it.
+- Leave out suite counts, CI results, session history and a retelling of the diff. Leave blocks that bots add alone.
 - Link every reference. Name tickets or roles, never colleagues.
 - Replies go out as the user: their voice, no commit hashes.

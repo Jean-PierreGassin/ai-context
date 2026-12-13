@@ -37,6 +37,7 @@ gh pr review 3 --approve  gh release create v1  gh workflow run deploy.yml
 gh api -X POST repos/a/b/issues/3/comments -f body=hello  npm publish
 rex run --wait -- git push --force  op run --env-file=x -- sh -c 'git push --force'
 python3 ~/.agents/tools/pane.py run push -- git push --force
+cat .env  head -3 app/.env.local  grep KEY .env*  op run -- cat .env
 """,
     "pass": r"""
 git push -u origin feature  git push origin feature 2>/dev/null # keep main
@@ -48,6 +49,8 @@ gh pr create --draft --title x --body "Explains \`rm -rf ~\`"  git config core.h
 git config --get core.hooksPath  gh pr close 3  git status
 git commit -m 'explain --no-verify' --allow-empty  echo 'git push --force'
 gh pr comment 3 -b '@reviewbot review'  gh api repos/a/b/pulls/3/comments  grep -rn no-verify .
+cat .env.example .env.local.example  ls -la .env  cp .env.example .env
+jq .env.PORT package.json  grep -n .env .gitignore
 rm -rf node_modules dist  rm -rf ~/code/thing/build  D=$(mktemp -d); rm -rf "$D/copy"
 python3 ~/.agents/tools/pane.py run tests -- make test  rex split -b x -- make test
 rex run -- git commit -m x
