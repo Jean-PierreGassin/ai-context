@@ -137,6 +137,9 @@ for whole in (key, base64.b64encode(f"user:{key}".encode()).decode()):
             ("postgres://u:hunter2@secret9@h/d", "hunter2@secret9", False),
             ("postgres://u:p%40ssWord9@h/d", "p@ssWord9", False),
             ("postgres://u:correct-horse@h/d", "correct-horse", False),
+            ('{"user":"u","password":"hunter2x"}', "hunter2x", False),
+            ('{"password": "correct-horse"}', "correct-horse", False),
+            ("[one|hunter2x](abc123)", "hunter2x", False),
         ):
             with self.subTest(value):
                 self.write({"a.env": f"A='{value}'"})

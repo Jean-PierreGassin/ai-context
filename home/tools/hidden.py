@@ -50,8 +50,10 @@ def is_ordinary(name: str, value: str) -> bool:
 def parts(name: str, value: str) -> tuple[set[str], set[str]]:
     sign_ins = [sign_in.rpartition(":")[2] for sign_in in re.findall(r"://([^/\s?#]*)@", value)]
     sign_ins += [sign_in.partition(":")[2] for sign_in in re.findall(r"://([^/\s?#]*)@", value)]
-    guarded = {piece for piece in (*sign_ins, *re.findall(r"=([^&;,\s]+)", value)) if piece}
-    pieces = {value, *value.replace("\\n", "\n").split("\n"), *re.split(r"[/:@?&=;,\s]+", value)}
+    in_json = re.findall(r"\"\s*:\s*\"((?:\\.|[^\"\\])+)\"", value)
+    guarded = {piece for piece in (*sign_ins, *in_json, *re.findall(r"=([^&;,\s]+)", value)) if piece}
+    pieces = {value, *value.replace("\\n", "\n").split("\n")}
+    pieces |= set(re.split(r"[/:@?&=;,\s\"'`{}()<>|\[\]]+", value))
     guarded |= {urllib.parse.unquote(piece) for piece in guarded}
     pieces |= {urllib.parse.unquote(piece) for piece in pieces}
     shown = {piece for piece in guarded if is_ordinary("PASSWORD", piece)}
