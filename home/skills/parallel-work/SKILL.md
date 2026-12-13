@@ -19,7 +19,7 @@ description: Create, use and remove Git worktrees, and hand work to other agents
 
 - One agent per worktree, no two on the same files, two at a time.
 - Brief it so it can start cold: the goal and why, what to read, what is already known, decisions made, the check that proves it done, and what it must not touch.
-- It commits but does not push, starts no agents of its own, and ends with done, blocked or failed plus its check.
+- It commits but does not push (in the cloud it pushes its own branch), starts no agents of its own, and ends with done, blocked or failed plus its check.
 - Run its check yourself before trusting its report. An agent's report is never the user's approval.
 - Answer its questions from the code. Pass on only the user's decisions, with a recommendation.
 
