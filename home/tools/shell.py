@@ -26,6 +26,12 @@ class Command:
     def name(self) -> str:
         return os.path.basename(self.words[0]) if self.words else ""
 
+    @property
+    def hands_over(self) -> bool:
+        is_runner = self.name in ("op", "rex") or any(word.endswith(("pane.py", "record.py")) for word in self.words)
+
+        return "--" in self.words and is_runner
+
 
 def expand(word: str, variables: dict[str, str]) -> str:
     def value(match: re.Match[str]) -> str:
@@ -115,9 +121,7 @@ def commands(
         else:
             yield command
 
-            if "--" in words and (
-                command.name in ("op", "rex") or any(word.endswith(("pane.py", "record.py")) for word in words)
-            ):
+            if command.hands_over:
                 split = words.index("--")
                 given = [ASSIGNMENT.fullmatch(word.removeprefix("--env=")) for word in words[:split]]
                 passed = command.environment | dict(match.groups() for match in given if match)
