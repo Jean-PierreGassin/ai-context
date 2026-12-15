@@ -1,6 +1,6 @@
 ---
 name: write-pr
-description: Draft, open and edit pull requests. Use when writing a title, body or review focus, or changing a pull request's state.
+description: Draft, open and edit pull requests. Use when writing a title or body, or changing a pull request's state.
 ---
 
 1. If the branch mixes unrelated changes, offer a split.
