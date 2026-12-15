@@ -65,7 +65,7 @@ def decide(command: Command, branch: str, has_new_commit: bool) -> tuple[str, st
     if is_allowed and re.search(r"^[\s>]*(?:[-*+]|\d+[.)])\s+\[ \]", pull_request.get("body") or "", re.MULTILINE):
         return (
             "deny",
-            "Its description has open checkboxes. Do and tick each, or list under Other notes what stays open.",
+            "Its description has open checkboxes. Do and tick each, or replace one with a row that says what stays open.",
         )
 
     if not level and (is_allowed or action == "pr ready"):
