@@ -21,6 +21,23 @@ class CommitTest(GuardCase):
             'cd "$(git rev-parse --show-toplevel)" && git add a.ts && git commit -m x',
         )
 
+    def test_a_commit_after_a_change_on_the_same_line_runs_alone(self) -> None:
+        self.write({"b.ts": "const b = 1;\n", "app.txt": "two\n"})
+        self.assertRegex(str(self.decide("git stash pop && git commit -am x")), "deny.*own command")
+        self.expect(
+            "deny",
+            "printf 'const a = 1; // b' > a.ts && git add a.ts && git commit -m x",
+            "cat > a.ts <<'EOF'\nconst a = 1; // b\nEOF\ngit add a.ts && git commit -m x",
+            "sed -i s/two/three/ app.txt && git commit -am x",
+            "git switch -c fix main && git commit -am x",
+        )
+        self.expect(
+            "pass",
+            "git status && git switch -c fix && git add b.ts && git commit -m x",
+            "git add b.ts && git commit -m \"$(cat <<'EOF'\nx > y\nEOF\n)\"",
+            "rex run -- git commit -am x",
+        )
+
     def test_a_first_commit_passes(self) -> None:
         self.git("init", "-q", str(self.folder / "new"))
         self.expect("pass", f"cd {self.folder}/new && git commit --allow-empty -m first")

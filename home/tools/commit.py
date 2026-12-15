@@ -6,7 +6,10 @@ import shlex
 import subprocess
 
 import style
+from approvals import git_parts
 from changes import added_lines, git, last_commit, repository, root_of, setting, try_git, untracked_lines
+from quoting import hide_literals
+from shell import Command
 
 Added = tuple[str, list[str]]
 
@@ -25,6 +28,22 @@ def files_taken(repo: str, arguments: list[str], added: list[Added]) -> list[str
     listed += [name for dry_run in dry_runs for name in re.findall(r"^add '(.+)'$", dry_run, re.MULTILINE)]
 
     return [path for path in dict.fromkeys(listed) if pathlib.Path(root, path).is_file()]
+
+
+def writes_file(command_line: str) -> bool:
+    return bool(re.search(r">(?!\s*/dev/null|&)", hide_literals(command_line)))
+
+
+def changes_files(command: Command, writes: bool) -> bool:
+    if command.name != "git":
+        return not (command.hands_over or command.name in ("cd", "cat", "echo", "printf", "pwd", "ls") and not writes)
+
+    _, subcommand, arguments = git_parts(command)
+    names = [word for word in arguments if not word.startswith("-")]
+    creates_branch = subcommand in ("switch", "checkout") and {"-c", "-b", "--create"} & set(arguments)
+    leaves_files = subcommand in ("add", "status", "diff", "log", "show", "rev-parse", "branch", "tag", "fetch")
+
+    return not (leaves_files or creates_branch and len(names) == 1)
 
 
 def configured(phase: str, repo: str, files: list[str]) -> list[tuple[str, list[str]]]:

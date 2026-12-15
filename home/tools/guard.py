@@ -18,6 +18,7 @@ class Earlier:
     committed: str = ""
     tags: list[str] = field(default_factory=list)
     added: list[commit.Added] = field(default_factory=list)
+    changed: bool = False
 
 
 def git_refusal(command: shell.Command, command_line: str, earlier: Earlier) -> str:
@@ -30,6 +31,8 @@ def git_refusal(command: shell.Command, command_line: str, earlier: Earlier) -> 
     elif subcommand in ("switch", "checkout"):
         root = root_of(directory)
         earlier.branches[root] = approvals.branch_after(directory, arguments, earlier.branches.get(root, ""))
+    elif subcommand == "commit" and earlier.changed:
+        return "Run git commit as its own command, after the commands that change files, so the commit check sees them."
     elif subcommand == "commit":
         files = commit.files_taken(directory, arguments, earlier.added)
         earlier.committed += leaks.committed_text(directory, command_line, files)
@@ -42,6 +45,7 @@ def git_refusal(command: shell.Command, command_line: str, earlier: Earlier) -> 
 def decide(command_line: str, directory: str) -> tuple[str, str]:
     questions: list[str] = []
     earlier = Earlier()
+    writes = commit.writes_file(command_line)
 
     for command in shell.commands(command_line, directory):
         if hook_skips.skips_hooks(command):
@@ -59,6 +63,7 @@ def decide(command_line: str, directory: str) -> tuple[str, str]:
         if refusal := next(filter(None, refusals), ""):
             return "deny", refusal
 
+        earlier.changed |= commit.changes_files(command, writes)
         questions.append(merge_reason if merge == "ask" else approvals.needs_yes(command, branch, earlier.tags))
 
     question = next(filter(None, questions), "")
