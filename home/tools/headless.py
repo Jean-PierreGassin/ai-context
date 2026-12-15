@@ -16,7 +16,9 @@ def strict_object(properties: dict) -> dict:
     return {"type": "object", "properties": properties, "required": [*properties], "additionalProperties": False}
 
 
-def run(command: list[str], folder: str, text: str, given: dict | None = None, seconds: float | None = None) -> str:
+def run(
+    command: list[str], folder: str, text: str, given: dict | None = None, seconds: float | None = None
+) -> str | None:
     no_pane = {name: value for name, value in os.environ.items() if name != "REX_BLOCK"} | (given or {})
 
     try:
@@ -24,9 +26,9 @@ def run(command: list[str], folder: str, text: str, given: dict | None = None, s
             command, cwd=folder, env=no_pane, input=text, capture_output=True, text=True, check=False, timeout=seconds
         )
     except subprocess.TimeoutExpired:
-        return ""
+        return None
 
-    return done.stdout.strip() if done.returncode == 0 else ""
+    return done.stdout.strip() if done.returncode == 0 else None
 
 
 @dataclasses.dataclass
@@ -122,4 +124,4 @@ def work(folder: str, text: str, budget: float) -> str:
 
     results = (run(command, folder, text) for command in (claude, codex, ["amp", "-x"]) if shutil.which(command[0]))
 
-    return next(filter(None, results), "")
+    return next((output for output in results if output is not None), "")

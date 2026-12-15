@@ -150,3 +150,23 @@ console.log(JSON.stringify(results.map((result) => result.action)))
         allowed, refused = "allow", "reject-and-continue"
         self.assertEqual([allowed, refused, refused, allowed], json.loads(done.stdout))
         self.assertEqual({"n": 3}, json.loads(answer.read_text()))
+
+    def test_work_stops_at_the_first_agent_that_succeeds(self) -> None:
+        self.program("codex", f"cat > /dev/null; touch {self.folder}/codex-ran; echo second")
+        script = "import headless; print(repr(headless.work('.', 'Fix it.', 1)))"
+        runs = {"exit 0": "''", "echo first": "'first'", "exit 1": "'second'"}
+
+        for body, wanted in runs.items():
+            with self.subTest(body):
+                (self.folder / "codex-ran").unlink(missing_ok=True)
+                self.program("claude", f"cat > /dev/null; {body}")
+                done = subprocess.run(
+                    ["python3", "-c", script],
+                    cwd=TOOLS,
+                    env=self.environment,
+                    capture_output=True,
+                    text=True,
+                    check=True,
+                )
+                self.assertEqual(wanted, done.stdout.strip())
+                self.assertEqual(body == "exit 1", (self.folder / "codex-ran").exists())
