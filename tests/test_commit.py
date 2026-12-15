@@ -30,6 +30,7 @@ class CommitTest(GuardCase):
             "cat > a.ts <<'EOF'\nconst a = 1; // b\nEOF\ngit add a.ts && git commit -m x",
             "sed -i s/two/three/ app.txt && git commit -am x",
             "git switch -c fix main && git commit -am x",
+            "git diff > new.ts && git add new.ts && git commit -m x",
         )
         self.expect(
             "pass",

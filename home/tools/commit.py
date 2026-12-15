@@ -54,7 +54,7 @@ def changes_files(command: Command, writes: bool) -> bool:
         *("shortlog", "grep", "cat-file", "show-ref", "for-each-ref"),
     )
 
-    return not (leaves_files or creates_branch or lists_stash)
+    return writes or not (leaves_files or creates_branch or lists_stash)
 
 
 def configured(phase: str, repo: str, files: list[str]) -> list[tuple[str, list[str]]]:
