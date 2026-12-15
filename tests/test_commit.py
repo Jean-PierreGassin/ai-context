@@ -36,6 +36,9 @@ class CommitTest(GuardCase):
             "git status && git switch -c fix && git add b.ts && git commit -m x",
             "git add b.ts && git commit -m \"$(cat <<'EOF'\nx > y\nEOF\n)\"",
             "rex run -- git commit -am x",
+            "git add b.ts && git commit -m a && git commit --allow-empty -m b",
+            "git stash list && git remote -v && git ls-files && git commit --allow-empty -m x",
+            "git log --oneline | head -3 && git diff --stat | wc -l && git commit --allow-empty -m x",
         )
 
     def test_a_first_commit_passes(self) -> None:

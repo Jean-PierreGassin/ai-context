@@ -36,14 +36,25 @@ def writes_file(command_line: str) -> bool:
 
 def changes_files(command: Command, writes: bool) -> bool:
     if command.name != "git":
-        return not (command.hands_over or command.name in ("cd", "cat", "echo", "printf", "pwd", "ls") and not writes)
+        reads = command.name in (
+            *("cd", "cat", "echo", "printf", "pwd", "ls", "head", "tail", "grep", "rg"),
+            *("wc", "cut", "sort", "uniq", "jq", "which", "test", "true", "date"),
+        )
+        return not (command.hands_over or reads and not writes)
 
     _, subcommand, arguments = git_parts(command)
     names = [word for word in arguments if not word.startswith("-")]
-    creates_branch = subcommand in ("switch", "checkout") and {"-c", "-b", "--create"} & set(arguments)
-    leaves_files = subcommand in ("add", "status", "diff", "log", "show", "rev-parse", "branch", "tag", "fetch")
+    creates_branch = (
+        subcommand in ("switch", "checkout") and {"-c", "-b", "--create"} & set(arguments) and len(names) == 1
+    )
+    lists_stash = subcommand == "stash" and names[:1] in (["list"], ["show"])
+    leaves_files = subcommand in (
+        *("add", "commit", "status", "diff", "log", "show", "rev-parse", "branch", "tag", "fetch", "remote"),
+        *("ls-files", "ls-tree", "ls-remote", "config", "describe", "blame", "reflog", "merge-base", "rev-list"),
+        *("shortlog", "grep", "cat-file", "show-ref", "for-each-ref"),
+    )
 
-    return not (leaves_files or creates_branch and len(names) == 1)
+    return not (leaves_files or creates_branch or lists_stash)
 
 
 def configured(phase: str, repo: str, files: list[str]) -> list[tuple[str, list[str]]]:
