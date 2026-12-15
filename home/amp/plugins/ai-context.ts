@@ -16,7 +16,9 @@ export default function (amp: PluginAPI) {
 		}
 
 		const root = amp.system.workspaceRoot
-		const cwd = shell?.dir ?? (root ? amp.helpers.filePathFromURI(root) : process.cwd())
+		const cwd = String(
+			shell?.dir || event.input.workdir || event.input.cwd || (root ? amp.helpers.filePathFromURI(root) : process.cwd()),
+		)
 		const asked = JSON.stringify({ tool_name: event.tool, tool_input: { command: shell?.command ?? '' }, cwd })
 		const done = spawnSync('python3', ['-B', guard, 'amp'], { input: asked, timeout: 60_000 })
 		if (done.status !== 0) {

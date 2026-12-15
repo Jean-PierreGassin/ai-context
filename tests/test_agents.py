@@ -57,7 +57,7 @@ class AgentsTest(ToolTest):
 const [plugin, tool, input, answer] = process.argv.slice(2)
 let handle
 const helpers = {
-  shellCommandFromToolCall: (e) => (e.tool === 'shell_command' ? { command: e.input.command, dir: e.input.workdir } : null),
+  shellCommandFromToolCall: (e) => (e.tool === 'shell_command' ? { command: e.input.command } : null),
   filePathFromURI: (uri) => uri,
   isPluginUINotAvailableError: (error) => error === 'no ui',
 }
@@ -89,3 +89,64 @@ console.log(JSON.stringify(await handle({ tool, input: JSON.parse(input) }, { ui
         self.assertIn("exact command", self.amp("git push --force", answer="none")["message"])
         self.assertEqual("reject-and-continue", self.amp("", tool="mcp__github__create_pull_request")["action"])
         self.assertEqual({"action": "allow"}, self.amp("", tool="mcp__github__list_issues"))
+
+    def ask_amp(self, answer: str) -> dict:
+        self.program(
+            "amp",
+            f'cat > {self.folder}/asked.txt; echo "$AI_CONTEXT_WAY" > {self.folder}/way.txt\n'
+            f"printf '%s' '{answer}' > \"$AI_CONTEXT_ANSWER\"",
+        )
+        script = "import headless, json; s = headless.strict_object({'n': {'type': 'integer'}});"
+        script += "print(json.dumps(headless.ask('.', 'Count.', s, headless.Way(('a.png',), is_cheap=True))))"
+        done = subprocess.run(
+            ["python3", "-c", script], cwd=TOOLS, env=self.environment, capture_output=True, text=True, check=True
+        )
+
+        return json.loads(done.stdout)
+
+    def test_amp_answers_when_it_is_the_only_agent(self) -> None:
+        self.assertEqual({"n": 2}, self.ask_amp('{"n": 2}'))
+        self.assertEqual("cheap read", (self.folder / "way.txt").read_text().strip())
+        self.assertIn("Picture: a.png", (self.folder / "asked.txt").read_text())
+
+        for wrong in ('{"n": "2"}', '{"n": 2, "m": 1}', "{}", "not json"):
+            with self.subTest(wrong):
+                self.assertEqual({}, self.ask_amp(wrong))
+
+    @unittest.skipUnless(shutil.which("bun"), "needs bun")
+    def test_amp_reviewer_only_reads(self) -> None:
+        (self.home / ".agents").mkdir()
+        (self.home / ".agents/tools").symlink_to(TOOLS)
+        schema, answer = self.folder / "schema.json", self.folder / "answer.json"
+        schema.write_text(json.dumps({"type": "object", "properties": {"n": {"type": "integer"}}}))
+        (self.folder / "reviewer.ts").write_text("""
+const handlers = {}, tools = {}
+const amp = { on: (n, h) => (handlers[n] = h), registerTool: (t) => (tools[t.name] = t),
+  createAgent: (config) => ({ definition: config }), registerAgentMode: () => {} }
+;(await import(process.argv[2])).default(amp)
+const calls = JSON.parse(process.argv[3])
+const results = await Promise.all(calls.map((call) => handlers['tool.call'](call)))
+await tools.submit_answer.execute({ n: 3 })
+console.log(JSON.stringify(results.map((result) => result.action)))
+""")
+        calls = [
+            {"tool": "shell_command", "input": {"command": "git log -1", "workdir": str(self.repo)}},
+            {"tool": "shell_command", "input": {"command": "echo hi > app.txt", "workdir": str(self.repo)}},
+            {"tool": "Read", "input": {"path": str(self.repo / ".env")}},
+            {"tool": "submit_answer", "input": {"n": 3}},
+        ]
+        plugin = TOOLS.parent / "amp/plugins/review.ts"
+        given = {"AI_CONTEXT_ANSWER": str(answer), "AI_CONTEXT_SCHEMA": str(schema), "AI_CONTEXT_WAY": "read"}
+        done = subprocess.run(
+            ["bun", str(self.folder / "reviewer.ts"), str(plugin), json.dumps(calls)],
+            env=self.environment
+            | given
+            | {"PATH": f"{self.environment['PATH']}:{pathlib.Path(shutil.which('bun')).parent}"},
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+
+        allowed, refused = "allow", "reject-and-continue"
+        self.assertEqual([allowed, refused, refused, allowed], json.loads(done.stdout))
+        self.assertEqual({"n": 3}, json.loads(answer.read_text()))
