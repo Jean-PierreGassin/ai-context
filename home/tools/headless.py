@@ -16,10 +16,17 @@ def strict_object(properties: dict) -> dict:
     return {"type": "object", "properties": properties, "required": [*properties], "additionalProperties": False}
 
 
-def run(command: list[str], folder: str, text: str) -> subprocess.CompletedProcess[str]:
-    no_pane = {name: value for name, value in os.environ.items() if name != "REX_BLOCK"}
+def run(command: list[str], folder: str, text: str, given: dict | None = None, seconds: float | None = None) -> str:
+    no_pane = {name: value for name, value in os.environ.items() if name != "REX_BLOCK"} | (given or {})
 
-    return subprocess.run(command, cwd=folder, env=no_pane, input=text, capture_output=True, text=True, check=False)
+    try:
+        done = subprocess.run(
+            command, cwd=folder, env=no_pane, input=text, capture_output=True, text=True, check=False, timeout=seconds
+        )
+    except subprocess.TimeoutExpired:
+        return ""
+
+    return done.stdout.strip() if done.returncode == 0 else ""
 
 
 @dataclasses.dataclass
@@ -37,9 +44,9 @@ def ask_claude(folder: str, text: str, schema: dict, way: Way) -> str:
     command += ["--permission-mode", "auto"] if way.runs_code else reading
     command += ["--model", "sonnet"] if way.is_cheap else []
     command += ["--json-schema", json.dumps(schema), "--max-budget-usd", str(way.budget)]
-    result = run(command, folder, text)
+    output = run(command, folder, text)
 
-    return json.dumps(json.loads(result.stdout).get("structured_output")) if result.returncode == 0 else ""
+    return json.dumps(json.loads(output).get("structured_output")) if output else ""
 
 
 def ask_codex(folder: str, text: str, schema: dict, way: Way) -> str:
@@ -60,8 +67,46 @@ def ask_codex(folder: str, text: str, schema: dict, way: Way) -> str:
         return answer.read_text() if answer.is_file() else ""
 
 
+def fits(value: object, schema: dict) -> bool:
+    kind = {"object": dict, "array": list, "string": str, "boolean": bool, "integer": int}[schema["type"]]
+
+    if (
+        not isinstance(value, kind)
+        or isinstance(value, bool) != (kind is bool)
+        or ("enum" in schema and value not in schema["enum"])
+    ):
+        return False
+
+    if isinstance(value, dict):
+        return value.keys() == schema["properties"].keys() and all(
+            fits(value[key], part) for key, part in schema["properties"].items()
+        )
+
+    return not isinstance(value, list) or all(fits(item, schema["items"]) for item in value)
+
+
+def ask_amp(folder: str, text: str, schema: dict, way: Way) -> str:
+    seconds_per_dollar = 120
+
+    with tempfile.TemporaryDirectory() as scratch:
+        shape, answer = pathlib.Path(scratch, "schema.json"), pathlib.Path(scratch, "answer.json")
+        shape.write_text(json.dumps(schema))
+        kind = " ".join(name for name, wanted in (("cheap", way.is_cheap), ("read", not way.runs_code)) if wanted)
+        given = {"AI_CONTEXT_ANSWER": str(answer), "AI_CONTEXT_SCHEMA": str(shape), "AI_CONTEXT_WAY": kind}
+        pictures = "".join(f"\nPicture: {picture}" for picture in way.pictures)
+        command = ["amp", "-m", "ai-context", "--plugin-ready-timeout", "30"]
+        command += ["--label", "ai-context", "-x"]
+        run(command, folder, f"Work in {folder}.{pictures}\n\n{text}", given, way.budget * seconds_per_dollar)
+        try:
+            found = json.loads(answer.read_text())
+        except (OSError, ValueError):
+            return ""
+
+        return json.dumps(found) if fits(found, schema) else ""
+
+
 def ask(folder: str, text: str, schema: dict, way: Way | None = None) -> dict:
-    asking = {"claude": ask_claude, "codex": ask_codex}
+    asking = {"claude": ask_claude, "codex": ask_codex, "amp": ask_amp}
     answers = (
         ask_agent(folder, text, schema, way or Way()) for name, ask_agent in asking.items() if shutil.which(name)
     )
@@ -75,6 +120,6 @@ def work(folder: str, text: str, budget: float) -> str:
     codex = ["codex", "exec", "--sandbox", "workspace-write", "--add-dir", git_folder]
     codex += ["-c", "sandbox_workspace_write.network_access=true", "-"]
 
-    results = (run(command, folder, text) for command in (claude, codex) if shutil.which(command[0]))
+    results = (run(command, folder, text) for command in (claude, codex, ["amp", "-x"]) if shutil.which(command[0]))
 
-    return next((result.stdout.strip() for result in results if result.returncode == 0), "")
+    return next(filter(None, results), "")
