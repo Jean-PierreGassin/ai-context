@@ -11,32 +11,49 @@ description: Draft, open and edit pull requests. Use when writing a title, body 
 ## Writing
 
 - The repository's enforced template and conventions win. Recent history alone is not a convention.
-- Title: short and plain, ticket key first when there is one, then the area if the repository has several. A bug fix leads with the behaviour it restores. No emoji, no `fix:` prefix unless the repository asks for it.
-- Body: the template below when the repository has none. Keep it short, and drop every section that has nothing to say.
+- Title: ticket key first when there is one, then what now happens, in plain words. No emoji or `fix:` prefix.
+- Body: one or two sentences on what was wrong or missing and what happens now, a before and after table, then one line of proof. No headings, no change type, nothing else.
+- The table shows what a person sees or runs: a screenshot in each cell for a visible change, otherwise the action and its result. One row per case, the known gaps included.
+- Proof: what you ran on the real thing, and the test that fails without the change. Leave out suite counts and CI results.
+- Name code only where the reader runs or types it. Describe what it does, not where it lives.
+- Link the ticket and earlier pull requests. Name tickets or roles, never colleagues.
+- After every push, read the body against the diff again and fix what drifted. Leave blocks that bots add alone.
+- Replies go out as the user: their voice, no commit hashes.
+
+A visible change:
 
 ```text
-This pull request <what it does and what it should achieve>. It was needed because <the problem, and what it caused>.
+[ABC-123](link). The venue page showed only the 10 events furthest away, so the next shows dropped off. It now pages through every event, soonest first.
 
-- [KEY-123](link), preview, earlier pull request
+| | Before | After |
+|---|---|---|
+| Venue with 30 events | ![10 events, furthest first](url) | ![25 per page, soonest first](url) |
+| Page 2 | Not reachable | ![The past events, newest first](url) |
 
-## Designs
-
-Before and after, only when something visible changes.
-
-## Test steps
-
-- [ ] Go to `/a-page`
-- [ ] Press "Save"
-- [ ] You should see ...
-
-## Other notes
-
-What is left for later. For review: where to look first, what is mechanical and what proves it. Kept style findings with their reason. For a bug: whether data needs a fix or a retry. The rollback, when `git revert` is not enough.
+Proof: checked on a venue seeded with 30 events. A new test covers the order across both pages.
 ```
 
-- Open with prose a newcomer understands, without a heading: "This pull request reduces the memory the export uses between 9:00 and 17:00. It was needed because containers ran out of memory and crashed, which also held up the queues."
-- Test steps are for a person to follow. Tick the ones you ran yourself on the real thing. A step nobody can run yet goes under Other notes with the reason. For a bug, start with how to reproduce it.
-- After every push, and before Ready, read the description against the diff again: correct the prose, untick steps that the push could have broken, run them and tick them. The same goes for checkboxes in a repository's own template. Leave the ones meant for a reviewer to them.
-- Leave out suite counts, CI results, session history and a retelling of the diff. Leave blocks that bots add alone.
-- Link every reference. Name tickets or roles, never colleagues.
-- Replies go out as the user: their voice, no commit hashes.
+A bug:
+
+```text
+[ABC-124](link). Exports stopped at the first page and still reported success. They now hold every matching row, and a run that stops early fails.
+
+| Export of | Before | After |
+|---|---|---|
+| 340 matching rows | 25 rows, marked complete | 340 rows |
+| A run cut off halfway | Marked complete | Marked failed, no file kept |
+
+Proof: exported 340 rows from the staging copy. A new test fails without the fix.
+```
+
+A change that should do nothing visible:
+
+```text
+[ABC-125](link). Moves how report files are built into one place, before scheduled exports (#404) build on it. Nothing a person sees changes.
+
+| Report | Before | After |
+|---|---|---|
+| Sales, last month | sales.csv | The same file, byte for byte |
+
+Proof: compared three reports before and after. The existing report tests pass unchanged.
+```
