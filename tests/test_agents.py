@@ -57,7 +57,7 @@ class AgentsTest(ToolTest):
 const [plugin, tool, input, answer] = process.argv.slice(2)
 let handle
 const helpers = {
-  shellCommandFromToolCall: (e) => (e.tool === 'shell_command' ? { command: e.input.command, dir: e.input.workdir } : null),
+  shellCommandFromToolCall: (e) => (e.tool === 'shell_command' ? { command: e.input.command } : null),
   filePathFromURI: (uri) => uri,
   isPluginUINotAvailableError: (error) => error === 'no ui',
 }
