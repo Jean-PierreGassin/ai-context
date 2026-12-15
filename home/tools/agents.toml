@@ -23,3 +23,7 @@ settings = [".gemini/config/hooks.json"]
 
 [antigravity.files]
 ".gemini/AGENTS.md" = "AGENTS.md"
+
+[amp.files]
+".config/AGENTS.md" = "AGENTS.md"
+".config/amp/plugins" = "amp/plugins"

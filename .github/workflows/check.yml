@@ -15,6 +15,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - uses: oven-sh/setup-bun@v2
       - run: python3 bloat.py . ${{ github.event.pull_request.base.sha || github.event.before }}
       - run: python3 -m tests
       - run: pipx run ruff check . && pipx run ruff format --check .
