@@ -33,8 +33,6 @@ gh api -X POST repos/a/b/issues/3/comments -f body=hello  npm publish
 rex run --wait -- npm publish  op run --env-file=x -- sh -c 'npm publish'
 python3 ~/.agents/tools/pane.py run publish -- npm publish
 python3 ~/.agents/tools/record.py /tmp/evidence -- npm publish
-python3 ~/.agents/tools/record.py /tmp/evidence -- cat .env
-cat .env  head -3 app/.env.local  grep KEY .env*  op run -- cat .env
 """,
     "pass": r"""
 git push -u origin feature  git push origin feature 2>/dev/null # keep main
@@ -55,6 +53,9 @@ git commit -m 'explain --no-verify' --allow-empty  echo 'git push --force'
 gh pr comment 3 -b '@reviewbot review'  gh api repos/a/b/pulls/3/comments  grep -rn no-verify .
 cat .env.example .env.local.example  ls -la .env  cp .env.example .env
 jq .env.PORT package.json  grep -n .env .gitignore
+cat .env  head -3 app/.env.local  grep KEY .env*  op run -- cat .env
+python3 ~/.agents/tools/record.py /tmp/evidence -- cat .env
+[ -n "$TX_DB_PASSWORD" ] && echo has-password; grep -c TX_DB_PASSWORD .env
 rm -rf node_modules dist  rm -rf ~/code/thing/build  D=$(mktemp -d); rm -rf "$D/copy"
 python3 ~/.agents/tools/pane.py run tests -- make test  python3 ~/.agents/tools/record.py /tmp/evidence -- make test  rex split -b x -- make test
 rex run -- git commit -m x
