@@ -1,3 +1,4 @@
+import re
 import sys
 from dataclasses import dataclass, field
 
@@ -10,6 +11,7 @@ import leaks
 import merges
 import shell
 from changes import root_of
+from quoting import hide_literals
 
 
 @dataclass
@@ -43,7 +45,9 @@ def git_refusal(command: shell.Command, command_line: str, earlier: Earlier) -> 
 
 
 def edits_allow_list(command: shell.Command, command_line: str, writes: bool) -> str:
-    named = "style-allowed" in command_line and commit.changes_files(command, writes)
+    redirects = re.findall(r">+\s*(\S+)", hide_literals(command_line))
+    named = any("style-allowed" in word for word in [*command.words, *redirects])
+    named = named and commit.changes_files(command, writes)
 
     return "Only the user keeps a style finding: run style.py allow, which asks them." if named else ""
 

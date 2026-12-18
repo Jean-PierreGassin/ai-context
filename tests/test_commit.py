@@ -58,6 +58,6 @@ class CommitTest(GuardCase):
         self.assertIn(f"Keep `{finding} a.ts:1 comment", reason)
         allow_list = "~/.config/agents/style-allowed"
         self.expect("deny", f"echo 'owner/thing {finding} x' >> {allow_list}", f"sed -i 1d {allow_list}")
-        self.expect("pass", f"cat {allow_list}")
+        self.expect("pass", f"cat {allow_list}", f"cat > notes.md <<'EOF'\nWe keep {allow_list} now.\nEOF")
         self.write({"style-allowed": f"owner/thing {finding} the licence\n"}, self.settings)
         self.expect("pass", "git commit -m x")
