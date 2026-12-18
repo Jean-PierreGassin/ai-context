@@ -16,7 +16,6 @@ from changes import root_of
 class Earlier:
     branches: dict[str, str] = field(default_factory=dict)
     committed: str = ""
-    tags: list[str] = field(default_factory=list)
     added: list[commit.Added] = field(default_factory=list)
     changed: bool = False
 
@@ -26,8 +25,6 @@ def git_refusal(command: shell.Command, command_line: str, earlier: Earlier) -> 
 
     if subcommand == "add":
         earlier.added.append((directory, arguments))
-    elif subcommand == "tag":
-        earlier.tags += [word for word in arguments if not word.startswith("-")]
     elif subcommand in ("switch", "checkout"):
         root = root_of(directory)
         earlier.branches[root] = approvals.branch_after(directory, arguments, earlier.branches.get(root, ""))
@@ -64,7 +61,7 @@ def decide(command_line: str, directory: str) -> tuple[str, str]:
             return "deny", refusal
 
         earlier.changed |= commit.changes_files(command, writes)
-        questions.append(merge_reason if merge == "ask" else approvals.needs_yes(command, branch, earlier.tags))
+        questions.append(merge_reason if merge == "ask" else approvals.needs_yes(command))
 
     question = next(filter(None, questions), "")
 

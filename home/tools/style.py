@@ -3,7 +3,7 @@ import pathlib
 import sys
 from dataclasses import dataclass
 
-from changes import added_lines, merge_base, root_of, try_git, untracked_lines
+from changes import added_lines, merge_base, root_of, untracked_lines
 from style_rules import functions, layout, lines, patterns, values
 from style_rules.source import SourceFile
 
@@ -68,17 +68,8 @@ def findings(repo: str, lines: dict[str, dict[int, str]], base: str = "") -> lis
     return sorted(finding for path in paths for finding in file_findings(SourceFile(root, start, path, lines[path])))
 
 
-def kept(repo: str) -> dict[str, str]:
-    path = pathlib.Path(repo) / try_git(repo, "rev-parse", "--git-path", "agents-kept")
-    entries = path.read_text().splitlines() if path.is_file() else []
-
-    return {entry.split()[0]: entry.strip().partition(" ")[2].strip() for entry in entries if entry.strip()}
-
-
 def open_findings(repo: str, lines: dict[str, dict[int, str]], base: str = "") -> list[str]:
-    reasons = kept(repo)
-
-    return [str(finding) for finding in findings(repo, lines, base) if not reasons.get(finding.id)]
+    return [str(finding) for finding in findings(repo, lines, base)]
 
 
 def on_branch(repo: str, base: str) -> list[str]:

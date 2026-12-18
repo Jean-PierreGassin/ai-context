@@ -108,24 +108,24 @@ class CheckCase(ToolTest):
         self, *findings: dict, suspected: int = 1, changes_data: bool = False, earlier: list | None = None
     ) -> None:
         suspects = [{"place": "app.txt:1", "problem": "Maybe.", "how_to_show": "cat app.txt"}] * suspected
-        answers = {
-            "found": {"findings": suspects, "changes_data": changes_data},
-            "judged": {"findings": [*findings], "earlier": earlier or [], "changes_data": changes_data},
+        self.answers = {
+            "find": {"findings": suspects, "changes_data": changes_data},
+            "verify": {"findings": [*findings], "earlier": earlier or [], "changes_data": changes_data},
         }
-
-        for name, answer in answers.items():
-            self.write({f"{name}.json": json.dumps({"structured_output": answer})}, self.folder)
-
-        self.program(
-            "claude",
-            f"""case "$*" in
-*how_to_show*) cat >> {self.folder}/asked.txt; cat {self.folder}/found.json;;
-*) (cat; echo pane: $REX_BLOCK) > {self.folder}/judge.txt; pwd > {self.folder}/judged-in.txt; cat {self.folder}/judged.json;;
-esac""",
-        )
 
     def check(self, *arguments: str) -> tuple[int, str]:
         done = self.tool("final_check", str(self.evidence), *arguments)
+        review, self.briefs = self.evidence / "review", {}
+
+        if done.stdout.startswith("final check: review needed") and self.answers:
+            self.briefs = {path.stem: path.read_text() for path in review.glob("*.md")}
+
+            for name in sorted(self.briefs):
+                kind, _, angle = name.partition("-")
+                self.write({f"{angle or kind}.json": json.dumps(self.answers[kind])}, review)
+
+            done = self.tool("final_check", str(self.evidence), *arguments)
+
         self.assertEqual("", done.stderr)
 
         return done.returncode, done.stdout

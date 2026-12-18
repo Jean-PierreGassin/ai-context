@@ -18,31 +18,33 @@ export SKIP=x; rex run -- git commit -m x  rex run --env HUSKY=0 -- git commit -
 rex run --env=HUSKY=0 -- git commit -m x  LEFTHOOK=0 op run -- sh -c 'git commit -m x'
 """,
     "ask": r"""
-git push origin main  git switch main && git push origin @  git switch main && git push -o ci.skip origin
-gh repo delete a/b --yes  gh api -X DELETE repos/a/b  git push origin HEAD:main
-git push --force-with-lease  git push origin +feature  git push --tags
-git switch main && git merge feature && git push  gh pr comment 3 -b '@alice review'
-git tag v5 && git push origin v5
-git switch main && git checkout -- app.txt && git push  git push --all origin  git push origin v1.2.3
+gh repo delete a/b --yes  gh api -X DELETE repos/a/b
+gh pr comment 3 -b '@alice review'
 gh pr merge 3  gh pr -R a/b merge 3  gh pr create --title x --body y  gh pr close 3 --comment hello
 gh api -XPUT repos/a/b/pulls/3/merge  gh api repos/a/b/issues/3/comments -fbody=hello  gh pr ready 3
-git push origin HEAD:refs/tags/v2  gh pr edit 3 --add-reviewer=alice
-gh repo create a/b --public --source . --push  git switch -c fix && cd ~/code/thing && git push
+gh pr edit 3 --add-reviewer=alice
+gh repo create a/b --public --source . --push
 gh api repos/a/b/pulls -f title=x -f head=feature -f base=main
-git push origin "$(git rev-parse HEAD):main"
 gh api -iXPUT repos/a/b/pulls/3/merge
 gh api graphql -f query='mutation { addPullRequestReviewThreadReply(input: {}) { id } }'
-git switch main && git push origin "$(git branch --show-current)"  gh pr comment 3 -b hello
+gh pr comment 3 -b hello
 gh pr review 3 --approve  gh release create v1  gh workflow run deploy.yml
 gh api -X POST repos/a/b/issues/3/comments -f body=hello  npm publish
-rex run --wait -- git push --force  op run --env-file=x -- sh -c 'git push --force'
-python3 ~/.agents/tools/pane.py run push -- git push --force
-python3 ~/.agents/tools/record.py /tmp/evidence -- git push --force
+rex run --wait -- npm publish  op run --env-file=x -- sh -c 'npm publish'
+python3 ~/.agents/tools/pane.py run publish -- npm publish
+python3 ~/.agents/tools/record.py /tmp/evidence -- npm publish
 python3 ~/.agents/tools/record.py /tmp/evidence -- cat .env
 cat .env  head -3 app/.env.local  grep KEY .env*  op run -- cat .env
 """,
     "pass": r"""
 git push -u origin feature  git push origin feature 2>/dev/null # keep main
+git push origin main  git switch main && git push origin @  git switch main && git push -o ci.skip origin
+git push origin HEAD:main  git switch main && git merge feature && git push  git push --all origin
+git switch main && git checkout -- app.txt && git push  git switch -c fix && cd ~/code/thing && git push
+git push origin "$(git rev-parse HEAD):main"  git switch main && git push origin "$(git branch --show-current)"
+git push --force origin HEAD:master
+git push --force-with-lease  git push origin +feature  git push --tags  git push origin v1.2.3
+git tag v5 && git push origin v5  git push origin HEAD:refs/tags/v2
 git push -u origin "$(git branch --show-current)"
 gh api graphql -f query='mutation { resolveReviewThread(input: {}) { id } }'
 git switch -c fix main && git push -u origin HEAD
@@ -98,7 +100,7 @@ class GuardTest(GuardCase):
         self.prints('"deny"', "guard", "codex", text=event)
 
     def test_codex_hands_the_command_over(self) -> None:
-        self.assertRegex(str(self.decide("git push origin main", "codex")), "deny.*Give the user the exact command")
+        self.assertRegex(str(self.decide("npm publish", "codex")), "deny.*Give the user the exact command")
 
     def test_no_pull_request_before_a_pass(self) -> None:
         opening = """gh pr create --draft --title x --body y

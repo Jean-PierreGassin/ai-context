@@ -1,4 +1,5 @@
 import json
+import os
 
 from support import CheckCase
 
@@ -12,6 +13,44 @@ class FinalCheckTest(CheckCase):
         self.commit({"app.txt": "three\n"})
         self.prints("final check missing", "risk")
         self.expect("run.txt is older than the commit")
+
+    def test_the_check_starts_no_agent(self) -> None:
+        for name in ("amp", "claude", "codex"):
+            self.program(name, f"touch {self.folder}/started")
+
+        self.change({"app.txt": "two\n"})
+        self.reviewer(self.finding("It prints one."))
+        self.expect("final check: fail")
+        self.assertFalse((self.folder / "started").exists())
+        self.assertEqual(["find-bugs", "find-goal", "find-rules", "verify"], sorted(self.briefs))
+        self.assertIn(f"git checkout --quiet --detach {self.git('rev-parse', 'HEAD')}", self.briefs["verify"])
+        self.assertIn(str(self.evidence / "review" / "bugs.json"), self.briefs["verify"])
+        self.assertIn(
+            f"Finish by writing your whole answer to {self.evidence}/review/goal.json", self.briefs["find-goal"]
+        )
+        self.assertFalse((self.evidence / "review").exists())
+
+    def test_answers_count_only_when_they_fit_their_commit(self) -> None:
+        self.change({"app.txt": "two\n"})
+        self.answers = {}
+        self.expect("final check: review needed")
+        self.prints("final check missing", "risk")
+        review = self.evidence / "review"
+        self.write({"bugs.json": json.dumps({"findings": []}), "goal.json": "{}"}, review)
+        self.expect(f"No answer that fits for {review}/find-bugs.md: start its subagent.")
+        self.expect(f"No answer that fits for {review}/find-rules.md")
+
+        answers = [self.reviewer(self.finding("It prints one.")), self.answers][1]
+        self.write({"verify.json": json.dumps(answers["verify"])}, review)
+        os.utime(review / "verify.json", (0, 0))
+        self.write({f"{angle}.json": json.dumps(answers["find"]) for angle in ("bugs", "goal", "rules")}, review)
+        self.expect(f"No answer that fits for {review}/verify.md")
+
+        self.change({"app.txt": "three\n"})
+        self.reviewer()
+        self.write({f"{angle}.json": json.dumps(self.answers["find"]) for angle in ("bugs", "goal", "rules")}, review)
+        self.expect("final check: pass")
+        self.assertIn("find-bugs", self.briefs)
 
     def test_untidy_work_is_not_judged(self) -> None:
         self.change({"app.txt": "two\n"})
@@ -42,20 +81,6 @@ class FinalCheckTest(CheckCase):
         ]
         self.assertEqual((0, "\n".join(passed)), self.check())
 
-    def test_the_judge_works_in_a_copy(self) -> None:
-        self.change({"app.txt": "two\n"})
-        self.check()
-        copy = (self.folder / "judged-in.txt").read_text().strip()
-        self.assertNotEqual(str(self.repo), copy)
-        self.assertNotIn(copy, self.git("worktree", "list"))
-
-    def test_a_stopped_check_leaves_no_copy(self) -> None:
-        self.change({"app.txt": "two\n"})
-        found = f"cat {self.folder}/found.json"
-        self.program("claude", f'case "$*" in *how_to_show*) {found};; *) kill $PPID; sleep 5;; esac')
-        self.assertIn("stopped halfway", self.tool("final_check", str(self.evidence)).stderr)
-        self.assertEqual(1, len(self.git("worktree", "list").splitlines()))
-
     def test_no_finding_needs_no_judge(self) -> None:
         self.change({"app.txt": "two\n"})
         self.reviewer(self.finding("It prints one."), suspected=0)
@@ -66,16 +91,15 @@ class FinalCheckTest(CheckCase):
         self.reviewer(self.finding("It prints one."), self.finding("It is long.", "nit"))
         self.expect("final check: fail\n- important: app.txt:1: It prints one.")
         first = self.git("rev-parse", "HEAD")
-        (self.folder / "asked.txt").unlink()
 
         self.change({"app.txt": "one\n"})
         self.reviewer()
         self.expect("final check: fail\n- important: app.txt:1: It prints one.")
-        judge = (self.folder / "judge.txt").read_text()
+        self.assertEqual(["verify"], [*self.briefs])
+        judge = self.briefs["verify"]
         self.assertIn(f"git diff {first}..HEAD", judge)
         self.assertIn("It prints one.", judge)
         self.assertNotIn("It is long.", judge)
-        self.assertFalse((self.folder / "asked.txt").exists())
 
         self.expect("final check: stopped\n- Two fails. Show the user what is open. On a yes, add --after-person.")
         self.expect("important: app.txt:1: It prints one.")
@@ -89,7 +113,7 @@ class FinalCheckTest(CheckCase):
 
         self.change({"app.txt": "three\n"})
         self.expect("final check: pass")
-        self.assertTrue((self.folder / "asked.txt").exists())
+        self.assertIn("find-bugs", self.briefs)
 
     def test_old_and_new_problems_are_both_kept(self) -> None:
         self.change({"app.txt": "two\n"})
@@ -116,33 +140,10 @@ class FinalCheckTest(CheckCase):
         self.change({"app.txt": "two\n"})
         self.check()
         self.write({"verify/owner-thing.md": "Run it.\n"}, self.settings)
-        self.write({"agents-kept": "abc12345 The name comes from the API.\n"}, self.repo / ".git")
+        self.change({"app.txt": "three\n"})
         self.check()
-        asked = (self.folder / "judge.txt").read_text()
 
-        self.assertTrue(asked.endswith("pane:\n"))
-        self.assertIn("removed since the last passed check:\nCompare the totals.", asked)
-        self.assertIn("abc12345 The name comes from the API.", asked)
-
-    def test_no_answer_is_not_a_pass(self) -> None:
-        self.change({"app.txt": "two\n"})
-        self.program("claude", "exit 1")
-        self.assertIn("no answer", self.tool("final_check", str(self.evidence)).stderr)
-        self.prints("final check missing", "risk")
-
-    def test_codex_is_asked_next(self) -> None:
-        self.change({"app.txt": "two\n"})
-        self.program("claude", "echo 'Not logged in'; exit 1")
-        find_output = 'while [ "$1" != --output-last-message ]; do shift; done'
-        judged = {"findings": [self.finding("It prints one.")], "earlier": [], "changes_data": False}
-        self.write({"judged.json": json.dumps(judged)}, self.folder)
-        found = json.loads((self.folder / "found.json").read_text())["structured_output"]
-        self.write({"found.json": json.dumps(found)}, self.folder)
-        self.program(
-            "codex",
-            f"""case "$(cat)" in *"You work in a throwaway copy"*) name=judged;; *) name=found;; esac
-{find_output}
-cat {self.folder}/$name.json > \"$2\"""",
-        )
-
-        self.expect("final check: fail\n- important: app.txt:1: It prints one.")
+        for brief in self.briefs.values():
+            self.assertIn("removed since the last passed check:\nCompare the totals.", brief)
+            self.assertIn(f"Repository: {self.repo}", brief)
+            self.assertIn(str(self.evidence / "run.txt"), brief)

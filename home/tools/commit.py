@@ -101,6 +101,13 @@ def refusal(repo: str, files: list[str]) -> str:
     found += [run(command, root, paths) for command, paths in configured("lint", root, files)]
     lines = added_lines(root, last_commit(root)) | untracked_lines(root)
     found += style.open_findings(root, {path: lines[path] for path in files if path in lines})
-    keep = "Fix each, or keep one by adding `<id> <reason>` to the file `git rev-parse --git-path agents-kept` names."
-
-    return "\n".join([keep, *filter(None, found)]) if any(found) else ""
+    return (
+        "\n".join(
+            [
+                "Fix each. A rule that is wrong is the user's to change in ai-context.",
+                *filter(None, found),
+            ]
+        )
+        if any(found)
+        else ""
+    )

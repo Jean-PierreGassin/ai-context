@@ -39,7 +39,7 @@ class AgentsTest(ToolTest):
         (self.home / ".agents").mkdir()
         (self.home / ".agents/tools").symlink_to(TOOLS)
         self.assertEqual({}, self.call("run_command", CommandLine="make test"))
-        self.assertEqual("force_ask", self.call("run_command", CommandLine="git push --force")["decision"])
+        self.assertEqual("force_ask", self.call("run_command", CommandLine="npm publish")["decision"])
         self.assertEqual("deny", self.call("run_command", CommandLine="git commit --no-verify")["decision"])
         self.git("clone", "-q", str(self.repo), str(self.home / "code"))
 
@@ -84,9 +84,9 @@ console.log(JSON.stringify(await handle({ tool, input: JSON.parse(input) }, { ui
         self.assertEqual("reject-and-continue", self.amp("git commit --no-verify")["action"])
         self.assertEqual("reject-and-continue", self.amp("rm -rf code", str(self.home))["action"])
         self.assertEqual({"action": "allow"}, self.amp("rm -rf code"))
-        self.assertEqual({"action": "allow"}, self.amp("git push --force", answer="yes"))
-        self.assertEqual("The user said no.", self.amp("git push --force")["message"])
-        self.assertIn("exact command", self.amp("git push --force", answer="none")["message"])
+        self.assertEqual({"action": "allow"}, self.amp("npm publish", answer="yes"))
+        self.assertEqual("The user said no.", self.amp("npm publish")["message"])
+        self.assertIn("exact command", self.amp("npm publish", answer="none")["message"])
         self.assertEqual("reject-and-continue", self.amp("", tool="mcp__github__create_pull_request")["action"])
         self.assertEqual({"action": "allow"}, self.amp("", tool="mcp__github__list_issues"))
 

@@ -1,6 +1,6 @@
 import argparse
 import pathlib
-import signal
+import shutil
 import sys
 
 import evidence
@@ -31,26 +31,29 @@ def describe(found: dict) -> str:
 
 def judge(root: str, folder: pathlib.Path, record: dict, base: str, last: dict) -> int:
     lost = "\n".join(records.lost_recipe_lines(record["repository"], record["recipe"]))
-    kept = "\n".join(f"{key} {reason}" for key, reason in style.kept(root).items())
     facts = [
         f"Base commit: {base}\nDiff: git diff {base}...HEAD",
         f"Recipe lines removed since the last passed check:\n{lost}" if lost else "",
-        f"Kept style findings:\n{kept}" if kept else "",
     ]
-    answer = reviewer.review(root, folder, facts, last)
+
+    if not reviewer.is_briefed(folder, record["commit"], last):
+        return report("review needed", reviewer.brief(root, folder, facts, last, record["commit"]))
+
+    answer = reviewer.read(folder, last)
 
     if "missing" in answer:
-        return report("not run", [answer["missing"]])
+        return report("not run", answer["missing"])
 
     answer["findings"].sort(key=reviewer.is_blocking, reverse=True)
     verdict = "fail" if any(map(reviewer.is_blocking, answer["findings"])) else "pass"
     records.save({**record, **answer, "verdict": verdict, "goal": (folder / "goal.md").read_text()})
+    shutil.rmtree(folder / "review")
 
     return report(verdict, [describe(found) for found in answer["findings"] if found["status"] != "wrong"])
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Have a reviewer judge a commit.")
+    parser = argparse.ArgumentParser(description="Brief the reviewers of a commit, then judge their answers.")
     parser.add_argument("evidence", type=pathlib.Path)
     parser.add_argument("repo", nargs="?", default=".")
     parser.add_argument("base", nargs="?", default="")
@@ -89,5 +92,4 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    signal.signal(signal.SIGTERM, lambda *_: sys.exit("final check: stopped halfway"))
     sys.exit(main())
