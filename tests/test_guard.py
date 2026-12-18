@@ -16,23 +16,26 @@ echo x | xargs -n 1 rm -rf ~
 HUSKY=0 python3 ~/.agents/tools/pane.py run commit -- git commit -m x  HUSKY=0 bash -c 'git commit -m x'
 export SKIP=x; rex run -- git commit -m x  rex run --env HUSKY=0 -- git commit -m x
 rex run --env=HUSKY=0 -- git commit -m x  LEFTHOOK=0 op run -- sh -c 'git commit -m x'
+git push origin main  git switch main && git push origin @  git switch main && git push -o ci.skip origin
+git push origin HEAD:main  git switch main && git merge feature && git push  git push --all origin
+git switch main && git checkout -- app.txt && git push  git switch -c fix && cd ~/code/thing && git push
+git push origin "$(git rev-parse HEAD):main"  git switch main && git push origin "$(git branch --show-current)"
+git push --force origin HEAD:master
 """,
     "ask": r"""
-git push origin main  git switch main && git push origin @  git switch main && git push -o ci.skip origin
-gh repo delete a/b --yes  gh api -X DELETE repos/a/b  git push origin HEAD:main
+gh repo delete a/b --yes  gh api -X DELETE repos/a/b
 git push --force-with-lease  git push origin +feature  git push --tags
-git switch main && git merge feature && git push  gh pr comment 3 -b '@alice review'
+gh pr comment 3 -b '@alice review'
 git tag v5 && git push origin v5
-git switch main && git checkout -- app.txt && git push  git push --all origin  git push origin v1.2.3
+git push origin v1.2.3
 gh pr merge 3  gh pr -R a/b merge 3  gh pr create --title x --body y  gh pr close 3 --comment hello
 gh api -XPUT repos/a/b/pulls/3/merge  gh api repos/a/b/issues/3/comments -fbody=hello  gh pr ready 3
 git push origin HEAD:refs/tags/v2  gh pr edit 3 --add-reviewer=alice
-gh repo create a/b --public --source . --push  git switch -c fix && cd ~/code/thing && git push
+gh repo create a/b --public --source . --push
 gh api repos/a/b/pulls -f title=x -f head=feature -f base=main
-git push origin "$(git rev-parse HEAD):main"
 gh api -iXPUT repos/a/b/pulls/3/merge
 gh api graphql -f query='mutation { addPullRequestReviewThreadReply(input: {}) { id } }'
-git switch main && git push origin "$(git branch --show-current)"  gh pr comment 3 -b hello
+gh pr comment 3 -b hello
 gh pr review 3 --approve  gh release create v1  gh workflow run deploy.yml
 gh api -X POST repos/a/b/issues/3/comments -f body=hello  npm publish
 rex run --wait -- git push --force  op run --env-file=x -- sh -c 'git push --force'
@@ -92,12 +95,10 @@ class GuardTest(GuardCase):
             "gh pr create --draft --title x --body \"$(cat <<'EOF'\ngit push --force origin main\nrm -rf ~\nEOF\n)\"",
         )
 
-    def test_only_your_own_amp_repository_takes_a_push_to_main(self) -> None:
-        for owner, wanted in (("@user_01ABC", "pass"), ("@team", "ask")):
-            self.git("remote", "set-url", "origin", f"https://ampcode.com/git/{owner}/-/skills")
-            self.expect(wanted, "git push origin HEAD:main")
-
-        self.expect("ask", "git push --force origin HEAD:main")
+    def test_no_repository_takes_a_push_to_main(self) -> None:
+        self.git("remote", "set-url", "origin", "https://ampcode.com/git/@user_01ABC/-/skills")
+        self.expect("deny", "git push origin HEAD:main")
+        self.explain("Push a branch and open a pull request", "git push origin HEAD:main")
 
     def test_a_connector_cannot_open_a_pull_request(self) -> None:
         event = '{"tool_name": "mcp__codex_apps__github__create_pull_request"}'
@@ -105,7 +106,7 @@ class GuardTest(GuardCase):
         self.prints('"deny"', "guard", "codex", text=event)
 
     def test_codex_hands_the_command_over(self) -> None:
-        self.assertRegex(str(self.decide("git push origin main", "codex")), "deny.*Give the user the exact command")
+        self.assertRegex(str(self.decide("git push --force", "codex")), "deny.*Give the user the exact command")
 
     def test_no_pull_request_before_a_pass(self) -> None:
         opening = """gh pr create --draft --title x --body y

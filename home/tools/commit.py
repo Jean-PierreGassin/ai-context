@@ -104,7 +104,7 @@ def refusal(repo: str, files: list[str]) -> str:
     return (
         "\n".join(
             [
-                "Fix each. Only the user keeps one: `python3 ~/.agents/tools/style.py allow <id> <reason>` asks them.",
+                "Fix each. A rule that is wrong is the user's to change in ai-context.",
                 *filter(None, found),
             ]
         )

@@ -1,4 +1,3 @@
-import re
 import sys
 from dataclasses import dataclass, field
 
@@ -11,7 +10,6 @@ import leaks
 import merges
 import shell
 from changes import root_of
-from quoting import hide_literals
 
 
 @dataclass
@@ -44,14 +42,6 @@ def git_refusal(command: shell.Command, command_line: str, earlier: Earlier) -> 
     return ""
 
 
-def edits_allow_list(command: shell.Command, command_line: str, writes: bool) -> str:
-    redirects = re.findall(r">+\s*(\S+)", hide_literals(command_line))
-    named = any("style-allowed" in word for word in [*command.words, *redirects])
-    named = named and commit.changes_files(command, writes)
-
-    return "Only the user keeps a style finding: run style.py allow, which asks them." if named else ""
-
-
 def decide(command_line: str, directory: str) -> tuple[str, str]:
     questions: list[str] = []
     earlier = Earlier()
@@ -68,14 +58,14 @@ def decide(command_line: str, directory: str) -> tuple[str, str]:
             git_refusal(command, command_line, earlier) if command.name == "git" else "",
             leaks.problem(command, command_line, earlier.committed, branch),
             merge_reason if merge == "deny" else "",
-            edits_allow_list(command, command_line, writes),
+            approvals.pushes_to_main(command, branch),
         )
 
         if refusal := next(filter(None, refusals), ""):
             return "deny", refusal
 
         earlier.changed |= commit.changes_files(command, writes)
-        questions.append(merge_reason if merge == "ask" else approvals.needs_yes(command, branch, earlier.tags))
+        questions.append(merge_reason if merge == "ask" else approvals.needs_yes(command, earlier.tags))
 
     question = next(filter(None, questions), "")
 

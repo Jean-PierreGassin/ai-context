@@ -9,19 +9,7 @@ import sys
 
 from changes import root_of
 
-DEFAULTS = {
-    "pint.json": '{"preset": "laravel"}',
-    "rector.php": """<?php
-
-use Rector\\Config\\RectorConfig;
-use Rector\\Set\\ValueObject\\SetList;
-
-return static function (RectorConfig $config): void {
-    $config->sets([SetList::DEAD_CODE]);
-};
-""",
-    "phpstan.neon": "parameters:\n    level: 5\n",
-}
+PHPSTAN_CONFIGS = ("phpstan-baselined.neon", "phpstan.neon", "phpstan.neon.dist", "phpstan.dist.neon")
 
 
 def program(root: pathlib.Path, name: str) -> str:
@@ -29,6 +17,12 @@ def program(root: pathlib.Path, name: str) -> str:
     places = [root / "vendor/bin" / name, *composer]
 
     return next((str(place) for place in places if place.is_file()), shutil.which(name) or "")
+
+
+def layers(root: pathlib.Path, user: str, *project: str) -> list[pathlib.Path]:
+    own = [root / name for name in project or [user] if (root / name).is_file()][:1]
+
+    return [path for path in [pathlib.Path(__file__).with_name("php") / user] if path.is_file()] + own
 
 
 def php_text(path: pathlib.Path) -> str:
@@ -42,10 +36,9 @@ def layered(user: dict, project: dict) -> dict:
 
 
 def pint_config(root: pathlib.Path) -> dict:
-    own = root / "pint.json"
-    project = json.loads(own.read_text()) if own.is_file() else {}
+    found = [json.loads(path.read_text()) for path in layers(root, "pint.json")]
 
-    return layered(json.loads(DEFAULTS["pint.json"]), project)
+    return layered(*found) if len(found) > 1 else next(iter(found), {})
 
 
 def is_excluded(path: str, config: dict) -> bool:
@@ -57,14 +50,16 @@ def is_excluded(path: str, config: dict) -> bool:
 
 
 def pint(root: pathlib.Path, folder: pathlib.Path) -> list[str]:
+    if not layers(root, "pint.json"):
+        return []
+
     (folder / "pint.json").write_text(json.dumps(pint_config(root), indent=2))
 
     return ["--config", str(folder / "pint.json")]
 
 
 def rector(root: pathlib.Path, folder: pathlib.Path) -> list[str]:
-    layers = [folder / "user-rector.php", *[path for path in [root / "rector.php"] if path.is_file()]]
-    calls = "".join(f"    (require {php_text(layer)})($config);\n" for layer in layers)
+    calls = "".join(f"    (require {php_text(layer)})($config);\n" for layer in layers(root, "rector.php"))
     signature = "static function (\\Rector\\Config\\RectorConfig $config): void"
     (folder / "rector.php").write_text(f"<?php\n\nreturn {signature} {{\n{calls}}};\n")
     config = ["--config", str(folder / "rector.php")]
@@ -73,26 +68,39 @@ def rector(root: pathlib.Path, folder: pathlib.Path) -> list[str]:
 
 
 def phpstan(root: pathlib.Path, folder: pathlib.Path) -> list[str]:
-    names = ("phpstan-baselined.neon", "phpstan.neon", "phpstan.neon.dist", "phpstan.dist.neon")
-    own = [root / name for name in names if (root / name).is_file()][:1]
-    includes = "".join(f"    - {path}\n" for path in [folder / "user-phpstan.neon", *own])
+    includes = "".join(f"    - {path}\n" for path in layers(root, "phpstan.neon", *PHPSTAN_CONFIGS))
     (folder / "phpstan.neon").write_text(f"includes:\n{includes}")
     loads = [] if (root / "vendor/bin/phpstan").is_file() else ["--autoload-file", str(root / "vendor/autoload.php")]
 
     return ["analyse", "-c", str(folder / "phpstan.neon"), "--no-progress", *loads]
 
 
+def reason_to_skip(root: pathlib.Path, tool: str) -> str:
+    composer = root / "composer.json"
+    configs = {
+        "pint": layers(root, "pint.json") or composer.is_file() and "laravel/pint" in composer.read_text(),
+        "rector": layers(root, "rector.php"),
+        "phpstan": layers(root, "phpstan.neon", *PHPSTAN_CONFIGS),
+    }
+
+    if not configs[tool]:
+        return "the project has no config for it and you have no rules for it"
+
+    if tool != "pint" and not (root / "vendor/autoload.php").is_file():
+        return "it needs the project's vendor/"
+
+    return "" if shutil.which("php") and program(root, tool) else "it is not installed here yet"
+
+
 def main(arguments: list[str]) -> int:
     tools = {"pint": pint, "rector": rector, "phpstan": phpstan}
     tool, *files = arguments or [""]
     root = pathlib.Path(root_of("."))
-    needs_project = tool != "pint" and not (root / "vendor/autoload.php").is_file()
 
     if tool not in tools or not files:
         raise SystemExit("usage: php_lint.py pint|rector|phpstan <files>")
 
-    if needs_project or not shutil.which("php") or not program(root, tool):
-        reason = "it needs the project's vendor/" if needs_project else "it is not installed here yet"
+    if reason := reason_to_skip(root, tool):
         print(f"php_lint: {tool} skipped, {reason}", file=sys.stderr)
         return 0
 
@@ -100,10 +108,6 @@ def main(arguments: list[str]) -> int:
     digest_length = 16
     folder = cache / "ai-context" / "php" / hashlib.sha256(str(root).encode()).hexdigest()[:digest_length]
     folder.mkdir(parents=True, exist_ok=True)
-
-    for name, text in DEFAULTS.items():
-        (folder / f"user-{name}").write_text(text)
-
     kept = [path for path in files if tool != "pint" or not is_excluded(path, pint_config(root))]
 
     if not kept:

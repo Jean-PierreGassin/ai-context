@@ -1,8 +1,7 @@
 import itertools
 import re
 
-import style
-from changes import root_of, try_git
+from changes import try_git
 from github import action_of, is_bot_request, value_of, writes_through_api
 from shell import UNKNOWN, Command, resolve
 
@@ -41,30 +40,37 @@ def push_targets(arguments: list[str]) -> tuple[str, list[str]]:
     return remote, names
 
 
-def pushed_to_shared_branch(command: Command, switched_to: str, new_tags: list[str]) -> str:
-    directory, _, arguments = git_parts(command)
-    remote, names = push_targets(arguments)
+def pushes_to_main(command: Command, switched_to: str) -> str:
+    directory, subcommand, arguments = git_parts(command)
+
+    if command.name != "git" or subcommand != "push" or "--dry-run" in arguments:
+        return ""
+
+    _, names = push_targets(arguments)
     branch = switched_to or try_git(directory, "branch", "--show-current")
     destinations = {name.lstrip("+").rpartition(":")[2].removeprefix("refs/heads/") for name in names}
     destinations = {branch if name in ("HEAD", "@") else name for name in destinations if UNKNOWN not in name}
+    trunk = try_git(directory, "symbolic-ref", "--short", "refs/remotes/origin/HEAD").removeprefix("origin/")
+    pushes_every_branch = any(re.match(r"--mirror|--all|--branches", word) for word in arguments)
+
+    if pushes_every_branch or (destinations or {branch}) & {"main", "master", trunk or "main"}:
+        return "Never push to main or master. Push a branch and open a pull request."
+
+    return ""
+
+
+def pushed_to_shared_branch(command: Command, new_tags: list[str]) -> str:
+    directory, _, arguments = git_parts(command)
     parts = [part for word in arguments for part in word.split(":")]
     tags = [*try_git(directory, "tag", "--list").split(), *new_tags]
-    trunk = try_git(directory, "symbolic-ref", "--short", "refs/remotes/origin/HEAD").removeprefix("origin/")
 
-    if any(re.match(r"--force|-[a-z]*f|--mirror|--all|--branches", word) or word.startswith("+") for word in arguments):
-        return "This can rewrite published history or push the main branch."
+    if any(re.match(r"--force|-[a-z]*f", word) or word.startswith("+") for word in arguments):
+        return "This can rewrite published history."
 
     if any(
         part in ("--tags", "--follow-tags", "tag", *tags) or re.match(r"refs/tags/|v?\d+\.\d+", part) for part in parts
     ):
         return "Pushing a tag can release."
-
-    is_own_amp_repository = re.match(
-        r"https://ampcode\.com/git/@user_", try_git(directory, "remote", "get-url", remote)
-    )
-
-    if (destinations or {branch}) & {"main", "master", trunk or "main"} and not is_own_amp_repository:
-        return "This pushes straight to the main branch."
 
     return ""
 
@@ -90,27 +96,11 @@ def prints_env_file(command: Command) -> bool:
     return bool(re.fullmatch(printers, command.name)) and any(re.fullmatch(env_file, word) for word in files)
 
 
-def allows_style_finding(command: Command) -> str:
-    script = next((at for at, word in enumerate(command.words) if word.endswith("tools/style.py")), None)
-    _, action, identity, *reason = [*command.words[script or 0 :], "", "", ""]
-
-    if script is None or action != "allow" or not root_of(command.directory):
-        return ""
-
-    found = style.on_branch(command.directory, style.trunk(command.directory))
-    finding = next((line for line in found if identity and line.startswith(identity)), identity)
-
-    return f"Only the user keeps a style finding. Keep `{finding}`, because: {' '.join(reason).strip()}?"
-
-
-def needs_yes(command: Command, switched_to: str, new_tags: list[str]) -> str:
+def needs_yes(command: Command, new_tags: list[str]) -> str:
     words = command.words
 
-    if allowed := allows_style_finding(command):
-        return allowed
-
     if command.name == "git" and git_parts(command)[1] == "push" and "--dry-run" not in words:
-        return pushed_to_shared_branch(command, switched_to, new_tags)
+        return pushed_to_shared_branch(command, new_tags)
 
     if "publish" in words and command.name in ("npm", "pnpm", "yarn", "cargo", "uv") and "--dry-run" not in words:
         return "This publishes a release."

@@ -7,6 +7,7 @@ description: Draft, open and edit pull requests. Use when writing a title or bod
 2. Finish `prove-change` on the last commit.
 3. If workflows request people by path or by a bot's risk rating, read them first. Should this change summon reviewers, report why and wait for the user.
 4. Open it as a Draft assigned to the user, unless they asked for Ready.
+5. Never push to main or master: every change reaches them through a merged pull request.
 
 ## Writing
 

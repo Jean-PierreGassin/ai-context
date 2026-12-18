@@ -3,8 +3,7 @@ import pathlib
 import sys
 from dataclasses import dataclass
 
-import changes
-from changes import added_lines, merge_base, repository, root_of, untracked_lines
+from changes import added_lines, merge_base, root_of, untracked_lines
 from style_rules import functions, layout, lines, patterns, values
 from style_rules.source import SourceFile
 
@@ -69,25 +68,8 @@ def findings(repo: str, lines: dict[str, dict[int, str]], base: str = "") -> lis
     return sorted(finding for path in paths for finding in file_findings(SourceFile(root, start, path, lines[path])))
 
 
-def allowed(repo: str) -> dict[str, str]:
-    prefix = f"{repository(root_of(repo))} "
-    entries = [entry.removeprefix(prefix) for entry in changes.setting("style-allowed") if entry.startswith(prefix)]
-
-    return {entry.split()[0]: entry.partition(" ")[2] for entry in entries if entry.split()}
-
-
-def allow(repo: str, finding: str, reason: str) -> None:
-    path = changes.SETTINGS / "style-allowed"
-    path.parent.mkdir(parents=True, exist_ok=True)
-
-    with path.open("a") as file:
-        file.write(f"{repository(root_of(repo))} {finding} {reason}\n")
-
-
 def open_findings(repo: str, lines: dict[str, dict[int, str]], base: str = "") -> list[str]:
-    exceptions = allowed(repo)
-
-    return [str(finding) for finding in findings(repo, lines, base) if finding.id not in exceptions]
+    return [str(finding) for finding in findings(repo, lines, base)]
 
 
 def on_branch(repo: str, base: str) -> list[str]:
@@ -95,15 +77,6 @@ def on_branch(repo: str, base: str) -> list[str]:
 
 
 def main(arguments: list[str]) -> int:
-    if arguments[:1] == ["allow"]:
-        _, identity, *reason = [*arguments, ""]
-
-        if not identity or not " ".join(reason).strip():
-            raise SystemExit("usage: style.py allow <id> <reason>")
-
-        allow(".", identity, " ".join(reason).strip())
-        return 0
-
     repo = arguments[0] if arguments else "."
     found = on_branch(repo, merge_base(repo, *arguments[1:2]))
     print("\n".join(found) or "no findings")
