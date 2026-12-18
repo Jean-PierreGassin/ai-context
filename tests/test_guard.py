@@ -92,6 +92,13 @@ class GuardTest(GuardCase):
             "gh pr create --draft --title x --body \"$(cat <<'EOF'\ngit push --force origin main\nrm -rf ~\nEOF\n)\"",
         )
 
+    def test_only_your_own_amp_repository_takes_a_push_to_main(self) -> None:
+        for owner, wanted in (("@user_01ABC", "pass"), ("@team", "ask")):
+            self.git("remote", "set-url", "origin", f"https://ampcode.com/git/{owner}/-/skills")
+            self.expect(wanted, "git push origin HEAD:main")
+
+        self.expect("ask", "git push --force origin HEAD:main")
+
     def test_a_connector_cannot_open_a_pull_request(self) -> None:
         event = '{"tool_name": "mcp__codex_apps__github__create_pull_request"}'
 

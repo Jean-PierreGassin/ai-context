@@ -43,7 +43,7 @@ def push_targets(arguments: list[str]) -> tuple[str, list[str]]:
 
 def pushed_to_shared_branch(command: Command, switched_to: str, new_tags: list[str]) -> str:
     directory, _, arguments = git_parts(command)
-    _, names = push_targets(arguments)
+    remote, names = push_targets(arguments)
     branch = switched_to or try_git(directory, "branch", "--show-current")
     destinations = {name.lstrip("+").rpartition(":")[2].removeprefix("refs/heads/") for name in names}
     destinations = {branch if name in ("HEAD", "@") else name for name in destinations if UNKNOWN not in name}
@@ -59,7 +59,11 @@ def pushed_to_shared_branch(command: Command, switched_to: str, new_tags: list[s
     ):
         return "Pushing a tag can release."
 
-    if (destinations or {branch}) & {"main", "master", trunk or "main"}:
+    is_own_amp_repository = re.match(
+        r"https://ampcode\.com/git/@user_", try_git(directory, "remote", "get-url", remote)
+    )
+
+    if (destinations or {branch}) & {"main", "master", trunk or "main"} and not is_own_amp_repository:
         return "This pushes straight to the main branch."
 
     return ""
