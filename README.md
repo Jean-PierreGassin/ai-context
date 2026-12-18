@@ -13,7 +13,7 @@ deny: This commit has no passing final check.
       (prove-change says what goes in it).
 ```
 
-To pass, the agent runs the change and saves what happened. Fresh sessions then look for bugs and compare the evidence with your request. Another one tries each finding, and only a real problem stops the change. The result counts for one commit.
+To pass, the agent runs the change and saves what happened. The agent then starts fresh subagents that look for bugs and compare the evidence with your request. Another one tries each finding, and only a real problem stops the change. The result counts for one commit.
 
 ## What you get
 
@@ -62,11 +62,10 @@ To run a job, use `python3 ~/.agents/tools/run_job.py` with `brief`, `production
 
 Everything goes to `~/.agents`. `home/tools/agents.toml` lists what each supported agent needs besides that, such as the settings that turn on the guard. To add an agent, add an entry, its settings file and a size cap. Some agents keep the guard off until you trust it once.
 
-Any other agent gets the rules and skills only. If it doesn't read `~/.agents`, point it at `AGENTS.md` and `skills` in there. The review needs one of the agents in `home/tools/headless.py`.
+Any other agent gets the rules and skills only. If it doesn't read `~/.agents`, point it at `AGENTS.md` and `skills` in there. The review needs an agent that can start subagents, and the jobs need one of the agents in `home/tools/headless.py`.
 
 ## Know the limits
 
-- The review sends your diff and evidence to the reviewing agent's provider, which may not be the one you work with.
 - The guard sees only commands that go through an agent. It is not a sandbox, and a script or a redirect can still read a `.env` file.
 - The rules are opinionated. They come from one developer's way of working, with small pull requests on GitHub.
 

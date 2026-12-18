@@ -5,7 +5,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import type { PluginAPI, ToolCallEvent, ToolCallResult } from '@ampcode/plugin'
 
-export const description = 'The reviewer for the final check: a mode that answers through one tool, and reads only.'
+export const description = 'The agent for jobs run through amp -x: a mode that answers through one tool, and reads only when asked.'
 
 const { AI_CONTEXT_ANSWER: answer, AI_CONTEXT_SCHEMA: schema, AI_CONTEXT_WAY: way = '' } = process.env
 const readsOnly = way.includes('read')
