@@ -31,11 +31,11 @@ def describe(found: dict) -> str:
 
 def judge(root: str, folder: pathlib.Path, record: dict, base: str, last: dict) -> int:
     lost = "\n".join(records.lost_recipe_lines(record["repository"], record["recipe"]))
-    kept = "\n".join(f"{key} {reason}" for key, reason in style.kept(root).items())
+    kept = "\n".join(f"{key} {reason}" for key, reason in style.allowed(root).items())
     facts = [
         f"Base commit: {base}\nDiff: git diff {base}...HEAD",
         f"Recipe lines removed since the last passed check:\n{lost}" if lost else "",
-        f"Kept style findings:\n{kept}" if kept else "",
+        f"Style findings the user allowed:\n{kept}" if kept else "",
     ]
 
     if not reviewer.is_briefed(folder, record["commit"], last):

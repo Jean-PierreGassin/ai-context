@@ -10,6 +10,9 @@ const opensRequest = /^mcp__.*(create|update|merge|ready).*(pull|merge)_request/
 
 export default function (amp: PluginAPI) {
 	amp.on('tool.call', async (event, ctx) => {
+		if (String(event.input.path ?? '').endsWith('/.config/agents/style-allowed')) {
+			return { action: 'reject-and-continue', message: 'Only the user keeps a style finding: run style.py allow.' }
+		}
 		const shell = amp.helpers.shellCommandFromToolCall(event)
 		if (!shell && !opensRequest.test(event.tool)) {
 			return { action: 'allow' }

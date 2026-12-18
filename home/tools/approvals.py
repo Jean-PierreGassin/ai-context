@@ -1,7 +1,8 @@
 import itertools
 import re
 
-from changes import try_git
+import style
+from changes import root_of, try_git
 from github import action_of, is_bot_request, value_of, writes_through_api
 from shell import UNKNOWN, Command, resolve
 
@@ -85,8 +86,24 @@ def prints_env_file(command: Command) -> bool:
     return bool(re.fullmatch(printers, command.name)) and any(re.fullmatch(env_file, word) for word in files)
 
 
+def allows_style_finding(command: Command) -> str:
+    script = next((at for at, word in enumerate(command.words) if word.endswith("tools/style.py")), None)
+    _, action, identity, *reason = [*command.words[script or 0 :], "", "", ""]
+
+    if script is None or action != "allow" or not root_of(command.directory):
+        return ""
+
+    found = style.on_branch(command.directory, style.trunk(command.directory))
+    finding = next((line for line in found if identity and line.startswith(identity)), identity)
+
+    return f"Only the user keeps a style finding. Keep `{finding}`, because: {' '.join(reason).strip()}?"
+
+
 def needs_yes(command: Command, switched_to: str, new_tags: list[str]) -> str:
     words = command.words
+
+    if allowed := allows_style_finding(command):
+        return allowed
 
     if command.name == "git" and git_parts(command)[1] == "push" and "--dry-run" not in words:
         return pushed_to_shared_branch(command, switched_to, new_tags)

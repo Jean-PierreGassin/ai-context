@@ -13,6 +13,7 @@
     ],
     "deny": [
       "Edit(**/.env)",
+      "Edit(~/.config/agents/style-allowed)",
       "Read(**/.env)",
       "Read(**/.env.local)",
       "Read(**/.env.*.local)",

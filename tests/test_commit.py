@@ -47,9 +47,17 @@ class CommitTest(GuardCase):
         self.expect("pass", f"cd {self.folder}/new && git commit --allow-empty -m first")
         self.expect("pass", "cd - && git commit --allow-empty -m first")
 
-    def test_a_kept_finding_passes(self) -> None:
+    def test_only_the_user_keeps_a_finding(self) -> None:
         self.write({"a.ts": "const a = 1; // b\n"})
         self.git("add", "-A")
         finding = self.decide("git commit -m x")[1].splitlines()[1].split()[0]
         self.write({"agents-kept": f"{finding} the licence\n"}, self.repo / ".git")
+        self.expect("deny", "git commit -m x")
+        decision, reason = self.decide(f"python3 ~/.agents/tools/style.py allow {finding} the licence")
+        self.assertEqual("ask", decision)
+        self.assertIn(f"Keep `{finding} a.ts:1 comment", reason)
+        allow_list = "~/.config/agents/style-allowed"
+        self.expect("deny", f"echo 'owner/thing {finding} x' >> {allow_list}", f"sed -i 1d {allow_list}")
+        self.expect("pass", f"cat {allow_list}")
+        self.write({"style-allowed": f"owner/thing {finding} the licence\n"}, self.settings)
         self.expect("pass", "git commit -m x")

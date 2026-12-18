@@ -6,7 +6,7 @@ For each finding, try to show it: run the code with the input it names. A findin
 
 - `confirmed`: you saw it happen. Put the command and the output that matters in `proof`.
 - `unproven`: you could not run it here. Say what is missing.
-- `wrong`: it does not happen, or the goal allows it.
+- `wrong`: it does not happen, or the goal or the style check asks for it, such as a local that names a number.
 
 And a severity:
 

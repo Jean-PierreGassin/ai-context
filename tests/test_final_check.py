@@ -140,7 +140,7 @@ class FinalCheckTest(CheckCase):
         self.change({"app.txt": "two\n"})
         self.check()
         self.write({"verify/owner-thing.md": "Run it.\n"}, self.settings)
-        self.write({"agents-kept": "abc12345 The name comes from the API.\n"}, self.repo / ".git")
+        self.write({"style-allowed": "owner/thing abc12345 The name comes from the API.\n"}, self.settings)
         self.change({"app.txt": "three\n"})
         self.check()
 

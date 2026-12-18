@@ -154,12 +154,13 @@ class CommandTest(StyleCase):
         self.assertEqual(status, 1)
         self.assertRegex(output, r"\A[0-9a-f]{8} a\.sh:2 comment or docblock prose: echo b # c\n\Z")
 
-    def test_a_kept_finding_needs_a_reason(self) -> None:
+    def test_only_the_allow_list_keeps_a_finding(self) -> None:
         self.write({"a.py": "a = 1  # one\n"})
         identity = self.run_command()[1].split()[0]
-        kept = self.repo / ".git" / "agents-kept"
-        kept.write_text(f"{identity}\n")
+        self.write({"agents-kept": f"{identity} the API needs it\n"}, self.repo / ".git")
+        self.write({"style-allowed": f"owner/other {identity} the API needs it\n"}, self.settings)
         self.assertEqual(self.run_command()[0], 1)
-        kept.write_text(f"{identity} the API needs it\n")
+        style.allow(str(self.repo), identity, "the API needs it")
         self.write({"a.py": "b = 1\na = 1  # one\n"})
         self.assertEqual(self.run_command()[0], 0)
+        self.assertEqual({identity: "the API needs it"}, style.allowed(str(self.repo)))

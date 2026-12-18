@@ -42,6 +42,12 @@ def git_refusal(command: shell.Command, command_line: str, earlier: Earlier) -> 
     return ""
 
 
+def edits_allow_list(command: shell.Command, command_line: str, writes: bool) -> str:
+    named = "style-allowed" in command_line and commit.changes_files(command, writes)
+
+    return "Only the user keeps a style finding: run style.py allow, which asks them." if named else ""
+
+
 def decide(command_line: str, directory: str) -> tuple[str, str]:
     questions: list[str] = []
     earlier = Earlier()
@@ -58,6 +64,7 @@ def decide(command_line: str, directory: str) -> tuple[str, str]:
             git_refusal(command, command_line, earlier) if command.name == "git" else "",
             leaks.problem(command, command_line, earlier.committed, branch),
             merge_reason if merge == "deny" else "",
+            edits_allow_list(command, command_line, writes),
         )
 
         if refusal := next(filter(None, refusals), ""):

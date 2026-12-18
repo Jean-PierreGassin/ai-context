@@ -52,7 +52,9 @@ class AgentsTest(ToolTest):
         self.assertEqual("deny", self.call("call_mcp_tool", ToolName="merge_pull_request")["decision"])
         self.assertEqual({}, self.call("call_mcp_tool", ToolName="list_issues"))
 
-    def amp(self, command: str, workdir: str = "", answer: str = "no", tool: str = "shell_command") -> dict:
+    def amp(
+        self, command: str, workdir: str = "", answer: str = "no", tool: str = "shell_command", path: str = ""
+    ) -> dict:
         (self.folder / "harness.ts").write_text("""
 const [plugin, tool, input, answer] = process.argv.slice(2)
 let handle
@@ -66,7 +68,7 @@ const confirm = async () => { if (answer === 'none') throw 'no ui'; return answe
 console.log(JSON.stringify(await handle({ tool, input: JSON.parse(input) }, { ui: { confirm } })))
 """)
         plugin = TOOLS.parent / "amp/plugins/ai-context.ts"
-        given = json.dumps({"command": command, "workdir": workdir or str(self.repo)})
+        given = json.dumps({"command": command, "workdir": workdir or str(self.repo), "path": path})
         arguments = ["bun", str(self.folder / "harness.ts"), str(plugin), tool, given, answer]
         done = subprocess.run(arguments, env=self.environment, capture_output=True, text=True, check=True)
 
@@ -89,6 +91,9 @@ console.log(JSON.stringify(await handle({ tool, input: JSON.parse(input) }, { ui
         self.assertIn("exact command", self.amp("git push --force", answer="none")["message"])
         self.assertEqual("reject-and-continue", self.amp("", tool="mcp__github__create_pull_request")["action"])
         self.assertEqual({"action": "allow"}, self.amp("", tool="mcp__github__list_issues"))
+        kept = f"{self.settings}/style-allowed"
+        self.assertEqual("reject-and-continue", self.amp("", tool="edit_file", path=kept)["action"])
+        self.assertEqual({"action": "allow"}, self.amp("", tool="edit_file", path=kept + "s"))
 
     def ask_amp(self, answer: str) -> dict:
         self.program(
