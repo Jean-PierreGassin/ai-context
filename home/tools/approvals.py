@@ -3,7 +3,7 @@ import re
 
 from changes import try_git
 from github import action_of, is_bot_request, value_of, writes_through_api
-from shell import UNKNOWN, Command, resolve
+from shell import Command, resolve
 
 
 def git_parts(command: Command) -> tuple[str, str, list[str]]:
@@ -40,42 +40,6 @@ def push_targets(arguments: list[str]) -> tuple[str, list[str]]:
     return remote, names
 
 
-def pushes_to_main(command: Command, switched_to: str) -> str:
-    directory, subcommand, arguments = git_parts(command)
-
-    if command.name != "git" or subcommand != "push" or "--dry-run" in arguments:
-        return ""
-
-    _, names = push_targets(arguments)
-    branch = switched_to or try_git(directory, "branch", "--show-current")
-    destinations = {name.lstrip("+").rpartition(":")[2].removeprefix("refs/heads/") for name in names}
-    destinations = {branch if name in ("HEAD", "@") else name for name in destinations if UNKNOWN not in name}
-    trunk = try_git(directory, "symbolic-ref", "--short", "refs/remotes/origin/HEAD").removeprefix("origin/")
-    pushes_every_branch = any(re.match(r"--mirror|--all|--branches", word) for word in arguments)
-    pushed = destinations or (set() if "--tags" in arguments else {branch})
-
-    if pushes_every_branch or pushed & {"main", "master", trunk or "main"}:
-        return "Never push to main or master. Push a branch and open a pull request."
-
-    return ""
-
-
-def pushed_to_shared_branch(command: Command, new_tags: list[str]) -> str:
-    directory, _, arguments = git_parts(command)
-    parts = [part for word in arguments for part in word.split(":")]
-    tags = [*try_git(directory, "tag", "--list").split(), *new_tags]
-
-    if any(re.match(r"--force|-[a-z]*f", word) or word.startswith("+") for word in arguments):
-        return "This can rewrite published history."
-
-    if any(
-        part in ("--tags", "--follow-tags", "tag", *tags) or re.match(r"refs/tags/|v?\d+\.\d+", part) for part in parts
-    ):
-        return "Pushing a tag can release."
-
-    return ""
-
-
 def posts_through_api(words: list[str]) -> bool:
     posts = re.search(
         r"/(comments|reviews|requested_reviewers|merge|merges|releases|dispatches)\b|/pulls( |$)"
@@ -97,11 +61,8 @@ def prints_env_file(command: Command) -> bool:
     return bool(re.fullmatch(printers, command.name)) and any(re.fullmatch(env_file, word) for word in files)
 
 
-def needs_yes(command: Command, new_tags: list[str]) -> str:
+def needs_yes(command: Command) -> str:
     words = command.words
-
-    if command.name == "git" and git_parts(command)[1] == "push" and "--dry-run" not in words:
-        return pushed_to_shared_branch(command, new_tags)
 
     if "publish" in words and command.name in ("npm", "pnpm", "yarn", "cargo", "uv") and "--dry-run" not in words:
         return "This publishes a release."

@@ -8,4 +8,4 @@ description: Stage, split and commit changes, and manage Git history. Use when c
 - Message: the format the repository enforces. Otherwise `KEY - What the change accomplishes` with the branch's key if it has one, a blank line, and one bullet per change without a full stop.
 - Never skip hooks. A commit runs the configured formatters, linters and style rules on the changed lines: fix what they report. `python3 ~/.agents/tools/style.py` lists the style findings of the whole branch.
 - Fix every style finding. No one waives one. When a rule looks wrong, tell the user, who changes it in ai-context.
-- Never push to main or master. Every change goes through a pull request.
+- Never push to main or master. Every change goes through a pull request. Amp-hosted skill and plugin repositories are the exception: they publish by pushing to main.
