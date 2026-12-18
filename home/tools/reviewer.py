@@ -63,8 +63,8 @@ def brief(root: str, folder: pathlib.Path, facts: list[str], last: dict, commit:
     files = [str(path) for path in sorted(folder.rglob("*")) if path.is_file() and review not in path.parents]
     known = "\n\n".join([f"Repository: {root}", *filter(None, facts), "Evidence files:\n" + "\n".join(files)])
     copy = (
-        f"Make the throwaway copy first: `git -C {root} worktree add --detach <a new temporary folder> {commit}`,"
-        f" and remove it with `git -C {root} worktree remove --force <that folder>` when you are done."
+        f"Make the throwaway copy first: `git clone --quiet {root} <a new temporary folder>`,"
+        f" then `git checkout --quiet --detach {commit}` in it. Delete that folder when you are done."
     )
 
     if last:
@@ -113,7 +113,10 @@ def read(folder: pathlib.Path, last: dict) -> dict:
     judged = load(review / "verify.json", JUDGED)
     suspects = [suspect for answer in found.values() if answer for suspect in answer["findings"]]
     needed = [f"find-{angle}" for angle, answer in found.items() if answer is None]
-    needed += ["verify"] if judged is None and (last or suspects or needed) else []
+
+    if not needed and (last or suspects):
+        newest = max([(review / f"{angle}.json").stat().st_mtime for angle in found], default=0)
+        needed += ["verify"] if judged is None or (review / "verify.json").stat().st_mtime < newest else []
 
     if needed:
         return {"missing": [f"No answer that fits for {review / name}.md: start its subagent." for name in needed]}

@@ -34,7 +34,7 @@ Then try to break the change, and record that too. Where they apply: run it twic
 `python3 ~/.agents/tools/final_check.py <evidence folder>`
 
 - For a stacked branch, add `. <the branch it stacks on>`, here and to `risk.py`, and `--base` to `prove_tests.py`.
-- It starts no agents. Once the evidence is complete it writes briefs to `<evidence folder>/review/` and lists them. You run them as fresh subagents, each given only `Read <brief> and do what it says.`, never your own view of the change. No subagent tool? Run each brief as a new non-interactive session of your agent.
+- It starts no agents. Once the evidence is complete it writes briefs to `<evidence folder>/review/` and lists them. You run them as fresh subagents, each given only `Read <brief> and do what it says.`, never your own view of the change.
 - The first round looks at everything: one subagent per `## ` angle of `review_find.md`, all at once, looks for problems. Then one more tries to reproduce each, unless they found nothing. Only a confirmed problem that matters in real use fails the change.
 - Wait for every subagent, then run the check again: it reads their answers and records the verdict for this commit. A new commit needs new briefs.
 - On a fail, fix every `important` one in one go, with the same mistake elsewhere. Change nothing else: leave a `nit` unless it is one line.

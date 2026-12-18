@@ -120,7 +120,7 @@ class CheckCase(ToolTest):
         if done.stdout.startswith("final check: review needed") and self.answers:
             self.briefs = {path.stem: path.read_text() for path in review.glob("*.md")}
 
-            for name in self.briefs:
+            for name in sorted(self.briefs):
                 kind, _, angle = name.partition("-")
                 self.write({f"{angle or kind}.json": json.dumps(self.answers[kind])}, review)
 

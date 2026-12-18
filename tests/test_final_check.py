@@ -1,4 +1,5 @@
 import json
+import os
 
 from support import CheckCase
 
@@ -22,9 +23,7 @@ class FinalCheckTest(CheckCase):
         self.expect("final check: fail")
         self.assertFalse((self.folder / "started").exists())
         self.assertEqual(["find-bugs", "find-goal", "find-rules", "verify"], sorted(self.briefs))
-        self.assertIn(
-            f"worktree add --detach <a new temporary folder> {self.git('rev-parse', 'HEAD')}", self.briefs["verify"]
-        )
+        self.assertIn(f"git checkout --quiet --detach {self.git('rev-parse', 'HEAD')}", self.briefs["verify"])
         self.assertIn(str(self.evidence / "review" / "bugs.json"), self.briefs["verify"])
         self.assertIn(
             f"Finish by writing your whole answer to {self.evidence}/review/goal.json", self.briefs["find-goal"]
@@ -40,6 +39,12 @@ class FinalCheckTest(CheckCase):
         self.write({"bugs.json": json.dumps({"findings": []}), "goal.json": "{}"}, review)
         self.expect(f"No answer that fits for {review}/find-bugs.md: start its subagent.")
         self.expect(f"No answer that fits for {review}/find-rules.md")
+
+        answers = [self.reviewer(self.finding("It prints one.")), self.answers][1]
+        self.write({"verify.json": json.dumps(answers["verify"])}, review)
+        os.utime(review / "verify.json", (0, 0))
+        self.write({f"{angle}.json": json.dumps(answers["find"]) for angle in ("bugs", "goal", "rules")}, review)
+        self.expect(f"No answer that fits for {review}/verify.md")
 
         self.change({"app.txt": "three\n"})
         self.reviewer()
