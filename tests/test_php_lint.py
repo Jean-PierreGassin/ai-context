@@ -60,6 +60,21 @@ class PhpLintTest(ToolTest):
         self.assertIn(f"(require '{self.repo}/rector.php')($config);", (self.folder / "rector.txt").read_text())
         self.assertIn(f"--config {self.folder}/cache/ai-context/php/", (self.folder / "rector-args.txt").read_text())
 
+    def test_orb_setup_adds_its_checks_once_and_skips_what_is_installed(self) -> None:
+        self.write({"commit": "lint * *.ts npx eslint $FILES\n"}, self.settings)
+        self.program("composer", f"echo composer >> {self.folder}/installed.txt")
+        self.program("sudo", f"echo sudo >> {self.folder}/installed.txt")
+        self.tool("orb")
+        self.write({".config/composer/vendor/bin/rector": ""}, self.home)
+        self.tool("orb")
+        lines = (self.settings / "commit").read_text().splitlines()
+        self.assertEqual(
+            ["lint * *.ts npx eslint $FILES", "format * *.php python3 ~/.agents/tools/php_lint.py pint $FILES"],
+            lines[:2],
+        )
+        self.assertEqual(4, len(lines))
+        self.assertEqual("composer", (self.folder / "installed.txt").read_text().strip())
+
     def test_the_project_wins_where_user_rules_conflict(self) -> None:
         self.assertEqual(
             {"preset": "laravel", "rules": {"a": True, "b": {"x": 1, "y": 2}}, "exclude": ["old"]},
