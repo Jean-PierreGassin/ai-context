@@ -18,7 +18,7 @@ To pass, the agent runs the change and saves what happened. The agent then start
 ## What you get
 
 - **Rules:** one page on scope, proof, Git and when to ask you.
-- **Skills:** twelve short guides, for work such as planning, testing, writing documentation and reviewing. An agent loads one when it needs it.
+- **Skills:** thirteen short guides, for planning, testing, writing documentation and reviewing, loaded when needed. `draft-pr` overrides an Amp workspace skill.
 - **A guard:** it refuses commands that destroy work, skip Git hooks or leak secrets. It asks before a release, a force push, a push to the main branch, a GitHub comment or review, printing a `.env` file, or a merge you have not allowed.
 - **Style checks:** your formatters, your linters and a set of house rules check the lines that each commit changes.
 - **A live view:** in a terminal with panes (Rex for now), you can watch tests and servers run.
