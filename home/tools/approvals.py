@@ -52,8 +52,9 @@ def pushes_to_main(command: Command, switched_to: str) -> str:
     destinations = {branch if name in ("HEAD", "@") else name for name in destinations if UNKNOWN not in name}
     trunk = try_git(directory, "symbolic-ref", "--short", "refs/remotes/origin/HEAD").removeprefix("origin/")
     pushes_every_branch = any(re.match(r"--mirror|--all|--branches", word) for word in arguments)
+    pushed = destinations or (set() if "--tags" in arguments else {branch})
 
-    if pushes_every_branch or (destinations or {branch}) & {"main", "master", trunk or "main"}:
+    if pushes_every_branch or pushed & {"main", "master", trunk or "main"}:
         return "Never push to main or master. Push a branch and open a pull request."
 
     return ""

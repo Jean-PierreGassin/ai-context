@@ -99,6 +99,9 @@ class GuardTest(GuardCase):
         self.git("remote", "set-url", "origin", "https://ampcode.com/git/@user_01ABC/-/skills")
         self.expect("deny", "git push origin HEAD:main")
         self.explain("Push a branch and open a pull request", "git push origin HEAD:main")
+        self.git("switch", "-q", "main")
+        self.expect("ask", "git push --tags", "git push origin --tags", "git push --force origin feature")
+        self.expect("deny", "git push", "git push --follow-tags", "git push origin")
 
     def test_a_connector_cannot_open_a_pull_request(self) -> None:
         event = '{"tool_name": "mcp__codex_apps__github__create_pull_request"}'
