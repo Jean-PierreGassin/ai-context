@@ -12,11 +12,10 @@ def add_commit_checks() -> None:
         *(f"lint * *.php {lint} {tool} $FILES" for tool in ("rector", "phpstan")),
     ]
     path = SETTINGS / "commit"
-    known = path.read_text().splitlines() if path.is_file() else []
+    text = path.read_text() if path.is_file() else ""
+    added = "".join(f"{line}\n" for line in wanted if line not in text.splitlines())
     path.parent.mkdir(parents=True, exist_ok=True)
-
-    with path.open("a") as file:
-        file.writelines(f"{line}\n" for line in wanted if line not in known)
+    path.write_text(text + ("\n" if text and not text.endswith("\n") else "") + added)
 
 
 def succeeds(command: list[str], seconds: int) -> bool:

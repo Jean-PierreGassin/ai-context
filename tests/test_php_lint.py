@@ -60,8 +60,21 @@ class PhpLintTest(ToolTest):
         self.assertIn(f"(require '{self.repo}/rector.php')($config);", (self.folder / "rector.txt").read_text())
         self.assertIn(f"--config {self.folder}/cache/ai-context/php/", (self.folder / "rector-args.txt").read_text())
 
+    def test_phpstan_checks_only_files_in_the_project_paths(self) -> None:
+        dumped = {"paths": [f"{self.repo}/app"], "excludePaths": {"analyseAndScan": [f"{self.repo}/app/Legacy"]}}
+        self.write({"phpstan.neon": "", "vendor/autoload.php": "<?php\n"})
+        script = f'[ "$1" != dump-parameters ] || {{ echo \'{json.dumps(dumped)}\'; exit; }}\necho "$@" > {self.folder}/args.txt'
+        self.write({"vendor/bin/phpstan": f"#!/bin/sh\n{script}\n"})
+        (self.repo / "vendor/bin/phpstan").chmod(0o755)
+
+        self.lint("phpstan", "tests/a.php", "app/Legacy/b.php")
+        self.assertFalse((self.folder / "args.txt").exists())
+
+        self.lint("phpstan", "tests/a.php", "app/c.php", "app/Legacy/b.php")
+        self.assertTrue((self.folder / "args.txt").read_text().strip().endswith("--no-progress app/c.php"))
+
     def test_orb_setup_adds_its_checks_once_and_skips_what_is_installed(self) -> None:
-        self.write({"commit": "lint * *.ts npx eslint $FILES\n"}, self.settings)
+        self.write({"commit": "lint * *.ts npx eslint $FILES"}, self.settings)
         self.program("composer", f"echo composer >> {self.folder}/installed.txt")
         self.program("sudo", f"echo sudo >> {self.folder}/installed.txt")
         self.tool("orb")

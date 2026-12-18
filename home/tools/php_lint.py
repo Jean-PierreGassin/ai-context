@@ -58,10 +58,34 @@ def pint(root: pathlib.Path, folder: pathlib.Path) -> list[str]:
     return ["--config", str(folder / "pint.json")]
 
 
-def rector(root: pathlib.Path, folder: pathlib.Path) -> list[str]:
+def inside(path: pathlib.Path, patterns: list[str]) -> bool:
+    return any(path.is_relative_to(pattern) or fnmatch.fnmatch(str(path), pattern) for pattern in patterns)
+
+
+def phpstan_files(root: pathlib.Path, folder: pathlib.Path, files: list[str]) -> list[str]:
+    command = [program(root, "phpstan"), "dump-parameters", "--json", *phpstan(root, folder)[1:3]]
+    dumped = subprocess.run(command, cwd=root, capture_output=True, text=True, check=False).stdout
+
+    try:
+        parameters = json.loads(dumped)
+    except json.JSONDecodeError:
+        return files
+
+    excluded = [path for paths in (parameters.get("excludePaths") or {}).values() for path in paths]
+    within = [path for path in files if inside(root / path, parameters.get("paths") or ["/"])]
+
+    return [path for path in within if not inside(root / path, excluded)]
+
+
+def rector(root: pathlib.Path, folder: pathlib.Path, files: list[str]) -> list[str]:
     calls = "".join(f"    (require {php_text(layer)})($config);\n" for layer in layers(root, "rector.php"))
+    given = ", ".join(php_text(root / path) for path in files)
+    paths = "\\Rector\\Configuration\\Parameter\\SimpleParameterProvider::provideArrayParameter('paths')"
+    within = "fn (string $path): bool => str_starts_with($file . '/', rtrim($path, '/') . '/') || fnmatch($path, $file)"
+    outside = f"fn (string $file): bool => $paths && !array_filter($paths, {within})"
+    skip = f"    $paths = {paths};\n    $config->skip(array_values(array_filter([{given}], {outside})));\n"
     signature = "static function (\\Rector\\Config\\RectorConfig $config): void"
-    (folder / "rector.php").write_text(f"<?php\n\nreturn {signature} {{\n{calls}}};\n")
+    (folder / "rector.php").write_text(f"<?php\n\nreturn {signature} {{\n{calls}{skip}}};\n")
     config = ["--config", str(folder / "rector.php")]
 
     return ["process", "--dry-run", "--no-progress-bar", *config, "--autoload-file", str(root / "vendor/autoload.php")]
@@ -108,12 +132,18 @@ def main(arguments: list[str]) -> int:
     digest_length = 16
     folder = cache / "ai-context" / "php" / hashlib.sha256(str(root).encode()).hexdigest()[:digest_length]
     folder.mkdir(parents=True, exist_ok=True)
-    kept = [path for path in files if tool != "pint" or not is_excluded(path, pint_config(root))]
+    kept = {
+        "pint": lambda: [path for path in files if not is_excluded(path, pint_config(root))],
+        "rector": lambda: files,
+        "phpstan": lambda: phpstan_files(root, folder, files),
+    }[tool]()
 
     if not kept:
         return 0
 
-    return subprocess.run([program(root, tool), *tools[tool](root, folder), *kept], cwd=root, check=False).returncode
+    options = rector(root, folder, kept) if tool == "rector" else tools[tool](root, folder)
+
+    return subprocess.run([program(root, tool), *options, *kept], cwd=root, check=False).returncode
 
 
 if __name__ == "__main__":
