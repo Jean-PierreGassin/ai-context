@@ -66,7 +66,7 @@ Any other agent gets the rules and skills only. If it doesn't read `~/.agents`, 
 
 ## Know the limits
 
-- The guard sees only commands that go through an agent. It is not a sandbox, and a script or a redirect can still read a `.env` file.
+- The guard sees only commands that go through an agent. It is not a sandbox, and a script can still do what the guard would refuse.
 - The rules are opinionated. They come from one developer's way of working, with small pull requests on GitHub.
 
 ## Contributing
