@@ -36,16 +36,20 @@ def parse(lines: list[str]) -> tuple[list[dict], list[dict]]:
     return categories, triggers
 
 
-def category_level(categories: list[dict], change: Change) -> tuple[str, str]:
+def file_level(categories: list[dict], repository: str, file: str) -> tuple[str, str]:
     for category in categories:
         paths = (category["paths"] or "*").split()
 
-        is_this_repository = fnmatch.fnmatch(change.repository, category["repository"].lower())
-
-        if is_this_repository and all(matches_any([file], paths) for file in change.files or [""]):
+        if fnmatch.fnmatch(repository, category["repository"].lower()) and matches_any([file], paths):
             return category["level"], category["name"]
 
     return "L2", "no category matches"
+
+
+def category_level(categories: list[dict], change: Change) -> tuple[str, str]:
+    found = {file_level(categories, change.repository, file) for file in change.files or [""]}
+
+    return max(level for level, _ in found), ", ".join(sorted({name for _, name in found}))
 
 
 def fired(trigger: dict, change: Change) -> bool:

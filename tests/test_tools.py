@@ -11,6 +11,7 @@ from support import TOOLS, ToolTest
 class RiskTest(ToolTest):
     def test_first_category_and_highest_trigger(self) -> None:
         rules = [
+            "category careful L3 owner/* AGENTS.md",
             "category docs L0 owner/* *.txt",
             "category all L1 owner/*",
             "trigger limits L3 path limits.toml -- tell the owner",
@@ -22,6 +23,7 @@ class RiskTest(ToolTest):
             ({"app.txt": "two\n"}, "L0: "),
             ({"run.rs": "safe\n"}, "L1: "),
             ({"app.txt": "two\n", "run.rs": "safe\n"}, "L1: "),
+            ({"AGENTS.md": "two\n", "app.txt": "two\n"}, "L3: "),
             ({"run.rs": "unsafe {\n"}, "L2: "),
             ({"limits.toml": "\n"}, "L3: "),
         ):
