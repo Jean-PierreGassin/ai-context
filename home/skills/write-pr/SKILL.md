@@ -13,7 +13,7 @@ description: Draft, open and edit pull requests. Use when writing a title or bod
 
 - The repository's enforced template and conventions win. Recent history alone is not a convention.
 - Title: ticket key first when there is one, then what now happens, in plain words. No emoji or `fix:` prefix.
-- Body: lead with what it does, in this shape: "This pull request adds X, because Y. It helps with Z. Later we plan to ...". Keep only the parts that apply. Then a before and after table, for several cases or any visible change, with its pictures. No headings or change type.
+- Body: lead with what it does, in this shape: "This pull request adds X, because Y. It helps with Z. Later we plan to ...". Keep only the parts that apply. Then a before and after table, for several cases or any visible change, with its pictures. No headings, no change type, nothing else besides the table and its pictures.
 - The table shows what a person sees or runs, one row per case, the known gaps included.
 - Leave out what CI already shows: test runs, lint results, "tests pass", suite counts. Add a line on what you tried by hand only when CI cannot show it.
 - Name code only where the reader runs or types it. Describe what it does, not where it lives.
@@ -23,7 +23,7 @@ description: Draft, open and edit pull requests. Use when writing a title or bod
 
 ## Pictures
 
-A change people can see gets a before and after table, even for one case: screenshots, or a short recording for motion. One with nothing visible gets none.
+A change people can see gets a before and after table, even for one case: screenshots, or a short recording for motion. One with nothing visible gets no pictures.
 
 1. Capture before and after in the orb, from the same page at the same viewport size and crop.
 2. Use only test or seeded data: never real customer names, emails or other personal data. Blur anything that slips in.
