@@ -32,7 +32,7 @@ def comments(file: SourceFile) -> Iterator[Hit]:
             r"(?:<!--|//|/\*+|#|--)\s*(?:eslint|@ts-|prettier-ignore|istanbul|@vite-ignore|shellcheck|yaml-language-server"
             r"|noqa|type:|pragma|fmt:|go:|\+build|Output:|nolint|NOLINT|clang-format|swift-tools-version|swiftlint|ktlint"
             r"|rubocop|frozen_string_literal|stylelint|@phpstan|@psalm|phpcs|@codeCoverageIgnore|@formatter|/ <reference|@amp-agent-mode"
-            r"|Unordered output:)",
+            r"|Unordered output:|tflint-ignore|checkov:|tfsec:|trivy:)",
             comment,
         )
         numbers = prose_lines(first, comment) if is_docblock else [first]
