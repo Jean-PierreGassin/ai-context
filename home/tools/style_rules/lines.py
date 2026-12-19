@@ -94,8 +94,8 @@ def screaming_constants(file: SourceFile) -> Iterator[Hit]:
 
 def is_outside_contract(file: SourceFile, offset: int) -> bool:
     outer = [block for block in file.blocks if block.opening < offset < block.closing]
-    attributes = [re.split(r"[;}]", file.lexed.text[: block.start])[-1] for block in outer]
-    derives = r"#\[derive\([^\]]*\b(?:Parser|Args|Subcommand|Serialize|Deserialize)\b"
+    attributes = [re.split(r"[;}]", file.lexed.code[: block.start])[-1] for block in outer]
+    derives = r"#\[(?:cfg_attr\([^\]]*)?derive\([^\]]*\b(?:Parser|Args|Subcommand|Serialize|Deserialize)\b"
 
     return file.path.endswith(".rs") and any(re.search(derives, text) for text in attributes)
 
@@ -104,9 +104,11 @@ def boolean_names(file: SourceFile) -> Iterator[Hit]:
     if not file.path.endswith((".rs", ".py", ".swift", *SCRIPT_FILES)):
         return
 
-    for found in re.finditer(r"(?<![\w$.])(\w+)\??\s*:\s*(?:bool|boolean|Bool)\b(?!\s*[<\[])", file.logic):
+    for found in re.finditer(
+        r"(?<![\w$.\[])(\w+)\??\s*:\s*(?:bool|boolean|Bool)\b(?=\s*(?:[,;)={}]|$))", file.logic, re.MULTILINE
+    ):
         number = file.line_at(found.start())
-        is_question = re.match(r"_?(?:is|has|can|should|was|will)(?:[A-Z0-9_]|$)", found[1])
+        is_question = re.match(r"_?(?:is|has|can|should|was|will|IS|HAS|CAN|SHOULD|WAS|WILL)(?:[A-Z0-9_]|$)", found[1])
 
         if number in file.added and not is_question and not is_outside_contract(file, found.start()):
             yield number, "boolean name without is/has/can/should/was/will (name the yes-or-no question)"
