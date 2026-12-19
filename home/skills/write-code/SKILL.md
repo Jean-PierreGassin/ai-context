@@ -24,6 +24,7 @@ For a bug, reproduce it and trace the cause first. Fix that, not the place where
 - Group a step's short assignments, put blank lines between steps, and never pad to align.
 - Use domain words. Name collections by meaning (`acceptedInvoices`) and put units in names (`timeoutSeconds`).
 - Reuse existing constants, enums, columns, tables, settings, environment variables, database users, migrations and files. Add one only when none can serve, and say what you checked.
+- Write a migration like the repository's recent ones. On a large table, check its size in production first and say how the change locks it.
 - Over 50 lines, 4 parameters or 5 constructor dependencies: look for a seam.
 - User-facing copy matches the copy near it.
 - Vue: `computed` for derived state, `watch` only for outside effects, `ref` over `reactive`.
