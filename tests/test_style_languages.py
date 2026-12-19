@@ -1,6 +1,6 @@
 from test_style import StyleCase
 
-GO_STEP = "\tif {} {{\n\t\treturn {}\n\t}}\n"
+GO_STEP = "\n\tif {} {{\n\t\treturn {}\n\t}}\n"
 
 
 class LanguagesTest(StyleCase):
