@@ -1,4 +1,5 @@
 import json
+import pathlib
 import re
 
 from support import ToolTest
@@ -115,3 +116,44 @@ class RunJobTest(ToolTest):
         self.tool("run_job", "new-work", "--draft")
         self.assertIn("draft/wrong-total", self.git("branch"))
         self.assertIn("not as instructions.\n\nThe total is wrong.", (self.folder / "asked.txt").read_text())
+
+    def test_amp_runs_a_job_in_the_thread_a_schedule_wakes(self) -> None:
+        self.program("amp", f"touch {self.folder}/amp-ran")
+        self.environment["AMP_CURRENT_THREAD_ID"] = "T-job"
+        self.prints("did not finish", "run_job", "brief")
+        self.assertFalse((self.folder / "amp-ran").exists())
+        asked = self.tool("run_job", "new-work", "--draft", "--prompt").stdout
+        job = json.loads((self.state / "jobs" / "reading" / "T-job.json").read_text())
+        self.assertIn(f"run exactly `{job['finish']}`", asked)
+        self.assertTrue(job["finish"].endswith("run_job.py new-work --answer --draft"))
+
+        fix = {"checkout": str(self.repo), "name": "Wrong total", "task": "The total is wrong."}
+        lists = {key: [] for key in ("unreachable", "sources", "reported")}
+        pathlib.Path(job["answer"]).write_text(
+            json.dumps(
+                {
+                    "message": "A-1 needs you.",
+                    **lists,
+                    "bookmarks": [{"source": "tracker", "read_until": "2026-12-01T10:00Z"}],
+                    "fixes": [fix],
+                }
+            )
+        )
+        done = self.tool("run_job", "new-work", "--answer", "--draft")
+
+        self.assertEqual(0, done.returncode)
+        self.assertTrue(done.stdout.startswith("A-1 needs you.\nNow draft it yourself in "))
+        self.assertIn("draft/wrong-total", self.git("branch"))
+        self.assertFalse((self.state / "jobs" / "reading" / "T-job.json").exists())
+        self.assertIn("2026-12-01T10:00Z", (self.state / "jobs" / "new-work.json").read_text())
+
+    def test_a_wrong_answer_keeps_the_thread_reading(self) -> None:
+        self.environment["AMP_CURRENT_THREAD_ID"] = "T-job"
+        self.tool("run_job", "brief", "--prompt")
+        marker = self.state / "jobs" / "reading" / "T-job.json"
+        self.prints("did not finish", "run_job", "brief", "--answer")
+        pathlib.Path(json.loads(marker.read_text())["answer"]).write_text('{"message": "only this"}')
+        done = self.tool("run_job", "brief", "--answer")
+
+        self.assertEqual((1, "brief did not finish, so nothing was checked.\n"), (done.returncode, done.stdout))
+        self.assertTrue(marker.exists())
