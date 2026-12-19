@@ -99,14 +99,19 @@ def edited(path: str) -> str:
     if not file or file.startswith("..") or try_git(root, "check-ignore", file):
         return ""
 
+    half_staged = all(try_git(root, "diff", "--name-only", *how, "--", file) for how in ([], ["--cached"]))
+    formatting = [] if half_staged else [file]
+    before = pathlib.Path(path).read_bytes()
+    found = [run(command, root, paths) for command, paths in configured("format", root, formatting)]
+
+    if pathlib.Path(path).read_bytes() != before:
+        found.append(f"{file} was formatted, so read it again before the next edit")
+
     if try_git(root, "ls-files", "--", file):
         lines = added_lines(root, last_commit(root)).get(file, {})
     else:
         lines = dict(enumerate(pathlib.Path(path).read_text(errors="replace").splitlines(), 1))
 
-    found = [
-        run(command, root, paths) for phase in ("format", "lint") for command, paths in configured(phase, root, [file])
-    ]
     found += style.open_findings(root, {file: lines})
 
     return "\n".join(filter(None, found))
