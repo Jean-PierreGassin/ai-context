@@ -13,6 +13,8 @@ def add_commit_checks() -> None:
         f"format * *.php {lint} pint $FILES",
         *(f"lint * *.php {lint} {tool} $FILES" for tool in ("rector", "phpstan")),
         "lint * *.py python3 ~/.agents/tools/lint.py ruff $FILES",
+        "format * *.go python3 ~/.agents/tools/go_lint.py gofmt $FILES",
+        "lint * *.go python3 ~/.agents/tools/go_lint.py lint $FILES",
     ]
     path = SETTINGS / "commit"
     text = path.read_text() if path.is_file() else ""
@@ -101,6 +103,10 @@ def install_lint_tools() -> None:
 
     if shutil.which("uv") and not shutil.which("ruff"):
         succeeds(["uv", "tool", "install", "-q", "ruff"], install_seconds)
+
+    if shutil.which("go") and not shutil.which("golangci-lint"):
+        golangci = ["go", "install", "github.com/golangci/golangci-lint/v2/cmd/golangci-lint@latest"]
+        succeeds(["env", f"GOBIN={pathlib.Path.home() / '.local/bin'}", *golangci], install_seconds)
 
 
 if __name__ == "__main__":
