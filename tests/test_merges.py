@@ -24,10 +24,12 @@ class MergeTest(GuardCase):
         self.explain("no passing final check", "gh pr ready 3")
         self.passed("L3")
         self.explain("It is L3", "gh pr merge 3 --squash")
+        self.expect("ask", "gh pr merge 3 --squash")
         self.passed("L2")
         self.explain("It is L2", "gh pr ready 3")
         self.passed("L1")
         self.explain("not in merge-allowed", "gh pr merge 3 --squash")
+        self.expect("ask", "gh pr merge 3 --squash")
         self.write({"merge-allowed": "Owner/Thing\n"}, self.settings)
         self.expect("pass", "gh pr merge 3 --squash", "gh pr ready 3", "gh pr merge 3 >/dev/null")
         self.view()
@@ -38,6 +40,7 @@ class MergeTest(GuardCase):
         for mark in ("-", "*", "+", "1.", "2)", "> -"):
             self.view("SUCCESS", body=f"{mark} [ ] Run it")
             self.explain("open checkboxes", "gh pr merge 3 --squash")
+            self.expect("deny", "gh pr merge 3 --squash")
 
         self.explain("open checkboxes", "gh pr ready 3")
         self.view("FAILURE")
@@ -68,6 +71,7 @@ class MergeTest(GuardCase):
         self.explain("no passing final check", "glab mr merge 3")
         self.passed("L2")
         self.explain("It is L2", "glab mr merge 3")
+        self.expect("ask", "glab mr merge 3")
         self.passed("L0")
         self.expect("pass", "glab mr merge 3")
         glab("failed")

@@ -66,8 +66,7 @@ const helpers = {
   filePathFromURI: (uri) => uri,
   isPluginUINotAvailableError: (error) => error === 'no ui',
 }
-;(await import(plugin)).default({ on: (_, h) => (handle ??= h), system: { workspaceRoot: null }, helpers,
-  createAgent: (definition) => ({ definition }), registerAgentMode: () => {} })
+;(await import(plugin)).default({ on: (_, h) => (handle ??= h), system: { workspaceRoot: null }, helpers })
 const confirm = async () => { if (answer === 'none') throw 'no ui'; return answer === 'yes' }
 console.log(JSON.stringify(await handle({ tool, input: JSON.parse(input) }, { ui: { confirm } })))
 """)
@@ -96,64 +95,57 @@ console.log(JSON.stringify(await handle({ tool, input: JSON.parse(input) }, { ui
         self.assertEqual("reject-and-continue", self.amp("", tool="mcp__github__create_pull_request")["action"])
         self.assertEqual({"action": "allow"}, self.amp("", tool="mcp__github__list_issues"))
 
-    def ask_amp(self, answer: str) -> dict:
-        self.program(
-            "amp",
-            f'cat > {self.folder}/asked.txt; echo "$AI_CONTEXT_WAY" > {self.folder}/way.txt\n'
-            f"printf '%s' '{answer}' > \"$AI_CONTEXT_ANSWER\"",
-        )
-        script = "import headless, json; s = headless.strict_object({'n': {'type': 'integer'}});"
-        script += "print(json.dumps(headless.ask('.', 'Count.', s, headless.Way(('a.png',), is_cheap=True))))"
-        done = subprocess.run(
-            ["python3", "-c", script], cwd=TOOLS, env=self.environment, capture_output=True, text=True, check=True
-        )
-
-        return json.loads(done.stdout)
-
-    def test_amp_answers_when_it_is_the_only_agent(self) -> None:
-        self.assertEqual({"n": 2}, self.ask_amp('{"n": 2}'))
-        self.assertEqual("cheap read", (self.folder / "way.txt").read_text().strip())
-        self.assertIn("Picture: a.png", (self.folder / "asked.txt").read_text())
-
-        for wrong in ('{"n": "2"}', '{"n": 2, "m": 1}', "{}", "not json"):
-            with self.subTest(wrong):
-                self.assertEqual({}, self.ask_amp(wrong))
-
     @unittest.skipUnless(shutil.which("bun"), "needs bun")
-    def test_amp_reviewer_only_reads(self) -> None:
+    def test_a_job_thread_only_reads_until_it_hands_in(self) -> None:
+        self.environment["PATH"] += f":{pathlib.Path(shutil.which('bun')).parent}"
         (self.home / ".agents").mkdir()
         (self.home / ".agents/tools").symlink_to(TOOLS)
-        schema, answer = self.folder / "schema.json", self.folder / "answer.json"
-        schema.write_text(json.dumps({"type": "object", "properties": {"n": {"type": "integer"}}}))
-        (self.folder / "reviewer.ts").write_text("""
-const handlers = {}, tools = {}
-const amp = { on: (n, h) => (handlers[n] = h), registerTool: (t) => (tools[t.name] = t),
-  createAgent: (config) => ({ definition: config }), registerAgentMode: () => {} }
-;(await import(process.argv[2])).default(amp)
-const calls = JSON.parse(process.argv[3])
-const results = await Promise.all(calls.map((call) => handlers['tool.call'](call)))
-await tools.submit_answer.execute({ n: 3 })
-console.log(JSON.stringify(results.map((result) => result.action)))
+        finish, answer = "python3 run_job.py brief --answer", str(self.folder / "answer.json")
+        (self.state / "jobs/reading").mkdir(parents=True)
+        (self.state / "jobs/reading/T-job.json").write_text(json.dumps({"answer": answer, "finish": finish}))
+        (self.folder / "lock.ts").write_text("""
+const handlers = [], [plugin, calls] = process.argv.slice(2)
+const helpers = { shellCommandFromToolCall: (e) => (e.tool === 'shell_command' ? { command: e.input.command } : null) }
+;(await import(plugin)).default({ on: (name, handler) => name === 'tool.call' && handlers.push(handler), system: { workspaceRoot: null }, helpers })
+if (handlers.length !== 1) throw new Error('Amp lets a call through when any one handler allows it')
+const decide = async (call) => ((await handlers[0](call, {})).action === 'allow' ? 'allowed' : 'refused')
+console.log(JSON.stringify(await Promise.all(JSON.parse(calls).map(decide))))
 """)
-        calls = [
-            {"tool": "shell_command", "input": {"command": "git log -1", "workdir": str(self.repo)}},
-            {"tool": "shell_command", "input": {"command": "echo hi > app.txt", "workdir": str(self.repo)}},
-            {"tool": "Read", "input": {"path": str(self.repo / ".env")}},
-            {"tool": "submit_answer", "input": {"n": 3}},
+        calls = {
+            ("T-job", "shell_command", "git log -1"): "allowed",
+            ("T-job", "shell_command", "echo hi > app.txt"): "refused",
+            ("T-job", "create_file", str(self.repo / "app.txt")): "refused",
+            ("T-job", "edit_file", answer): "refused",
+            ("T-job", "create_file", answer): "allowed",
+            ("T-job", "shell_command", finish): "allowed",
+            ("T-job", "shell_command", f"{finish} --draft"): "refused",
+            ("T-job", "shell_command", "python3 ~/.agents/tools/run_job.py new-work --prompt --draft"): "allowed",
+            ("T-job", "shell_command", "python3 x;touch${IFS}app.txt;run_job.py brief --prompt"): "refused",
+            (
+                "T-job",
+                "shell_command",
+                f"python3 {self.home}/.agents/tools/run_job.py brief --budget 1 --prompt",
+            ): "allowed",
+            ("T-job", "shell_command", "python3 run_job.py brief --prompt"): "refused",
+            ("T-job", "Task", ""): "allowed",
+            ("T-job", "Read", str(self.repo / ".env")): "refused",
+            ("T-job", "shell_command", "git commit --no-verify -m x"): "refused",
+            ("T-other", "shell_command", "git commit --no-verify -m x"): "refused",
+            ("T-other", "shell_command", "echo hi > app.txt"): "allowed",
+        }
+        events = [
+            {
+                "thread": {"id": thread},
+                "tool": tool,
+                "input": {"command": value, "path": value, "workdir": str(self.repo)},
+            }
+            for thread, tool, value in calls
         ]
         plugin = TOOLS.parent / "amp/plugins/ai-context/index.ts"
-        given = {"AI_CONTEXT_ANSWER": str(answer), "AI_CONTEXT_SCHEMA": str(schema), "AI_CONTEXT_WAY": "read"}
-        done = subprocess.run(
-            [shutil.which("bun"), str(self.folder / "reviewer.ts"), str(plugin), json.dumps(calls)],
-            env=self.environment | given,
-            capture_output=True,
-            text=True,
-            check=True,
-        )
+        arguments = ["bun", str(self.folder / "lock.ts"), str(plugin), json.dumps(events)]
+        done = subprocess.run(arguments, env=self.environment, capture_output=True, text=True, check=True)
 
-        allowed, refused = "allow", "reject-and-continue"
-        self.assertEqual([allowed, refused, refused, allowed], json.loads(done.stdout))
-        self.assertEqual({"n": 3}, json.loads(answer.read_text()))
+        self.assertEqual(list(calls.values()), json.loads(done.stdout))
 
     def test_work_stops_at_the_first_agent_that_succeeds(self) -> None:
         self.program("codex", f"cat > /dev/null; touch {self.folder}/codex-ran; echo second")

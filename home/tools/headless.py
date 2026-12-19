@@ -87,28 +87,8 @@ def fits(value: object, schema: dict) -> bool:
     return not isinstance(value, list) or all(fits(item, schema["items"]) for item in value)
 
 
-def ask_amp(folder: str, text: str, schema: dict, way: Way) -> str:
-    seconds_per_dollar = 120
-
-    with tempfile.TemporaryDirectory() as scratch:
-        shape, answer = pathlib.Path(scratch, "schema.json"), pathlib.Path(scratch, "answer.json")
-        shape.write_text(json.dumps(schema))
-        kind = " ".join(name for name, wanted in (("cheap", way.is_cheap), ("read", not way.runs_code)) if wanted)
-        given = {"AI_CONTEXT_ANSWER": str(answer), "AI_CONTEXT_SCHEMA": str(shape), "AI_CONTEXT_WAY": kind}
-        pictures = "".join(f"\nPicture: {picture}" for picture in way.pictures)
-        command = ["amp", "-m", "ai-context", "--plugin-ready-timeout", "30"]
-        command += ["--label", "ai-context", "-x"]
-        run(command, folder, f"Work in {folder}.{pictures}\n\n{text}", given, way.budget * seconds_per_dollar)
-        try:
-            found = json.loads(answer.read_text())
-        except (OSError, ValueError):
-            return ""
-
-        return json.dumps(found) if fits(found, schema) else ""
-
-
 def ask(folder: str, text: str, schema: dict, way: Way | None = None) -> dict:
-    asking = {"claude": ask_claude, "codex": ask_codex, "amp": ask_amp}
+    asking = {"claude": ask_claude, "codex": ask_codex}
     answers = (
         ask_agent(folder, text, schema, way or Way()) for name, ask_agent in asking.items() if shutil.which(name)
     )
@@ -122,6 +102,6 @@ def work(folder: str, text: str, budget: float) -> str:
     codex = ["codex", "exec", "--sandbox", "workspace-write", "--add-dir", git_folder]
     codex += ["-c", "sandbox_workspace_write.network_access=true", "-"]
 
-    results = (run(command, folder, text) for command in (claude, codex, ["amp", "-x"]) if shutil.which(command[0]))
+    results = (run(command, folder, text) for command in (claude, codex) if shutil.which(command[0]))
 
     return next((output for output in results if output is not None), "")
