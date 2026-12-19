@@ -1,6 +1,8 @@
 import fnmatch
+import pathlib
 import re
 import sys
+import tomllib
 from dataclasses import dataclass
 
 import records
@@ -40,7 +42,7 @@ def category_level(categories: list[dict], change: Change) -> tuple[str, str]:
 
         is_this_repository = fnmatch.fnmatch(change.repository, category["repository"].lower())
 
-        if is_this_repository and matches_any(change.files or [""], paths):
+        if is_this_repository and all(matches_any([file], paths) for file in change.files or [""]):
             return category["level"], category["name"]
 
     return "L2", "no category matches"
@@ -73,13 +75,17 @@ def change_of(repo: str, base: str) -> Change:
     return Change(repository(repo), changed_files(repo, base), lines)
 
 
+def rules() -> list[str]:
+    return [*setting("risk"), *tomllib.loads(pathlib.Path(__file__).with_name("risk.toml").read_text())["rules"]]
+
+
 def level_of(repo: str, base: str) -> str:
-    return assess(setting("risk"), change_of(repo, base))[0]
+    return assess(rules(), change_of(repo, base))[0]
 
 
 def main(arguments: list[str]) -> None:
     repo, *base = arguments or ["."]
-    _, report = assess(setting("risk"), change_of(repo, merge_base(repo, *base[:1])))
+    _, report = assess(rules(), change_of(repo, merge_base(repo, *base[:1])))
     commit = try_git(repo, "rev-parse", "HEAD")
     print("\n".join(report))
     print(f"final check {'passed' if records.passed_level(commit) else 'missing'} on {commit[:12]}")

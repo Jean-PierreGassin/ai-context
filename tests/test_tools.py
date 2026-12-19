@@ -1,8 +1,11 @@
 import json
 import subprocess
 import sys
+import tomllib
+from unittest import mock
 
-from support import ToolTest
+import risk
+from support import TOOLS, ToolTest
 
 
 class RiskTest(ToolTest):
@@ -18,6 +21,7 @@ class RiskTest(ToolTest):
         for files, wanted in (
             ({"app.txt": "two\n"}, "L0: "),
             ({"run.rs": "safe\n"}, "L1: "),
+            ({"app.txt": "two\n", "run.rs": "safe\n"}, "L1: "),
             ({"run.rs": "unsafe {\n"}, "L2: "),
             ({"limits.toml": "\n"}, "L3: "),
         ):
@@ -27,6 +31,14 @@ class RiskTest(ToolTest):
                 self.assertTrue(self.tool("risk").stdout.startswith(wanted))
 
         self.prints("follow-up: tell the owner", "risk")
+
+    def test_shipped_rules_follow_the_machine_and_name_no_repository(self) -> None:
+        shipped = tomllib.loads((TOOLS / "risk.toml").read_text())["rules"]
+
+        with mock.patch.object(risk, "setting", return_value=["category mine L0 owner/*"]):
+            self.assertEqual(risk.rules(), ["category mine L0 owner/*", *shipped])
+
+        self.assertEqual([rule for rule in shipped if rule.split()[0] == "category" and rule.split()[3] != "*"], [])
 
     def test_without_settings_the_user_reads_the_diff(self) -> None:
         self.commit({"app.txt": "two\n"})
