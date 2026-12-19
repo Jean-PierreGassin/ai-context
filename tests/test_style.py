@@ -49,6 +49,7 @@ class RulesTest(StyleCase):
             ("a.sh", "set -euo pipefail\ncat <<EOF\n# A\nEOF\necho '# no'\n", None),
             ("a.rs", "/// A.\nfn parse<'a>(text: &'a str) {}\n", "1 comment"),
             ("a.go", "//go:build linux\n\npackage main\n", None),
+            ("a.ts", '// @amp-agent-mode {"key":"a","label":"a"}\nconst a = 1;\n', None),
             ("a.go", "// DO NOT EDIT.\npackage main // x\n", None),
             ("a.yml", "a: 1 # b\n", "1 comment"),
             ("a.css", "/* red */\n", "1 comment"),
