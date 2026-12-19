@@ -19,21 +19,28 @@ def place(directory: str, path: str) -> pathlib.Path:
 
 
 def made_repository(command: Command) -> str:
-    directory, subcommand, arguments = git_parts(command)
+    directory, subcommand, arguments = git_parts(command) if command.name == "git" else (command.directory, "", [])
+
+    if command.name == "gh":
+        words = [*itertools.takewhile(lambda word: word != "--", command.words[1:])]
+        subcommand, arguments = " ".join(words[:2]), words[2:]
+
     takes_value = re.findall(
         r"\S+",
         "-o --origin -b --branch -u --upload-pack --reference --reference-if-able -c --config --depth --shallow-since"
         " --shallow-exclude --separate-git-dir --template -j --jobs --filter --server-option --bundle-uri --ref-format"
-        " --initial-branch --object-format",
+        " --initial-branch --object-format -B --reason --upstream-remote-name",
     )
     pairs = itertools.pairwise(["", *arguments])
     plain = [word for before, word in pairs if word[:1] != "-" and before not in takes_value]
     bare = ".git" if {"--bare", "--mirror"} & set(arguments) else ""
 
-    if subcommand == "clone" and plain:
+    if subcommand in ("clone", "repo clone") and plain:
         name = plain[1] if len(plain) > 1 else re.split("[/:]", re.sub(r"(\.git)?/*$", "", plain[0]))[-1] + bare
     elif subcommand == "init":
         name = plain[0] if plain else "."
+    elif subcommand == "worktree" and plain[:1] == ["add"] and len(plain) > 1:
+        name = plain[1]
     else:
         return ""
 
