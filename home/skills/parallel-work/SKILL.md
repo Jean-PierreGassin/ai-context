@@ -14,6 +14,7 @@ description: Create, use and remove Git worktrees, and hand work to other agents
 - Pick the model and effort for each job: the cheapest model at low effort for searching and listing, a middle one for reading and summarising, your own only for judgement. Every helper spends the user's usage.
 - Do it yourself when it takes a few steps, when the next step depends on the last, or when explaining it costs more than doing it.
 - Keep writing in one agent, unless the parts share no files or decisions and each has its own check.
+- Archive each helper's thread or subagent once its work is over, whether it read or wrote. Before you report, stop any still running that the task no longer needs.
 
 ## Handing work over
 
