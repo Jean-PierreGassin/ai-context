@@ -24,8 +24,10 @@ class RiskTest(ToolTest):
             ({"run.rs": "safe\n"}, "L1 (you check the result): "),
             ({"app.txt": "two\n", "run.rs": "safe\n"}, "L1 (you check the result): "),
             ({"AGENTS.md": "two\n", "app.txt": "two\n"}, "L3 (you decide): "),
-            ({"run.rs": "unsafe {\n"}, "L2 (you read the diff): "),
-            ({"run.rs": "unsafe {\n"}, "L2 (you read the diff): a changed line set off the `unsafe` rule (L2)"),
+            (
+                {"run.rs": "unsafe {\n"},
+                "L2 (you read the diff): a changed line in run.rs set off the `unsafe` rule (L2)",
+            ),
             ({"app.txt": "two\n", "run.rs": "safe\n"}, "L1 (you check the result): the `all` rule (L1) covers run.rs"),
             ({"limits.toml": "\n"}, "L3 (you decide): limits.toml set off the `limits` rule (L3)"),
         ):

@@ -13,7 +13,7 @@ from changes import added_lines, changed_files, matches_any, merge_base, reposit
 class Change:
     repository: str
     files: list[str]
-    lines: list[str]
+    lines: dict[str, list[str]]
 
 
 def parse(lines: list[str]) -> tuple[list[dict], list[dict]]:
@@ -53,7 +53,7 @@ def named(files: list[str]) -> str:
     return f"{shown} and {len(files) - most} more" if len(files) > most else shown
 
 
-def category_reasons(categories: list[dict], change: Change) -> list[tuple[str, str]]:
+def category_reasons(categories: list[dict], change: Change, triggered: set[str]) -> list[tuple[str, str]]:
     groups: dict[tuple[str, str], list[str]] = {}
 
     for file in change.files:
@@ -63,7 +63,9 @@ def category_reasons(categories: list[dict], change: Change) -> list[tuple[str, 
         (level, f"no risk rule covers {named(files)}, so it defaults to L2")
         if name == "no category matches"
         else (level, f"the `{name}` rule ({level}) covers {named(files)}")
-        for (level, name), files in (groups or {file_level(categories, change.repository, ""): []}).items()
+        for (level, name), all_files in (groups or {file_level(categories, change.repository, ""): []}).items()
+        if (files := [file for file in all_files if name != "no category matches" or file not in triggered])
+        or not all_files
     ]
 
 
@@ -74,14 +76,23 @@ def trigger_reason(trigger: dict, change: Change) -> str:
         files = [file for file in change.files if matches_any([file], [trigger["pattern"]])]
         return f"{named(files)} {rule}" if files else ""
 
-    return f"a changed line {rule}" if any(re.search(trigger["pattern"], line) for line in change.lines) else ""
+    files = [file for file, lines in change.lines.items() if any(re.search(trigger["pattern"], line) for line in lines)]
+
+    return f"a changed line in {named(files)} {rule}" if files else ""
 
 
 def assess(settings: list[str], change: Change) -> tuple[str, list[str]]:
     meanings = ("summary only", "you check the result", "you read the diff", "you decide")
     categories, triggers = parse(settings)
     hits = [(trigger, reason) for trigger in triggers if (reason := trigger_reason(trigger, change))]
-    found = [*category_reasons(categories, change), *((hit["level"], reason) for hit, reason in hits)]
+    triggered = {
+        file
+        for trigger, _ in hits
+        if trigger["kind"] == "path" and trigger["level"] >= "L2"
+        for file in change.files
+        if matches_any([file], [trigger["pattern"]])
+    }
+    found = [*category_reasons(categories, change, triggered), *((hit["level"], reason) for hit, reason in hits)]
     level = max(level for level, _ in found)
     because = "; ".join(reason for at, reason in found if at == level)
     follow_ups = [f"follow-up: {hit['follow_up']}" for hit, _ in hits if hit["follow_up"]]
@@ -92,7 +103,7 @@ def assess(settings: list[str], change: Change) -> tuple[str, list[str]]:
 def change_of(repo: str, base: str) -> Change:
     added = {**added_lines(repo, base), **untracked_lines(repo)}
 
-    lines = [line for file_lines in added.values() for line in file_lines.values()]
+    lines = {file: list(file_lines.values()) for file, file_lines in added.items()}
 
     return Change(repository(repo), changed_files(repo, base), lines)
 
