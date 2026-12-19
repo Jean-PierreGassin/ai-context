@@ -16,7 +16,8 @@ class MergeTest(GuardCase):
         self.program("gh", f"case \"$*\" in 'pr view 3 '*) echo '{answer}';; esac")
 
     def passed(self, level: str) -> None:
-        record = json.dumps({"commit": self.head, "verdict": "pass", "level": level})
+        reason = f"no risk rule covers app.txt, so it defaults to {level}"
+        record = json.dumps({"commit": self.head, "verdict": "pass", "level": level, "reason": reason})
         self.write({"final-check/head.json": record}, self.state)
 
     def test_a_merge_needs_green_checks_and_a_final_check(self) -> None:
@@ -26,7 +27,7 @@ class MergeTest(GuardCase):
         self.explain("It is L3", "gh pr merge 3 --squash")
         self.expect("ask", "gh pr merge 3 --squash")
         self.passed("L2")
-        self.explain("It is L2", "gh pr ready 3")
+        self.explain("It is L2 because no risk rule covers app.txt, so it defaults to L2", "gh pr ready 3")
         self.passed("L1")
         self.explain("not in merge-allowed", "gh pr merge 3 --squash")
         self.expect("ask", "gh pr merge 3 --squash")

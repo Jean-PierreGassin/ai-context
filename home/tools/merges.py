@@ -94,7 +94,8 @@ def refusal(request: dict | None, directory: str, is_allowed: bool) -> tuple[str
 
     files = try_git(directory, "ls-tree", "-r", "--full-tree", request["headRefOid"])
     has_ci = not files or re.search(r"\.(github/workflows|circleci|gitlab-ci\.yml)", files)
-    level = records.passed_level(request["headRefOid"])
+    proof = records.passed(request["headRefOid"])
+    level, why = proof.get("level"), proof.get("reason", "the record gives no reason")
     open_box = re.search(r"^[\s>]*(?:[-*+]|\d+[.)])\s+\[ \]", request["body"] or "", re.MULTILINE)
     reasons = [
         (request["states"] - {"SUCCESS", "NEUTRAL", "SKIPPED"}, "Its checks are not green yet."),
@@ -107,7 +108,7 @@ def refusal(request: dict | None, directory: str, is_allowed: bool) -> tuple[str
         (not level, UNPROVEN),
     ]
     questions = [
-        (level not in ("L0", "L1"), f"It is {level}, so the user approves it."),
+        (level not in ("L0", "L1"), f"It is {level} because {why}, so the user approves it."),
         (not is_allowed, "Its repository is not in merge-allowed, so the user approves it."),
     ]
     refused = next((reason for is_refused, reason in reasons if is_refused), "")

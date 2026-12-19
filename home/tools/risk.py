@@ -46,29 +46,47 @@ def file_level(categories: list[dict], repository: str, file: str) -> tuple[str,
     return "L2", "no category matches"
 
 
-def category_level(categories: list[dict], change: Change) -> tuple[str, str]:
-    found = {file_level(categories, change.repository, file) for file in change.files or [""]}
+def named(files: list[str]) -> str:
+    most = 3
+    shown = ", ".join(files[:most]) or "this change"
 
-    return max(level for level, _ in found), ", ".join(sorted({name for _, name in found}))
+    return f"{shown} and {len(files) - most} more" if len(files) > most else shown
 
 
-def fired(trigger: dict, change: Change) -> bool:
+def category_reasons(categories: list[dict], change: Change) -> list[tuple[str, str]]:
+    groups: dict[tuple[str, str], list[str]] = {}
+
+    for file in change.files:
+        groups.setdefault(file_level(categories, change.repository, file), []).append(file)
+
+    return [
+        (level, f"no risk rule covers {named(files)}, so it defaults to L2")
+        if name == "no category matches"
+        else (level, f"{named(files)} fall under the `{name}` rule ({level})")
+        for (level, name), files in (groups or {file_level(categories, change.repository, ""): []}).items()
+    ]
+
+
+def trigger_reason(trigger: dict, change: Change) -> str:
+    rule = f"set off the `{trigger['name']}` rule ({trigger['level']})"
+
     if trigger["kind"] == "path":
-        return matches_any(change.files, [trigger["pattern"]])
+        files = [file for file in change.files if matches_any([file], [trigger["pattern"]])]
+        return f"{named(files)} {rule}" if files else ""
 
-    return any(re.search(trigger["pattern"], line) for line in change.lines)
+    return f"a changed line {rule}" if any(re.search(trigger["pattern"], line) for line in change.lines) else ""
 
 
 def assess(settings: list[str], change: Change) -> tuple[str, list[str]]:
     meanings = ("summary only", "you check the result", "you read the diff", "you decide")
     categories, triggers = parse(settings)
-    level, name = category_level(categories, change)
-    hits = [trigger for trigger in triggers if fired(trigger, change)]
-    level = max([level, *(hit["level"] for hit in hits)])
-    reasons = [name, *(f"{hit['name']} {hit['level']}" for hit in hits)]
-    follow_ups = [f"follow-up: {hit['follow_up']}" for hit in hits if hit["follow_up"]]
+    hits = [(trigger, reason) for trigger in triggers if (reason := trigger_reason(trigger, change))]
+    found = [*category_reasons(categories, change), *((hit["level"], reason) for hit, reason in hits)]
+    level = max(level for level, _ in found)
+    because = "; ".join(reason for at, reason in found if at == level)
+    follow_ups = [f"follow-up: {hit['follow_up']}" for hit, _ in hits if hit["follow_up"]]
 
-    return level, [f"{level} ({meanings[int(level[1])]}): {', '.join(reasons)}", *follow_ups]
+    return level, [f"{level} ({meanings[int(level[1])]}): {because}", *follow_ups]
 
 
 def change_of(repo: str, base: str) -> Change:
@@ -83,8 +101,10 @@ def rules() -> list[str]:
     return [*setting("risk"), *tomllib.loads(pathlib.Path(__file__).with_name("risk.toml").read_text())["rules"]]
 
 
-def level_of(repo: str, base: str) -> str:
-    return assess(rules(), change_of(repo, base))[0]
+def level_of(repo: str, base: str) -> tuple[str, str]:
+    level, report = assess(rules(), change_of(repo, base))
+
+    return level, report[0].split(": ", 1)[1]
 
 
 def main(arguments: list[str]) -> None:
