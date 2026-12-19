@@ -24,6 +24,7 @@ Commit first, then use an empty folder outside the repository:
 - `run.txt`: what you ran on the real thing. Only `python3 ~/.agents/tools/record.py <evidence folder> -- <command>` writes it. For a bug, the problem before and gone after. Your own remarks go in `notes.txt`.
 - Something visible: `result.png`, and `target.png` or `target.md` with what was agreed. Look at both yourself, zoomed in, and fix what differs first.
 - Existing data or results that change: `input.txt` says which real input was used, `old/` and `new/` hold the output before and after. Put each line of the difference you can explain in `approved.txt`, exactly as printed.
+- A claim about production, such as its schema, size, settings or behaviour: check it read-only, and put the query and its answer in `notes.txt`. Never assume it.
 
 Add `-2`, `-3` to the picture names for more than one.
 
