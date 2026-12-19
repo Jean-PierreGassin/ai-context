@@ -1,0 +1,20 @@
+from test_style import StyleCase
+
+GO_STEP = "\tif {} {{\n\t\treturn {}\n\t}}\n"
+
+
+class LanguagesTest(StyleCase):
+    def test_more_than_three_returns_in_every_language(self) -> None:
+        go_guards = "".join(GO_STEP.format(f"b == {name}", name) for name in "cdef")
+        go_errors = "".join(GO_STEP.format(f"err := run({name}); err != nil", "err") for name in "cdef")
+        rust_guards = "".join(
+            "    if {} {{\n        return {};\n    }}\n".format(f"b == {name}", name) for name in "cdef"
+        )
+        python_guards = "".join("    if {}:\n        return {}\n".format(f"b == {name}", name) for name in "cdef")
+        self.check(
+            ("a.go", f"func a(b int) error {{\n{go_guards}\treturn nil\n}}\n", "1 function with more than 3 returns"),
+            ("a.go", f"func a(b int) error {{\n{go_errors}\treturn nil\n}}\n", None),
+            ("a.rs", f"fn a(b: u8) -> u8 {{\n{rust_guards}    0\n}}\n", "1 function with more than 3 returns"),
+            ("a.rs", "fn a() -> Result<u8> {\n    b()?;\n    c()?;\n    d()?;\n    e()?;\n    Ok(0)\n}\n", None),
+            ("a.py", f"def a(b):\n{python_guards}    return 0\n", "1 function with more than 3 returns"),
+        )
