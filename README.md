@@ -22,7 +22,7 @@ To pass, the agent runs the change and saves what happened. The agent then start
 - **A guard:** it refuses commands that destroy work, skip Git hooks or leak secrets. It asks before a release, comment or review, and merges only proven, green L0-L1 work.
 - **Style checks:** your formatters, your linters and a set of house rules check the lines that each commit changes.
 - **A live view:** in a terminal with panes (Rex for now), you can watch tests and servers run.
-- **Jobs:** read-only runs that sort new work, check production or write a short brief.
+- **Jobs:** read-only runs that sort new work, check production or write a short brief. You start or schedule them yourself.
 
 ## Install
 
@@ -36,7 +36,7 @@ python3 install.py install
 
 Start a new agent session in any project. The rules, skills and guard are active.
 
-The installer keeps your model, plugins and other settings. An option it needs, such as the sandbox or approval mode, replaces yours until you uninstall. It also lets the final check run without asking you.
+The installer keeps your model, plugins and other settings. If you already set an option that it needs, such as the sandbox or approval mode, its value replaces yours until you uninstall. It also lets the final check run without asking you.
 
 To undo the last install, run `python3 install.py rollback`. To remove it and get your own values back, run `python3 install.py uninstall`.
 
@@ -56,7 +56,7 @@ It works without settings: finished work then waits for you as a draft pull requ
 | `sources` | Where the jobs look. The first job writes it |
 | `<skill name>` | Your own rules, which win over that skill |
 
-Run `python3 ~/.agents/tools/run_job.py` with `brief`, `production-check` or `new-work`. In Amp, schedule one thread to run it with `--prompt` and follow what it prints.
+To run a job, use `python3 ~/.agents/tools/run_job.py` with `brief`, `production-check` or `new-work`.
 
 ## Which agents work
 

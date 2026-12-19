@@ -107,10 +107,8 @@ console.log(JSON.stringify(await handle({ tool, input: JSON.parse(input) }, { ui
 const handlers = [], [plugin, calls] = process.argv.slice(2)
 const helpers = { shellCommandFromToolCall: (e) => (e.tool === 'shell_command' ? { command: e.input.command } : null) }
 ;(await import(plugin)).default({ on: (_, handler) => handlers.push(handler), system: { workspaceRoot: null }, helpers })
-const decide = async (call) => {
-  for (const handler of handlers) if ((await handler(call, {})).action !== 'allow') return 'refused'
-  return 'allowed'
-}
+if (handlers.length !== 1) throw new Error('Amp lets a call through when any one handler allows it')
+const decide = async (call) => ((await handlers[0](call, {})).action === 'allow' ? 'allowed' : 'refused')
 console.log(JSON.stringify(await Promise.all(JSON.parse(calls).map(decide))))
 """)
         calls = {
@@ -124,6 +122,9 @@ console.log(JSON.stringify(await Promise.all(JSON.parse(calls).map(decide))))
             ("T-job", "shell_command", "python3 ~/.agents/tools/run_job.py new-work --prompt --draft"): "allowed",
             ("T-job", "shell_command", "python3 x;touch${IFS}app.txt;run_job.py brief --prompt"): "refused",
             ("T-job", "Task", ""): "allowed",
+            ("T-job", "Read", str(self.repo / ".env")): "refused",
+            ("T-job", "shell_command", "git commit --no-verify -m x"): "refused",
+            ("T-other", "shell_command", "git commit --no-verify -m x"): "refused",
             ("T-other", "shell_command", "echo hi > app.txt"): "allowed",
         }
         events = [

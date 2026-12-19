@@ -9,6 +9,7 @@ import headless
 from changes import HOME, SETTINGS, STATE, checkouts, repository, root_of, setting, try_git
 
 JOBS = pathlib.Path(__file__).parent / "jobs"
+AMP = "Run one read-only job. In Amp, a scheduled thread runs it with --prompt, minus code_exec and Amp-side MCP."
 READING = STATE / "jobs" / "reading"
 
 
@@ -110,7 +111,7 @@ def draft(fix: dict, budget: float, is_in_thread: bool) -> str:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Run one unattended, read-only job.")
+    parser = argparse.ArgumentParser(description=AMP)
     parser.add_argument("job", choices=sorted(path.stem for path in JOBS.glob("*.md") if path.stem != "rules"))
     parser.add_argument("--draft", action="store_true", help="let a second session draft the fix")
     parser.add_argument("--budget", type=float, default=2.0, help="most dollars per session")
