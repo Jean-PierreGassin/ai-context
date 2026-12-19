@@ -23,7 +23,7 @@ For a bug, reproduce it and trace the cause first. Fix that, not the place where
 - A value used once goes inline, without a name. A number that does not explain itself gets one, right where it is used.
 - Group a step's short assignments, put blank lines between steps, and never pad to align.
 - Use domain words. Name collections by meaning (`acceptedInvoices`) and put units in names (`timeoutSeconds`).
-- Reuse existing constants, enums, columns, tables and settings. Add one only when none can serve.
+- Reuse existing constants, enums, columns, tables, settings, environment variables, database users, migrations and files. Add one only when none can serve, and say what you checked.
 - Over 50 lines, 4 parameters or 5 constructor dependencies: look for a seam.
 - User-facing copy matches the copy near it.
 - Vue: `computed` for derived state, `watch` only for outside effects, `ref` over `reactive`.
