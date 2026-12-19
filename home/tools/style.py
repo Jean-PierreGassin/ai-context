@@ -17,6 +17,7 @@ RULES = (
     lines.long_lines,
     lines.several_ternaries,
     lines.screaming_constants,
+    lines.boolean_names,
     functions.deep_nesting,
     functions.long_functions,
     functions.else_after_exit,
