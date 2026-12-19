@@ -60,7 +60,7 @@ def fired(trigger: dict, change: Change) -> bool:
 
 
 def assess(settings: list[str], change: Change) -> tuple[str, list[str]]:
-    meanings = ("summary only", "check the outcome", "the user reads the diff", "the user decides")
+    meanings = ("summary only", "you check the result", "you read the diff", "you decide")
     categories, triggers = parse(settings)
     level, name = category_level(categories, change)
     hits = [trigger for trigger in triggers if fired(trigger, change)]
@@ -68,7 +68,7 @@ def assess(settings: list[str], change: Change) -> tuple[str, list[str]]:
     reasons = [name, *(f"{hit['name']} {hit['level']}" for hit in hits)]
     follow_ups = [f"follow-up: {hit['follow_up']}" for hit in hits if hit["follow_up"]]
 
-    return level, [f"{level}: {meanings[int(level[1])]} ({', '.join(reasons)})", *follow_ups]
+    return level, [f"{level} ({meanings[int(level[1])]}): {', '.join(reasons)}", *follow_ups]
 
 
 def change_of(repo: str, base: str) -> Change:
