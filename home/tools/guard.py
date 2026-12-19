@@ -39,8 +39,9 @@ def git_refusal(command: shell.Command, command_line: str, earlier: Earlier) -> 
     return ""
 
 
-def decide(command_line: str, directory: str) -> tuple[str, str]:
+def decide(command_line: str, directory: str, session: str = "") -> tuple[str, str]:
     questions: list[str] = []
+    made, made_now = deletes.made_in(session), []
     earlier = Earlier()
     writes = commit.writes_file(command_line)
 
@@ -51,7 +52,7 @@ def decide(command_line: str, directory: str) -> tuple[str, str]:
         branch = earlier.branches.get(root_of(approvals.git_parts(command)[0]), "") if earlier.branches else ""
         merge, merge_reason = merges.decide(command, branch, bool(earlier.committed))
         refusals = (
-            deletes.problem(command),
+            deletes.problem(command, made),
             git_refusal(command, command_line, earlier) if command.name == "git" else "",
             leaks.problem(command, command_line, earlier.committed, branch),
             merge_reason if merge == "deny" else "",
@@ -62,15 +63,19 @@ def decide(command_line: str, directory: str) -> tuple[str, str]:
 
         earlier.changed |= commit.changes_files(command, writes)
         questions.append(merge_reason if merge == "ask" else approvals.needs_yes(command))
+        made_now += [deletes.made_repository(command)] if command.name == "git" else []
 
     question = next(filter(None, questions), "")
+
+    if session and not question and any(made_now):
+        deletes.remember(session, [*filter(None, made_now)])
 
     return ("ask", question) if question else ("", "")
 
 
 def main(agent: str) -> None:
     event = events.read(sys.stdin.read())
-    decision, reason = decide(event.command_line, event.directory)
+    decision, reason = decide(event.command_line, event.directory, event.session)
 
     if event.opens_request:
         decision, reason = "deny", "Use gh or glab, so the final check is read."

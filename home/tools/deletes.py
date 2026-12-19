@@ -3,11 +3,60 @@ import pathlib
 import re
 import tempfile
 
-from changes import agents
+from approvals import git_parts
+from changes import STATE, agents
 from shell import UNKNOWN, Command, resolve
 
 HOME = pathlib.Path.home().resolve()
 SCRATCH_ROOTS = {pathlib.Path(path).resolve() for path in ("/tmp", "/var/tmp", tempfile.gettempdir())}
+MADE = STATE / "made-repositories"
+
+
+def place(directory: str, path: str) -> pathlib.Path:
+    resolved = pathlib.Path(resolve(directory, path))
+
+    return resolved.parent.resolve() / resolved.name
+
+
+def made_repository(command: Command) -> str:
+    directory, subcommand, arguments = git_parts(command)
+    takes_value = re.findall(
+        r"\S+",
+        "-o --origin -b --branch -u --upload-pack --reference --reference-if-able -c --config --depth --shallow-since"
+        " --shallow-exclude --separate-git-dir --template -j --jobs --filter --server-option --bundle-uri --ref-format"
+        " --initial-branch --object-format",
+    )
+    pairs = itertools.pairwise(["", *arguments])
+    plain = [word for before, word in pairs if word[:1] != "-" and before not in takes_value]
+    bare = ".git" if {"--bare", "--mirror"} & set(arguments) else ""
+
+    if subcommand == "clone" and plain:
+        name = plain[1] if len(plain) > 1 else re.split("[/:]", re.sub(r"(\.git)?/*$", "", plain[0]))[-1] + bare
+    elif subcommand == "init":
+        name = plain[0] if plain else "."
+    else:
+        return ""
+
+    if not name or UNKNOWN in name + directory:
+        return ""
+
+    path = place(directory, name)
+    is_new = not path.exists() or path.is_dir() and not any(path.iterdir())
+
+    return str(path) if is_new else ""
+
+
+def remember(session: str, paths: list[str]) -> None:
+    MADE.parent.mkdir(parents=True, exist_ok=True)
+
+    with MADE.open("a") as file:
+        file.writelines(f"{session}\t{path}\n" for path in paths)
+
+
+def made_in(session: str) -> set[pathlib.Path]:
+    lines = MADE.read_text().splitlines() if session and MADE.is_file() else []
+
+    return {pathlib.Path(path) for line in lines for owner, _, path in [line.partition("\t")] if owner == session}
 
 
 def targets(command: Command) -> list[str]:
@@ -27,7 +76,7 @@ def targets(command: Command) -> list[str]:
     return []
 
 
-def why_protected(path: pathlib.Path) -> str:
+def why_protected(path: pathlib.Path, made: set[pathlib.Path]) -> str:
     installed = {target.split("/")[0] for agent in agents().values() for target in agent["files"]}
     shared = {"", ".config", ".local/share", ".local/state", *installed}
 
@@ -43,21 +92,24 @@ def why_protected(path: pathlib.Path) -> str:
     if path.parent in [HOME / name for name in shared]:
         return "a folder shared by other work"
 
+    if path in made or any(folder.name == "in" and folder.parent.name == ".amp" for folder in path.parents):
+        return ""
+
     if path.name == ".git" or (path / ".git").exists():
         return "a repository or worktree root"
 
     return "a folder of repositories" if any(path.glob("*/.git")) else ""
 
 
-def problem(command: Command) -> str:
+def problem(command: Command, made: set[pathlib.Path]) -> str:
     for target in targets(command):
         folder = re.sub(r"(^|/)(\.?\*+)$", r"\1", target) or "."
-        resolved = pathlib.Path(resolve(command.directory, folder))
-
         if not target or UNKNOWN in target:
             continue
 
-        if reason := why_protected(resolved.parent.resolve() / resolved.name):
+        resolved = place(command.directory, folder)
+
+        if reason := why_protected(resolved, made):
             return f"{target} is {reason} ({resolved}). Delete only paths you created; ask the user to remove this."
 
     return ""

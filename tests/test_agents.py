@@ -20,6 +20,7 @@ class AgentsTest(ToolTest):
 
     def call(self, name: str, **given: str) -> dict:
         event = {"toolCall": {"name": name, "args": given}, "cwd": str(self.repo), "lastUserInput": "git push --force"}
+        event["conversationId"] = "c"
         settings = json.loads((TOOLS.parent / "gemini/config/hooks.json").read_text())
         group = settings["ai-context"]["PreToolUse"][0]
         self.assertRegex(name, group["matcher"])
@@ -48,6 +49,10 @@ class AgentsTest(ToolTest):
                 found = self.call("run_command", CommandLine="rm -rf code", Cwd=folder)
                 self.assertEqual(wanted, found.get("decision"))
 
+        code = str(self.home / "code")
+        self.assertEqual({}, self.call("run_command", CommandLine="git init made", Cwd=code))
+        self.git("init", "-q", f"{code}/made")
+        self.assertEqual({}, self.call("run_command", CommandLine="rm -rf made", Cwd=code))
         self.assertEqual("deny", self.call("mcp_github_create_pull_request")["decision"])
         self.assertEqual("deny", self.call("call_mcp_tool", ToolName="merge_pull_request")["decision"])
         self.assertEqual({}, self.call("call_mcp_tool", ToolName="list_issues"))

@@ -19,7 +19,8 @@ export default function (amp: PluginAPI) {
 		const cwd = String(
 			shell?.dir || event.input.workdir || event.input.cwd || (root ? amp.helpers.filePathFromURI(root) : process.cwd()),
 		)
-		const asked = JSON.stringify({ tool_name: event.tool, tool_input: { command: shell?.command ?? '' }, cwd })
+		const command = { command: shell?.command ?? '' }
+		const asked = JSON.stringify({ tool_name: event.tool, tool_input: command, cwd, session_id: event.thread?.id })
 		const done = spawnSync('python3', ['-B', guard, 'amp'], { input: asked, timeout: 60_000 })
 		if (done.status !== 0) {
 			return { action: 'reject-and-continue', message: 'The guard is broken. Ask the user.' }
