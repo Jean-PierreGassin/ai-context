@@ -5,3 +5,6 @@ select = [
     "PTH", "C4", "PIE", "PERF", "N", "ERA",
 ]
 ignore = ["E501", "PLR0911", "PLR0913", "PLR0915", "PLR0917", "PLR2004"]
+
+[tflint]
+preset = "all"

@@ -64,7 +64,7 @@ def configured(phase: str, repo: str, files: list[str]) -> list[tuple[str, list[
 
     for line in setting("commit"):
         line_phase, repository_glob, path_glob, command = line.split(maxsplit=3)
-        paths = [path for path in files if fnmatch.fnmatch(path, path_glob)]
+        paths = [path for path in files if any(fnmatch.fnmatch(path, glob) for glob in path_glob.split(","))]
 
         if line_phase == phase and paths and fnmatch.fnmatch(name, repository_glob.lower()):
             matches.append((command, paths))

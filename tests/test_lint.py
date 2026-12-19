@@ -98,6 +98,7 @@ class LintTest(ToolTest):
 
     def test_orb_setup_installs_ruff_with_uv_once(self) -> None:
         self.program("composer", "true")
+        self.program("tflint", "true")
         self.program("sudo", "true")
         self.program(
             "uv",
