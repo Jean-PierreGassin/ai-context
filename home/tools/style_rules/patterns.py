@@ -57,8 +57,9 @@ def spanning_patterns(file: SourceFile) -> Iterator[Hit]:
         file,
         r"""
         \.php$  control block without a blank line above it  (?<!<\?ph)[^\s{:][ \t]*\n(?P<at>[ \t]*(?:if|foreach|for|while|switch|try|do)\b\s*[({])
-        \.(?:rs|go)$  control block without a blank line above it  [^\s{(\[,=>|&:][ \t]*\n(?P<at>[ \t]*(?:if|for|while|loop|match|switch|select)\b[^\n]*\{[ \t]*$)
-        \.py$  control block without a blank line above it  [^\s:(\[,\\][ \t]*\n(?P<at>[ \t]*(?:if|for|while|try|with|match)\b[^\n]*:[ \t]*$)
+        \.rs$  control block without a blank line above it  [^\s{(\[,=>|&:][ \t]*\n(?P<at>[ \t]*(?:if|for|while|loop|match)\b(?![ \t]*(?:(?:[:+\-*/%&|^]|<<|>>|&\^)?=|,|\.))(?:[^\n]*\{[ \t]*$|(?![ \t]*(?::|\+\+|--|<)|[(\[]|(?<=for)[ \t]+(?:[A-Z]|dyn\b|[a-z_]\w*::|(?:[&*(\[]|fn\b)(?![^\n]*\bin\b)|\w+[ \t]*$))(?:(?!=>)[^\n;{}])*\n(?:(?:(?!=>)[^\n;{}])+\n){0,8}?(?:(?:(?!=>)[^\n;{}])*|[ \t]*\)[^\n{}]*)\{[ \t]*$))
+        \.go$  control block without a blank line above it  [^\s{(\[,=>|&:][ \t]*\n(?P<at>[ \t]*(?:if|for|switch|select)\b(?![ \t]*(?:(?:[:+\-*/%&|^]|<<|>>|&\^)?=|,|\.))(?:[^\n]*\{[ \t]*$|(?![ \t]*(?::|\+\+|--|<)|[(\[]|(?<=for)[ \t]+(?:[A-Z]|dyn\b|[a-z_]\w*::|(?:[&*(\[]|fn\b)(?![^\n]*\bin\b)|\w+[ \t]*$))(?:(?!=>)[^\n;{}])*\n(?:(?:(?!=>)[^\n;{}])+\n){0,8}?(?:(?:(?!=>)[^\n;{}])*|[ \t]*\)[^\n{}]*)\{[ \t]*$))
+        \.py$  control block without a blank line above it  [^\s:(\[,\\][ \t]*\n(?P<at>(?P<pad>[ \t]*)(?:if|for|while|try|with|match)\b(?:[^\n]*:[ \t]*$|[^\n]*[(\[][ \t]*\n(?:(?P=pad)[ \t]+[^\n]*\n){1,8}?(?P=pad)[)\]][^\n]*:[ \t]*$))
         \.(?:vue|[jt]sx?|[mc]js)$  control block without a blank line above it  [^\s{:(\[,][ \t]*\n(?P<at>[ \t]*(?:if|for|while|switch|try|do)\b\s*[({])
         \.php$  memoised pipeline (resolve it in a named method, keep ??= on one line)  (?P<at>\?\?=)[^\n]*\n\s*->
         PHP$  throwable parameter (pass the message or what the callee needs)  \bfunction\s+(?!(?:failed|report|render|shouldReport|shouldntReport|renderForConsole|prepareException|convertExceptionToResponse|unauthenticated|invalid|invalidJson|context)\b)\w+\s*\((?:[^()]|\(NESTED\))*?(?:(?<=\()|[,|])\s*\??\\?(?:[\w\\]*\\)?(?:Throwable|\w*Exception|Error|TypeError|ValueError|ArgumentCountError)\s+(?P<at>\$)

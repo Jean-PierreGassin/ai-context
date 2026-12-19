@@ -45,12 +45,17 @@ def is_published_crate(manifest: pathlib.Path, root: pathlib.Path) -> bool:
 def is_rust_library_doc(file: SourceFile, first: int, comment: str) -> bool:
     root = pathlib.Path(file.repo)
     code, offset = file.lexed.code, sum(len(line) + 1 for line in file.lines[: first - 1])
+    unbracketed, before = code, ""
+
+    while unbracketed != before:
+        before, unbracketed = unbracketed, re.sub(r"\[[^\[\]]*\]", lambda found: " " * len(found[0]), unbracketed)
+
     signatures = [
-        code[max(code.rfind(mark, 0, block.opening) for mark in ";{}") + 1 : block.opening]
+        code[max(unbracketed.rfind(mark, 0, block.opening) for mark in ";{}") + 1 : block.opening]
         for block in file.blocks
         if block.opening < offset < block.closing
     ]
-    is_in_body = any(re.search(r"\bfn\b", signature) for signature in signatures)
+    is_in_body = any(re.search(r"\bfn\s+\w", signature) for signature in signatures)
     is_doc = re.match(r"///(?!/)|//!|/\*\*(?![*/])|/\*!", comment) and not is_in_body
     manifest = manifest_above(root, (root / file.path).parent, "Cargo.toml", "package") if is_doc else None
 
