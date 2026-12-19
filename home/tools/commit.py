@@ -4,6 +4,7 @@ import pathlib
 import re
 import shlex
 import subprocess
+import sys
 
 import style
 from approvals import git_parts
@@ -91,6 +92,26 @@ def format_files(root: str, files: list[str]) -> list[str]:
     return failures
 
 
+def edited(path: str) -> str:
+    root = root_of(str(pathlib.Path(path).parent))
+    file = os.path.relpath(path, root) if root else ""
+
+    if not file or file.startswith("..") or try_git(root, "check-ignore", file):
+        return ""
+
+    if try_git(root, "ls-files", "--", file):
+        lines = added_lines(root, last_commit(root)).get(file, {})
+    else:
+        lines = dict(enumerate(pathlib.Path(path).read_text(errors="replace").splitlines(), 1))
+
+    found = [
+        run(command, root, paths) for phase in ("format", "lint") for command, paths in configured(phase, root, [file])
+    ]
+    found += style.open_findings(root, {file: lines})
+
+    return "\n".join(filter(None, found))
+
+
 def refusal(repo: str, files: list[str]) -> str:
     root = root_of(repo)
 
@@ -111,3 +132,7 @@ def refusal(repo: str, files: list[str]) -> str:
         if any(found)
         else ""
     )
+
+
+if __name__ == "__main__":
+    print(edited(os.path.abspath(sys.argv[1])))

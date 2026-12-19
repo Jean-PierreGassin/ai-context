@@ -54,3 +54,15 @@ class CommitTest(GuardCase):
         self.write({"agents-kept": f"{finding} the licence\n"}, self.repo / ".git")
         self.expect("deny", "git commit -m x")
         self.explain("A rule that is wrong is the user's to change", "git commit -m x")
+
+    def test_an_edit_checks_only_that_file(self) -> None:
+        self.write({"commit": "lint * *.txt ! grep -n bad $FILES\n"}, self.settings)
+        self.commit({"old.ts": "const a = 1; // old\n"})
+        self.write({"old.ts": "const a = 1; // old\nconst b = 2;\n", "new.ts": "const c = 1; // new\n"})
+        self.write({"app.txt": "bad\n", "other.txt": "bad\n", ".gitignore": "kept.ts\n", "kept.ts": "// x\n"})
+
+        self.assertEqual("", self.tool("commit", "old.ts").stdout.strip())
+        self.assertIn("comment", self.tool("commit", "new.ts").stdout)
+        self.assertNotIn("other.txt", self.tool("commit", "app.txt").stdout)
+        self.assertIn("1:bad", self.tool("commit", "app.txt").stdout)
+        self.assertEqual("", self.tool("commit", "kept.ts").stdout.strip())

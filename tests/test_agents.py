@@ -66,7 +66,7 @@ const helpers = {
   filePathFromURI: (uri) => uri,
   isPluginUINotAvailableError: (error) => error === 'no ui',
 }
-;(await import(plugin)).default({ on: (_, handler) => (handle = handler), system: { workspaceRoot: null }, helpers,
+;(await import(plugin)).default({ on: (_, h) => (handle ??= h), system: { workspaceRoot: null }, helpers,
   createAgent: (definition) => ({ definition }), registerAgentMode: () => {} })
 const confirm = async () => { if (answer === 'none') throw 'no ui'; return answer === 'yes' }
 console.log(JSON.stringify(await handle({ tool, input: JSON.parse(input) }, { ui: { confirm } })))
