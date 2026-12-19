@@ -24,8 +24,12 @@ class RiskTest(ToolTest):
             ({"run.rs": "safe\n"}, "L1 (you check the result): "),
             ({"app.txt": "two\n", "run.rs": "safe\n"}, "L1 (you check the result): "),
             ({"AGENTS.md": "two\n", "app.txt": "two\n"}, "L3 (you decide): "),
-            ({"run.rs": "unsafe {\n"}, "L2 (you read the diff): "),
-            ({"limits.toml": "\n"}, "L3 (you decide): "),
+            (
+                {"run.rs": "unsafe {\n"},
+                "L2 (you read the diff): a changed line in run.rs set off the `unsafe` rule (L2)",
+            ),
+            ({"app.txt": "two\n", "run.rs": "safe\n"}, "L1 (you check the result): the `all` rule (L1) covers run.rs"),
+            ({"limits.toml": "\n"}, "L3 (you decide): limits.toml set off the `limits` rule (L3)"),
         ):
             with self.subTest(wanted):
                 self.git("checkout", "-q", "-B", "feature", "main")
@@ -44,7 +48,7 @@ class RiskTest(ToolTest):
 
     def test_without_settings_the_user_reads_the_diff(self) -> None:
         self.commit({"app.txt": "two\n"})
-        self.assertTrue(self.tool("risk").stdout.startswith("L2 (you read the diff): "))
+        self.prints("L2 (you read the diff): no risk rule covers app.txt, so it defaults to L2\n", "risk")
 
 
 class RecipeTest(ToolTest):

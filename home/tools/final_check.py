@@ -77,7 +77,7 @@ def main() -> int:
     name, branch = repository(root), try_git(root, "branch", "--show-current")
     commit, base = try_git(root, "rev-parse", "HEAD"), merge_base(root, options.base)
     record = {"repository": name, "branch": branch, "commit": commit, "recipe": recipe.read(root)}
-    record["level"] = risk.level_of(root, base)
+    record["level"], record["reason"] = risk.level_of(root, base)
 
     if options.after_person:
         records.save({**record, "verdict": "reopened"})

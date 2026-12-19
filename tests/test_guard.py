@@ -81,7 +81,7 @@ class GuardTest(GuardCase):
         self.program("gh", f"case \"$*\" in {people} 'pr view 3 '*) echo '{answer}';; esac")
 
     def passed(self, level: str) -> None:
-        record = json.dumps({"commit": self.head, "verdict": "pass", "level": level})
+        record = json.dumps({"commit": self.head, "verdict": "pass", "level": level, "reason": "a test"})
         self.write({"final-check/head.json": record}, self.state)
 
     def test_decisions(self) -> None:

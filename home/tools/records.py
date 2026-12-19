@@ -13,10 +13,14 @@ def matching(**wanted: str) -> list[dict]:
     return [record for record in found if all(record[key] == value for key, value in wanted.items())]
 
 
-def passed_level(commit: str) -> str:
+def passed(commit: str) -> dict:
     found = matching(commit=commit)
 
-    return found[-1]["level"] if found and found[-1]["verdict"] == "pass" else ""
+    return found[-1] if found and found[-1]["verdict"] == "pass" else {}
+
+
+def passed_level(commit: str) -> str:
+    return passed(commit).get("level", "")
 
 
 def failed_review(name: str, branch: str) -> dict:
