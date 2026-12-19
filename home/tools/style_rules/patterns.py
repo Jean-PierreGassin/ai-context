@@ -58,6 +58,9 @@ def spanning_patterns(file: SourceFile) -> Iterator[Hit]:
         file,
         r"""
         \.php$  control block without a blank line above it  (?<!<\?ph)[^\s{:][ \t]*\n(?P<at>[ \t]*(?:if|foreach|for|while|switch|try|do)\b\s*[({])
+        \.(?:rs|go)$  control block without a blank line above it  [^\s{(\[,=>|&:][ \t]*\n(?P<at>[ \t]*(?:if|for|while|loop|match|switch|select)\b[^\n]*\{[ \t]*$)
+        \.py$  control block without a blank line above it  [^\s:(\[,\\][ \t]*\n(?P<at>[ \t]*(?:if|for|while|try|with|match)\b[^\n]*:[ \t]*$)
+        \.(?:vue|[jt]sx?|[mc]js)$  control block without a blank line above it  [^\s{:(\[,][ \t]*\n(?P<at>[ \t]*(?:if|for|while|switch|try|do)\b\s*[({])
         \.php$  memoised pipeline (resolve it in a named method, keep ??= on one line)  (?P<at>\?\?=)[^\n]*\n\s*->
         PHP$  throwable parameter (pass the message or what the callee needs)  \bfunction\s+(?!(?:failed|report|render|shouldReport|shouldntReport|renderForConsole|prepareException|convertExceptionToResponse|unauthenticated|invalid|invalidJson|context)\b)\w+\s*\((?:[^()]|\(NESTED\))*?(?:(?<=\()|[,|])\s*\??\\?(?:[\w\\]*\\)?(?:Throwable|\w*Exception|Error|TypeError|ValueError|ArgumentCountError)\s+(?P<at>\$)
         Action\.php$  more than 2 Actions injected (move the orchestration to the caller)  (?P<at>\bfunction\s+__construct\s*\((?:NESTED\b\w+Action\s+\$){3}NESTED\))
