@@ -112,8 +112,8 @@ def refusal(request: dict | None, directory: str, is_allowed: bool) -> tuple[str
         ),
     ]
     questions = [
-        (level not in ("L0", "L1"), f"It is {level} because {why}, so the user approves it."),
-        (not is_allowed, "Its repository is not in merge-allowed, so the user approves it."),
+        (level not in ("L0", "L1"), f"It is {level} because {why}."),
+        (not is_allowed, "Its repository is not in merge-allowed."),
     ]
     refused = next((reason for is_refused, reason in reasons if is_refused), "")
     asked = next((reason for is_asked, reason in questions if is_asked), "")
