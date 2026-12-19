@@ -13,6 +13,9 @@ class GenericNamesTest(StyleCase):
             ("a.swift", "let value = go()\n", f"1 {GENERIC}"),
             ("a.sh", "set -euo pipefail\nlocal item=x\n", f"2 {GENERIC}"),
             ("a.go", "func a() {\n\tfor _, item := range items {\n\t}\n}\n", None),
+            ("a.bash", "set -euo pipefail\nresult=$(ls)\n", f"2 {GENERIC}"),
+            ("a.py", "def a(\n    value: int = 0,\n):\n    post(\n        data=payload,\n    )\n", None),
+            ("a.ts", "for (const item of items) {\n  go(item);\n}\n", None),
             ("a.rs", 'fn a() {\n    let tiles = go("item");\n    let items = 1;\n}\n', None),
         )
 

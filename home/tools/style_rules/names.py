@@ -1,6 +1,7 @@
 import fnmatch
 import re
 from collections.abc import Iterator
+from itertools import accumulate
 
 from changes import repository, setting
 from style_rules.source import SCRIPT_FILES, Hit, SourceFile
@@ -22,7 +23,7 @@ def generic_names(file: SourceFile) -> Iterator[Hit]:
         ".go": r"^(?!.*:=\s*range\b)(?:.*[\s,])?({generic})\s*(?:,\s*\w+\s*)?:=|\bvar\s+({generic})\b",
         ".py": r"^\s*({generic})\s*(?::[^=\n]+)?=(?!=)",
         ".swift": r"\b(?:let|var)\s+({generic})\b",
-        ".sh": r"^\s*(?:local\s+)?({generic})=",
+        (".sh", ".bash", ".zsh"): r"^\s*(?:local\s+)?({generic})=",
         SCRIPT_FILES: r"\b(?:const|let|var)\s+({generic})\b",
     }
     pattern = next((found for suffix, found in declarations.items() if file.path.endswith(suffix)), None)
@@ -31,6 +32,11 @@ def generic_names(file: SourceFile) -> Iterator[Hit]:
     if not words or file.path.endswith(".blade.php"):
         return
 
+    starts = [0, *accumulate(len(line) + 1 for line in file.lexed.code.split("\n"))]
+
     for number, code in file.added_in(file.lexed.code):
-        if re.search(pattern.format(generic=words), code, re.MULTILINE):
+        found = re.search(pattern.format(generic=words), code, re.MULTILINE)
+        before = file.lexed.code[: starts[number - 1] + found.start()] if found else ""
+
+        if found and len(re.findall(r"[(\[]", before)) <= len(re.findall(r"[)\]]", before)):
             yield number, "generic name (name what it holds)"
