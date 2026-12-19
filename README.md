@@ -42,12 +42,12 @@ To undo the last install, run `python3 install.py rollback`. To remove it and ge
 
 ## Fit it to your projects
 
-It works without settings: finished work then waits for you as a draft pull request, and nothing is merged or released. To change that, add files to `~/.config/agents`. An install never touches them.
+Without settings, finished work waits as a draft pull request, and nothing is merged or released. To change that, add files to `~/.config/agents`. An install never touches them.
 
 | File | What it decides |
 |---|---|
 | `verify/<owner>-<name>.md` | How to run and check a project. The first agent to work it out writes it |
-| `commit` | What runs on a commit: `format` or `lint`, a repository glob, a path glob, then a command with `$FILES` |
+| `commit` | What runs on a commit: `format` or `lint`, a repository glob, path globs (`a,b`, no spaces), then a command with `$FILES` |
 | `risk` | `L0` (a summary) to `L3` (you decide). `category <name> L1 <repository glob> [path globs]`: per file, the first fit, else `L2`; the change takes the highest. `trigger <name> L3 path\|line <pattern> [-- follow-up]` raises it |
 | `merge-allowed` | Repositories where finished `L0` and `L1` work merges without asking |
 | `release` | What releases a repository: `auto` (a merge) or `tag` |

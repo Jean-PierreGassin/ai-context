@@ -3,7 +3,7 @@ from support import GuardCase
 
 class CommitTest(GuardCase):
     def test_a_commit_runs_the_configured_checks(self) -> None:
-        self.write({"commit": "lint Owner/* *.txt ! grep -n bad $FILES\n"}, self.settings)
+        self.write({"commit": "lint Owner/* *.md,*.txt ! grep -n bad $FILES\n"}, self.settings)
         self.write({"app.txt": "bad\n"})
         self.assertRegex(str(self.decide("git commit -am x")), "deny.*bad")
         self.write({"app.txt": "fine\n"})
