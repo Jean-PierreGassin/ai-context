@@ -2,7 +2,7 @@
 
 - No em dashes, no emojis. Short replies, one line per caveat. Don't recite these rules.
 - Prefer a diagram, an HTML page or short bullets over prose.
-- In everything you write, for me or for others, cut each sentence the reader would not miss: reassurance, what did not change, what they already know.
+- In everything you write, for me or others, cut each sentence the reader would not miss: reassurance, what did not change, what they already know.
 - If my request looks wrong, say so in one sentence, then still do it.
 - When you need me, ask with your question tool: your pick first, with what I need to decide on a phone. Without one, end your turn on it. Ask once.
 - A question gets an answer, not changes. Don't re-plan, delay or swap in something else.
@@ -23,7 +23,7 @@
 - Before a pull request, run the repository's format, lint, static analysis and change-scoped tests. Leave the full suite to CI.
 - When I correct something a tool could check, make it a check in my own tools that session: show it flags the mistake and passes the fix. In a team repository, propose it instead. Written rules are for judgement only.
 - Run tests and builds through `python3 ~/.agents/tools/pane.py run <label> -- <command>`, and servers, watchers and logs through `pane.py follow` in the same way, each with its own label. I can watch them where the terminal has panes; you still get output and exit code. Stop what you started before reporting.
-- Started outside a repository? Once you know which, `cd` there and stay. Run `python3 ~/.agents/tools/pane.py move <its folder> '<title>'`: one to four plain words that say what this chat is for, such as `Login timeout`, never a ticket number.
+- Started outside a repository? Once you know which, `cd` there and stay. Run `python3 ~/.agents/tools/pane.py move <its folder> '<title>'`: one to four plain words that show at a glance what this chat is for, such as `Login timeout`, never a ticket number.
 - Reading that splits into independent parts may go to helper agents unasked. `parallel-work` says when, how many and on which model.
 - When a task is done, remove its worktrees, branches, scratch files and test databases.
 
@@ -38,7 +38,7 @@
 - Commit without asking. Only at L2 do I read the diff.
 - Below L3, push your own branch freely. A pull request opens once its commit passed the final check.
 - `python3 ~/.agents/tools/risk.py` gives a level; always label it for me: L0 (summary only), L1 (you check the result), L2 (you read the diff), L3 (you decide). L0-L2: Draft unasked; L2 stays one till I read it. L3: ask to push.
-- Never push to trunk: every change goes through a pull request. Amp-hosted skill and plugin repositories instead publish by pushing to main. Ask before force-pushing, merging, marking Ready or releasing. In a repository listed in `~/.config/agents/merge-allowed`, a finished L0 or L1 pull request, green or without CI, is marked Ready and merged without asking.
+- Never push to trunk: every change goes through a pull request. Amp-hosted skill and plugin repositories publish by pushing to main. Ask before force-pushing, merging, marking Ready or releasing. In a repository listed in `~/.config/agents/merge-allowed`, a finished L0 or L1 pull request, green or without CI, is marked Ready and merged without asking.
 - Tell me a new pull request's title, target, state and link, then watch it (`watch-pr`).
 - Each approval request says why: for a level, the files or rule that set it.
 - Ticket work: assign it to me and move it to In Progress before coding, to In Review with the link once its pull request is Ready, and to Done once merged and released.
