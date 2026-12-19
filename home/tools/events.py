@@ -34,6 +34,6 @@ def read(text: str) -> Event:
 
     directory = os.path.join(event.get("cwd") or os.getcwd(), os.path.expanduser(given.get("Cwd") or ""))
 
-    session = re.sub(r"\s", "", str(event.get("session_id") or ""))
+    session = re.sub(r"\s", "", str(event.get("session_id") or event.get("conversationId") or ""))
 
     return Event(command_line, directory, opens_request, bool(call), session)
