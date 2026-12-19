@@ -14,10 +14,11 @@ It exits at the first new event, or after an hour with `nothing new`, and rememb
 - **Pending for good**: a check that waits for a person, such as a deploy or staging hold, is not a failure. Judge the rest, and read the deploy itself to tell whether it is live.
 - **Feedback**: prove each point against the code before changing anything. Settle all of it in one batch, then push once. Draft replies for the user's yes.
 - **Green**: if the work is finished and `write-pr` has nothing left to update in the description, ask `Mark <owner/name>#<number> Ready for review?`, or follow the merge rule when the repository is listed in `~/.config/agents/merge-allowed`.
-- **Merged**: move the ticket. `~/.config/agents/release` says which repositories deploy on merge or on a tag. If this one needs a release step or a waiting approval, ask for the user's yes with its link. If the pull request's author is the signed-in `gh` user, clean up without asking:
+- **Merged**: move the ticket. `~/.config/agents/release` says which repositories deploy on merge or on a tag. If this one needs a release step or a waiting approval, ask for the user's yes with its link. If the pull request's author is the signed-in `gh` user and its branch was made for it alone, clean up without asking:
+  - Get `headRefName` and `headRefOid` from `gh pr view <number> --json headRefName,headRefOid`, then run `git fetch origin`.
   - For a worktree, from outside its folder, run `python3 ~/.agents/tools/remove_worktree.py <path>`. It removes the worktree and local branch.
-  - In a main checkout, when `git merge-base --is-ancestor <branch> <headRefOid>` passes, and `git status` is clean if the branch is checked out: switch to trunk, then `git branch -D <branch>`.
-  - When `git ls-remote origin <branch>` shows the merged head and `gh pr list --base <branch>` lists no pull request: `git push origin --delete <branch>`.
+  - In a main checkout, when `git merge-base --is-ancestor <headRefName> <headRefOid>` passes: if that branch is checked out and `git status` is clean, switch to trunk. Then `git branch -D <headRefName>`.
+  - When `git ls-remote origin <headRefName>` shows `<headRefOid>` and `gh pr list --base <headRefName>` lists no pull request: `git push origin --delete <headRefName>`.
   - When a step refuses, keep what it would remove and say why.
 
 If the repository uses a review bot, ask it for a review only on a Draft, once its checks are done, and once per commit. Wait for that review before the next push. A Ready pull request is reviewed on its own.
