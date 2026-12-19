@@ -7,7 +7,14 @@ import type { ToolCallEvent, ToolCallResult } from '@ampcode/plugin'
 const onlyReads = join(homedir(), '.agents', 'tools', 'read_only.py')
 const reading = join(process.env.XDG_STATE_HOME || join(homedir(), '.local', 'state'), 'agents', 'jobs', 'reading')
 const asRead: Record<string, string> = { Read: 'Read', Grep: 'Grep', glob: 'Glob', view_media: 'Read', shell_command: 'Bash' }
-const restart = /^python3 [\w./~-]*run_job\.py [\w-]+(?=.* --prompt( |$))( --(draft|prompt|budget [\d.]+))+$/
+const runJob = ['~', homedir()].map((home) => `python3 ${home}/.agents/tools/run_job.py `)
+const restart = /^[\w-]+(?=.* --prompt( |$))( --(draft|prompt|budget [\d.]+))+$/
+
+function restarts(command: string): boolean {
+	const prefix = runJob.find((start) => command.startsWith(start))
+
+	return prefix !== undefined && restart.test(command.slice(prefix.length))
+}
 
 function jobOf(thread: string | undefined): { answer: string; finish: string } | undefined {
 	try {
@@ -26,7 +33,7 @@ export default function lock(event: ToolCallEvent): ToolCallResult | undefined {
 		command === job.finish ||
 		(event.tool === 'create_file' && event.input.path === job.answer) ||
 		event.tool === 'Task' ||
-		restart.test(command ?? '')
+		restarts(command ?? '')
 	) {
 		return undefined
 	}

@@ -121,6 +121,12 @@ console.log(JSON.stringify(await Promise.all(JSON.parse(calls).map(decide))))
             ("T-job", "shell_command", f"{finish} --draft"): "refused",
             ("T-job", "shell_command", "python3 ~/.agents/tools/run_job.py new-work --prompt --draft"): "allowed",
             ("T-job", "shell_command", "python3 x;touch${IFS}app.txt;run_job.py brief --prompt"): "refused",
+            (
+                "T-job",
+                "shell_command",
+                f"python3 {self.home}/.agents/tools/run_job.py brief --budget 1 --prompt",
+            ): "allowed",
+            ("T-job", "shell_command", "python3 run_job.py brief --prompt"): "refused",
             ("T-job", "Task", ""): "allowed",
             ("T-job", "Read", str(self.repo / ".env")): "refused",
             ("T-job", "shell_command", "git commit --no-verify -m x"): "refused",
