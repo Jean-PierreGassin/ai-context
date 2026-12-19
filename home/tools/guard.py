@@ -55,6 +55,7 @@ def decide(command_line: str, directory: str, session: str = "") -> tuple[str, s
             deletes.problem(command, made),
             git_refusal(command, command_line, earlier) if command.name == "git" else "",
             leaks.problem(command, command_line, earlier.committed, branch),
+            leaks.harness_detail(command, command_line),
             merge_reason if merge == "deny" else "",
         )
 
