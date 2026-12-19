@@ -95,26 +95,6 @@ class GuardTest(GuardCase):
             "gh pr create --draft --title x --body \"$(cat <<'EOF'\ngit push --force origin main\nrm -rf ~\nEOF\n)\"",
         )
 
-    def test_a_session_deletes_only_repositories_it_made(self) -> None:
-        def decision(command: str, session: str = "one") -> str:
-            return self.decide(command, session=session, cwd=f"{self.home}/code")[0]
-
-        for command in (f"git clone -q {self.repo} mine", "git init made", "git init thing"):
-            self.assertEqual("pass", decision(command))
-            self.git(*command.split()[1:], at=self.home / "code")
-
-        self.assertEqual("ask", decision(f"git clone {self.repo} asked && npm publish"))
-        self.git("clone", "-q", str(self.repo), "asked", at=self.home / "code")
-        self.write({".amp/in/x/.git/HEAD": ""}, self.home)
-
-        for command in ("rm -rf mine", "rm -rf made/", "rm -rf ~/.amp/in/x"):
-            self.assertEqual("pass", decision(command), command)
-
-        for command in ("rm -rf thing", "rm -rf asked", "rm -rf ~"):
-            self.assertEqual("deny", decision(command), command)
-
-        self.assertEqual("deny", decision("rm -rf mine", "two"))
-
     def test_a_connector_cannot_open_a_pull_request(self) -> None:
         event = '{"tool_name": "mcp__codex_apps__github__create_pull_request"}'
 

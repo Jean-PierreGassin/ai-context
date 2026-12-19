@@ -63,7 +63,7 @@ def decide(command_line: str, directory: str, session: str = "") -> tuple[str, s
 
         earlier.changed |= commit.changes_files(command, writes)
         questions.append(merge_reason if merge == "ask" else approvals.needs_yes(command))
-        made_now += [deletes.made_repository(command)] if command.name == "git" else []
+        made_now.append(deletes.made_repository(command))
 
     question = next(filter(None, questions), "")
 
