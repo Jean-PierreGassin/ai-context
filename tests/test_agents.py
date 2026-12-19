@@ -66,11 +66,12 @@ const helpers = {
   filePathFromURI: (uri) => uri,
   isPluginUINotAvailableError: (error) => error === 'no ui',
 }
-;(await import(plugin)).default({ on: (_, handler) => (handle = handler), system: { workspaceRoot: null }, helpers })
+;(await import(plugin)).default({ on: (_, handler) => (handle = handler), system: { workspaceRoot: null }, helpers,
+  createAgent: (definition) => ({ definition }), registerAgentMode: () => {} })
 const confirm = async () => { if (answer === 'none') throw 'no ui'; return answer === 'yes' }
 console.log(JSON.stringify(await handle({ tool, input: JSON.parse(input) }, { ui: { confirm } })))
 """)
-        plugin = TOOLS.parent / "amp/plugins/ai-context.ts"
+        plugin = TOOLS.parent / "amp/plugins/ai-context/index.ts"
         given = json.dumps({"command": command, "workdir": workdir or str(self.repo)})
         arguments = ["bun", str(self.folder / "harness.ts"), str(plugin), tool, given, answer]
         done = subprocess.run(arguments, env=self.environment, capture_output=True, text=True, check=True)
@@ -140,13 +141,11 @@ console.log(JSON.stringify(results.map((result) => result.action)))
             {"tool": "Read", "input": {"path": str(self.repo / ".env")}},
             {"tool": "submit_answer", "input": {"n": 3}},
         ]
-        plugin = TOOLS.parent / "amp/plugins/review.ts"
+        plugin = TOOLS.parent / "amp/plugins/ai-context/index.ts"
         given = {"AI_CONTEXT_ANSWER": str(answer), "AI_CONTEXT_SCHEMA": str(schema), "AI_CONTEXT_WAY": "read"}
         done = subprocess.run(
-            ["bun", str(self.folder / "reviewer.ts"), str(plugin), json.dumps(calls)],
-            env=self.environment
-            | given
-            | {"PATH": f"{self.environment['PATH']}:{pathlib.Path(shutil.which('bun')).parent}"},
+            [shutil.which("bun"), str(self.folder / "reviewer.ts"), str(plugin), json.dumps(calls)],
+            env=self.environment | given,
             capture_output=True,
             text=True,
             check=True,

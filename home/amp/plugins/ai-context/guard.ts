@@ -3,8 +3,6 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import type { PluginAPI } from '@ampcode/plugin'
 
-export const description = 'Runs the ai-context guard on every shell command and pull request tool.'
-
 const guard = join(homedir(), '.agents', 'tools', 'guard.py')
 const opensRequest = /^mcp__.*(create|update|merge|ready).*(pull|merge)_request/
 
