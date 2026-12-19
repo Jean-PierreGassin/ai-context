@@ -24,6 +24,13 @@ class DocCommentsTest(StyleCase):
             ),
             ("src/map.rs", "pub enum Event {\n    Click {\n        /// Across.\n        x: i32,\n    },\n}\n", None),
             ("src/map.rs", 'extern "C" {\n    /// Frees it.\n    fn free();\n}\n', None),
+            ("src/map.rs", "pub fn rgba() -> [u8; 4] {\n    /// why\n    [0; 4]\n}\n", f"2 {COMMENT}"),
+            ("src/map.rs", "pub fn pair() -> [[u8; 4]; 2] {\n    /// why\n    [[0; 4]; 2]\n}\n", f"2 {COMMENT}"),
+            (
+                "src/map.rs",
+                "impl From<fn() -> u8> for Tile {\n    /// Makes one.\n    fn from(f: fn() -> u8) {}\n}\n",
+                None,
+            ),
         )
         self.ship({"Cargo.toml": CRATE + "{% if lib %}\n"})
         self.check(("src/map.rs", DOC, f"1 {COMMENT}"))
