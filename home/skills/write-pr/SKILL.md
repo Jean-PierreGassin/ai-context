@@ -13,48 +13,46 @@ description: Draft, open and edit pull requests. Use when writing a title or bod
 
 - The repository's enforced template and conventions win. Recent history alone is not a convention.
 - Title: ticket key first when there is one, then what now happens, in plain words. No emoji or `fix:` prefix.
-- Body: one or two sentences on what was wrong or missing and what happens now, a before and after table, then one line of proof. No headings, no change type, nothing else.
-- The table shows what a person sees or runs: a screenshot in each cell for a visible change, otherwise the action and its result. One row per case, the known gaps included.
-- Proof: what you ran on the real thing, and the test that fails without the change. Leave out suite counts and CI results.
+- Body: lead with what it does, in this shape: "This pull request adds X, because Y. It helps with Z. Later we plan to ...". Keep only the parts that apply. Then a before and after table when there are several cases. No headings, no change type, nothing else.
+- The table shows what a person sees or runs, one row per case, the known gaps included.
+- Leave out what CI already shows: test runs, lint results, "tests pass", suite counts. Add a line on what you tried by hand only when CI cannot show it.
 - Name code only where the reader runs or types it. Describe what it does, not where it lives.
 - Link the ticket and earlier pull requests. Name tickets or roles, never colleagues.
 - After every push, read the body against the diff again and fix what drifted. Leave blocks that bots add alone.
 - Replies go out as the user: their voice, no commit hashes.
 
+## Pictures
+
+A change people can see gets screenshots, or a short recording for motion; one with nothing visible gets none.
+
+1. Capture them in the orb.
+2. Publish each with `thread_file_url` and `public: true`, then embed it: `![what it shows](url)`.
+3. GitHub does not play videos hosted elsewhere. For a recording, also make a GIF, publish and embed it, and link the video under it: `ffmpeg -i demo.mp4 -vf "fps=10,scale=800:-1:flags=lanczos,split[a][b];[a]palettegen[p];[b][p]paletteuse" -loop 0 demo.gif`
+
 A visible change:
 
 ```text
-[ABC-123](link). The venue page showed only the 10 events furthest away, so the next shows dropped off. It now pages through every event, soonest first.
+[ABC-123](link). This pull request pages through every event on the venue page, soonest first, because it showed only the 10 furthest away and the next shows dropped off.
 
 | | Before | After |
 |---|---|---|
 | Venue with 30 events | ![10 events, furthest first](url) | ![25 per page, soonest first](url) |
 | Page 2 | Not reachable | ![The past events, newest first](url) |
-
-Proof: checked on a venue seeded with 30 events. A new test covers the order across both pages.
 ```
 
 A bug:
 
 ```text
-[ABC-124](link). Exports stopped at the first page and still reported success. They now hold every matching row, and a run that stops early fails.
+[ABC-124](link). This pull request makes exports hold every matching row, because they stopped at the first page and still reported success. A run that stops early now fails.
 
 | Export of | Before | After |
 |---|---|---|
 | 340 matching rows | 25 rows, marked complete | 340 rows |
 | A run cut off halfway | Marked complete | Marked failed, no file kept |
-
-Proof: exported 340 rows from the staging copy. A new test fails without the fix.
 ```
 
 A change that should do nothing visible:
 
 ```text
-[ABC-125](link). Moves how report files are built into one place, before scheduled exports (#404) build on it. Nothing a person sees changes.
-
-| Report | Before | After |
-|---|---|---|
-| Sales, last month | sales.csv | The same file, byte for byte |
-
-Proof: compared three reports before and after. The existing report tests pass unchanged.
+[ABC-125](link). This pull request moves how report files are built into one place. It helps scheduled exports (#404), which build on it next. Nothing a person sees changes: three reports compared before and after came out byte for byte the same.
 ```
