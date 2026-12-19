@@ -19,7 +19,7 @@ To pass, the agent runs the change and saves what happened. The agent then start
 
 - **Rules:** one page on scope, proof, Git and when to ask you.
 - **Skills:** thirteen short guides, for planning, testing, writing documentation and reviewing, loaded when needed. `draft-pr` overrides an Amp workspace skill.
-- **A guard:** it refuses commands that destroy work, skip Git hooks or leak secrets. It asks before a release, a GitHub comment or review, or a merge you have not allowed.
+- **A guard:** it refuses commands that destroy work, skip Git hooks or leak secrets. It asks before a release, comment or review, and merges only proven, green L0-L1 work.
 - **Style checks:** your formatters, your linters and a set of house rules check the lines that each commit changes.
 - **A live view:** in a terminal with panes (Rex for now), you can watch tests and servers run.
 - **Jobs:** read-only runs that sort new work, check production or write a short brief. You start or schedule them yourself.
