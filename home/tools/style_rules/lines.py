@@ -31,7 +31,7 @@ def comments(file: SourceFile) -> Iterator[Hit]:
         is_directive = re.match(
             r"(?:<!--|//|/\*+|#|--)\s*(?:eslint|@ts-|prettier-ignore|istanbul|@vite-ignore|shellcheck|yaml-language-server"
             r"|noqa|type:|pragma|fmt:|go:|\+build|Output:|nolint|NOLINT|clang-format|swift-tools-version|swiftlint|ktlint"
-            r"|rubocop|frozen_string_literal|stylelint|@phpstan|@psalm|phpcs|@codeCoverageIgnore|@formatter|/ <reference"
+            r"|rubocop|frozen_string_literal|stylelint|@phpstan|@psalm|phpcs|@codeCoverageIgnore|@formatter|/ <reference|@amp-agent-mode"
             r"|Unordered output:)",
             comment,
         )
