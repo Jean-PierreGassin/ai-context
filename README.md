@@ -48,7 +48,7 @@ It works without settings: finished work then waits for you as a draft pull requ
 |---|---|
 | `verify/<owner>-<name>.md` | How to run and check a project. The first agent to work it out writes it |
 | `commit` | What runs on a commit: `format` or `lint`, a repository glob, a path glob, then a command with `$FILES` |
-| `risk` | From `L0` (a summary) to `L3` (you decide). `category <name> L1 <repository glob> [path globs]`: each file takes the first that fits, else `L2`; the change, its highest. `trigger <name> L3 path\|line <pattern> [-- follow-up]` raises it. After it: rules for every repository, in `~/.agents/tools/risk.toml` |
+| `risk` | From `L0` (a summary) to `L3` (you decide). `category <name> L1 <repository glob> [path globs]`: each file takes the first that fits, else `L2`; the change, its highest. `trigger <name> L3 path\|line <pattern> [-- follow-up]` raises it. Then the rules for every repository, from `home/tools/risk.toml` here |
 | `merge-allowed` | Repositories where finished `L0` and `L1` work merges without asking |
 | `release` | What releases a repository: `auto` (a merge) or `tag` |
 | `public-denylist` | Patterns that must never reach a public repository. To cover pushes you type, run `python3 ~/.agents/tools/leaks.py "$1"` in a `pre-push` hook |
