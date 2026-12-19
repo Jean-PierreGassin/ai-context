@@ -41,5 +41,5 @@ Then try to break the change, and record that too. Where they apply: run it twic
 - On a fail, fix every `important` one in one go, with the same mistake elsewhere. Change nothing else: leave a `nit` unless it is one line.
 - After a fix, record the tests again and what the fix touches. Keep the other entries in `run.txt`: each names its commit.
 - The same kind of problem twice means the design is wrong: change it, such as a fixed list of what is allowed instead of guesses at what is not.
-- The second round has one brief, which checks only those fixes, and is the last. If it fails, show the user what is open.
+- Each later round has one brief, which checks only the fixes. Fix and check again until it passes, without asking. If a fix leaves the same problem open, the check stops: show the user what is open.
 - Report the verdict and everything it lists as they are. `python3 ~/.agents/tools/records.py` shows how many rounds changes take.
