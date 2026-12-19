@@ -9,6 +9,10 @@ from style_rules.lexer import collapsed
 FUNCTION = re.compile(
     r".*\b(?:function|fn|func|fun)\b|.*=>$|.*\)\s*(?:(?::|->)\s*[^{};=]+?)?\s*(?:throws\s+[\w.,\s]+)?$"
 )
+RUST_FUNCTION = re.compile(
+    r".*\bfn\b|.*(?:^|[\s(,=])(?:move\s+)?\|[^|]*\|(?:\s*->\s*[^{};=]+?)?$|(?:.*\W)?async(?:\s+move)?$"
+)
+CLOSURE_LANGUAGE_FUNCTION = re.compile(r"(?!.*\b(?:class|struct|enum|protocol|extension|actor|interface|object)\b)")
 CASE_LABEL = re.compile(r"\s*(?:(?:case\b[^:]*|default)\s*:(?!:)\s*)+")
 ELSE = re.compile(r"else|elif|elsif")
 EXIT = re.compile(r"(?:return|throw|raise|continue|break|exit|sys\.exit|die|panic!?|next(?!\())\b")
@@ -86,7 +90,7 @@ def last_statement(body: str) -> str:
     return re.split(rf";|\n(?!{CONTINUES_PREVIOUS})", collapsed(body).rstrip("; \n\t"))[-1].strip()
 
 
-def brace_blocks(code: str) -> list[Block]:
+def brace_blocks(code: str, function: re.Pattern[str] = FUNCTION) -> list[Block]:
     line_of = list(accumulate((character == "\n" for character in code), initial=1))
     blocks: list[Block] = []
     current = None
@@ -99,7 +103,7 @@ def brace_blocks(code: str) -> list[Block]:
         if mark[0] == "{":
             raw_header = header_in(before)
             header, start = " ".join(raw_header.split()), position - len(raw_header)
-            current = Block(header, kind_of(header, FUNCTION), start, position, line_of[start], current)
+            current = Block(header, kind_of(header, function), start, position, line_of[start], current)
             blocks.append(current)
         elif mark[0] == "}" and current:
             current.closing, current.last = position, line_of[position]
