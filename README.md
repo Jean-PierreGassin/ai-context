@@ -52,7 +52,7 @@ It works without settings: finished work then waits for you as a draft pull requ
 | `merge-allowed` | Repositories where finished `L0` and `L1` work merges without asking |
 | `release` | What releases a repository: `auto` (a merge) or `tag` |
 | `public-denylist` | Patterns that must never reach a public repository. To cover pushes you type, run `python3 ~/.agents/tools/leaks.py "$1"` in a `pre-push` hook |
-| `style-check` | `camel-case-constants <repository glob>`, for camelCase script constants |
+| `style-check` | `camel-case-constants <repository glob>`, for camelCase script constants. `allow-name <word> <repository glob>`, for a generic word that names its domain |
 | `sources` | Where the jobs look. The first job writes it |
 | `<skill name>` | Your own rules, which win over that skill |
 
