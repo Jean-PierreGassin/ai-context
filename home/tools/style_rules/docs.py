@@ -44,7 +44,8 @@ def is_published_crate(manifest: pathlib.Path, root: pathlib.Path) -> bool:
 
 def is_rust_library_doc(file: SourceFile, first: int, comment: str) -> bool:
     root = pathlib.Path(file.repo)
-    is_in_body = any(block.kind == "function" and block.first < first <= block.last for block in file.blocks)
+    outer = [block for block in file.blocks if block.first < first <= block.last]
+    is_in_body = any(not re.search(r"\b(?:impl|trait|mod|struct|enum|union)\b", block.header) for block in outer)
     is_doc = re.match(r"///(?!/)|//!|/\*\*(?![*/])|/\*!", comment) and not is_in_body
     manifest = manifest_above(root, (root / file.path).parent, "Cargo.toml", "package") if is_doc else None
 
@@ -65,7 +66,7 @@ def is_go_library_doc(file: SourceFile, first: int) -> bool:
     is_fetchable = bool(module) and "." in module[1].split("/")[0]
     folders = pathlib.PurePosixPath(file.path).parts[:-1]
     is_public = not {"internal", "cmd"} & set(folders) and not file.path.endswith("_test.go")
-    is_main = re.search(r"^package\s+main\b", file.source, re.MULTILINE)
+    is_main = re.search(r"^package\s+main\b", file.lexed.code, re.MULTILINE)
     following = next((line for line in file.lines[first:] if not line.startswith("//")), "")
 
     return (

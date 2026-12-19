@@ -14,6 +14,8 @@ class DocCommentsTest(StyleCase):
             ("src/main.rs", DOC, f"1 {COMMENT}"),
             ("src/map.rs", "pub fn tile() {\n    /// why\n    go();\n}\n", f"2 {COMMENT}"),
             ("src/map.rs", "//// banner\npub fn tile() {}\n", f"1 {COMMENT}"),
+            ("src/map.rs", "pub fn tile<T>(t: T)\nwhere\n    T: Clone,\n{\n    /// why\n}\n", f"5 {COMMENT}"),
+            ("src/map.rs", "pub struct Tile {\n    /// Its width.\n    pub width: u8,\n}\n", None),
         )
         self.ship({"Cargo.toml": CRATE + "{% if lib %}\n"})
         self.check(("src/map.rs", DOC, f"1 {COMMENT}"))
@@ -36,6 +38,7 @@ class DocCommentsTest(StyleCase):
         self.ship({"go.mod": "module github.com/me/tiles\n"})
         self.check(
             ("tiles/tile.go", source, None),
+            ("tiles/tile.go", source + "\nconst stub = `\npackage main\n`\n", None),
             ("internal/tiles/tile.go", source, f"3 {COMMENT}"),
             ("tiles/tile.go", "package tiles\n\nfunc Tile() {\n\t// why\n}\n", f"4 {COMMENT}"),
         )
