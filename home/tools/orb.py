@@ -12,6 +12,7 @@ def add_commit_checks() -> None:
     wanted = [
         f"format * *.php {lint} pint $FILES",
         *(f"lint * *.php {lint} {tool} $FILES" for tool in ("rector", "phpstan")),
+        "lint * *.py python3 ~/.agents/tools/lint.py ruff $FILES",
     ]
     path = SETTINGS / "commit"
     text = path.read_text() if path.is_file() else ""
@@ -95,6 +96,13 @@ def install_php_tools() -> None:
         succeeds(composer, install_seconds)
 
 
+def install_lint_tools() -> None:
+    install_seconds = 300
+
+    if shutil.which("uv") and not shutil.which("ruff"):
+        succeeds(["uv", "tool", "install", "-q", "ruff"], install_seconds)
+
+
 if __name__ == "__main__":
     for step in (sign_in_to_jira, put_amp_first_in_devbox):
         try:
@@ -104,3 +112,4 @@ if __name__ == "__main__":
 
     add_commit_checks()
     install_php_tools()
+    install_lint_tools()

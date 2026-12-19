@@ -1,0 +1,110 @@
+import json
+
+from support import ToolTest
+
+
+class LintTest(ToolTest):
+    def fake_ruff(self, findings: list[tuple[str, int, int, str]]) -> None:
+        output = [
+            {"filename": str(self.repo / path), "location": {"row": row}, "end_location": {"row": end}, "code": code}
+            | {"message": "Do not use"}
+            for path, row, end, code in findings
+        ]
+        self.program("ruff", f"echo \"$@\" > {self.folder}/ruff-args.txt\necho '{json.dumps(output)}'\nexit 1")
+
+    def ruff_arguments(self) -> str:
+        return (self.folder / "ruff-args.txt").read_text()
+
+    def test_the_project_ruff_config_wins_over_the_layer(self) -> None:
+        self.write({"ruff.toml": 'line-length = 100\n[lint]\nselect = ["PLR0911"]\nignore = ["B905", "C"]\n'})
+        self.fake_ruff([])
+        self.assertEqual(0, self.tool("lint", "ruff", "a.py").returncode)
+        arguments = self.ruff_arguments()
+        self.assertIn("--force-exclude", arguments)
+        self.assertIn("--extend-select E,F,I,UP,B,SIM,FBT,RET,ARG,RUF,PL,PTH,PIE,PERF,N,ERA ", arguments)
+        self.assertIn("--extend-ignore B905,E501,PLR0913,PLR0915,PLR0917,PLR2004 a.py", arguments)
+
+        (self.repo / "ruff.toml").unlink()
+        self.write({"pyproject.toml": "[tool.ruff]\nrequired-version = '==0.5.0'\n"})
+        self.program("ruff", "echo 'Required version `==0.5.0` does not match' >&2\nexit 2")
+        self.write({".venv/bin/ruff": f"#!/bin/sh\necho \"$@\" > {self.folder}/ruff-args.txt\necho '[]'\n"})
+        (self.repo / ".venv/bin/ruff").chmod(0o755)
+        self.tool("lint", "ruff", "a.py")
+        self.assertTrue(self.ruff_arguments().strip().endswith("--line-length 120 a.py"))
+        (self.repo / ".venv/bin/ruff").unlink()
+        done = self.tool("lint", "ruff", "a.py")
+        self.assertEqual(0, done.returncode)
+        self.assertIn("ruff skipped, the project pins another version", done.stderr)
+
+    def test_a_nested_config_and_the_one_it_extends_win(self) -> None:
+        base = 'line-length = 90\n[lint]\nignore = ["FBT"]\n'
+        self.write({"base.toml": base, "app/ruff.toml": 'extend = "../base.toml"\n[lint]\nignore = ["ARG"]\n'})
+        self.write({"pyproject.toml": "[project]\nname = 'thing'\n"})
+        self.fake_ruff([])
+        self.tool("lint", "ruff", "app/a.py")
+        arguments = self.ruff_arguments()
+        self.assertIn(
+            "--extend-select E,F,I,UP,B,SIM,RET,RUF,PL,PTH,C4,PIE,PERF,N,ERA --extend-ignore E501,", arguments
+        )
+        self.assertNotIn("--line-length", arguments)
+
+    def test_ignores_and_selects_match_ruff_prefixes(self) -> None:
+        self.write({"base.toml": '[lint]\nselect = ["PL"]\n'})
+        self.write(
+            {
+                "ruff.toml": 'extend = "~/base.toml"\n[lint]\nselect = ["E", "B006", "PLR0913"]\nignore = ["F", "B", "PLR"]\n'
+            }
+        )
+        self.write({"base.toml": 'line-length = 90\n[lint]\nselect = ["PL"]\n'}, self.home)
+        self.fake_ruff([])
+        self.tool("lint", "ruff", "a.py")
+        arguments = self.ruff_arguments()
+        selected = "E,I,UP,SIM,FBT,RET,ARG,RUF,PL,PTH,C4,PIE,PERF,N,ERA,PLR0913"
+        self.assertIn(f"--extend-select {selected} --extend-ignore PLR,PLR0911,PLR0915,PLR0917,PLR2004 a.py", arguments)
+        self.assertNotIn(",B,", arguments)
+
+    def test_only_findings_on_added_lines_are_reported(self) -> None:
+        self.commit({"a.py": "x = 1\ny = 2\n"})
+        self.write({"a.py": "x = 1\ny = 3\n", "new.py": "z = 1\n"})
+        self.fake_ruff(
+            [
+                ("a.py", 1, 1, "B006"),
+                ("a.py", 2, 2, "B006"),
+                ("a.py", 1, 2, "I001"),
+                ("a.py", 1, 2, "RET503"),
+                ("new.py", 1, 1, "B006"),
+            ]
+        )
+        done = self.tool("lint", "ruff", "a.py", "new.py")
+        self.assertEqual(1, done.returncode)
+        self.assertEqual(
+            ["a.py:2: B006 Do not use", "a.py:1: I001 Do not use", "new.py:1: B006 Do not use"],
+            done.stdout.splitlines(),
+        )
+
+        self.fake_ruff([("a.py", 1, 1, "B006")])
+        self.assertEqual(0, self.tool("lint", "ruff", "a.py").returncode)
+
+    def test_without_ruff_it_is_skipped(self) -> None:
+        done = self.tool("lint", "ruff", "a.py")
+        self.assertEqual(0, done.returncode)
+        self.assertIn("ruff skipped, it is not installed here yet", done.stderr)
+
+    def test_a_broken_project_config_fails_with_ruff_message(self) -> None:
+        self.program("ruff", "echo 'unknown rule selector' >&2\nexit 2")
+        done = self.tool("lint", "ruff", "a.py")
+        self.assertEqual((2, "unknown rule selector\n"), (done.returncode, done.stderr))
+        self.assertIn("usage: lint.py ruff <files>", self.tool("lint", "ruff").stderr)
+
+    def test_orb_setup_installs_ruff_with_uv_once(self) -> None:
+        self.program("composer", "true")
+        self.program("sudo", "true")
+        self.program(
+            "uv",
+            f'echo "$@" >> {self.folder}/uv.txt; printf "#!/bin/sh\\n" > {self.programs}/ruff; chmod +x {self.programs}/ruff',
+        )
+        self.tool("orb")
+        self.tool("orb")
+        self.assertEqual(["tool install -q ruff"], (self.folder / "uv.txt").read_text().splitlines())
+        commit_lines = (self.settings / "commit").read_text().splitlines()
+        self.assertIn("lint * *.py python3 ~/.agents/tools/lint.py ruff $FILES", commit_lines)

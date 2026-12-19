@@ -77,6 +77,7 @@ class PhpLintTest(ToolTest):
         self.write({"commit": "lint * *.ts npx eslint $FILES"}, self.settings)
         self.program("composer", f"echo composer >> {self.folder}/installed.txt")
         self.program("sudo", f"echo sudo >> {self.folder}/installed.txt")
+        self.program("uv", "true")
         self.tool("orb")
         self.write({".config/composer/vendor/bin/rector": ""}, self.home)
         self.tool("orb")
@@ -85,7 +86,7 @@ class PhpLintTest(ToolTest):
             ["lint * *.ts npx eslint $FILES", "format * *.php python3 ~/.agents/tools/php_lint.py pint $FILES"],
             lines[:2],
         )
-        self.assertEqual(4, len(lines))
+        self.assertEqual(5, len(lines))
         self.assertEqual("composer", (self.folder / "installed.txt").read_text().strip())
 
     def test_orb_setup_signs_in_to_jira_and_puts_amp_first_in_devbox(self) -> None:
@@ -95,6 +96,7 @@ class PhpLintTest(ToolTest):
         self.environment |= {"ACLI_EMAIL": "me@example.com", "ACLI_API_TOKEN": "a-token"}
         self.program("composer", "true")
         self.program("sudo", "true")
+        self.program("uv", "true")
         project = self.home / "workspace/repo"
         self.write({".amp/bin/gh": "", ".amp/bin/composer": ""}, self.home)
         self.write(
