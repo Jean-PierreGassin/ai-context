@@ -53,6 +53,8 @@ class RulesTest(StyleCase):
             ("a.yml", "a: 1 # b\n", "1 comment"),
             ("a.css", "/* red */\n", "1 comment"),
             ("a.lua", "local a = 1 -- b\n", "1 comment"),
+            ("main.tf", 'resource "a" "b" {\n  # c\n  url = "https://d"\n}\n', "2 comment"),
+            ("main.tf", "locals {\n  a = <<-EOT\n    # no\n  EOT\n}\n", None),
             ("a.json", '{\n  "a": "// no"\n}\n', None),
         )
 

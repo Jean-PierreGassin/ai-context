@@ -31,6 +31,7 @@ SYNTAXES = (
     ("sh bash zsh", (HASH_COMMENT,), (HEREDOC, STRING)),
     ("py yml yaml toml rb rake pl pm r ex exs jl ps1", (HASH_COMMENT,), (TRIPLE_QUOTED, STRING)),
     ("lua hs", (DASH_COMMENT,), (STRING,)),
+    ("tf tfvars hcl", (HASH_COMMENT, SLASH_COMMENT, BLOCK_COMMENT), (HEREDOC, STRING)),
 )
 ACROSS_LINES = re.DOTALL | re.MULTILINE
 TOKENS = {
