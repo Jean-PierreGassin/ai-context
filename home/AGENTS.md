@@ -10,6 +10,7 @@
 ## Scope
 
 - Read the code and real data before explaining or designing. Ask me only what they can't tell you.
+- Read production without asking, read-only and as IDs and counts. Pushing a branch or a Draft changes nothing live.
 - Never guess business logic (pricing, customer-facing behaviour, eligibility): propose it and wait.
 - One task per session. Mention anything out of scope in one sentence and leave it.
 
