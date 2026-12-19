@@ -4,8 +4,10 @@ import { readFileSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import type { PluginAPI, ToolCallEvent, ToolCallResult } from '@ampcode/plugin'
+import guard from './guard'
 
-export const description = 'The agent for jobs run through amp -x: a mode that answers through one tool, and reads only when asked.'
+export const description =
+	'Runs the ai-context guard on every shell command and pull request tool, and gives jobs their read-only agent mode.'
 
 const { AI_CONTEXT_ANSWER: answer, AI_CONTEXT_SCHEMA: schema, AI_CONTEXT_WAY: way = '' } = process.env
 const readsOnly = way.includes('read')
@@ -26,6 +28,7 @@ function judge(event: ToolCallEvent): ToolCallResult {
 }
 
 export default function (amp: PluginAPI) {
+	guard(amp)
 	const agent = amp.createAgent({
 		model: way.includes('cheap') ? 'anthropic/claude-sonnet-5-5' : 'anthropic/claude-opus-5-5',
 		reasoningEffort: way.includes('cheap') ? 'low' : undefined,
