@@ -57,6 +57,18 @@ def ruff(project: dict) -> list[str]:
     return options + ([] if "line-length" in project else ["--line-length", str(layer["line-length"])])
 
 
+def report(root: pathlib.Path, found: list[tuple[str, int, int, str]]) -> int:
+    changed = added_lines(str(root), last_commit(str(root))) | untracked_lines(str(root))
+    findings = [
+        f"{path}:{start}: {text}"
+        for path, start, end, text in dict.fromkeys(found)
+        if set(range(start, end + 1)) & changed.get(path, {}).keys()
+    ]
+    print("\n".join(findings)) if findings else None
+
+    return 1 if findings else 0
+
+
 def main(arguments: list[str]) -> int:
     tool, *given = arguments or [""]
     root = pathlib.Path(root_of("."))
@@ -92,19 +104,17 @@ def main(arguments: list[str]) -> int:
 
         reported += json.loads(done.stdout)
 
-    changed = added_lines(str(root), last_commit(str(root))) | untracked_lines(str(root))
-    located = [(str(pathlib.Path(found["filename"]).relative_to(root)), found) for found in reported]
-    findings = [
-        f"{path}:{found['location']['row']}: {found['code'] or 'syntax'} {found['message']}"
-        for path, found in located
-        if set(
-            range(found["location"]["row"], found["end_location" if found["code"] == "I001" else "location"]["row"] + 1)
+    found = [
+        (
+            str(pathlib.Path(each["filename"]).relative_to(root)),
+            each["location"]["row"],
+            each["end_location" if each["code"] == "I001" else "location"]["row"],
+            f"{each['code'] or 'syntax'} {each['message']}",
         )
-        & changed.get(path, {}).keys()
+        for each in reported
     ]
-    print("\n".join(findings)) if findings else None
 
-    return 1 if findings else 0
+    return report(root, found)
 
 
 if __name__ == "__main__":
