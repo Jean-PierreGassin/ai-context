@@ -16,6 +16,14 @@ class DocCommentsTest(StyleCase):
             ("src/map.rs", "//// banner\npub fn tile() {}\n", f"1 {COMMENT}"),
             ("src/map.rs", "pub fn tile<T>(t: T)\nwhere\n    T: Clone,\n{\n    /// why\n}\n", f"5 {COMMENT}"),
             ("src/map.rs", "pub struct Tile {\n    /// Its width.\n    pub width: u8,\n}\n", None),
+            ("src/map.rs", "pub fn it() -> impl Iterator<Item = u8> {\n    /// why\n    go()\n}\n", f"2 {COMMENT}"),
+            (
+                "src/map.rs",
+                "impl<T> Map<T>\nwhere\n    T: Clone,\n{\n    /// Tiles it.\n    pub fn tile() {}\n}\n",
+                None,
+            ),
+            ("src/map.rs", "pub enum Event {\n    Click {\n        /// Across.\n        x: i32,\n    },\n}\n", None),
+            ("src/map.rs", 'extern "C" {\n    /// Frees it.\n    fn free();\n}\n', None),
         )
         self.ship({"Cargo.toml": CRATE + "{% if lib %}\n"})
         self.check(("src/map.rs", DOC, f"1 {COMMENT}"))
