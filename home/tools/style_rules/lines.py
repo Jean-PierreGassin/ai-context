@@ -3,6 +3,7 @@ import re
 from collections.abc import Iterator
 
 from changes import repository, setting
+from style_rules.docs import is_published_doc
 from style_rules.lexer import STRING, blanked
 from style_rules.source import SCRIPT_FILES, Hit, SourceFile
 
@@ -36,7 +37,7 @@ def comments(file: SourceFile) -> Iterator[Hit]:
         )
         numbers = prose_lines(first, comment) if is_docblock else [first]
 
-        if not is_directive:
+        if not is_directive and not is_published_doc(file, first, comment):
             yield from ((number, "comment or docblock prose") for number in numbers if number in file.added)
 
 
