@@ -22,7 +22,7 @@ To pass, the agent runs the change and saves what happened. The agent then start
 - **A guard:** it refuses commands that destroy work, skip Git hooks or leak secrets. It asks before a release, comment or review, and merges only proven, green L0-L1 work.
 - **Style checks:** your formatters, your linters and a set of house rules check the lines that each commit changes.
 - **A live view:** in a terminal with panes (Rex for now), you can watch tests and servers run.
-- **Jobs:** read-only runs that sort new work, check production or write a short brief. You start or schedule them yourself.
+- **Jobs:** read-only runs that sort new work, check production or write a short brief.
 
 ## Install
 
@@ -56,13 +56,13 @@ It works without settings: finished work then waits for you as a draft pull requ
 | `sources` | Where the jobs look. The first job writes it |
 | `<skill name>` | Your own rules, which win over that skill |
 
-To run a job, use `python3 ~/.agents/tools/run_job.py` with `brief`, `production-check` or `new-work`.
+Run `python3 ~/.agents/tools/run_job.py` with `brief`, `production-check` or `new-work`. In Amp, a scheduled thread adds `--prompt`.
 
 ## Which agents work
 
 Everything goes to `~/.agents`. `home/tools/agents.toml` lists what each supported agent needs besides that, such as the settings that turn on the guard. To add an agent, add an entry, its settings file and a size cap. Some agents keep the guard off until you trust it once.
 
-Any other agent gets the rules and skills only. If it doesn't read `~/.agents`, point it at `AGENTS.md` and `skills` in there. The review needs an agent that can start subagents, and the jobs need one of the agents in `home/tools/headless.py`.
+Any other agent gets the rules and skills only. If it doesn't read `~/.agents`, point it at `AGENTS.md` and `skills` in there. The review needs an agent that can start subagents, and the jobs need Amp or an agent in `home/tools/headless.py`.
 
 ## Know the limits
 
