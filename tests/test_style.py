@@ -55,6 +55,9 @@ class RulesTest(StyleCase):
             ("a.lua", "local a = 1 -- b\n", "1 comment"),
             ("main.tf", 'resource "a" "b" {\n  # c\n  url = "https://d"\n}\n', "2 comment"),
             ("main.tf", "locals {\n  a = <<-EOT\n    # no\n  EOT\n}\n", None),
+            ("main.tf", 'locals {\n  a = "${join(" # ", b)}"\n}\n', None),
+            (".terraform.lock.hcl", "# a\n", None),
+            ("main.tf", "# tflint-ignore: a\n#checkov:skip=b\n#tfsec:ignore:c\n#trivy:ignore:d\n", None),
             ("a.json", '{\n  "a": "// no"\n}\n', None),
         )
 

@@ -9,6 +9,7 @@ PHP_HASH_COMMENT = r"(?<!\S)#(?!\[)[^\n]*"
 DASH_COMMENT = r"--[^\n]*"
 
 STRING = r"\"(?:\\.|[^\"\\\n])*\"|'(?:\\.|[^'\\\n])*'"
+HCL_STRING = r"\"(?:\\.|\$\{[^}\n]*\}|[^\"\\\n])*\""
 MULTILINE_STRING = r"\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*'"
 TRIPLE_QUOTED = r"\"\"\"(?:\\.|.)*?\"\"\"|'''(?:\\.|.)*?'''"
 TEMPLATE_LITERAL = r"`(?:\\.|[^`\\])*`"
@@ -31,7 +32,7 @@ SYNTAXES = (
     ("sh bash zsh", (HASH_COMMENT,), (HEREDOC, STRING)),
     ("py yml yaml toml rb rake pl pm r ex exs jl ps1", (HASH_COMMENT,), (TRIPLE_QUOTED, STRING)),
     ("lua hs", (DASH_COMMENT,), (STRING,)),
-    ("tf tfvars hcl", (HASH_COMMENT, SLASH_COMMENT, BLOCK_COMMENT), (HEREDOC, STRING)),
+    ("tf tfvars hcl", (HASH_COMMENT, SLASH_COMMENT, BLOCK_COMMENT), (HEREDOC, HCL_STRING)),
 )
 ACROSS_LINES = re.DOTALL | re.MULTILINE
 TOKENS = {
