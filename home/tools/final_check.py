@@ -13,6 +13,8 @@ import risk
 import style
 from changes import changed_files, merge_base, repository, root_of, try_git
 
+STUCK = "A fix left the same problem open. Show the user. On a yes, add --after-person."
+
 
 def report(verdict: str, problems: list[str]) -> int:
     most = 30
@@ -48,8 +50,20 @@ def judge(root: str, folder: pathlib.Path, record: dict, base: str, last: dict) 
     verdict = "fail" if any(map(reviewer.is_blocking, answer["findings"])) else "pass"
     records.save({**record, **answer, "verdict": verdict, "goal": (folder / "goal.md").read_text()})
     shutil.rmtree(folder / "review")
+    stuck = [STUCK] if any(old["fate"] == "open" for old in answer.get("earlier", [])) else []
 
-    return report(verdict, [describe(found) for found in answer["findings"] if found["status"] != "wrong"])
+    return report(
+        "stopped" if stuck else verdict, [*stuck, *(describe(f) for f in answer["findings"] if f["status"] != "wrong")]
+    )
+
+
+def not_shown(root: str, folder: pathlib.Path, record: dict, base: str) -> list[str]:
+    committed_at = int(try_git(root, "log", "-1", "--format=%ct"))
+    missing = evidence.missing(folder, changed_files(root, base), record["recipe"], committed_at)
+    missing += recording.problems(folder / "run.txt", record["commit"])
+    goal = (folder / "goal.md").read_text() if (folder / "goal.md").is_file() else ""
+
+    return missing + removed.without_reason(root, base, recipe.globs(record["recipe"], "rule"), goal)
 
 
 def main() -> int:
@@ -70,23 +84,17 @@ def main() -> int:
 
     last = records.failed_review(name, branch)
 
-    if records.failed_rounds(name, branch) > 1:
-        still_open = [describe(found) for found in last.get("findings", []) if reviewer.is_blocking(found)]
-        return report("stopped", ["Two fails. Show the user what is open. On a yes, add --after-person.", *still_open])
+    if records.still_open(name, branch):
+        stuck = [describe(found) for found in last.get("findings", []) if reviewer.is_blocking(found)]
+        return report("stopped", [STUCK, *stuck])
 
     if try_git(root, "status", "--porcelain"):
-        return report("not run", ["Commit everything first: the result belongs to one exact commit."])
+        problems = ["Commit everything first: the result belongs to one exact commit."]
+    else:
+        problems = style.on_branch(root, base) or not_shown(root, folder, record, base)
 
-    if findings := style.on_branch(root, base):
-        return report("not run", findings)
-
-    committed_at = int(try_git(root, "log", "-1", "--format=%ct"))
-    missing = evidence.missing(folder, changed_files(root, base), record["recipe"], committed_at)
-    missing += recording.problems(folder / "run.txt", commit)
-    goal = (folder / "goal.md").read_text() if (folder / "goal.md").is_file() else ""
-
-    if missing := missing + removed.without_reason(root, base, recipe.globs(record["recipe"], "rule"), goal):
-        return report("not run", missing)
+    if problems:
+        return report("not run", problems)
 
     return judge(root, folder, record, base, last)
 

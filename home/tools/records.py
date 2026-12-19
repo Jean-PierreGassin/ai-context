@@ -25,14 +25,11 @@ def failed_review(name: str, branch: str) -> dict:
     return found[-1] if found and found[-1]["verdict"] == "fail" else {}
 
 
-def failed_rounds(name: str, branch: str) -> int:
-    count = 0
+def still_open(name: str, branch: str) -> list[dict]:
+    found = matching(repository=name, branch=branch)
+    last = found[-1] if found else {}
 
-    for record in matching(repository=name, branch=branch):
-        counted = {"fail": count + 1, "reopened": min(count, 1)}
-        count = counted.get(record["verdict"], 0)
-
-    return count
+    return [old for old in last.get("earlier", []) if old["fate"] == "open"] if last.get("verdict") == "fail" else []
 
 
 def summary() -> str:

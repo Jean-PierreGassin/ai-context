@@ -29,7 +29,7 @@
 
 ## Proof
 
-- Finish with the `prove-change` skill: run the real thing, then fresh agents review it. Two rounds at most, then show me what is open.
+- Finish with the `prove-change` skill: run the real thing, then fresh agents review it. Loop until it passes; show me what a fix left open.
 - Report once, when done, and say first whether anything is left: the goal, the problem before and gone after where it actually shows, what you reused and added, and each check's result or why it did not run.
 - With "ready", "safe" or "merged", say what changes, what stays, the regression risk and the merge order.
 
