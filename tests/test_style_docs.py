@@ -12,7 +12,11 @@ class DocCommentsTest(StyleCase):
             ("src/map.rs", DOC, None),
             ("src/map.rs", "pub fn tile() {\n    // why\n}\n", f"2 {COMMENT}"),
             ("src/main.rs", DOC, f"1 {COMMENT}"),
+            ("src/map.rs", "pub fn tile() {\n    /// why\n    go();\n}\n", f"2 {COMMENT}"),
+            ("src/map.rs", "//// banner\npub fn tile() {}\n", f"1 {COMMENT}"),
         )
+        self.ship({"Cargo.toml": CRATE + "{% if lib %}\n"})
+        self.check(("src/map.rs", DOC, f"1 {COMMENT}"))
         self.ship({"Cargo.toml": CRATE + "publish = false\n"})
         self.check(("src/map.rs", DOC, f"1 {COMMENT}"))
 

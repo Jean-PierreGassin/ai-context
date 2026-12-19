@@ -37,8 +37,10 @@ def comments(file: SourceFile) -> Iterator[Hit]:
         )
         numbers = prose_lines(first, comment) if is_docblock else [first]
 
-        if not is_directive and not is_published_doc(file, first, comment):
-            yield from ((number, "comment or docblock prose") for number in numbers if number in file.added)
+        added = [number for number in numbers if number in file.added]
+
+        if added and not is_directive and not is_published_doc(file, first, comment):
+            yield from ((number, "comment or docblock prose") for number in added)
 
 
 def base_test_case(file: SourceFile) -> Iterator[Hit]:
