@@ -78,6 +78,8 @@ class PhpLintTest(ToolTest):
         self.program("composer", f"echo composer >> {self.folder}/installed.txt")
         self.program("sudo", f"echo sudo >> {self.folder}/installed.txt")
         self.program("uv", "true")
+        self.program("shellcheck", "true")
+        self.program("shfmt", "true")
         self.tool("orb")
         self.write({".config/composer/vendor/bin/rector": ""}, self.home)
         self.tool("orb")
@@ -86,7 +88,7 @@ class PhpLintTest(ToolTest):
             ["lint * *.ts npx eslint $FILES", "format * *.php python3 ~/.agents/tools/php_lint.py pint $FILES"],
             lines[:2],
         )
-        self.assertEqual(5, len(lines))
+        self.assertEqual(7, len(lines))
         self.assertEqual("composer", (self.folder / "installed.txt").read_text().strip())
 
     def test_orb_setup_signs_in_to_jira_and_puts_amp_first_in_devbox(self) -> None:
