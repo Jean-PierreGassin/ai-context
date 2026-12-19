@@ -4,7 +4,7 @@ from collections.abc import Iterator
 from functools import cached_property
 
 from changes import try_git
-from style_rules.blocks import Block, brace_blocks
+from style_rules.blocks import CLOSURE_LANGUAGE_FUNCTION, FUNCTION, RUST_FUNCTION, Block, brace_blocks
 from style_rules.indents import indented_blocks
 from style_rules.lexer import ACROSS_LINES, BRACED, SCRIPTS, Lexed, blanked, lex
 
@@ -48,7 +48,15 @@ class SourceFile:
     @cached_property
     def blocks(self) -> list[Block]:
         if self.path.endswith(BRACE_FILES) and not self.path.endswith(".blade.php"):
-            return brace_blocks(self.logic)
+            functions = {
+                ".rs": RUST_FUNCTION,
+                ".swift": CLOSURE_LANGUAGE_FUNCTION,
+                ".kt": CLOSURE_LANGUAGE_FUNCTION,
+                ".kts": CLOSURE_LANGUAGE_FUNCTION,
+            }
+            return brace_blocks(
+                self.logic, next((found for end, found in functions.items() if self.path.endswith(end)), FUNCTION)
+            )
 
         is_python = self.path.endswith(".py")
 

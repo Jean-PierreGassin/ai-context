@@ -17,4 +17,24 @@ class LanguagesTest(StyleCase):
             ("a.rs", f"fn a(b: u8) -> u8 {{\n{rust_guards}    0\n}}\n", "1 function with more than 3 returns"),
             ("a.rs", "fn a() -> Result<u8> {\n    b()?;\n    c()?;\n    d()?;\n    e()?;\n    Ok(0)\n}\n", None),
             ("a.py", f"def a(b):\n{python_guards}    return 0\n", "1 function with more than 3 returns"),
+            (
+                "a.rs",
+                f"fn a(v: Vec<u8>) -> u8 {{\n    v.iter().map(|b| {{\n{rust_guards}    0\n    }}).sum()\n}}\n",
+                "2 function",
+            ),
+            (
+                "a.rs",
+                f"fn a(b: u8) -> u8 {{\n    match b {{\n        1 => {{\n{rust_guards}        }}\n    }}\n}}\n",
+                "1 function",
+            ),
+            (
+                "a.swift",
+                f"func a(v: [Int]) -> [Int] {{\n    return v.map {{ b in\n{rust_guards}    }}\n}}\n",
+                "2 function",
+            ),
+            (
+                "a.swift",
+                "@MainActor final class A {\n" + "".join(f"  let b{n} = {n}\n" for n in "0123456789" * 6) + "}\n",
+                None,
+            ),
         )
