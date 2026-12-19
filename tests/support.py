@@ -76,8 +76,9 @@ class ToolTest(unittest.TestCase):
 
 
 class GuardCase(ToolTest):
-    def decide(self, command: str, agent: str = "claude") -> tuple[str, str]:
-        event = {"tool_name": "Bash", "cwd": str(self.repo), "tool_input": {"command": command}}
+    def decide(self, command: str, agent: str = "claude", session: str = "", cwd: str = "") -> tuple[str, str]:
+        event = {"tool_name": "Bash", "cwd": cwd or str(self.repo), "session_id": session}
+        event["tool_input"] = {"command": command}
         done = self.tool("guard", agent, text=json.dumps(event))
         self.assertEqual("", done.stderr)
         output = json.loads(done.stdout or '{"hookSpecificOutput": {}}')["hookSpecificOutput"]
