@@ -36,7 +36,7 @@ python3 install.py install
 
 Start a new agent session in any project. The rules, skills and guard are active.
 
-The installer keeps your model, plugins and other settings. If you already set an option that it needs, such as the sandbox or approval mode, its value replaces yours until you uninstall. It also lets the final check run without asking you.
+The installer keeps your model, plugins and other settings. An option it needs, such as the sandbox or approval mode, replaces yours until you uninstall. It also lets the final check run without asking you.
 
 To undo the last install, run `python3 install.py rollback`. To remove it and get your own values back, run `python3 install.py uninstall`.
 
@@ -56,7 +56,7 @@ It works without settings: finished work then waits for you as a draft pull requ
 | `sources` | Where the jobs look. The first job writes it |
 | `<skill name>` | Your own rules, which win over that skill |
 
-Run `python3 ~/.agents/tools/run_job.py` with `brief`, `production-check` or `new-work`. In Amp, a scheduled thread adds `--prompt`.
+Run `python3 ~/.agents/tools/run_job.py` with `brief`, `production-check` or `new-work`. In Amp, schedule one thread to run it with `--prompt` and follow what it prints.
 
 ## Which agents work
 

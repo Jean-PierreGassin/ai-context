@@ -121,7 +121,8 @@ console.log(JSON.stringify(await Promise.all(JSON.parse(calls).map(decide))))
             ("T-job", "create_file", answer): "allowed",
             ("T-job", "shell_command", finish): "allowed",
             ("T-job", "shell_command", f"{finish} --draft"): "refused",
-            ("T-job", "shell_command", "python3 ~/.agents/tools/run_job.py new-work --prompt"): "allowed",
+            ("T-job", "shell_command", "python3 ~/.agents/tools/run_job.py new-work --prompt --draft"): "allowed",
+            ("T-job", "shell_command", "python3 x;touch${IFS}app.txt;run_job.py brief --prompt"): "refused",
             ("T-job", "Task", ""): "allowed",
             ("T-other", "shell_command", "echo hi > app.txt"): "allowed",
         }

@@ -7,7 +7,7 @@ import type { ToolCallEvent, ToolCallResult } from '@ampcode/plugin'
 const onlyReads = join(homedir(), '.agents', 'tools', 'read_only.py')
 const reading = join(process.env.XDG_STATE_HOME || join(homedir(), '.local', 'state'), 'agents', 'jobs', 'reading')
 const asRead: Record<string, string> = { Read: 'Read', Grep: 'Grep', glob: 'Glob', view_media: 'Read', shell_command: 'Bash' }
-const restart = /^python3 \S*run_job\.py [\w-]+( --draft)? --prompt$/
+const restart = /^python3 [\w./~-]*run_job\.py [\w-]+(?=.* --prompt( |$))( --(draft|prompt|budget [\d.]+))+$/
 
 function jobOf(thread: string | undefined): { answer: string; finish: string } | undefined {
 	try {
