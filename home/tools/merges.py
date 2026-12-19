@@ -32,6 +32,41 @@ def opened_commit(command: Command, branch: str) -> str:
     return try_git(command.directory, "rev-parse", "-q", "--verify", named.rpartition(":")[2] or branch or "HEAD")
 
 
+def merge_request(command: Command) -> dict | None:
+    takes_value = {"-R", "--repo", "-m", "--message", "--squash-message", "--sha"}
+    words = command.words[len(("glab", "mr", "merge")) :]
+    chosen = [
+        word for before, word in zip(["", *words], words) if not word.startswith("-") and before not in takes_value
+    ]
+    repository = value_of(command.words, "-R", "--repo")
+    in_repository = ["-R", repository] if repository else []
+    found = output_of(["glab", "mr", "view", *chosen[:1], *in_repository, "--output", "json"], command.directory)
+
+    if not found:
+        return None
+
+    request = json.loads(found)
+    pipeline = request.get("head_pipeline") or {}
+    states = {pipeline["status"].upper()} if pipeline.get("status") else set()
+
+    return {"headRefOid": request["sha"], "states": states, "body": request.get("description")}
+
+
+def pull_request(command: Command) -> dict | None:
+    chosen = plain_words(command)[len(("pr", "merge")) :]
+    in_repository = ["-R", target_repository(command)] if chosen else []
+    view = ["gh", "pr", "view", *chosen, *in_repository, "--json", "headRefOid,statusCheckRollup,body"]
+    found = output_of(view, command.directory)
+
+    if not found:
+        return None
+
+    request = json.loads(found)
+    states = {check.get("conclusion") or check.get("state") for check in request["statusCheckRollup"]}
+
+    return {"headRefOid": request["headRefOid"], "states": states, "body": request.get("body")}
+
+
 def decide(command: Command, branch: str, has_new_commit: bool) -> tuple[str, str]:
     action = action_of(command)
 
@@ -39,45 +74,40 @@ def decide(command: Command, branch: str, has_new_commit: bool) -> tuple[str, st
         is_proven = not has_new_commit and records.passed_level(opened_commit(command, branch))
         return ("", "") if is_proven else ("deny", UNPROVEN)
 
-    if command.name == "glab" and " mr merge" in " ".join(command.words):
-        return "ask", "Merging is the user's call. Its checks were not read."
+    merges_request = (
+        command.name == "glab" and command.words[1:2] == ["mr"] and command.words[2:3] in (["merge"], ["accept"])
+    )
+    undoes = {"--undo", "--disable-auto"} & set(command.words)
 
-    if action not in ("pr merge", "pr ready") or "--undo" in command.words:
+    if not merges_request and (action not in ("pr merge", "pr ready") or undoes):
         return "", ""
 
-    chosen = plain_words(command)[len(("pr", "merge")) :]
-    in_repository = ["-R", target_repository(command)] if chosen else []
-    view = ["gh", "pr", "view", *chosen, *in_repository, "--json", "headRefOid,statusCheckRollup,body"]
-    found = output_of(view, command.directory)
-
-    if not found:
-        return "deny", "It is unreadable. Name it by its number, check `gh auth`."
-
-    pull_request = json.loads(found)
-    states = {check.get("conclusion") or check.get("state") for check in pull_request["statusCheckRollup"]}
-    level = records.passed_level(pull_request["headRefOid"])
+    request = merge_request(command) if merges_request else pull_request(command)
     is_allowed = target_repository(command) in {line.lower() for line in setting("merge-allowed")}
-    is_green = not states - {"SUCCESS", "NEUTRAL", "SKIPPED"}
+    found = refusal(request, command.directory, is_allowed)
 
-    if is_allowed and not is_green:
-        return "deny", "Its checks are not green yet."
+    return ("deny", found) if found else ("", "")
 
-    if is_allowed and re.search(r"^[\s>]*(?:[-*+]|\d+[.)])\s+\[ \]", pull_request.get("body") or "", re.MULTILINE):
-        return (
-            "deny",
+
+def refusal(request: dict | None, directory: str, is_allowed: bool) -> str:
+    if not request:
+        return "It is unreadable. Name it by its number, and check that gh or glab is signed in."
+
+    files = try_git(directory, "ls-tree", "-r", "--full-tree", request["headRefOid"])
+    has_ci = not files or re.search(r"\.(github/workflows|circleci|gitlab-ci\.yml)", files)
+    level = records.passed_level(request["headRefOid"])
+    open_box = re.search(r"^[\s>]*(?:[-*+]|\d+[.)])\s+\[ \]", request["body"] or "", re.MULTILINE)
+    reasons = [
+        (request["states"] - {"SUCCESS", "NEUTRAL", "SKIPPED"}, "Its checks are not green yet."),
+        (not files and not request["states"], "Its head commit is not here. Run it in its clone after `git fetch`."),
+        (has_ci and not request["states"], "Its checks do not exist yet. Wait for them."),
+        (
+            open_box,
             "Its description has open checkboxes. Do and tick each, or replace one with a row that says what stays open.",
-        )
+        ),
+        (not level, UNPROVEN),
+        (level not in ("L0", "L1"), f"It is {level}, so it waits for the user to read it."),
+        (not is_allowed, "Its repository is not in merge-allowed, so it waits for the user."),
+    ]
 
-    if not level and (is_allowed or action == "pr ready"):
-        return "deny", UNPROVEN
-
-    files = try_git(command.directory, "ls-tree", "-r", "--full-tree", pull_request["headRefOid"])
-    no_ci = files and not re.search(r"\.(github/workflows|circleci)/", files)
-
-    if is_allowed and (states or no_ci) and level in ("L0", "L1"):
-        return "", ""
-
-    proof = f"passed the final check as {level}" if level else "has no passing final check"
-    checks = ("are green" if is_green else "are not green") if states else "do not exist"
-
-    return "ask", f"Merging or marking Ready is the user's call here. This commit {proof}, and its checks {checks}."
+    return next((reason for is_refused, reason in reasons if is_refused), "")

@@ -19,7 +19,7 @@ To pass, the agent runs the change and saves what happened. The agent then start
 
 - **Rules:** one page on scope, proof, Git and when to ask you.
 - **Skills:** thirteen short guides, for planning, testing, writing documentation and reviewing, loaded when needed. `draft-pr` overrides an Amp workspace skill.
-- **A guard:** it refuses commands that destroy work, skip Git hooks or leak secrets. It asks before a release, a GitHub comment or review, or a merge you have not allowed.
+- **A guard:** it refuses commands that destroy work, skip Git hooks or leak secrets. It asks before a release, comment or review, and merges only proven, green L0-L1 work.
 - **Style checks:** your formatters, your linters and a set of house rules check the lines that each commit changes.
 - **A live view:** in a terminal with panes (Rex for now), you can watch tests and servers run.
 - **Jobs:** read-only runs that sort new work, check production or write a short brief. You start or schedule them yourself.
@@ -48,7 +48,7 @@ It works without settings: finished work then waits for you as a draft pull requ
 |---|---|
 | `verify/<owner>-<name>.md` | How to run and check a project. The first agent to work it out writes it |
 | `commit` | What runs on a commit: `format` or `lint`, a repository glob, a path glob, then a command with `$FILES` |
-| `risk` | How much you want to see, from `L0` (a summary) to `L3` (you decide). `category <name> L1 <repository glob> [path globs]`: the first match counts. `trigger <name> L3 path\|line <pattern> [-- follow-up]` can raise it |
+| `risk` | `L0` (a summary) to `L3` (you decide). `category <name> L1 <repository glob> [path globs]`: per file, the first fit, else `L2`; the change takes the highest. `trigger <name> L3 path\|line <pattern> [-- follow-up]` raises it |
 | `merge-allowed` | Repositories where finished `L0` and `L1` work merges without asking |
 | `release` | What releases a repository: `auto` (a merge) or `tag` |
 | `public-denylist` | Patterns that must never reach a public repository. To cover pushes you type, run `python3 ~/.agents/tools/leaks.py "$1"` in a `pre-push` hook |

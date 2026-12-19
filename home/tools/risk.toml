@@ -1,0 +1,4 @@
+rules = [
+    "category guidance L1 * *.md",
+    "trigger agent-rules L2 path *AGENTS.md",
+]

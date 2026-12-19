@@ -3,6 +3,7 @@ import re
 from collections.abc import Iterator
 
 from changes import repository, setting
+from style_rules.docs import is_published_doc
 from style_rules.lexer import STRING, blanked
 from style_rules.source import SCRIPT_FILES, Hit, SourceFile
 
@@ -30,14 +31,16 @@ def comments(file: SourceFile) -> Iterator[Hit]:
         is_directive = re.match(
             r"(?:<!--|//|/\*+|#|--)\s*(?:eslint|@ts-|prettier-ignore|istanbul|@vite-ignore|shellcheck|yaml-language-server"
             r"|noqa|type:|pragma|fmt:|go:|\+build|Output:|nolint|NOLINT|clang-format|swift-tools-version|swiftlint|ktlint"
-            r"|rubocop|frozen_string_literal|stylelint|@phpstan|@psalm|phpcs|@codeCoverageIgnore|@formatter|/ <reference"
+            r"|rubocop|frozen_string_literal|stylelint|@phpstan|@psalm|phpcs|@codeCoverageIgnore|@formatter|/ <reference|@amp-agent-mode"
             r"|Unordered output:|tflint-ignore|checkov:|tfsec:|trivy:)",
             comment,
         )
         numbers = prose_lines(first, comment) if is_docblock else [first]
 
-        if not is_directive:
-            yield from ((number, "comment or docblock prose") for number in numbers if number in file.added)
+        added = [number for number in numbers if number in file.added]
+
+        if added and not is_directive and not is_published_doc(file, first, comment):
+            yield from ((number, "comment or docblock prose") for number in added)
 
 
 def base_test_case(file: SourceFile) -> Iterator[Hit]:

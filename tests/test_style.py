@@ -49,15 +49,15 @@ class RulesTest(StyleCase):
             ("a.sh", "set -euo pipefail\ncat <<EOF\n# A\nEOF\necho '# no'\n", None),
             ("a.rs", "/// A.\nfn parse<'a>(text: &'a str) {}\n", "1 comment"),
             ("a.go", "//go:build linux\n\npackage main\n", None),
+            ("a.ts", '// @amp-agent-mode {"key":"a","label":"a"}\nconst a = 1;\n', None),
+            ("a.ts", '// @amp-agent-mode {"key":"a","label":"a"}\nconst a = 1; // b\n', "2 comment"),
             ("a.go", "// DO NOT EDIT.\npackage main // x\n", None),
             ("a.yml", "a: 1 # b\n", "1 comment"),
             ("a.css", "/* red */\n", "1 comment"),
             ("a.lua", "local a = 1 -- b\n", "1 comment"),
             ("main.tf", 'resource "a" "b" {\n  # c\n  url = "https://d"\n}\n', "2 comment"),
-            ("main.tf", "locals {\n  a = <<-EOT\n    # no\n  EOT\n}\n", None),
-            ("main.tf", 'locals {\n  a = "${join(" # ", b)}"\n}\n', None),
+            ("a.tf", '# tflint-ignore:a\n#checkov:b\n#tfsec:c\n#trivy:d\na=<<-E\n#x\nE\nb="${f(" # ")}"\n', None),
             (".terraform.lock.hcl", "# a\n", None),
-            ("main.tf", "# tflint-ignore: a\n#checkov:skip=b\n#tfsec:ignore:c\n#trivy:ignore:d\n", None),
             ("a.json", '{\n  "a": "// no"\n}\n', None),
         )
 

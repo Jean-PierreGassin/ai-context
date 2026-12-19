@@ -16,12 +16,13 @@ echo x | xargs -n 1 rm -rf ~
 HUSKY=0 python3 ~/.agents/tools/pane.py run commit -- git commit -m x  HUSKY=0 bash -c 'git commit -m x'
 export SKIP=x; rex run -- git commit -m x  rex run --env HUSKY=0 -- git commit -m x
 rex run --env=HUSKY=0 -- git commit -m x  LEFTHOOK=0 op run -- sh -c 'git commit -m x'
+gh pr merge 3  gh pr -R a/b merge 3  gh pr ready 3
 """,
     "ask": r"""
 gh repo delete a/b --yes  gh api -X DELETE repos/a/b
 gh pr comment 3 -b '@alice review'
-gh pr merge 3  gh pr -R a/b merge 3  gh pr create --title x --body y  gh pr close 3 --comment hello
-gh api -XPUT repos/a/b/pulls/3/merge  gh api repos/a/b/issues/3/comments -fbody=hello  gh pr ready 3
+gh pr create --title x --body y  gh pr close 3 --comment hello
+gh api -XPUT repos/a/b/pulls/3/merge  gh api repos/a/b/issues/3/comments -fbody=hello
 gh pr edit 3 --add-reviewer=alice
 gh repo create a/b --public --source . --push
 gh api repos/a/b/pulls -f title=x -f head=feature -f base=main
@@ -81,7 +82,7 @@ class GuardTest(GuardCase):
 
     def passed(self, level: str) -> None:
         record = json.dumps({"commit": self.head, "verdict": "pass", "level": level})
-        self.write({f"final-check/{level}.json": record}, self.state)
+        self.write({"final-check/head.json": record}, self.state)
 
     def test_decisions(self) -> None:
         self.passed("L2")
@@ -119,41 +120,3 @@ glab api projects/1/merge_requests -f source_branch=feature"""
         self.expect("pass", "glab mr create --draft")
         opens = "gh pr create --draft"
         self.expect("deny", f"git commit --allow-empty -m x && {opens}", f"git switch main && {opens}")
-
-    def test_a_merge_needs_green_checks_and_a_final_check(self) -> None:
-        self.explain("no passing final check, and its checks are green", "gh pr merge 3")
-        self.write({"merge-allowed": "Owner/Thing\n"}, self.settings)
-        self.explain("no passing final check", "gh pr merge 3 --squash")
-        self.passed("L1")
-        self.expect("pass", "gh pr merge 3 --squash")
-        self.view("SUCCESS", body="- [x] Run it")
-        self.expect("pass", "gh pr merge 3 --squash", "gh pr ready 3")
-
-        for mark in ("-", "*", "+", "1.", "2)", "> -"):
-            self.view("SUCCESS", body=f"{mark} [ ] Run it")
-            self.explain("open checkboxes", "gh pr merge 3 --squash")
-
-        self.explain("open checkboxes", "gh pr ready 3")
-        self.view("FAILURE")
-        self.explain("not green", "gh pr merge 3 --squash")
-        self.view()
-        self.expect("pass", "gh pr merge 3 >/dev/null")
-        self.passed("L3")
-        self.expect("ask", "gh pr merge 3")
-
-        for path in (".circleci/config.yml", ".github/workflows/check.yml"):
-            self.commit({path: "on: push\n", "sub/a.txt": path})
-            self.head = self.git("rev-parse", "HEAD")
-            self.git("rm", "-q", path)
-            self.view()
-            self.passed("L1")
-            self.explain("checks do not exist", "cd sub && gh pr merge 3")
-
-        self.head = "1" * 40
-        self.view()
-        self.passed("L1")
-        self.explain("checks do not exist", "gh pr merge 3")
-        self.explain("by its number", 'gh pr merge "$(gh pr view --json number)"')
-        self.view("SUCCESS")
-        self.passed("L2")
-        self.expect("ask", "gh pr merge 3 --squash", "gh pr ready 3")

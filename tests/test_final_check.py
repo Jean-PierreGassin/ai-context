@@ -94,16 +94,17 @@ class FinalCheckTest(CheckCase):
 
         self.change({"app.txt": "one\n"})
         self.reviewer()
-        self.expect("final check: fail\n- important: app.txt:1: It prints one.")
+        stuck = "final check: stopped\n- A fix left the same problem open. Show the user. On a yes, add --after-person."
+        self.expect(f"{stuck}\n- important: app.txt:1: It prints one.")
         self.assertEqual(["verify"], [*self.briefs])
         judge = self.briefs["verify"]
         self.assertIn(f"git diff {first}..HEAD", judge)
         self.assertIn("It prints one.", judge)
         self.assertNotIn("It is long.", judge)
 
-        self.expect("final check: stopped\n- Two fails. Show the user what is open. On a yes, add --after-person.")
+        self.expect(stuck)
         self.expect("important: app.txt:1: It prints one.")
-        self.expect("final check: fail", "--after-person")
+        self.expect(stuck, "--after-person")
         self.expect("final check: stopped")
         self.reviewer(earlier=[{"number": 0, "fate": "fixed"}])
         self.expect("final check: pass", "--after-person")
@@ -115,6 +116,17 @@ class FinalCheckTest(CheckCase):
         self.expect("final check: pass")
         self.assertIn("find-bugs", self.briefs)
 
+    def test_rounds_go_on_while_each_fixes_something(self) -> None:
+        self.change({"app.txt": "two\n"})
+        self.reviewer(self.finding("It prints one."))
+        self.expect("final check: fail")
+        self.change({"app.txt": "one\n"})
+        self.reviewer(self.finding("It hangs."), earlier=[{"number": 0, "fate": "fixed"}])
+        self.expect("final check: fail\n- important: app.txt:1: It hangs.")
+        self.change({"app.txt": "1\n"})
+        self.reviewer(earlier=[{"number": 0, "fate": "fixed"}])
+        self.expect("final check: pass")
+
     def test_old_and_new_problems_are_both_kept(self) -> None:
         self.change({"app.txt": "two\n"})
         self.reviewer(self.finding("It prints one."), self.finding("It hangs."))
@@ -125,7 +137,8 @@ class FinalCheckTest(CheckCase):
             self.finding("It prints three."), earlier=[{"number": 0, "fate": "open"}, {"number": 1, "fate": "fixed"}]
         )
         both = "- important: app.txt:1: It prints one.\n- important: app.txt:1: It prints three.\n"
-        self.assertEqual((1, f"final check: fail\n{both}"), self.check())
+        stuck = "- A fix left the same problem open. Show the user. On a yes, add --after-person.\n"
+        self.assertEqual((1, f"final check: stopped\n{stuck}{both}"), self.check())
         self.assertTrue(self.check()[1].endswith(both))
 
     def test_a_fix_to_data_needs_a_comparison(self) -> None:
