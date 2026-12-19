@@ -13,7 +13,7 @@ description: Draft, open and edit pull requests. Use when writing a title or bod
 
 - The repository's enforced template and conventions win. Recent history alone is not a convention.
 - Title: ticket key first when there is one, then what now happens, in plain words. No emoji or `fix:` prefix.
-- Body: lead with what it does, in this shape: "This pull request adds X, because Y. It helps with Z. Later we plan to ...". Keep only the parts that apply. Then a before and after table when there are several cases. No headings, no change type, nothing else.
+- Body: lead with what it does, in this shape: "This pull request adds X, because Y. It helps with Z. Later we plan to ...". Keep only the parts that apply. Then a before and after table, for several cases or any visible change, with its pictures. No headings, no change type, nothing else besides the table and its pictures.
 - The table shows what a person sees or runs, one row per case, the known gaps included.
 - Leave out what CI already shows: test runs, lint results, "tests pass", suite counts. Add a line on what you tried by hand only when CI cannot show it.
 - Name code only where the reader runs or types it. Describe what it does, not where it lives.
@@ -23,11 +23,12 @@ description: Draft, open and edit pull requests. Use when writing a title or bod
 
 ## Pictures
 
-A change people can see gets screenshots, or a short recording for motion; one with nothing visible gets none.
+A change people can see gets a before and after table, even for one case: screenshots, or a short recording for motion. One with nothing visible gets no pictures.
 
-1. Capture them in the orb.
-2. Publish each with `thread_file_url` and `public: true`, then embed it: `![what it shows](url)`.
-3. GitHub does not play videos hosted elsewhere. For a recording, also make a GIF, publish and embed it, and link the video under it: `ffmpeg -i demo.mp4 -vf "fps=10,scale=800:-1:flags=lanczos,split[a][b];[a]palettegen[p];[b][p]paletteuse" -loop 0 demo.gif`
+1. Capture before and after in the orb, from the same page at the same viewport size and crop.
+2. Use only test or seeded data: never real customer names, emails or other personal data. Blur anything that slips in.
+3. Publish each with `thread_file_url` and `public: true`. In a cell, embed it at a fixed width so pictures stay readable and even: `<img src="url" alt="what it shows" width="400">`.
+4. GitHub does not play videos hosted elsewhere. For motion, make a GIF, publish it, and put it in the cell with the video linked under it: `<img src="gif url" alt="..." width="400"><br>[Video](video url)`. `ffmpeg -i demo.mp4 -vf "fps=10,scale=800:-1:flags=lanczos,split[a][b];[a]palettegen[p];[b][p]paletteuse" -loop 0 demo.gif`
 
 A visible change:
 
@@ -36,8 +37,8 @@ A visible change:
 
 | | Before | After |
 |---|---|---|
-| Venue with 30 events | ![10 events, furthest first](url) | ![25 per page, soonest first](url) |
-| Page 2 | Not reachable | ![The past events, newest first](url) |
+| Venue with 30 events | <img src="url" alt="10 events, furthest first" width="400"> | <img src="url" alt="25 per page, soonest first" width="400"> |
+| Moving to page 2 | Not reachable | <img src="gif url" alt="Page 2 loading, newest first" width="400"><br>[Video](video url) |
 ```
 
 A bug:
