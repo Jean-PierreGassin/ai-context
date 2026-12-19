@@ -54,3 +54,21 @@ class CommitTest(GuardCase):
         self.write({"agents-kept": f"{finding} the licence\n"}, self.repo / ".git")
         self.expect("deny", "git commit -m x")
         self.explain("A rule that is wrong is the user's to change", "git commit -m x")
+
+    def test_an_edit_checks_only_that_file(self) -> None:
+        self.write({"commit": "format * *.txt sed -i s/bad/good/ $FILES\nlint * *.txt false\n"}, self.settings)
+        self.commit({"old.ts": "const a = 1; // old\n"})
+        self.write({"old.ts": "const a = 1; // old\nconst b = 2;\n", "new.ts": "const c = 1; // new\n"})
+        self.write({"app.txt": "bad\n", "other.txt": "bad\n", ".gitignore": "kept.ts\n", "kept.ts": "// x\n"})
+
+        self.assertEqual("", self.tool("commit", "old.ts").stdout.strip())
+        self.assertIn("comment", self.tool("commit", "new.ts").stdout)
+        self.assertEqual(
+            "app.txt was formatted, so read it again before the next edit",
+            self.tool("commit", "app.txt").stdout.strip(),
+        )
+        self.assertEqual(
+            ("good\n", "bad\n"), ((self.repo / "app.txt").read_text(), (self.repo / "other.txt").read_text())
+        )
+        self.assertEqual("", self.tool("commit", "app.txt").stdout.strip())
+        self.assertEqual("", self.tool("commit", "kept.ts").stdout.strip())

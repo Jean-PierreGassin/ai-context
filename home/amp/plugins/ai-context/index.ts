@@ -1,8 +1,9 @@
 import type { PluginAPI, ToolCallEvent } from '@ampcode/plugin'
 import guard from './guard'
 import lock from './jobs'
+import style from './style'
 
-export const description = 'Runs the ai-context guard on commands, and keeps a scheduled job thread reading until it hands in.'
+export const description = 'Runs the ai-context guard on commands, style checks each edited file, and keeps a job thread reading until it hands in.'
 
 type Handler = (event: ToolCallEvent, ctx: unknown) => unknown
 
@@ -10,4 +11,5 @@ export default function (amp: PluginAPI) {
 	const on = (name: string, handler: Handler) =>
 		amp.on(name as 'tool.call', (name === 'tool.call' ? async (event, ctx) => lock(event) ?? handler(event, ctx) : handler) as never)
 	guard(new Proxy(amp, { get: (target, key) => (key === 'on' ? on : Reflect.get(target, key)) }))
+	style(amp)
 }

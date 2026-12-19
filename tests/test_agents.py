@@ -106,7 +106,7 @@ console.log(JSON.stringify(await handle({ tool, input: JSON.parse(input) }, { ui
         (self.folder / "lock.ts").write_text("""
 const handlers = [], [plugin, calls] = process.argv.slice(2)
 const helpers = { shellCommandFromToolCall: (e) => (e.tool === 'shell_command' ? { command: e.input.command } : null) }
-;(await import(plugin)).default({ on: (_, handler) => handlers.push(handler), system: { workspaceRoot: null }, helpers })
+;(await import(plugin)).default({ on: (name, handler) => name === 'tool.call' && handlers.push(handler), system: { workspaceRoot: null }, helpers })
 if (handlers.length !== 1) throw new Error('Amp lets a call through when any one handler allows it')
 const decide = async (call) => ((await handlers[0](call, {})).action === 'allow' ? 'allowed' : 'refused')
 console.log(JSON.stringify(await Promise.all(JSON.parse(calls).map(decide))))
