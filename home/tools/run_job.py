@@ -9,7 +9,6 @@ import headless
 from changes import HOME, SETTINGS, STATE, checkouts, repository, root_of, setting, try_git
 
 JOBS = pathlib.Path(__file__).parent / "jobs"
-AMP = "Run one read-only job. In Amp, a scheduled thread runs it with --prompt, minus code_exec and Amp-side MCP."
 READING = STATE / "jobs" / "reading"
 
 
@@ -111,12 +110,12 @@ def draft(fix: dict, budget: float, is_in_thread: bool) -> str:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description=AMP)
+    parser = argparse.ArgumentParser(description="Run one read-only job. In Amp, a scheduled thread adds --prompt.")
     parser.add_argument("job", choices=sorted(path.stem for path in JOBS.glob("*.md") if path.stem != "rules"))
     parser.add_argument("--draft", action="store_true", help="let a second session draft the fix")
     parser.add_argument("--budget", type=float, default=2.0, help="most dollars per session")
     in_amp = parser.add_mutually_exclusive_group()
-    in_amp.add_argument("--prompt", action="store_true", help="print the job for the Amp thread a schedule wakes")
+    in_amp.add_argument("--prompt", action="store_true", help="print the job for a thread with no code_exec or MCP")
     in_amp.add_argument("--answer", action="store_true", help="finish the job with the answer that thread handed in")
     options = parser.parse_args()
     path = STATE / "jobs" / f"{options.job}.json"
