@@ -4,7 +4,7 @@ import sys
 from dataclasses import dataclass
 
 from changes import added_lines, merge_base, root_of, untracked_lines
-from style_rules import functions, layout, lines, patterns, values
+from style_rules import functions, layout, lines, names, patterns, values
 from style_rules.source import SourceFile
 
 EXCERPT_LENGTH = 100
@@ -18,6 +18,7 @@ RULES = (
     lines.several_ternaries,
     lines.screaming_constants,
     lines.boolean_names,
+    names.generic_names,
     functions.deep_nesting,
     functions.long_functions,
     functions.else_after_exit,

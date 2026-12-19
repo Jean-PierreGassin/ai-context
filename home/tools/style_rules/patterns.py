@@ -36,7 +36,6 @@ def line_patterns(file: SourceFile) -> Iterator[Hit]:
         \.php$  short  several arguments on one line of a broken call  ^(?!.*=>)[^,()\[\]{}]*,.+,$
         PHP$  code  ternary (use ??, match or a guard)  \?:|(?:^|\s)\?\s
         PHP$  code  concatenation (interpolate)  ["']\s*\.\s*\$|\$\w+(?:\??->\w+|\[[^\]]*\])*\s*\.\s*["']
-        PHP$  code  generic name (name what it holds)  ^\s*\$(?:data|result|item|value|handler|manager)\s*=(?![=>])
         PHP$  code  final on an Eloquent model (models stay extendable)  \bfinal\b.*MODEL
         PHP$  code  in_array or array_search without strict: true  \b(?:in_array|array_search)\((?!NESTED(?:strict:|,\s*true\s*\)))NESTED\)
         PHP$  code  json_decode or json_encode without JSON_THROW_ON_ERROR  \bjson_(?:de|en)code\((?!NESTEDJSON_THROW_ON_ERROR)NESTED\)
