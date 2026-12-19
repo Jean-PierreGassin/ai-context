@@ -62,7 +62,7 @@ def category_reasons(categories: list[dict], change: Change) -> list[tuple[str, 
     return [
         (level, f"no risk rule covers {named(files)}, so it defaults to L2")
         if name == "no category matches"
-        else (level, f"{named(files)} fall under the `{name}` rule ({level})")
+        else (level, f"the `{name}` rule ({level}) covers {named(files)}")
         for (level, name), files in (groups or {file_level(categories, change.repository, ""): []}).items()
     ]
 

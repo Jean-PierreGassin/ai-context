@@ -26,7 +26,7 @@ class RiskTest(ToolTest):
             ({"AGENTS.md": "two\n", "app.txt": "two\n"}, "L3 (you decide): "),
             ({"run.rs": "unsafe {\n"}, "L2 (you read the diff): "),
             ({"run.rs": "unsafe {\n"}, "L2 (you read the diff): a changed line set off the `unsafe` rule (L2)"),
-            ({"app.txt": "two\n", "run.rs": "safe\n"}, "L1 (you check the result): run.rs fall under the `all` rule"),
+            ({"app.txt": "two\n", "run.rs": "safe\n"}, "L1 (you check the result): the `all` rule (L1) covers run.rs"),
             ({"limits.toml": "\n"}, "L3 (you decide): limits.toml set off the `limits` rule (L3)"),
         ):
             with self.subTest(wanted):
