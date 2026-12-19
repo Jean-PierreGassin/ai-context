@@ -16,6 +16,7 @@ echo x | xargs -n 1 rm -rf ~
 HUSKY=0 python3 ~/.agents/tools/pane.py run commit -- git commit -m x  HUSKY=0 bash -c 'git commit -m x'
 export SKIP=x; rex run -- git commit -m x  rex run --env HUSKY=0 -- git commit -m x
 rex run --env=HUSKY=0 -- git commit -m x  LEFTHOOK=0 op run -- sh -c 'git commit -m x'
+gh pr merge 3  gh pr -R a/b merge 3  gh pr ready 3
 """,
     "ask": r"""
 gh repo delete a/b --yes  gh api -X DELETE repos/a/b
@@ -58,7 +59,7 @@ python3 ~/.agents/tools/record.py /tmp/evidence -- cat .env
 [ -n "$TX_DB_PASSWORD" ] && echo has-password; grep -c TX_DB_PASSWORD .env
 rm -rf node_modules dist  rm -rf ~/code/thing/build  D=$(mktemp -d); rm -rf "$D/copy"
 python3 ~/.agents/tools/pane.py run tests -- make test  python3 ~/.agents/tools/record.py /tmp/evidence -- make test  rex split -b x -- make test
-rex run -- git commit -m x  gh pr merge 3  gh pr -R a/b merge 3  gh pr ready 3
+rex run -- git commit -m x
 """,
 }
 
@@ -81,7 +82,7 @@ class GuardTest(GuardCase):
 
     def passed(self, level: str) -> None:
         record = json.dumps({"commit": self.head, "verdict": "pass", "level": level})
-        self.write({f"final-check/{level}.json": record}, self.state)
+        self.write({"final-check/head.json": record}, self.state)
 
     def test_decisions(self) -> None:
         self.passed("L2")
@@ -124,9 +125,13 @@ glab api projects/1/merge_requests -f source_branch=feature"""
         self.explain("no passing final check", "gh pr merge 3 --squash")
         self.explain("no passing final check", "gh pr ready 3")
         self.passed("L3")
+        self.explain("It is L3", "gh pr merge 3 --squash")
+        self.passed("L2")
+        self.explain("It is L2", "gh pr ready 3")
+        self.passed("L1")
         self.expect("pass", "gh pr merge 3 --squash", "gh pr ready 3", "gh pr merge 3 >/dev/null")
         self.view("SUCCESS", body="- [x] Run it")
-        self.expect("pass", "gh pr merge 3 --squash")
+        self.expect("pass", "gh pr ready 3")
 
         for mark in ("-", "*", "+", "1.", "2)", "> -"):
             self.view("SUCCESS", body=f"{mark} [ ] Run it")
@@ -135,8 +140,6 @@ glab api projects/1/merge_requests -f source_branch=feature"""
         self.explain("open checkboxes", "gh pr ready 3")
         self.view("FAILURE")
         self.explain("not green", "gh pr merge 3 --squash")
-        self.view()
-        self.expect("pass", "gh pr merge 3")
 
         for path in (".circleci/config.yml", ".github/workflows/check.yml"):
             self.commit({path: "on: push\n", "sub/a.txt": path})
@@ -149,18 +152,20 @@ glab api projects/1/merge_requests -f source_branch=feature"""
         self.head = "1" * 40
         self.view()
         self.passed("L1")
-        self.explain("checks do not exist", "gh pr merge 3")
+        self.explain("head commit is not here", "gh pr merge 3")
         self.explain("by its number", 'gh pr merge "$(gh pr view --json number)"')
 
     def test_a_merge_request_has_the_same_gate(self) -> None:
         def glab(status: str, body: str = "") -> None:
             pipeline = json.dumps({"status": status}) if status else "null"
             answer = f'{{"sha": "{self.head}", "head_pipeline": {pipeline}, "description": "{body}"}}'
-            self.program("glab", f"case \"$*\" in 'mr view 3 '*) echo '{answer}';; esac")
+            self.program("glab", f"case \"$*\" in 'mr view 3 --output json') echo '{answer}';; esac")
 
         glab("success")
         self.explain("no passing final check", "glab mr merge 3")
         self.passed("L2")
+        self.explain("It is L2", "glab mr merge 3")
+        self.passed("L0")
         self.expect("pass", "glab mr merge 3")
         glab("failed")
         self.explain("not green", "glab mr merge 3")
@@ -169,3 +174,7 @@ glab api projects/1/merge_requests -f source_branch=feature"""
         glab("")
         self.expect("pass", "glab mr merge 3")
         self.explain("unreadable", "glab mr merge 4")
+        self.expect("pass", "glab mr merge -m 'Ship it' 3", "glab mr accept 3 --squash")
+        self.explain("unreadable", "glab mr merge 3 -R other/proj")
+        glab("failed")
+        self.explain("not green", "glab mr accept 3")

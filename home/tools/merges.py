@@ -33,8 +33,14 @@ def opened_commit(command: Command, branch: str) -> str:
 
 
 def merge_request(command: Command) -> dict | None:
-    chosen = plain_words(command)[len(("mr", "merge")) :]
-    found = output_of(["glab", "mr", "view", *chosen[:1], "--output", "json"], command.directory)
+    takes_value = {"-R", "--repo", "-m", "--message", "--squash-message", "--sha"}
+    words = command.words[command.words.index("mr") + 2 :]
+    chosen = [
+        word for before, word in zip(["", *words], words) if not word.startswith("-") and before not in takes_value
+    ]
+    repository = value_of(command.words, "-R", "--repo")
+    in_repository = ["-R", repository] if repository else []
+    found = output_of(["glab", "mr", "view", *chosen[:1], *in_repository, "--output", "json"], command.directory)
 
     if not found:
         return None
@@ -68,7 +74,7 @@ def decide(command: Command, branch: str, has_new_commit: bool) -> tuple[str, st
         is_proven = not has_new_commit and records.passed_level(opened_commit(command, branch))
         return ("", "") if is_proven else ("deny", UNPROVEN)
 
-    merges_request = command.name == "glab" and " mr merge" in " ".join(command.words)
+    merges_request = command.name == "glab" and bool(re.search(r" mr (merge|accept)\b", " ".join(command.words)))
 
     if not merges_request and (action not in ("pr merge", "pr ready") or "--undo" in command.words):
         return "", ""
@@ -84,15 +90,18 @@ def refusal(request: dict | None, directory: str) -> str:
 
     files = try_git(directory, "ls-tree", "-r", "--full-tree", request["headRefOid"])
     has_ci = not files or re.search(r"\.(github/workflows|circleci|gitlab-ci\.yml)", files)
+    level = records.passed_level(request["headRefOid"])
     open_box = re.search(r"^[\s>]*(?:[-*+]|\d+[.)])\s+\[ \]", request["body"] or "", re.MULTILINE)
     reasons = [
         (request["states"] - {"SUCCESS", "NEUTRAL", "SKIPPED"}, "Its checks are not green yet."),
+        (not files and not request["states"], "Its head commit is not here. Run it in its clone after `git fetch`."),
         (has_ci and not request["states"], "Its checks do not exist yet. Wait for them."),
         (
             open_box,
             "Its description has open checkboxes. Do and tick each, or replace one with a row that says what stays open.",
         ),
-        (not records.passed_level(request["headRefOid"]), UNPROVEN),
+        (not level, UNPROVEN),
+        (level not in ("L0", "L1"), f"It is {level}, so it waits for the user to read it."),
     ]
 
     return next((reason for is_refused, reason in reasons if is_refused), "")
