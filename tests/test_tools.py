@@ -20,12 +20,12 @@ class RiskTest(ToolTest):
         self.write({"risk": "\n".join(rules)}, self.settings)
 
         for files, wanted in (
-            ({"app.txt": "two\n"}, "L0: "),
-            ({"run.rs": "safe\n"}, "L1: "),
-            ({"app.txt": "two\n", "run.rs": "safe\n"}, "L1: "),
-            ({"AGENTS.md": "two\n", "app.txt": "two\n"}, "L3: "),
-            ({"run.rs": "unsafe {\n"}, "L2: "),
-            ({"limits.toml": "\n"}, "L3: "),
+            ({"app.txt": "two\n"}, "L0 (summary only): "),
+            ({"run.rs": "safe\n"}, "L1 (you check the result): "),
+            ({"app.txt": "two\n", "run.rs": "safe\n"}, "L1 (you check the result): "),
+            ({"AGENTS.md": "two\n", "app.txt": "two\n"}, "L3 (you decide): "),
+            ({"run.rs": "unsafe {\n"}, "L2 (you read the diff): "),
+            ({"limits.toml": "\n"}, "L3 (you decide): "),
         ):
             with self.subTest(wanted):
                 self.git("checkout", "-q", "-B", "feature", "main")
@@ -44,7 +44,7 @@ class RiskTest(ToolTest):
 
     def test_without_settings_the_user_reads_the_diff(self) -> None:
         self.commit({"app.txt": "two\n"})
-        self.assertTrue(self.tool("risk").stdout.startswith("L2: "))
+        self.assertTrue(self.tool("risk").stdout.startswith("L2 (you read the diff): "))
 
 
 class RecipeTest(ToolTest):
