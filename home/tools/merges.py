@@ -84,14 +84,13 @@ def decide(command: Command, branch: str, has_new_commit: bool) -> tuple[str, st
 
     request = merge_request(command) if merges_request else pull_request(command)
     is_allowed = target_repository(command) in {line.lower() for line in setting("merge-allowed")}
-    found = refusal(request, command.directory, is_allowed)
 
-    return ("deny", found) if found else ("", "")
+    return refusal(request, command.directory, is_allowed)
 
 
-def refusal(request: dict | None, directory: str, is_allowed: bool) -> str:
+def refusal(request: dict | None, directory: str, is_allowed: bool) -> tuple[str, str]:
     if not request:
-        return "It is unreadable. Name it by its number, and check that gh or glab is signed in."
+        return "deny", "It is unreadable. Name it by its number, and check that gh or glab is signed in."
 
     files = try_git(directory, "ls-tree", "-r", "--full-tree", request["headRefOid"])
     has_ci = not files or re.search(r"\.(github/workflows|circleci|gitlab-ci\.yml)", files)
@@ -106,8 +105,12 @@ def refusal(request: dict | None, directory: str, is_allowed: bool) -> str:
             "Its description has open checkboxes. Do and tick each, or replace one with a row that says what stays open.",
         ),
         (not level, UNPROVEN),
-        (level not in ("L0", "L1"), f"It is {level}, so it waits for the user to read it."),
-        (not is_allowed, "Its repository is not in merge-allowed, so it waits for the user."),
     ]
+    questions = [
+        (level not in ("L0", "L1"), f"It is {level}, so the user approves it."),
+        (not is_allowed, "Its repository is not in merge-allowed, so the user approves it."),
+    ]
+    refused = next((reason for is_refused, reason in reasons if is_refused), "")
+    asked = next((reason for is_asked, reason in questions if is_asked), "")
 
-    return next((reason for is_refused, reason in reasons if is_refused), "")
+    return ("deny", refused) if refused else ("ask", asked) if asked else ("", "")

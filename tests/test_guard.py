@@ -16,9 +16,9 @@ echo x | xargs -n 1 rm -rf ~
 HUSKY=0 python3 ~/.agents/tools/pane.py run commit -- git commit -m x  HUSKY=0 bash -c 'git commit -m x'
 export SKIP=x; rex run -- git commit -m x  rex run --env HUSKY=0 -- git commit -m x
 rex run --env=HUSKY=0 -- git commit -m x  LEFTHOOK=0 op run -- sh -c 'git commit -m x'
-gh pr merge 3  gh pr -R a/b merge 3  gh pr ready 3
 """,
     "ask": r"""
+gh pr merge 3  gh pr -R a/b merge 3  gh pr ready 3
 gh repo delete a/b --yes  gh api -X DELETE repos/a/b
 gh pr comment 3 -b '@alice review'
 gh pr create --title x --body y  gh pr close 3 --comment hello
