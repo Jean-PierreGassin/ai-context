@@ -16,6 +16,12 @@ class GenericNamesTest(StyleCase):
             ("a.bash", "set -euo pipefail\nresult=$(ls)\n", f"2 {GENERIC}"),
             ("a.py", "def a(\n    value: int = 0,\n):\n    post(\n        data=payload,\n    )\n", None),
             ("a.ts", "for (const item of items) {\n  go(item);\n}\n", None),
+            ("a.ts", "useEffect(() => {\n  const data = load();\n});\n", f"2 {GENERIC}"),
+            (
+                "A.php",
+                "<?php\n\ndeclare(strict_types=1);\n\nDB::transaction(function () {\n    $result = save();\n});\n",
+                f"6 {GENERIC}",
+            ),
             ("a.rs", 'fn a() {\n    let tiles = go("item");\n    let items = 1;\n}\n', None),
         )
 

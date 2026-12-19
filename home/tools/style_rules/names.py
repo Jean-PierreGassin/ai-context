@@ -16,6 +16,18 @@ def allowed_names(file: SourceFile) -> set[str]:
     return {word for word, glob in rules if fnmatch.filter((name, name.split("/")[-1]), glob.lower())}
 
 
+def innermost_bracket(code: str) -> str:
+    opened = []
+
+    for bracket in re.findall(r"[(\[{}\])]", code):
+        if bracket in "([{":
+            opened.append(bracket)
+        elif opened:
+            opened.pop()
+
+    return opened[-1] if opened else "-"
+
+
 def generic_names(file: SourceFile) -> Iterator[Hit]:
     declarations = {
         ".php": r"^\s*\$({generic})\s*=(?![=>])",
@@ -38,5 +50,5 @@ def generic_names(file: SourceFile) -> Iterator[Hit]:
         found = re.search(pattern.format(generic=words), code, re.MULTILINE)
         before = file.lexed.code[: starts[number - 1] + found.start()] if found else ""
 
-        if found and len(re.findall(r"[(\[]", before)) <= len(re.findall(r"[)\]]", before)):
+        if found and innermost_bracket(before) not in "([":
             yield number, "generic name (name what it holds)"
