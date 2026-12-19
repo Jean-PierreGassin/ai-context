@@ -14,8 +14,8 @@ It exits at the first new event, or after an hour with `nothing new`, and rememb
 - **Pending for good**: a check that waits for a person, such as a deploy or staging hold, is not a failure. Judge the rest, and read the deploy itself to tell whether it is live.
 - **Feedback**: prove each point against the code before changing anything. Settle all of it in one batch, then push once. Draft replies for the user's yes.
 - **Green**: if the work is finished and `write-pr` has nothing left to update in the description, ask `Mark <owner/name>#<number> Ready for review?`, or follow the merge rule when the repository is listed in `~/.config/agents/merge-allowed`.
-- **Merged**: move the ticket. `~/.config/agents/release` says which repositories deploy on merge or on a tag. If this one needs a release step or a waiting approval, ask for the user's yes with its link. If its author is the signed-in `gh` user, clean up without asking:
-  - Unless `gh pr list --base <branch>` lists a pull request, delete the remote branch.
+- **Merged**: move the ticket. `~/.config/agents/release` says which repositories deploy on merge or on a tag. If this one needs a release step or a waiting approval, ask for the user's yes with its link. If the pull request's author is the signed-in `gh` user, clean up without asking:
+  - Unless `gh pr list --base <branch>` lists a pull request, delete the remote branch only at the merged head: `git push origin --delete --force-with-lease=<branch>:<headRefOid> <branch>`.
   - For a worktree, from outside its folder, run `python3 ~/.agents/tools/remove_worktree.py <path>`. It removes the worktree and local branch.
   - In a main checkout, when `git status` is clean and HEAD is the merged head: switch to trunk, then `git branch -D <branch>`.
   - When a step refuses, keep what it would remove and say why.
