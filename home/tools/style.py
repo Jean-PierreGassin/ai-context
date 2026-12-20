@@ -3,9 +3,10 @@ import pathlib
 import sys
 from dataclasses import dataclass
 
-from changes import added_lines, merge_base, root_of, untracked_lines
+from changes import added_lines, merge_base, root_of
 from style_rules import functions, layout, lines, names, patterns, values
 from style_rules.source import SourceFile
+from untracked import written_lines
 
 EXCERPT_LENGTH = 100
 RULES = (
@@ -75,7 +76,7 @@ def open_findings(repo: str, lines: dict[str, dict[int, str]], base: str = "") -
 
 
 def on_branch(repo: str, base: str) -> list[str]:
-    return open_findings(repo, added_lines(repo, base) | untracked_lines(repo), base)
+    return open_findings(repo, added_lines(repo, base) | written_lines(repo), base)
 
 
 def main(arguments: list[str]) -> int:

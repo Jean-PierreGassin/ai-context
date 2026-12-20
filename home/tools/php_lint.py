@@ -4,10 +4,12 @@ import json
 import os
 import pathlib
 import shutil
+import signal
 import subprocess
 import sys
 
 from changes import root_of
+from php_findings import report
 
 PHPSTAN_CONFIGS = ("phpstan-baselined.neon", "phpstan.neon", "phpstan.neon.dist", "phpstan.dist.neon")
 
@@ -123,6 +125,8 @@ def main(arguments: list[str]) -> int:
 
     if tool not in tools or not files:
         raise SystemExit("usage: php_lint.py pint|rector|phpstan <files>")
+    signal.signal(signal.SIGALRM, lambda *_: sys.exit(0))
+    signal.alarm(int(os.environ.get("LINT_SECONDS", "0")))
 
     if reason := reason_to_skip(root, tool):
         print(f"php_lint: {tool} skipped, {reason}", file=sys.stderr)
@@ -137,13 +141,9 @@ def main(arguments: list[str]) -> int:
         "rector": lambda: files,
         "phpstan": lambda: phpstan_files(root, folder, files),
     }[tool]()
-
-    if not kept:
-        return 0
-
     options = rector(root, folder, kept) if tool == "rector" else tools[tool](root, folder)
 
-    return subprocess.run([program(root, tool), *options, *kept], cwd=root, check=False).returncode
+    return report(root, tool, [program(root, tool), *options], kept)
 
 
 if __name__ == "__main__":

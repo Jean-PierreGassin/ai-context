@@ -1,3 +1,4 @@
+import difflib
 import fnmatch
 import json
 import os
@@ -5,6 +6,7 @@ import pathlib
 import re
 import subprocess
 import tomllib
+from collections import Counter
 
 HOME = pathlib.Path.home()
 SETTINGS = pathlib.Path(os.environ.get("XDG_CONFIG_HOME", HOME / ".config")) / "agents"
@@ -122,6 +124,21 @@ def added_lines(repo: str, base: str) -> dict[str, dict[int, str]]:
             number += 1
 
     return added
+
+
+def rewritten_lines(before: str, after: str) -> set[int]:
+    old, new = before.split("\n"), after.split("\n")
+    lost, gained = Counter(old) - Counter(new), Counter(new) - Counter(old)
+    opcodes = difflib.SequenceMatcher(None, old, new, autojunk=False).get_opcodes()
+    rewritten: set[int] = set()
+
+    for _, start, end, first, last in [opcode for opcode in opcodes if opcode[0] != "equal"]:
+        rewritten |= {number for number in range(start + 1, end + 1) if old[number - 1] in lost}
+
+        if any(line in gained for line in new[first:last]):
+            rewritten |= set(range(min(start + 1, end), max(end, start + 1) + 1))
+
+    return rewritten
 
 
 def untracked_lines(repo: str) -> dict[str, dict[int, str]]:

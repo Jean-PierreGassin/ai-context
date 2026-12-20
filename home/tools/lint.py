@@ -6,7 +6,8 @@ import subprocess
 import sys
 import tomllib
 
-from changes import added_lines, last_commit, root_of, untracked_lines
+from changes import added_lines, last_commit, root_of
+from untracked import written_lines
 
 
 def ruff_config(root: pathlib.Path, path: str) -> pathlib.Path | None:
@@ -129,7 +130,7 @@ def main(arguments: list[str]) -> int:
 
         reported += json.loads(done.stdout)
 
-    changed = added_lines(str(root), last_commit(str(root))) | untracked_lines(str(root))
+    changed = added_lines(str(root), last_commit(str(root))) | written_lines(str(root))
     reported = [each for each in reported if each["code"] != "I001" or sorts_by_moving_added_lines(root, each, changed)]
     located = [(str(pathlib.Path(found["filename"]).relative_to(root)), found) for found in reported]
     findings = [
