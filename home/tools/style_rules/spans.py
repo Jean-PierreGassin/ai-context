@@ -31,7 +31,6 @@ def new_file_patterns(file: SourceFile) -> Iterator[Hit]:
     for message, required in rows_for(
         file,
         r"""
-        (?:^|/)(?i:utils|services|common|helpers)/[^/]+$  new file in a utils/services/common/helpers folder (put it with its feature)  (?!)
         PHP$  new file without declare(strict_types=1) (add it below <?php)  \A(?!<\?php)|declare\s*\(\s*strict_types\s*=\s*1\s*\)
         \.(?:sh|bash)$  new shell script without set -euo pipefail (add it below the shebang)  ^\s*set\s+-(?=[A-Za-z]*e)(?=[A-Za-z]*u)[A-Za-z]*(?:o|\s+-o)\s+pipefail\b
         \.vue$  template before script (put <script setup> first)  \A(?!(?:(?!^<script)[\s\S])*^<template[\s\S]*^<script)

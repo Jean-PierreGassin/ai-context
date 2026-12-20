@@ -145,4 +145,7 @@ class PhpRulesTest(test_style.StyleCase):
             ("tests/Integration/Services/Payments/GatewayTest.php", database, None),
             ("tests/Unit/Money/GatewayTest.php", plain, "1 test outside its source's path"),
             ("tests/Feature/Payments/GatewayTest.php", plain, None),
+            ("app/Services/Payments/Refunds/Gateway.php", start, None),
+            ("app/Services/Refunds.php", start, None),
+            ("app/Support/Helpers/Money.php", start, "1 new file in a new utils/services/common/helpers folder"),
         )

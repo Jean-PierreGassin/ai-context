@@ -2,7 +2,7 @@ import pathlib
 import re
 from collections.abc import Iterator
 
-from changes import try_git
+from changes import is_test, try_git
 from style_rules.source import Hit, SourceFile
 
 
@@ -36,3 +36,11 @@ def unmirrored_tests(file: SourceFile) -> Iterator[Hit]:
 
     if folders is not None and not (folders[-len(mirrored) :] == mirrored if mirrored else not folders):
         yield 1, f"test outside its source's path (mirror {sources[0]} under the suite)"
+
+
+def generic_folders(file: SourceFile) -> Iterator[Hit]:
+    folder = re.match(r"(.*?(?:^|/)(?i:utils|services|common|helpers))/[^/]+$", file.path)
+    is_used = folder and try_git(file.repo, "ls-tree", "--name-only", file.base, "--", f"{folder[1]}/")
+
+    if folder and not is_test(file.path) and not is_used and file.is_new:
+        yield 1, "new file in a new utils/services/common/helpers folder (put it with its feature)"
