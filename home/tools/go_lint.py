@@ -74,7 +74,7 @@ def lint(root: pathlib.Path, files: list[str]) -> int:
             if not (ran := ask([*prefix, *targets], module, deadline)):
                 raise SystemExit(f"go_lint: {prefix[0]} ran out of time on a cold build, so commit again")
 
-            if "export data version" in ran[1] + ran[2]:
+            if re.search(r"export data version|used to build golangci-lint is lower", ran[1] + ran[2]):
                 raise SystemExit(f"go_lint: {prefix[0]} is older than this Go, so install one built with it")
 
             located = [(pathlib.Path(path), line, text) for path, line, text in read(module, ran)]

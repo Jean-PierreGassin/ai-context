@@ -73,12 +73,16 @@ def install_ruff() -> None:
 def install_go(local: pathlib.Path, modules: list[pathlib.Path]) -> None:
     machine = {"x86_64": "amd64", "aarch64": "arm64"}.get(platform.machine(), platform.machine())
     wanted = [re.search(r"(?m)^go (\d+)\.(\d+)(?:\.(\d+))?", (module / "go.mod").read_text()) for module in modules]
-    newest = max((tuple(int(part or 0) for part in found.groups()) for found in wanted if found), default=None)
+    first_dotted_minor = 21
+    versions = [found.groups() for found in wanted if found]
+    newest = max(versions, key=lambda version: tuple(int(part or 0) for part in version), default=None)
 
     if not newest or shutil.which("go"):
         return
 
-    url = f"https://go.dev/dl/go{'.'.join(map(str, newest))}.{sys.platform}-{machine}.tar.gz"
+    major, minor, patch = newest
+    release = f"{major}.{minor}" + f".{patch or 0}" * bool(patch or int(minor) >= first_dotted_minor)
+    url = f"https://go.dev/dl/go{release}.{sys.platform}-{machine}.tar.gz"
 
     try:
         with (
@@ -117,13 +121,13 @@ def install_go_tools() -> None:
     for repo in sorted({repo for repo, _ in found}):
         sources = try_git(str(repo), "ls-files", "--cached", "--others", "--exclude-standard", "*.go").splitlines()
         warm = ["env", f"LINT_SECONDS={WARM_SECONDS}", sys.executable, pathlib.Path(__file__).with_name("go_lint.py")]
-        succeeds([*warm, "lint", *sources], WARM_SECONDS, folder=repo)
+        succeeds([*warm, "lint", *sources], WARM_SECONDS + INSTALL_SECONDS, folder=repo)
 
 
 def install_for(found: set[str]) -> None:
     steps = {".php": install_php_tools, ".py": install_ruff, ".go": install_go_tools}
 
-    for suffix in sorted(found & steps.keys()):
+    for suffix in [suffix for suffix in steps if suffix in found]:
         steps[suffix]()
 
 
