@@ -47,6 +47,7 @@ class TfLintTest(ToolTest):
         self.assertEqual(1, self.tool("tf_lint", "tflint", "envs/a/main.tf", "envs/a/scratch.tf").returncode)
 
     def test_a_module_wide_finding_counts_only_in_a_new_module_on_its_first_file(self) -> None:
+        self.commit({"envs/b/README": ""})
         self.write({"envs/a/main.tf": "ONE\n", "envs/b/a.tf": "", "envs/b/vars.tf": "x\n", "envs/b/out.tf": "y\n"})
         replies = [
             json.dumps(

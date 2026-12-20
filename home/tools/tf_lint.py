@@ -7,7 +7,7 @@ import sys
 import time
 import tomllib
 
-from changes import rewritten_lines, root_of
+from changes import rewritten_lines, root_of, try_git
 from report import report
 from tf_formatter import RELEASES, formatter
 from tf_run import folder_verdict, run
@@ -30,10 +30,10 @@ def my_config() -> pathlib.Path:
     return path
 
 
-def in_last_commit(root: pathlib.Path, path: str) -> bool:
-    found = subprocess.run(["git", "cat-file", "-e", f"HEAD:{path}"], cwd=root, capture_output=True, check=False)
+def had_terraform(root: pathlib.Path, folder: str) -> bool:
+    listed = try_git(str(root), "ls-tree", "--name-only", "HEAD", "--", f"{folder}/").splitlines()
 
-    return found.returncode == 0
+    return any(name.endswith(".tf") for name in listed)
 
 
 def tflint(root: pathlib.Path, files: list[str]) -> int:
@@ -51,7 +51,7 @@ def tflint(root: pathlib.Path, files: list[str]) -> int:
 
         mine = [path for path in files if str(pathlib.Path(path).parent) == folder and (root / path).stat().st_size]
         first = min(mine, default="")
-        is_new_module = not in_last_commit(root, "" if folder == "." else folder)
+        is_new_module = not had_terraform(root, folder)
         found += [
             (first, 1, 1, text) if wide else (where["filename"], where["start"]["line"], where["start"]["line"], text)
             for each in verdict.get("issues", [])
