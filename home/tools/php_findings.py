@@ -4,8 +4,9 @@ import re
 import subprocess
 import sys
 
-from changes import added_lines, last_commit, rewritten_lines, untracked_lines
+from changes import added_lines, last_commit, rewritten_lines
 from php_head import new_since_head
+from untracked import untracked_lines
 
 Finding = tuple[str, int, str]
 

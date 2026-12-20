@@ -108,7 +108,7 @@ def changed_files(repo: str, base: str) -> list[str]:
 
 
 def added_lines(repo: str, base: str) -> dict[str, dict[int, str]]:
-    diff = git(repo, "diff", "--no-ext-diff", "--no-color", "--src-prefix=a/", "--dst-prefix=b/", "-U0", base)
+    diff = git(repo, "diff", "--no-ext-diff", "--no-color", "-M", "--src-prefix=a/", "--dst-prefix=b/", "-U0", base)
     added: dict[str, dict[int, str]] = {}
     path, number, in_header = "", 0, False
 
@@ -139,10 +139,3 @@ def rewritten_lines(before: str, after: str) -> set[int]:
             rewritten |= set(range(min(start + 1, end), max(end, start + 1) + 1))
 
     return rewritten
-
-
-def untracked_lines(repo: str) -> dict[str, dict[int, str]]:
-    root = pathlib.Path(root_of(repo))
-    files = {path: root / path for path in untracked_files(repo) if (root / path).is_file()}
-
-    return {path: dict(enumerate(file.read_text(errors="replace").splitlines(), 1)) for path, file in files.items()}

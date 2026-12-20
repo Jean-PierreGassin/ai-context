@@ -6,12 +6,20 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from collections import Counter
+
+from untracked import untracked_in_index
 
 
 def renamed(root: pathlib.Path) -> dict[str, str]:
-    status = subprocess.run(
-        ["git", "diff", "-M", "--name-status", "HEAD"], cwd=root, capture_output=True, text=True, check=False
-    )
+    with untracked_in_index(str(root)):
+        status = subprocess.run(
+            ["git", "diff", "-M", "--name-status", "HEAD"],
+            cwd=root,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
     pairs = re.findall(r"^R\d*\t(.+)\t(.+)$", status.stdout, re.MULTILINE)
 
     return {new: old for old, new in pairs}
@@ -76,7 +84,7 @@ def new_since_head(root: pathlib.Path, command: list[str], files: list[str], fou
         ["git", "ls-tree", "-r", "--name-only", "HEAD"], cwd=root, capture_output=True, text=True, check=False
     ).stdout.splitlines()
     before = [moves.get(path, path) for path in files if moves.get(path, path) in tracked]
-    skipped = "php_lint: phpstan could not run on HEAD, so errors on old lines may be old ones"
+    skipped = "php_lint: phpstan could not run on HEAD, so errors on old lines were not checked"
 
     if not (found and before):
         return found
@@ -84,11 +92,16 @@ def new_since_head(root: pathlib.Path, command: list[str], files: list[str], fou
     head = fresh_folder(root)
 
     try:
-        known = {(path, text) for path, _, text in analyse(head, "phpstan", head_command(root, head, command), before)}
+        known = Counter(
+            (path, text) for path, _, text in analyse(head, "phpstan", head_command(root, head, command), before)
+        )
     except SystemExit:
         print(skipped, file=sys.stderr)
-        return found
+        return []
     finally:
         shutil.rmtree(head, ignore_errors=True)
 
-    return [each for each in found if (moves.get(each[0], each[0]), each[2]) not in known]
+    pairs = [(moves.get(path, path), text) for path, _, text in found]
+    now = Counter(pairs)
+
+    return [each for each, pair in zip(found, pairs, strict=True) if now[pair] > known[pair]]

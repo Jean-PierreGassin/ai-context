@@ -3,9 +3,10 @@ import pathlib
 import sys
 from dataclasses import dataclass
 
-from changes import added_lines, merge_base, root_of, untracked_lines
+from changes import added_lines, merge_base, root_of
 from style_rules import functions, layout, lines, names, patterns, values
 from style_rules.source import SourceFile
+from untracked import untracked_lines
 
 EXCERPT_LENGTH = 100
 RULES = (

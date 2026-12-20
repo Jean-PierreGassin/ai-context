@@ -62,18 +62,20 @@ class PhpFindingsTest(ToolTest):
         done = self.tool("php_lint", "pint", "a.php")
         self.assertEqual((0, ""), (done.returncode, done.stdout))
 
-    def test_phpstan_reports_a_new_error_on_an_old_line_but_not_an_old_one(self) -> None:
+    def test_phpstan_reports_new_errors_on_old_lines_but_not_old_ones(self) -> None:
         self.commit({"phpstan.neon": "", "vendor/autoload.php": "<?php\n", "a.php": "<?php\nold();\n"})
         self.write({"a.php": "<?php\nold();\nnew();\n", "marker": ""})
         messages = """{"line": 2, "message": "old"}%s"""
-        script = (
-            """[ "$1" = dump-parameters ] && exit\nnew=""; [ -f marker ] && new=', {"line": 2, "message": "new"}'\n"""
-        )
+        script = """[ "$1" = dump-parameters ] && exit\nnew=""; [ -f marker ] && new=', {"line": 2, "message": "new"}, {"line": 1, "message": "old"}'\n"""
         script += f"""printf '{{"files": {{"%s/a.php": {{"messages": [{messages}]}}}}}}' "$PWD" "$new"; exit 1"""
         self.write({"vendor/bin/phpstan": f"#!/bin/sh\n{script}\n"})
         (self.repo / "vendor/bin/phpstan").chmod(0o755)
         done = self.tool("php_lint", "phpstan", "a.php")
-        self.assertEqual((1, ["a.php:2: new"]), (done.returncode, done.stdout.splitlines()), done.stderr)
+        self.assertEqual(
+            (1, ["a.php:2: old", "a.php:2: new", "a.php:1: old"]),
+            (done.returncode, done.stdout.splitlines()),
+            done.stderr,
+        )
 
     def test_pint_naming_files_by_name_is_checked_and_one_without_stdin_is_skipped(self) -> None:
         self.commit({"pint.json": "{}", "a.php": "<?php\nold();\n"})
@@ -106,5 +108,18 @@ class PhpFindingsTest(ToolTest):
         self.assertEqual([(1, ["a.php:3: new"])] * 2, [(done.returncode, done.stdout.splitlines()) for done in both])
         self.environment |= {"HEAD_SECONDS": "9", "LINT_SECONDS": "3"}
         done = self.tool("php_lint", "phpstan", "a.php")
-        self.assertEqual(["a.php:3: new", "a.php:2: old"], done.stdout.splitlines())
+        self.assertEqual(["a.php:3: new"], done.stdout.splitlines())
         self.assertIn("could not run on HEAD", done.stderr)
+
+    def test_a_file_moved_with_plain_mv_reports_only_its_new_line(self) -> None:
+        self.commit({"phpstan.neon": "", "vendor/autoload.php": "<?php\n", "a.php": "<?php\nold();\n"})
+        (self.repo / "a.php").unlink()
+        self.write({"b.php": "<?php\nold();\nnew();\n", "marker": ""})
+        messages = """{"line": 2, "message": "old"}%s"""
+        script = """[ "$1" = dump-parameters ] && exit\nfor file; do :; done\n"""
+        script += """new=""; [ -f marker ] && new=', {"line": 3, "message": "new"}'\n"""
+        script += f"""printf '{{"files": {{"%s/%s": {{"messages": [{messages}]}}}}}}' "$PWD" "$file" "$new"; exit 1"""
+        self.write({"vendor/bin/phpstan": f"#!/bin/sh\n{script}\n"})
+        (self.repo / "vendor/bin/phpstan").chmod(0o755)
+        done = self.tool("php_lint", "phpstan", "b.php")
+        self.assertEqual((1, ["b.php:3: new"]), (done.returncode, done.stdout.splitlines()), done.stderr)

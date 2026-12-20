@@ -7,10 +7,11 @@ from concurrent.futures import ThreadPoolExecutor
 
 import style
 from approvals import git_parts
-from changes import added_lines, git, last_commit, repository, root_of, setting, try_git, untracked_lines
+from changes import added_lines, git, last_commit, repository, root_of, setting, try_git
 from commit_line import run
 from quoting import hide_literals
 from shell import Command
+from untracked import untracked_lines
 
 Added = tuple[str, list[str]]
 
