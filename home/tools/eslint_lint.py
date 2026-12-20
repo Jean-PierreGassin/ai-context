@@ -76,6 +76,7 @@ def lint(
     paths = [str(root / file) for file in files]
     command = [str(package / "node_modules/.bin/eslint"), "--format", "json", "--no-warn-ignored", *paths]
     command[1:1] = ["--config", str(mine)] if mine else []
+    command[1:1] = ["--fix"] if os.environ.get("AI_CONTEXT_ESLINT_FIX") and not mine else []
 
     try:
         done = subprocess.run(command, cwd=package, capture_output=True, text=True, timeout=seconds, check=False)
@@ -87,9 +88,15 @@ def lint(
         done = subprocess.run(command, cwd=package, capture_output=True, text=True, timeout=seconds, check=False)
 
     try:
-        results = json.loads(done.stdout or "[]")
+        results = json.loads(done.stdout) if done.returncode in (0, 1) else None
     except ValueError:
-        print(f"eslint_lint: skipped, eslint failed: {(done.stderr or done.stdout).strip()[:300]}", file=sys.stderr)
+        results = None
+
+    if results is None:
+        hint = " (run nuxi prepare to generate .nuxt)" if ".nuxt/" in done.stderr else ""
+        longest_reason = 300
+        said = " ".join((done.stderr or done.stdout).split())[:longest_reason]
+        print(f"eslint_lint: skipped, eslint failed{hint}: {said}", file=sys.stderr)
         return []
 
     return [
@@ -123,8 +130,12 @@ def main(given: list[str]) -> int:
     runs = [(package, chosen, None) for package, chosen in groups.items()]
     runs += [(package, chosen, mine) for package, chosen in groups.items() if (mine := personal_config(root, package))]
 
+    fixing = [run for run in runs if run[2] is None] if os.environ.get("AI_CONTEXT_ESLINT_FIX") else []
+    found = [each for run in fixing for each in lint(root, *run)]
+
     with ThreadPoolExecutor() as pool:
-        found = [each for done in pool.map(lambda run: lint(root, *run), runs) for each in done]
+        rest = [run for run in runs if run not in fixing]
+        found += [each for done in pool.map(lambda run: lint(root, *run), rest) for each in done]
 
     return report(root, found)
 

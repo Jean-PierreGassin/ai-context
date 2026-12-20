@@ -5,16 +5,7 @@ import sys
 import tomllib
 
 from changes import SETTINGS, repository
-
-PRETTIER = [
-    ".prettierrc",
-    ".prettierrc.json",
-    ".prettierrc.js",
-    ".prettierrc.cjs",
-    ".prettierrc.mjs",
-    ".prettierrc.yaml",
-]
-PRETTIER += [".prettierrc.yml", ".prettierrc.toml", "prettier.config.js", "prettier.config.cjs", "prettier.config.mjs"]
+from formatters import PRETTIER, staged_commands
 
 
 def of(root: str) -> dict:
@@ -109,7 +100,14 @@ def project_formats(root: str, path: str) -> bool:
     manifests |= dict.fromkeys((".ts", ".tsx", ".js", ".jsx", ".vue"), ("package.json", '"prettier"'))
     manifest, marker = manifests.get(suffix, ("", ""))
 
-    return bool(manifest) and any(
-        (folder / manifest).is_file() and marker in (folder / manifest).read_text(errors="replace")
-        for folder in folders
+    is_staged = suffix in (".ts", ".tsx", ".js", ".jsx", ".vue") and re.search(
+        r"\bprettier\b|\beslint\b.*--fix", " ".join(staged_commands(base, path) or [])
+    )
+
+    return bool(is_staged) or (
+        bool(manifest)
+        and any(
+            (folder / manifest).is_file() and marker in (folder / manifest).read_text(errors="replace")
+            for folder in folders
+        )
     )

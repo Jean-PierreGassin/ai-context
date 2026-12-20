@@ -91,7 +91,12 @@ class CommitTest(GuardCase):
         said = self.tool("commit", "a.ts").stdout
         self.assertEqual(("const good = 1;\n", True), ((self.repo / "a.ts").read_text(), "a.ts was formatted" in said))
         self.write({"package.json": '{"lint-staged": {"**/*.{js,ts}": ["eslint --fix"]}}', "a.ts": "const bad = 1;\n"})
-        self.write({"node_modules/.bin/eslint": '#!/bin/sh\n[ "$1" = --fix ] && sed -i s/bad/fixed/ "$2"\nexit 0\n'})
+        self.write({"eslint.config.js": "export default []\n"})
+        self.write(
+            {
+                "node_modules/.bin/eslint": '#!/bin/sh\nfor f; do :; done\ncase "$*" in *--fix*) sed -i s/bad/fixed/ "$f";; esac\necho []\n'
+            }
+        )
         (self.repo / "node_modules/.bin/eslint").chmod(0o755)
         self.tool("commit", "a.ts")
         self.assertEqual("const fixed = 1;\n", (self.repo / "a.ts").read_text())
