@@ -20,4 +20,10 @@ jobs:
       - run: python3 -m tests
       - run: pipx run ruff check . && pipx run ruff format --check .
   eng:
-    uses: ./.github/workflows/eng.yml
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - run: python3 install.py install && python3 ~/.agents/tools/eng.py tools
+      - run: python3 ~/.agents/tools/eng.py check --base "origin/${{ github.base_ref || 'main' }}"
