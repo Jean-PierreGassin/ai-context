@@ -89,7 +89,7 @@ def install_rust_tools() -> None:
             pathlib.Path(__file__).with_name("rust_lint.py"),
         ]
 
-        for crate in crates:
+        for crate in sorted(crates, key=lambda crate: (repo / crate).with_name("src").joinpath("main.rs").exists()):
             succeeds([*warm, "clippy", crate], WARM_SECONDS + INSTALL_SECONDS, folder=repo)
 
 

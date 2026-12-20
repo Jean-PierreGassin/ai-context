@@ -113,11 +113,14 @@ class RustLintTest(ToolTest):
             call for call in (self.folder / "cargo.txt").read_text().splitlines() if call.startswith("clippy --quiet")
         ]
         self.assertIn(f"--manifest-path {self.home / 'workspace/game/Cargo.toml'}", " ".join(warmed))
-        self.assertIn(f"--manifest-path {self.home / 'workspace/game/z/Cargo.toml'}", " ".join(warmed))
+        order = [call.split("--manifest-path ")[1].split()[0] for call in warmed if "--manifest-path" in call]
+        self.assertEqual(
+            [str(self.home / "workspace/game/z/Cargo.toml"), str(self.home / "workspace/game/Cargo.toml")], order[:2]
+        )
 
     def test_clippy_stops_at_the_time_the_commit_check_gives_it(self) -> None:
         self.write({"Cargo.toml": "[package]\nname = 'a'\n", "src/lib.rs": "fn a() {}\n"})
-        self.program("cargo", '[ "$2" != --version ] || exit 0\nsleep 3')
+        self.program("cargo", '[ "$2" != --version ] || exit 0\nexec tail -f /dev/null')
         self.environment["LINT_SECONDS"] = "1"
         done = self.tool("rust_lint", "clippy", "src/lib.rs")
         self.assertEqual((1, True), (done.returncode, "out of time" in done.stderr and "commit again" in done.stderr))

@@ -51,7 +51,10 @@ def clippy_config(cargo: pathlib.Path, root: pathlib.Path, layer: dict) -> pathl
     text = own[0].read_text() if own else ""
     keys = tomllib.loads(text)
     added = "".join(f"{key} = {json.dumps(value)}\n" for key, value in layer["config"].items() if key not in keys)
-    (folder / "clippy.toml").write_text(f"{added}\n{text}")
+    generated, wanted = folder / "clippy.toml", f"{added}\n{text}"
+
+    if not generated.is_file() or generated.read_text() != wanted:
+        generated.write_text(wanted)
 
     return folder
 
