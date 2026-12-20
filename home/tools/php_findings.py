@@ -31,16 +31,20 @@ def pint_findings(root: pathlib.Path, command: list[str], files: list[str]) -> l
             [*command, "--test", "--format=json", *files], cwd=root, capture_output=True, text=True, check=False
         )
     ).get("files", [])
+    named = [each.get("path") or each["name"] for each in listed]
     found = []
 
-    if any("path" not in each for each in listed):
-        print("php_lint: pint skipped, the project's pint is older than 1.26 and cannot read stdin", file=sys.stderr)
-        return []
-
-    for path in [each["path"] for each in listed]:
+    for path in [file for file in files for name in named if f"/{name}".endswith(f"/{file}")]:
         before = (root / path).read_text(errors="replace")
         stdin = [*command, f"--stdin-filename={path}", "-"]
         done = subprocess.run(stdin, input=before, cwd=root, capture_output=True, text=True, check=False)
+
+        if "--stdin-filename" in done.stdout + done.stderr:
+            print(
+                "php_lint: pint skipped, the project's pint is older than 1.26 and cannot read stdin", file=sys.stderr
+            )
+            return []
+
         found += [(path, line, "pint would reformat this line") for line in rewritten_lines(before, done.stdout)]
 
     return found

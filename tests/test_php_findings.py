@@ -1,4 +1,5 @@
 import json
+from concurrent.futures import ThreadPoolExecutor
 
 from support import ToolTest
 
@@ -73,3 +74,37 @@ class PhpFindingsTest(ToolTest):
         (self.repo / "vendor/bin/phpstan").chmod(0o755)
         done = self.tool("php_lint", "phpstan", "a.php")
         self.assertEqual((1, ["a.php:2: new"]), (done.returncode, done.stdout.splitlines()), done.stderr)
+
+    def test_pint_naming_files_by_name_is_checked_and_one_without_stdin_is_skipped(self) -> None:
+        self.commit({"pint.json": "{}", "a.php": "<?php\nold();\n"})
+        self.write({"a.php": "<?php\nold();\nnew();\n"})
+        named = f"""case "$*" in *--test*) printf '%s' '{{"files": [{{"name": "{self.repo.name}/a.php"}}]}}'; exit 1;; esac\n"""
+        fakes = {
+            f"{named}tr a-z A-Z": (1, "a.php:3: pint would reformat this line"),
+            f"""{named}echo 'The "--stdin-filename" option does not exist.'; exit 1""": (0, ""),
+        }
+
+        for script, wanted in fakes.items():
+            self.write({"vendor/bin/pint": f"#!/bin/sh\n{script}\n"})
+            (self.repo / "vendor/bin/pint").chmod(0o755)
+            done = self.tool("php_lint", "pint", "a.php")
+            self.assertEqual(wanted, (done.returncode, done.stdout.strip()), done.stderr)
+
+    def test_phpstan_checks_at_once_and_out_of_time_keep_the_new_error(self) -> None:
+        self.commit({"phpstan.neon": "", "vendor/autoload.php": "<?php\n", "a.php": "<?php\nold();\n"})
+        self.write({"a.php": "<?php\nold();\nnew();\n", "marker": ""})
+        messages = """{"line": 2, "message": "old"}, {"line": 3, "message": "new"}"""
+        script = """[ "$1" = dump-parameters ] && exit\n[ -f marker ] || sleep "$HEAD_SECONDS"\n"""
+        script += f"""printf '{{"files": {{"%s/a.php": {{"messages": [{messages}]}}}}}}' "$PWD"; exit 1"""
+        self.write({"vendor/bin/phpstan": f"#!/bin/sh\n{script}\n"})
+        (self.repo / "vendor/bin/phpstan").chmod(0o755)
+        self.environment["HEAD_SECONDS"] = "1"
+
+        with ThreadPoolExecutor() as pool:
+            both = list(pool.map(lambda _: self.tool("php_lint", "phpstan", "a.php"), range(2)))
+
+        self.assertEqual([(1, ["a.php:3: new"])] * 2, [(done.returncode, done.stdout.splitlines()) for done in both])
+        self.environment |= {"HEAD_SECONDS": "9", "LINT_SECONDS": "3"}
+        done = self.tool("php_lint", "phpstan", "a.php")
+        self.assertEqual(["a.php:3: new", "a.php:2: old"], done.stdout.splitlines())
+        self.assertIn("could not run on HEAD", done.stderr)

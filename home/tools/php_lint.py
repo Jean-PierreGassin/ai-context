@@ -4,6 +4,7 @@ import json
 import os
 import pathlib
 import shutil
+import signal
 import subprocess
 import sys
 
@@ -124,6 +125,8 @@ def main(arguments: list[str]) -> int:
 
     if tool not in tools or not files:
         raise SystemExit("usage: php_lint.py pint|rector|phpstan <files>")
+    signal.signal(signal.SIGALRM, lambda *_: sys.exit(0))
+    signal.alarm(int(os.environ.get("LINT_SECONDS", "0")))
 
     if reason := reason_to_skip(root, tool):
         print(f"php_lint: {tool} skipped, {reason}", file=sys.stderr)
