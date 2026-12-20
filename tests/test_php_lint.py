@@ -1,4 +1,5 @@
 import json
+import shutil
 
 import php_lint
 from support import ToolTest
@@ -50,10 +51,15 @@ class PhpLintTest(ToolTest):
     def test_rector_and_phpstan_need_the_project_vendor(self) -> None:
         self.write({"phpstan-baselined.neon": "", "phpstan.neon": "", "rector.php": "<?php\n"})
         self.fake("phpstan")
-        self.assertIn("phpstan skipped, it needs the project's vendor/", self.lint("phpstan", "a.php"))
+        refused = self.tool("php_lint", "phpstan", "a.php")
+        self.assertEqual(1, refused.returncode)
+        self.assertIn("phpstan needs the project's vendor/, so run composer install first", refused.stderr)
         self.assertFalse((self.folder / "phpstan.txt").exists())
 
         self.write({"vendor/autoload.php": "<?php\n"})
+        refused = self.tool("php_lint", "rector", "a.php")
+        self.assertEqual(1, refused.returncode)
+        self.assertIn("rector is missing, so install PHP and composer global require rector/rector", refused.stderr)
         self.fake("rector")
         self.lint("phpstan", "a.php")
         self.lint("rector", "a.php")
@@ -81,9 +87,12 @@ class PhpLintTest(ToolTest):
         self.program("composer", f"echo composer >> {self.folder}/installed.txt")
         self.program("sudo", f"echo sudo >> {self.folder}/installed.txt")
         self.program("uv", "true")
-        self.program("tflint", "true")
+        self.write({"a.php": ""}, self.home / "workspace/site")
+        self.git("init", "-q", str(self.home / "workspace/site"))
         self.tool("orb")
         self.write({".config/composer/vendor/bin/rector": ""}, self.home)
+        self.tool("orb")
+        self.write({f".config/composer/vendor/bin/{name}": "" for name in ("pint", "phpstan")}, self.home)
         self.tool("orb")
         lines = (self.settings / "commit").read_text().splitlines()
         self.assertEqual(
@@ -91,14 +100,20 @@ class PhpLintTest(ToolTest):
             lines[:2],
         )
         self.assertEqual(7, len(lines))
-        self.assertEqual("composer", (self.folder / "installed.txt").read_text().strip())
+        self.assertEqual(["composer", "composer"], (self.folder / "installed.txt").read_text().split())
+        (self.programs / "composer").unlink()
+        (self.folder / "bare").mkdir()
+        (self.folder / "bare/git").symlink_to(shutil.which("git"))
+        self.environment["PATH"] = f"{self.programs}:{self.folder / 'bare'}"
+        self.tool("orb")
+        self.assertEqual("sudo", (self.folder / "installed.txt").read_text().split()[-1])
 
     def test_orb_setup_signs_in_to_jira_and_puts_amp_first_in_devbox(self) -> None:
         signed_in = self.folder / "signed-in"
         login = f'echo "$@" >> {self.folder}/login.txt; cat > {self.folder}/token.txt; touch {signed_in}'
         self.program("acli", f'case "$3" in status) test -f {signed_in};; login) {login};; esac')
         self.environment |= {"ACLI_EMAIL": "me@example.com", "ACLI_API_TOKEN": "a-token"}
-        self.program("composer", "true")
+        self.program("composer", f"touch {self.folder}/composer-ran")
         self.program("sudo", "true")
         self.program("uv", "true")
         self.program("tflint", "true")
@@ -121,6 +136,7 @@ class PhpLintTest(ToolTest):
         self.assertFalse((project / "devbox.d/bin/composer").is_symlink())
         excluded = (project / ".git/info/exclude").read_text().splitlines()
         self.assertEqual(["/devbox.d/bin/gh"], [line for line in excluded if not line.startswith("#")])
+        self.assertFalse((self.folder / "composer-ran").exists())
 
     def test_the_project_wins_where_user_rules_conflict(self) -> None:
         self.assertEqual(
