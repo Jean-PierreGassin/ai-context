@@ -130,7 +130,7 @@ def refusal(repo: str, files: list[str]) -> str:
     return (
         "\n".join(
             [
-                "Fix each on the lines this commit adds, and leave other lines alone. A rule that is wrong is the user's to change in ai-context.",
+                "Fix each that this commit caused, and leave findings that were already there. A rule that is wrong is the user's to change in ai-context.",
                 *filter(None, found),
             ]
         )

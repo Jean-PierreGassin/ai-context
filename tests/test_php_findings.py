@@ -17,15 +17,11 @@ class PhpFindingsTest(ToolTest):
         self.write({"a.php": "<?php\nold();\nnew();\n"})
         diff = "--- Original\n+++ New\n@@ -1,3 +1,3 @@\n <?php\n-old();\n-new();\n+OLD();\n+NEW();\n"
         rector = {"file_diffs": [{"file": "a.php", "diff": diff, "applied_rectors": ["R\\Upper"]}]}
-        phpstan = {
-            "files": {
-                f"{self.repo}/a.php": {"messages": [{"line": 2, "message": "old"}, {"line": 3, "message": "new"}]}
-            }
-        }
+        phpstan = {"files": {"%s/a.php": {"messages": [{"line": 2, "message": "old"}, {"line": 3, "message": "new"}]}}}
         fakes = {
             "pint": f"{LISTED}tr a-z A-Z",
             "rector": f"printf '%s' '{json.dumps(rector)}'; exit 2",
-            "phpstan": f"[ \"$1\" = dump-parameters ] || printf '%s' '{json.dumps(phpstan)}'; exit 1",
+            "phpstan": f'[ "$1" = dump-parameters ] || printf \'{json.dumps(phpstan)}\' "$PWD"; exit 1',
         }
 
         for tool, script in fakes.items():
@@ -64,3 +60,16 @@ class PhpFindingsTest(ToolTest):
         (self.repo / "vendor/bin/pint").chmod(0o755)
         done = self.tool("php_lint", "pint", "a.php")
         self.assertEqual((0, ""), (done.returncode, done.stdout))
+
+    def test_phpstan_reports_a_new_error_on_an_old_line_but_not_an_old_one(self) -> None:
+        self.commit({"phpstan.neon": "", "vendor/autoload.php": "<?php\n", "a.php": "<?php\nold();\n"})
+        self.write({"a.php": "<?php\nold();\nnew();\n", "marker": ""})
+        messages = """{"line": 2, "message": "old"}%s"""
+        script = (
+            """[ "$1" = dump-parameters ] && exit\nnew=""; [ -f marker ] && new=', {"line": 2, "message": "new"}'\n"""
+        )
+        script += f"""printf '{{"files": {{"%s/a.php": {{"messages": [{messages}]}}}}}}' "$PWD" "$new"; exit 1"""
+        self.write({"vendor/bin/phpstan": f"#!/bin/sh\n{script}\n"})
+        (self.repo / "vendor/bin/phpstan").chmod(0o755)
+        done = self.tool("php_lint", "phpstan", "a.php")
+        self.assertEqual((1, ["a.php:2: new"]), (done.returncode, done.stdout.splitlines()), done.stderr)

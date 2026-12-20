@@ -9,7 +9,7 @@ Run this in the background and keep working:
 
 It exits at the first new event, or after an hour with `nothing new`, and remembers what it told you. Act, then start it again until the pull request is merged or closed.
 
-- **Failed check**: open its link with whatever is signed in, reproduce it locally, fix it. If a lint or format check fails only on lines this branch did not add, tell the user instead. If you cannot read it, give the user the link and say so.
+- **Failed check**: open its link with whatever is signed in, reproduce it locally, fix it. If a lint, format or static analysis check also reports findings this branch didn't cause, fix only its own and tell the user about the rest. If you cannot read it, give the user the link and say so.
 - **Conflict**: merge the target in.
 - **Pending for good**: a check that waits for a person, such as a deploy or staging hold, is not a failure. Judge the rest, and read the deploy itself to tell whether it is live.
 - **Feedback**: prove each point against the code before changing anything. Settle all of it in one batch, then push once. Draft replies for the user's yes.

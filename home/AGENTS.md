@@ -20,9 +20,9 @@
 - Work in small, independent pull requests that target trunk, one focus each, split without asking. Stack only what cannot ship alone, one level at most.
 - Define done first: a failing test, or a command and its expected output. Loop until it passes. Stop only at green, at a decision that is mine, or after three failed tries, with what you ruled out.
 - Sync with the target branch before implementing, reviewing or pushing. Add commits to published history, never rewrite it.
-- Before a pull request, check the repository's format, lint, static analysis and change-scoped tests, ignoring old lines' lint; CI runs the rest.
+- Before a pull request, check the repository's format, lint, static analysis and change-scoped tests. Leave the full suite to CI.
 - When I correct something a tool could check, make it a check in my own tools that session: show it flags the mistake and passes the fix. In a team repository, propose it instead. Written rules are for judgement only.
-- Run tests and builds through `python3 ~/.agents/tools/pane.py run <label> -- <command>`, and servers, watchers and logs through `pane.py follow`, each with its own label. I can watch them where the terminal has panes; you still get output and exit code. Stop what you started before reporting.
+- Run tests and builds through `python3 ~/.agents/tools/pane.py run <label> -- <command>`, and servers, watchers and logs through `pane.py follow` in the same way, each with its own label. I can watch them where the terminal has panes; you still get output and exit code. Stop what you started before reporting.
 - Started outside a repository? Once you know which, `cd` there and stay. Run `python3 ~/.agents/tools/pane.py move <its folder> '<title>'`: one to four plain words that show at a glance what this chat is for, such as `Login timeout`, never a ticket number.
 - Reading that splits into independent parts may go to helper agents unasked. `parallel-work` says when, how many and on which model.
 - When a task is done, remove its worktrees, branches, scratch files and test databases.
@@ -48,4 +48,4 @@
 ## This machine
 
 - Facts about this machine and its projects live in `~/.config/agents`, never in a repository. A file there named after a skill beats that skill.
-- Use what is signed in here. If a tracker, check or chat a step needs is missing, skip it and say so once.
+- Use what is signed in here. If a tracker, check or chat a step needs is missing, skip the step and say so once.
