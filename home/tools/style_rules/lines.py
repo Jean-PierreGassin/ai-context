@@ -5,7 +5,7 @@ from collections.abc import Iterator
 from changes import repository, setting
 from style_rules.docs import is_published_doc
 from style_rules.lexer import STRING, blanked
-from style_rules.source import SCRIPT_FILES, Hit, SourceFile
+from style_rules.source import ADJECTIVES, CODE_FILES, SCRIPT_FILES, Hit, SourceFile
 
 
 def prose_lines(first: int, docblock: str) -> Iterator[int]:
@@ -44,16 +44,18 @@ def base_test_case(file: SourceFile) -> Iterator[Hit]:
 
 
 def long_lines(file: SourceFile) -> Iterator[Hit]:
-    if not file.path.endswith(".php"):
+    if not file.path.endswith(CODE_FILES):
         return
 
     maximum_length = 120
     codes = file.lexed.code.split("\n")
+    logic = file.logic.split("\n")
     commented = {first + offset for first, text in file.lexed.comments for offset in range(text.count("\n") + 1)}
 
     for number, line in file.added_in(file.source):
         is_string_body = not codes[number - 1].strip() and number not in commented
-        is_too_long = len(re.sub(STRING, '""', line)) > maximum_length
+        is_markup = file.path.endswith(".vue") and not logic[number - 1].strip()
+        is_too_long = len(line if is_markup else re.sub(STRING, '""', line)) > maximum_length
 
         if is_too_long and not is_string_body and not re.match(r"\s*\*\s*@(?:method|property|mixin)\b", line):
             yield number, "line over 120"
@@ -111,7 +113,8 @@ def boolean_names(file: SourceFile) -> Iterator[Hit]:
     ):
         number = file.line_at(found.start())
         is_question = re.match(
-            r"_?(?:(?:is|has|can|should|was|will)(?:[A-Z0-9_]|$)|(?:IS|HAS|CAN|SHOULD|WAS|WILL)(?:_|$))", found[1]
+            rf"_?(?:(?:is|has|can|should|was|will)(?:[A-Z0-9_]|$)|(?:IS|HAS|CAN|SHOULD|WAS|WILL)(?:_|$)|{ADJECTIVES}$)",
+            found[1],
         )
 
         if number in file.added and not is_question and not is_outside_contract(file, found.start()):

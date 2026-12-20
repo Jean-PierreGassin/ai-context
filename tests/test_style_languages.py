@@ -1,3 +1,4 @@
+import style
 from test_style import StyleCase
 
 GO_STEP = "\n\tif {} {{\n\t\treturn {}\n\t}}\n"
@@ -37,4 +38,29 @@ class LanguagesTest(StyleCase):
                 "@MainActor final class A {\n" + "".join(f"  let b{n} = {n}\n" for n in "0123456789" * 6) + "}\n",
                 None,
             ),
+        )
+
+    def test_returns_count_only_when_the_change_adds_a_return(self) -> None:
+        guards = "".join(f"    if b == {name}:\n        return {name}\n" for name in "cdef")
+        source = f"def a(b):\n    log(b)\n{guards}    return 0\n"
+        self.write({"a.py": source})
+        added = dict(enumerate(source.splitlines(), 1))
+
+        def returns_found(numbers: set[int]) -> list[str]:
+            found = style.findings(str(self.repo), {"a.py": {n: added[n] for n in numbers}})
+
+            return [f"{finding.line} {finding.message}" for finding in found if "returns" in finding.message]
+
+        self.assertEqual([], returns_found({2}))
+        self.assertEqual(["1 function with more than 3 returns"], returns_found({2, 4}))
+
+    def test_lines_over_120_in_every_language(self) -> None:
+        long_sum = " + ".join(["total"] * 22)
+        self.check(
+            ("a.ts", f"const a = {long_sum};\n", "1 line over 120"),
+            ("a.py", f"a = {long_sum}\n", "1 line over 120"),
+            ("a.go", f"var a = {long_sum}\n", "1 line over 120"),
+            ("a.py", f"a = '{'word ' * 40}'\n", None),
+            ("A.vue", f'<template>\n  <div class="{"px-4 " * 25}" />\n</template>\n', "2 line over 120"),
+            ("a.yml", f"a: {'b' * 130}\n", None),
         )

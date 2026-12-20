@@ -73,6 +73,7 @@ class PhpRulesTest(test_style.StyleCase):
     def test_declarations(self) -> None:
         cases = [
             ("function a(bool $urgent) {}\n", "5 boolean name"),
+            ("function a(bool $disabled, bool $required) {}\n", None),
             ("function a(B $b, ?Throwable $c) {}\n", "5 throwable"),
             (
                 "function failed(?Throwable $error) {}\nfunction a(ApiError $error) {}\nfunction b(bool $isUrgent): bool {}\n",

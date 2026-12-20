@@ -29,7 +29,8 @@ export default function (amp: PluginAPI) {
 			return
 		}
 		const note = `Fix before the commit check refuses it:\n${found.join('\n')}`
-		const output = typeof event.output === 'string' ? `${event.output}\n\n${note}` : { ...(event.output as object), styleCheck: note }
+		const output =
+			typeof event.output === 'string' ? `${event.output}\n\n${note}` : { ...(event.output as object), styleCheck: note }
 		return { status: 'done', output }
 	})
 }
