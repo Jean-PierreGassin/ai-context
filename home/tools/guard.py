@@ -48,7 +48,7 @@ def decide(command_line: str, directory: str, session: str = "") -> tuple[str, s
     is_writing = commit.writes_file(command_line)
 
     for command in shell.commands(command_line, directory):
-        if hook_skips.skips_hooks(command):
+        if hook_skips.skips_hooks(command) or hook_skips.script_skips_hooks(command):
             return "deny", "Commit hooks are the gate. Run without skipping them, and ask the user if one is broken."
 
         branch = earlier.branches.get(root_of(approvals.git_parts(command)[0]), "") if earlier.branches else ""
