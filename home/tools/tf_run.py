@@ -1,6 +1,7 @@
 import json
 import os
 import pathlib
+import re
 import signal
 import subprocess
 import tempfile
@@ -65,6 +66,10 @@ def verdict_in(root: pathlib.Path, folder: str, flags: list[str], deadline: floa
 
 def folder_verdict(root: pathlib.Path, folder: str, config: pathlib.Path, deadline: float, files: list[str]) -> dict:
     flags, left_out = [f"--config={config}", "--format=json"], set()
+    names = [pathlib.Path(path).name for path in files if str(pathlib.Path(path).parent) == folder]
+    flags += [
+        f"--var-file={name}" for name in names if re.fullmatch(r"(?!terraform\.tfvars$).*(?<!\.auto)\.tfvars", name)
+    ]
 
     while True:
         verdict = verdict_in(root, folder, flags, deadline, left_out)

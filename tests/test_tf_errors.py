@@ -45,6 +45,11 @@ class TfErrorsTest(ToolTest):
             ["a.tfvars", "main.tf", "wip.tf"], sorted(path.name for path in (self.repo / "envs").glob("*/*"))
         )
 
+    def test_a_committed_tfvars_tflint_would_not_load_is_passed_to_it(self) -> None:
+        self.fake_tflint("envs/a/prod.tfvars", 'case "$*" in *--var-file=prod.tfvars*) false;; esac')
+        done = self.tool("tf_lint", "tflint", "envs/a/main.tf", "envs/a/prod.tfvars")
+        self.assertEqual((1, True), (done.returncode, "tflint failed in envs/a: Unclosed" in done.stderr))
+
     def test_a_folder_tflint_cannot_check_at_all_refuses(self) -> None:
         self.fake_tflint("envs/mod/main.tf", "false")
         done = self.tool("tf_lint", "tflint", "envs/a/main.tf")
