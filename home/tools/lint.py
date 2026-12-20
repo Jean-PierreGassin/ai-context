@@ -120,7 +120,7 @@ def main(arguments: list[str]) -> int:
         done = subprocess.run(command, cwd=root, capture_output=True, text=True, check=False)
 
         if "Required version" in done.stderr:
-            raise SystemExit(f"lint: {done.stderr.strip().splitlines()[-1]}; install the ruff the project pins")
+            raise SystemExit(f"lint: {done.stderr.split("Cause: ")[-1].strip()}; install the ruff the project pins")
 
         if done.returncode > 1:
             print(done.stderr.strip(), file=sys.stderr)

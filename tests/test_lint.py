@@ -30,7 +30,7 @@ class LintTest(ToolTest):
 
         (self.repo / "ruff.toml").unlink()
         self.write({"pyproject.toml": "[tool.ruff]\nrequired-version = '==0.5.0'\n"})
-        self.program("ruff", "echo 'Required version `==0.5.0` does not match' >&2\nexit 2")
+        self.program("ruff", "echo 'ruff failed\n  Cause: Required version `==0.5.0` does not match' >&2\nexit 2")
         self.write({".venv/bin/ruff": f"#!/bin/sh\necho \"$@\" > {self.folder}/ruff-args.txt\necho '[]'\n"})
         (self.repo / ".venv/bin/ruff").chmod(0o755)
         self.tool("lint", "ruff", "a.py")
@@ -38,7 +38,7 @@ class LintTest(ToolTest):
         (self.repo / ".venv/bin/ruff").unlink()
         done = self.tool("lint", "ruff", "a.py")
         self.assertEqual(1, done.returncode)
-        self.assertIn("does not match; install the ruff the project pins", done.stderr)
+        self.assertIn("lint: Required version `==0.5.0` does not match; install", done.stderr)
 
     def test_a_nested_config_and_the_one_it_extends_win(self) -> None:
         base = 'line-length = 90\n[lint]\nignore = ["FBT"]\n'
