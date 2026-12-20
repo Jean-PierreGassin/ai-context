@@ -6,6 +6,8 @@ import time
 
 import toolset
 
+TIMED_OUT = "timed out before the commit deadline, so it checked nothing"
+
 
 def run(command: str, root: str, files: list[str], deadline: float = 0, environment: dict | None = None) -> str:
     stop_seconds = 5
@@ -33,6 +35,6 @@ def run(command: str, root: str, files: list[str], deadline: float = 0, environm
     except subprocess.TimeoutExpired:
         os.killpg(process.pid, signal.SIGKILL)
         process.wait()
-        return ""
+        return f"{command}\n{TIMED_OUT}"
 
     return "" if process.returncode == 0 else f"{command}\n{(stdout + stderr).strip()}"

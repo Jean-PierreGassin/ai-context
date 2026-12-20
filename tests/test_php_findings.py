@@ -110,6 +110,9 @@ class PhpFindingsTest(ToolTest):
         done = self.tool("php_lint", "phpstan", "a.php")
         self.assertEqual(["a.php:3: new"], done.stdout.splitlines())
         self.assertIn("could not run on HEAD", done.stderr)
+        (self.repo / "marker").unlink()
+        done = self.tool("php_lint", "phpstan", "a.php")
+        self.assertEqual((1, "php_lint: phpstan timed out"), (done.returncode, done.stderr[:27]))
 
     def test_a_file_moved_with_plain_mv_next_to_a_new_repository_reports_only_its_new_line(self) -> None:
         self.commit({"phpstan.neon": "", "vendor/autoload.php": "<?php\n", "a.php": "<?php\nold();\n"})

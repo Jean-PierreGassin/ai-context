@@ -8,6 +8,7 @@ import signal
 import sys
 
 from changes import root_of
+from commit_line import TIMED_OUT
 from php_findings import report
 from phpstan_paths import phpstan_files
 
@@ -119,7 +120,7 @@ def main(arguments: list[str]) -> int:
 
     if tool not in tools or not files:
         raise SystemExit("usage: php_lint.py pint|rector|phpstan|phpstan-strict <files>")
-    signal.signal(signal.SIGALRM, lambda *_: sys.exit(0))
+    signal.signal(signal.SIGALRM, lambda *_: sys.exit(f"php_lint: {tool} {TIMED_OUT}"))
     signal.alarm(int(os.environ.get("LINT_SECONDS", "0")))
 
     if reason := reason_to_skip(root, tool):

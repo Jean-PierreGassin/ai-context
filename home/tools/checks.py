@@ -7,7 +7,7 @@ import policy
 import roundtrip
 import style
 from changes import repository, setting, try_git
-from commit_line import run
+from commit_line import TIMED_OUT, run
 from report import changed
 from shell_lint import is_shell_script
 
@@ -62,7 +62,11 @@ def run_lint(root: str, files: list[str], deadline: float, environment: dict | N
         plan = planned("lint", root, files)
         found = pool.map(lambda each: run(each[0], root, each[1], deadline, environment), plan)
 
-    return [(policy.name_of(command), text) for (command, _), text in zip(plan, found, strict=True) if text]
+    return [
+        ("timed out" if TIMED_OUT in text else policy.name_of(command), text)
+        for (command, _), text in zip(plan, found, strict=True)
+        if text
+    ]
 
 
 def findings(root: str, files: list[str], start: str, deadline: float) -> list[tuple[str, str]]:
@@ -94,7 +98,7 @@ def settle(root: str, found: list[tuple[str, str]]) -> list[tuple[str, str]]:
 def blocking(root: str, found: list[tuple[str, str]]) -> list[str]:
     rules = policy.of(root)
 
-    never = {"round-trip", "contradicted", *rules["observe"]}
+    never = {"round-trip", "contradicted", "timed out", *rules["observe"]}
 
     return [text for name, text in found if rules["mode"] == "enforce" and name not in never]
 
