@@ -1,5 +1,6 @@
 import fnmatch
 import pathlib
+import re
 import sys
 import tomllib
 
@@ -37,6 +38,33 @@ def of(root: str) -> dict:
             chosen |= section
 
     return chosen
+
+
+def contradicted(root: str) -> list[tuple[str, str]]:
+    base = pathlib.Path(root)
+    names = (
+        "eslint.config.*",
+        ".eslintrc*",
+        "rector.php",
+        ".php-cs-fixer*.php",
+        "pint.json",
+        "*ruff.toml",
+        "pyproject.toml",
+    )
+    configs = [path for name in names for glob in (name, f"*/{name}") for path in base.glob(glob) if path.is_file()]
+    text = "\n".join(path.read_text(errors="replace") for path in configs)
+    quote = "[\"']?"
+    pairs = [
+        ("ternary (use ??, match or a guard)", "SimplifyIfElseToTernaryRector", "rector SimplifyIfElseToTernaryRector"),
+        ("curly Expected {", rf"{quote}curly{quote}\s*:\s*\[\s*{quote}\w+{quote}\s*,\s*{quote}multi", "curly: multi"),
+        (
+            "consistent-type-definitions",
+            rf"consistent-type-definitions{quote}\s*:\s*\[[^]]*{quote}type{quote}",
+            "type over interface",
+        ),
+    ]
+
+    return [(mine, label) for mine, pattern, label in pairs if re.search(pattern, text)]
 
 
 def name_of(command: str) -> str:

@@ -1,5 +1,6 @@
 import argparse
 import os
+import pathlib
 import shutil
 import subprocess
 import sys
@@ -7,9 +8,11 @@ import time
 
 import checks
 import policy
+import roundtrip
 import toolset
 from changes import git, last_commit, merge_base, root_of, try_git
 from commit_line import run
+from report import changed
 
 HOOK_COMMAND = "test ! -f ~/.agents/tools/eng.py || python3 -B ~/.agents/tools/eng.py hook pre-commit"
 TOOLS = {
@@ -55,7 +58,9 @@ def fix(root: str) -> int:
         print(run(command, root, paths) or f"formatted {len(paths)} files with {policy.name_of(command)}")
 
     for path in sorted(set(files) - set(owned)):
-        print(f"left {path}: the project's formatter owns its layout")
+        commands = [command for command, _ in checks.planned("format", root, [path])]
+        conflict = roundtrip.verdict(pathlib.Path(root), path, commands, set(changed(root).get(path, {})))
+        print(f"left {path}: the project's formatter owns its layout" + (f"\n  {conflict}" if conflict else ""))
 
     return 0
 
