@@ -21,4 +21,4 @@
 ".github/workflows/*" = { lines = 30, bytes = 1000 }
 
 [counts]
-"hooks" = 5
+"hooks" = 11
