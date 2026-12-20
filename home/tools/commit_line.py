@@ -4,6 +4,7 @@ import signal
 import subprocess
 import time
 
+import devbox
 import toolset
 
 TIMED_OUT = "timed out before the commit deadline, so it checked nothing"
@@ -22,9 +23,8 @@ def run(command: str, root: str, files: list[str], deadline: float = 0, environm
 
     seconds = deadline - time.monotonic() if deadline else 0
     budget = {"LINT_SECONDS": str(max(round(seconds) - stop_seconds, 1))} if seconds else {}
-    told = (
-        os.environ | {"PATH": f"{toolset.BIN}{os.pathsep}{os.environ.get('PATH', '')}"} | (environment or {}) | budget
-    )
+    found = devbox.environment(root, f"{toolset.BIN}{os.pathsep}{os.environ.get('PATH', '')}")
+    told = os.environ | found | (environment or {}) | budget
     pipe = subprocess.PIPE
     process = subprocess.Popen(
         filled, shell=True, cwd=root, env=told, stdout=pipe, stderr=pipe, text=True, start_new_session=True

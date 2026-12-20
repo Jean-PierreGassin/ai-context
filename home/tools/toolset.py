@@ -120,5 +120,12 @@ def install() -> str:
     return f"installed {', '.join(linked)} into {BIN} in {time.monotonic() - started:.1f}s"
 
 
+def installed_or_why() -> str:
+    try:
+        return install()
+    except (SystemExit, OSError, subprocess.SubprocessError) as error:
+        return f"the locked tools are not installed ({error}); run eng.py tools to try again"
+
+
 if __name__ == "__main__":
     print(install())

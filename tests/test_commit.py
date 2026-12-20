@@ -1,3 +1,4 @@
+import json
 import subprocess
 import time
 
@@ -105,6 +106,16 @@ class CommitTest(GuardCase):
         time.sleep(0.5)
         left = ["ps", "-o", "stat=", "-p", (self.folder / "pid").read_text().strip()]
         self.assertIn(subprocess.run(left, capture_output=True, text=True, check=False).stdout.strip()[:1], ("", "Z"))
+
+    def test_checks_use_the_project_devbox_without_its_shell(self) -> None:
+        env = {"PHP_INI_SCAN_DIR": "$PWD/ext", "PATH": "$PWD/devbox.d/bin:$PATH"}
+        self.write({"devbox.json": json.dumps({"packages": {"php": "8.3"}, "env": env})}, self.folder)
+        command = "php; echo $PHP_INI_SCAN_DIR; false"
+        self.assertNotIn("devbox php", commit_line.run(command, str(self.repo), []))
+        self.write({".devbox/nix/profile/default/bin/php": "#!/bin/sh\necho devbox php\n"}, self.folder)
+        (self.folder / ".devbox/nix/profile/default/bin/php").chmod(0o755)
+        said = commit_line.run(command, str(self.repo), []).splitlines()
+        self.assertEqual(["devbox php", f"{self.folder}/ext"], said[1:])
 
     def test_a_commit_of_thousands_of_files_checks_every_one_in_parts(self) -> None:
         files = [f"vendor/some-library/src/components/generated/{number:05}/file.txt" for number in range(3000)]
