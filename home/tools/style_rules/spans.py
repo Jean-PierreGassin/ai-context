@@ -1,6 +1,7 @@
 import re
 from collections.abc import Iterator
 
+from changes import try_git
 from style_rules.patterns import rows_for
 from style_rules.source import Hit, SourceFile
 
@@ -23,8 +24,20 @@ def spanning_patterns(file: SourceFile) -> Iterator[Hit]:
         for found in re.finditer(pattern, file.lexed.code, re.MULTILINE):
             first, last = (file.line_at(offset) for offset in found.span("at"))
 
-            if file.has_added(first, last):
+            if file.has_added(first, last) and not (
+                message.startswith("helper") and was_above(file, file.lexed.code[found.start("at") :].split("\n")[0])
+            ):
                 yield first, message
+
+
+def was_above(file: SourceFile, start: str) -> bool:
+    name = re.match(r"function\s+(\w+)|dataset\(\s*['\"]?([\w-]*)", start)
+    before = try_git(file.repo, "show", f"{file.base}:{file.path}") if name else ""
+    words = re.escape(name[1] or name[2]) if name else ""
+
+    return bool(words) and bool(
+        re.search(rf"^(?:function\s+{words}\b|dataset\(\s*['\"]?{words})", before, re.MULTILINE)
+    )
 
 
 def new_file_patterns(file: SourceFile) -> Iterator[Hit]:
