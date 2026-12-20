@@ -111,6 +111,8 @@ class ShellLintTest(ToolTest):
         self.assertEqual(
             (1, ["new.sh:1: start the script with #!/usr/bin/env bash"]), (done.returncode, done.stdout.splitlines())
         )
+        self.write({".shellcheckrc": "disable=SC2086\n"})
+        self.assertEqual("", self.tool("shell_lint", "shellcheck", "new.sh").stdout)
 
     def test_a_failing_shellcheck_run_is_reported(self) -> None:
         self.write({"a.sh": "x\n"})
