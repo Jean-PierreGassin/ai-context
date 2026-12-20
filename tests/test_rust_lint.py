@@ -99,17 +99,21 @@ class RustLintTest(ToolTest):
 
         self.program("cargo", "exit 1")
         self.program("rustup", f'echo "$@" >> {self.folder}/rustup.txt')
-        self.write({"src/main.rs": "", "Cargo.toml": "[package]\nname = 'g'\n"}, self.home / "workspace/game")
+        self.write(
+            {"src/main.rs": "", "Cargo.toml": "[package]\nname = 'g'\n", "z/Cargo.toml": "[package]\nname = 'z'\n"},
+            self.home / "workspace/game",
+        )
         self.git("init", "-q", str(self.home / "workspace/game"))
         self.tool("orb")
         self.assertEqual(["component add clippy"], (self.folder / "rustup.txt").read_text().splitlines())
-        self.program("cargo", f'echo "$*" >> {self.folder}/cargo.txt')
+        self.program("cargo", f'echo "$*" >> {self.folder}/cargo.txt\ncase "$*" in *game/Cargo.toml*) exit 101;; esac')
         self.tool("orb")
         self.assertEqual(1, len((self.folder / "rustup.txt").read_text().splitlines()))
         warmed = [
             call for call in (self.folder / "cargo.txt").read_text().splitlines() if call.startswith("clippy --quiet")
         ]
         self.assertIn(f"--manifest-path {self.home / 'workspace/game/Cargo.toml'}", " ".join(warmed))
+        self.assertIn(f"--manifest-path {self.home / 'workspace/game/z/Cargo.toml'}", " ".join(warmed))
 
     def test_clippy_stops_at_the_time_the_commit_check_gives_it(self) -> None:
         self.write({"Cargo.toml": "[package]\nname = 'a'\n", "src/lib.rs": "fn a() {}\n"})

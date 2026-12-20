@@ -111,8 +111,10 @@ def main(arguments: list[str]) -> int:
     if not files:
         return 0
 
+    os.environ["PATH"] += f"{os.pathsep}{pathlib.Path.home() / '.cargo/bin'}"
+
     if not shutil.which("cargo"):
-        raise SystemExit("rust_lint: cargo is missing, see rustup.rs")
+        raise SystemExit("rust_lint: cargo is missing, so install Rust from rustup.rs")
 
     layer = tomllib.loads(pathlib.Path(__file__).with_name("lint.toml").read_text())["clippy"]
     guard_seconds = float(os.environ.get("LINT_SECONDS", "30"))

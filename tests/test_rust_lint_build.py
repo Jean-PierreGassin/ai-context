@@ -47,7 +47,12 @@ class RustBuildTest(ToolTest):
         self.assertEqual((1, True), (done.returncode, "clippy or its toolchain is missing for" in done.stderr))
         (self.programs / "cargo").unlink()
         done = self.tool("rust_lint", "clippy", "a.rs")
-        self.assertEqual((1, "rust_lint: cargo is missing, see rustup.rs\n"), (done.returncode, done.stderr))
+        self.assertEqual(
+            (1, "rust_lint: cargo is missing, so install Rust from rustup.rs\n"), (done.returncode, done.stderr)
+        )
+        self.write({".cargo/bin/cargo": "#!/bin/sh\nexit 1\n"}, self.home)
+        (self.home / ".cargo/bin/cargo").chmod(0o755)
+        self.assertIn("clippy or its toolchain is missing", self.tool("rust_lint", "clippy", "a.rs").stderr)
 
     def test_broken_generated_code_skips_only_for_another_build_script(self) -> None:
         self.write({"Cargo.toml": "[package]\nname = 'thing'\n", "src/lib.rs": "", "src/third.rs": "unfinished"})
