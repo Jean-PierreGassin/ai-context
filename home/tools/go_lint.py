@@ -72,8 +72,10 @@ def lint(root: pathlib.Path, files: list[str]) -> int:
 
         for at, (prefix, targets, read) in enumerate(runs):
             if not (ran := ask([*prefix, *targets], module, deadline)):
-                skipped.add(f"go_lint: {pathlib.Path(prefix[0]).name} skipped, out of time")
-                continue
+                raise SystemExit(f"go_lint: {prefix[0]} ran out of time on a cold build, so commit again")
+
+            if "export data version" in ran[1] + ran[2]:
+                raise SystemExit(f"go_lint: {prefix[0]} is older than this Go, so install one built with it")
 
             located = [(pathlib.Path(path), line, text) for path, line, text in read(module, ran)]
             vet_broke = read is vet_findings and not re.search(r"^\{$", ran[1] + ran[2], re.MULTILINE)
@@ -83,9 +85,7 @@ def lint(root: pathlib.Path, files: list[str]) -> int:
             runs[at + 1 : at + 1] = [(prefix, [target], read) for target in targets] * (failed and len(targets) > 1)
 
             if failed and len(targets) == 1:
-                skipped.add(
-                    f"go_lint: {pathlib.Path(prefix[0]).name} {prefix[1]} skipped in {module}: {(ran[2] or ran[1]).strip()[:300]}"
-                )
+                skipped.add(f"go_lint: {prefix[0]} {prefix[1]} skipped in {module}: {(ran[2] or ran[1]).strip()[:300]}")
 
             found += [
                 (str(path.relative_to(root)), line, line, text)

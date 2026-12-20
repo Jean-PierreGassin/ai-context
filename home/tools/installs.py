@@ -13,11 +13,14 @@ from changes import try_git
 from go_project import PINNED, golangci_pin
 
 INSTALL_SECONDS = 300
+WARM_SECONDS = 900
 
 
-def succeeds(command: list[str], seconds: int, given: str = "") -> bool:
+def succeeds(command: list[str], seconds: int, given: str = "", folder: pathlib.Path | None = None) -> bool:
     try:
-        done = subprocess.run(command, input=given, capture_output=True, text=True, timeout=seconds, check=False)
+        done = subprocess.run(
+            command, input=given, cwd=folder, capture_output=True, text=True, timeout=seconds, check=False
+        )
         return done.returncode == 0
     except (OSError, subprocess.TimeoutExpired):
         return False
@@ -110,6 +113,11 @@ def install_go_tools() -> None:
 
     for folder, version in wanted.items():
         succeeds(["env", f"GOBIN={folder}", go, "install", f"{golangci}@{version}"], INSTALL_SECONDS)
+
+    for repo in sorted({repo for repo, _ in found}):
+        sources = try_git(str(repo), "ls-files", "--cached", "--others", "--exclude-standard", "*.go").splitlines()
+        warm = ["env", f"LINT_SECONDS={WARM_SECONDS}", sys.executable, pathlib.Path(__file__).with_name("go_lint.py")]
+        succeeds([*warm, "lint", *sources], WARM_SECONDS, folder=repo)
 
 
 def install_for(found: set[str]) -> None:

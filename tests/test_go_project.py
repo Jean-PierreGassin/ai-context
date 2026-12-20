@@ -143,7 +143,7 @@ class GoProjectTest(ToolTest):
         self.program("go", "sleep 3")
         self.environment["LINT_SECONDS"] = "1"
         done = self.tool("go_lint", "lint", "a/a.go")
-        self.assertEqual((0, True), (done.returncode, "out of time" in done.stderr))
+        self.assertEqual((1, True), (done.returncode, "out of time" in done.stderr and "commit again" in done.stderr))
 
     def test_pins_and_settings_in_every_name_and_a_folder_among_them(self) -> None:
         self.fake_golangci("a/a.go")
