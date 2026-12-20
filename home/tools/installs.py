@@ -10,6 +10,7 @@ import urllib.request
 import zipfile
 
 from changes import try_git
+from tf_formatter import formatter
 
 INSTALL_SECONDS = 300
 
@@ -82,18 +83,38 @@ def download(url: str, name: str) -> None:
     partial.replace(target)
 
 
+def latest_version(tool: str) -> str | None:
+    pages = {
+        "terraform": "https://checkpoint-api.hashicorp.com/v1/check/terraform",
+        "tofu": "https://github.com/opentofu/opentofu/releases/latest",
+        "tflint": "https://github.com/terraform-linters/tflint/releases/latest",
+    }
+
+    try:
+        with urllib.request.urlopen(pages[tool], timeout=INSTALL_SECONDS) as response:
+            page = response.url + response.read().decode(errors="replace")
+    except (OSError, http.client.HTTPException):
+        return None
+
+    found = re.search(r"current_version\W+(\d+\.\d+\.\d+)|/tag/v(\d+\.\d+\.\d+)", page)
+
+    return found and (found[1] or found[2])
+
+
 def install_terraform_tools() -> None:
     machine = {"x86_64": "amd64", "aarch64": "arm64"}.get(platform.machine(), platform.machine())
     releases = {
         "terraform": "https://releases.hashicorp.com/terraform/{0}/terraform_{0}_{1}_{2}.zip",
         "tofu": "https://github.com/opentofu/opentofu/releases/download/v{0}/tofu_{0}_{1}_{2}.zip",
-        "tflint": "https://github.com/terraform-linters/tflint/releases/latest/download/tflint_{1}_{2}.zip",
+        "tflint": "https://github.com/terraform-linters/tflint/releases/download/v{0}/tflint_{1}_{2}.zip",
     }
-    ci = [path.read_text(errors="replace") for repo in repositories() for path in repo.glob(".github/workflows/*")]
-    pins = {"tflint": "", **dict(re.findall(r"\b(terraform|tofu)_version:[ \t]*[\"']?(\d+\.\d+\.\d+)", "\n".join(ci)))}
+    repos = [repo for repo in repositories() if try_git(str(repo), "ls-files", "--cached", "--others", "*.tf")]
+    ci = "\n".join(path.read_text(errors="replace") for repo in repos for path in repo.glob(".github/workflows/*"))
+    pins = dict(re.findall(r"\b(terraform|tofu|tflint)_version:[ \t]*[\"']?v?(\d+\.\d+\.\d+)", ci))
+    wanted = {"tflint", *pins, *(tool for repo in repos if (tool := formatter(repo, ".")))}
 
-    for tool, version in pins.items():
-        if not shutil.which(tool):
+    for tool in sorted(tool for tool in wanted if not shutil.which(tool)):
+        if version := pins.get(tool) or latest_version(tool):
             download(releases[tool].format(version, sys.platform, machine), tool)
 
 

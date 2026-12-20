@@ -11,26 +11,7 @@ import tomllib
 
 from changes import rewritten_lines, root_of
 from report import report
-
-
-def formatter(root: pathlib.Path, folder: str) -> str | None:
-    places = ["[Tt]askfile*.y*ml", "tasks/*.y*ml", "*akefile", "[Jj]ustfile", ".justfile", ".circleci/config.yml"]
-    places += [".github/workflows/*.y*ml", ".pre-commit-config.y*ml", "*lefthook.y*ml", ".githooks/*", ".gitlab-ci.yml"]
-    command = r"(?:\b(tofu|terraform)|\$[({](\w+)[)}]|\{\{ *\.(\w+) *\}\})(?:[ \t]+-\S+)*[ \t]+fmt\b"
-    named = r"\b(tofu|terraform)[_-]fmt\b()()"
-
-    for up in [root / folder, *(root / folder).parents][: len(pathlib.Path(folder).parts) + 1]:
-        text = "\n".join(
-            path.read_text(errors="replace") for glob in places for path in up.glob(glob) if path.is_file()
-        )
-
-        for runs in [*re.finditer(command, text), *re.finditer(named, text)]:
-            variable = re.search(rf"\b{runs[2] or runs[3]}\b[ \t]*[:?]?[:=][ \t]*[\"']?(tofu|terraform)\b", text)
-
-            if tool := runs[1] or variable and variable[1]:
-                return "tofu" if re.search(r"--tf-path=\S*\btofu\b", text) else tool
-
-    return None
+from tf_formatter import RELEASES, formatter
 
 
 def own_config(root: pathlib.Path, folder: str) -> pathlib.Path | None:
@@ -92,11 +73,18 @@ def tflint(root: pathlib.Path, files: list[str]) -> int:
         except json.JSONDecodeError:
             verdict = {"errors": [{"message": done.stdout + done.stderr}]}
 
-        if verdict.get("errors"):
-            raise SystemExit(f"tf_lint: tflint failed in {folder}: {verdict['errors'][0]['message'].strip()[:300]}")
+        errors = verdict.get("errors", [])
+        named = [(each, each.get("range", {}).get("filename")) for each in errors]
+        ours = [each for each, name in named if not name or {name, str(pathlib.Path(folder, name))} & set(files)]
 
-        if not done:
-            print(f"tf_lint: tflint skipped for {folder}: out of time", file=sys.stderr)
+        if ours:
+            raise SystemExit(f"tf_lint: tflint failed in {folder}: {ours[0]['message'].strip()[:300]}")
+
+        if errors or not done:
+            print(
+                f"tf_lint: tflint skipped for {folder}: out of time, or a file outside the commit is broken",
+                file=sys.stderr,
+            )
             continue
 
         mine = [path for path in files if str(pathlib.Path(path).parent) == folder and (root / path).stat().st_size]
@@ -118,7 +106,7 @@ def fmt(root: pathlib.Path, files: list[str]) -> int:
 
     for path, tool in [(path, tool) for path in files if (tool := formatter(root, str(pathlib.Path(path).parent)))]:
         if not shutil.which(tool):
-            raise SystemExit(f"tf_lint: {tool} is not installed here, so install the version the project pins")
+            raise SystemExit(f"tf_lint: {tool} is missing, so install the version CI pins from {RELEASES[tool]}")
 
         before = (root / path).read_text(errors="replace")
         ran = subprocess.run([tool, "fmt", "-no-color", "-"], input=before, capture_output=True, text=True, check=False)
@@ -141,7 +129,7 @@ def main(arguments: list[str]) -> int:
         raise SystemExit("usage: tf_lint.py fmt|tflint <files>")
 
     if tool == "tflint" and not shutil.which("tflint"):
-        raise SystemExit("tf_lint: tflint is not installed, see github.com/terraform-linters/tflint")
+        raise SystemExit(f"tf_lint: tflint is missing, so install it from {RELEASES['tflint']}")
 
     return fmt(root, files) if tool == "fmt" else tflint(root, files)
 

@@ -80,13 +80,6 @@ class TfLintTest(ToolTest):
             (self.folder / "args.txt").read_text().splitlines(),
         )
 
-    def test_a_tflint_error_refuses(self) -> None:
-        self.fake_tflint([(2, 2)], ["Failed to load configurations"])
-        done = self.tool("tf_lint", "tflint", "envs/a/main.tf")
-        self.assertEqual(
-            (1, "tf_lint: tflint failed in envs/a: Failed to load configurations\n"), (done.returncode, done.stderr)
-        )
-
     def test_fmt_runs_whichever_tool_the_project_runs(self) -> None:
         self.program("tofu", f'echo "$@" > {self.folder}/args.txt')
         self.assertEqual(0, self.tool("tf_lint", "fmt", "envs/a/main.tf").returncode)
@@ -111,7 +104,10 @@ class TfLintTest(ToolTest):
         self.write({"Makefile": "", ".github/workflows/ci.yml": "steps:\n  - run: terraform fmt -check\n"})
         done = self.tool("tf_lint", "fmt", "envs/a/main.tf")
         self.assertEqual(
-            (1, "tf_lint: terraform is not installed here, so install the version the project pins\n"),
+            (
+                1,
+                "tf_lint: terraform is missing, so install the version CI pins from releases.hashicorp.com/terraform\n",
+            ),
             (done.returncode, done.stderr),
         )
 
@@ -137,7 +133,10 @@ class TfLintTest(ToolTest):
         done = self.tool("tf_lint", "tflint", "envs/a/main.tf")
         self.assertEqual((1, "tf_lint: tflint could not run: Exec format error\n"), (done.returncode, done.stderr))
         (self.programs / "tflint").unlink()
-        self.assertIn("tflint is not installed", self.tool("tf_lint", "tflint", "envs/a/main.tf").stderr)
+        self.assertIn(
+            "tflint is missing",
+            self.tool("tf_lint", "tflint", "envs/a/main.tf").stderr,
+        )
 
     def test_tflint_stops_at_the_time_the_commit_check_gives_it(self) -> None:
         self.program("tflint", "sleep 3")

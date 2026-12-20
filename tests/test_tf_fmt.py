@@ -1,4 +1,5 @@
 import os
+import shutil
 from unittest import mock
 
 import installs
@@ -16,11 +17,20 @@ class TfFmtTest(ToolTest):
         )
         self.assertEqual("old\nnew\nold\n", (self.repo / "main.tf").read_text())
 
-    def test_the_orb_installs_the_terraform_and_tofu_versions_ci_pins(self) -> None:
-        for name, pin in [("iac", 'terraform_version: "1.11.4"'), ("infra", "tofu_version: 1.13.9")]:
-            self.write({".github/workflows/ci.yml": f"with:\n  {pin}\n"}, self.home / "workspace" / name)
+    def test_the_orb_installs_what_ci_pins_and_the_latest_of_what_the_project_runs(self) -> None:
+        workflows = {
+            "iac": 'with:\n  terraform_version: "1.11.4"\n  tflint_version: v0.66.0\n',
+            "infra": "with:\n  tofu_version: ${{ env.TOFU }}\n",
+        }
+
+        for name, workflow in workflows.items():
+            self.write(
+                {".github/workflows/ci.yml": workflow, "main.tf": "", "Makefile": "fmt:\n\ttofu fmt\n"},
+                self.home / "workspace" / name,
+            )
             self.git("init", "-q", str(self.home / "workspace" / name))
 
+        (self.programs / "git").symlink_to(shutil.which("git"))
         fetched = []
 
         def refuse_download(url: str, timeout: int) -> None:
@@ -33,7 +43,6 @@ class TfFmtTest(ToolTest):
         ):
             installs.install_terraform_tools()
 
-        self.assertEqual(3, len(fetched))
-        self.assertRegex(fetched[0], r"releases/latest/download/tflint_")
-        self.assertRegex(fetched[1], r"releases\.hashicorp\.com/terraform/1\.11\.4/terraform_1\.11\.4_\w+\.zip$")
-        self.assertRegex(fetched[2], r"opentofu/releases/download/v1\.13\.9/tofu_1\.13\.9_\w+\.zip$")
+        self.assertRegex(fetched[0], r"releases\.hashicorp\.com/terraform/1\.11\.4/terraform_1\.11\.4_\w+\.zip$")
+        self.assertRegex(fetched[1], r"tflint/releases/download/v0\.66\.0/tflint_\w+\.zip$")
+        self.assertEqual(["https://github.com/opentofu/opentofu/releases/latest"], fetched[2:])
