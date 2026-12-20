@@ -33,8 +33,11 @@ class GoInstallTest(ToolTest):
         self.assertIn("composer", calls)
         self.assertEqual(
             sorted(
-                [f"{pinned} install {golangci}@v2.3.0", f"{bin_folder} install {golangci}@latest"]
-                + [f"{pinned} install {golangci}@v2.3.0"]
+                [
+                    f"{pinned} install {golangci}@v2.3.0",
+                    f"{bin_folder} install {golangci}@latest",
+                    f"{pinned} install {golangci}@v2.3.0",
+                ]
             ),
             sorted(call for call in calls if " install " in call),
         )
@@ -47,7 +50,7 @@ class GoInstallTest(ToolTest):
         with (
             mock.patch.dict(os.environ, {"HOME": str(self.home), "PATH": str(self.programs)}),
             mock.patch.object(installs, "repositories", lambda: [self.home / "api"]),
-            mock.patch("urllib.request.urlopen", lambda url, timeout: fetched.append(url)),
+            mock.patch("urllib.request.urlopen", lambda url, **_: fetched.append(url)),
             mock.patch.object(installs, "succeeds", lambda command, *_, **__: fetched.append(command)),
         ):
             installs.install_go_tools()

@@ -8,30 +8,6 @@ from report import changed
 from style_rules import functions, layout, lines, names, patterns, values
 from style_rules.source import SourceFile
 
-EXCERPT_LENGTH = 100
-RULES = (
-    patterns.line_patterns,
-    patterns.spanning_patterns,
-    patterns.new_file_patterns,
-    lines.comments,
-    lines.base_test_case,
-    lines.long_lines,
-    lines.several_ternaries,
-    lines.screaming_constants,
-    lines.boolean_names,
-    names.generic_names,
-    functions.deep_nesting,
-    functions.long_functions,
-    functions.else_after_exit,
-    functions.many_returns,
-    functions.logs_in_execute,
-    functions.counters_on_models,
-    functions.single_use_locals,
-    values.unnamed_literals,
-    values.single_use_constants,
-    layout.packed_json,
-)
-
 
 @dataclass(frozen=True, order=True)
 class Finding:
@@ -47,7 +23,7 @@ class Finding:
         return hashlib.sha1(f"{self.path}{self.message}{self.excerpt}".encode()).hexdigest()[:length]
 
     def __str__(self) -> str:
-        return f"{self.id} {self.path}:{self.line} {self.message}: {self.excerpt[:EXCERPT_LENGTH]}"
+        return f"{self.id} {self.path}:{self.line} {self.message}: {self.excerpt[:100]}"
 
 
 def trunk(repo: str) -> str:
@@ -58,7 +34,29 @@ def trunk(repo: str) -> str:
 
 
 def file_findings(file: SourceFile) -> set[Finding]:
-    hits = {} if file.is_generated else {hit for rule in RULES for hit in rule(file)}
+    rules = (
+        patterns.line_patterns,
+        patterns.spanning_patterns,
+        patterns.new_file_patterns,
+        lines.comments,
+        lines.base_test_case,
+        lines.long_lines,
+        lines.several_ternaries,
+        lines.screaming_constants,
+        lines.boolean_names,
+        names.generic_names,
+        functions.deep_nesting,
+        functions.long_functions,
+        functions.else_after_exit,
+        functions.many_returns,
+        functions.logs_in_execute,
+        functions.counters_on_models,
+        functions.single_use_locals,
+        values.unnamed_literals,
+        values.single_use_constants,
+        layout.packed_json,
+    )
+    hits = {} if file.is_generated else {hit for rule in rules for hit in rule(file)}
 
     return {Finding(file.path, number, message, file.lines[number - 1].strip()) for number, message in hits}
 

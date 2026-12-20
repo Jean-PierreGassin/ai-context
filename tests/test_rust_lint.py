@@ -55,8 +55,12 @@ class RustLintTest(ToolTest):
         self.write({"core/src/lib.rs": "fn a() {}\nfn c() {}\n", "core/src/unstaged.rs": "fn d() {}\n"})
         todo = "clippy::todo"
         self.fake_cargo(
-            [("core/src/lib.rs", 1, 1, todo), ("core/src/lib.rs", 2, 2, todo), ("core/src/lib.rs", 2, 2, todo)]
-            + [("core/src/unstaged.rs", 1, 1, todo)]
+            [
+                ("core/src/lib.rs", 1, 1, todo),
+                ("core/src/lib.rs", 2, 2, todo),
+                ("core/src/lib.rs", 2, 2, todo),
+                ("core/src/unstaged.rs", 1, 1, todo),
+            ]
         )
         done = self.tool("rust_lint", "clippy", "core/src/lib.rs", "notes.md")
         self.assertEqual((1, ["core/src/lib.rs:2: clippy::todo todo"]), (done.returncode, done.stdout.splitlines()))
@@ -67,9 +71,14 @@ class RustLintTest(ToolTest):
         self.write({"core/src/x.rs": "a\nB\nc\n", "core/tests/t.rs": "h\n"})
         self.write({"core/tests/support/mod.rs": "h\n", "core/tests/flow/main.rs": "h\n"})
         self.fake_cargo(
-            [("core/src/x.rs", 1, 3, "clippy::too_many_arguments"), ("core/src/x.rs", 1, 3, "clippy::todo")]
-            + [("core/tests/t.rs", 1, 1, "dead_code"), ("core/tests/t.rs", 1, 1, "unreachable_pub")]
-            + [("core/tests/support/mod.rs", 1, 1, "dead_code"), ("core/tests/flow/main.rs", 1, 1, "dead_code")]
+            [
+                ("core/src/x.rs", 1, 3, "clippy::too_many_arguments"),
+                ("core/src/x.rs", 1, 3, "clippy::todo"),
+                ("core/tests/t.rs", 1, 1, "dead_code"),
+                ("core/tests/t.rs", 1, 1, "unreachable_pub"),
+                ("core/tests/support/mod.rs", 1, 1, "dead_code"),
+                ("core/tests/flow/main.rs", 1, 1, "dead_code"),
+            ]
         )
         done = self.tool(
             "rust_lint",

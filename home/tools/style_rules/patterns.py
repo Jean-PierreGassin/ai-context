@@ -45,7 +45,7 @@ def line_patterns(file: SourceFile) -> Iterator[Hit]:
         Test\.php$  text  hardcoded path in a request (use route())  \b(?:get|post|put|patch|delete|options)(?:Json)?\(\s*['"]/[^'"]
         \.(?:vue|[jt]sx?|[mc]js)$  code  if without braces  ^\s*(?:\}\s*else\s+)?if\s*\(NESTED\)\s*[^\s{]
         \.mdx?$  prose  em dash (use a comma, a colon or two sentences)  —
-        \.mdx?$  prose  emoji in a document  [⌚⌛⏩-⏳◽◾☀-⛿✅✊✋✨❌❎❓-❗➕-➗➰➿⬛⬜⭐⭕️\U0001f004-\U0001faff]
+        \.mdx?$  prose  emoji in a document  [⌚⌛⏩-⏳◽◾☀-⛿✅✊✋✨❌❎❓-❗\u2795-➗➰➿⬛⬜⭐⭕️\U0001f004-\U0001faff]
         \.vue$  code  SFC <style> block (use utilities or design-system components)  ^\s*<style
         """,
     ):

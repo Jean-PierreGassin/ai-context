@@ -5,22 +5,23 @@ from changes import output_of, repository
 from shell import Command
 
 
-def value_of(words: list[str], *options: str) -> str:
+def option_value(word: str, after: str, options: tuple[str, ...]) -> str | None:
     short = len("-X")
+    name, _, value = word.partition("=")
 
-    for word, after in itertools.pairwise([*(re.sub(r"^-i(?=\w)", "-", word) for word in words), ""]):
-        name, _, value = word.partition("=")
+    if word in options:
+        return after
 
-        if word in options:
-            return after
+    if name in options:
+        return value
 
-        if name in options:
-            return value
+    return word[short:] if word[:short] in options and not word.startswith("--") else None
 
-        if word[:short] in options and not word.startswith("--"):
-            return word[short:]
 
-    return ""
+def value_of(words: list[str], *options: str) -> str:
+    pairs = itertools.pairwise([*(re.sub(r"^-i(?=\w)", "-", word) for word in words), ""])
+
+    return next((found for word, after in pairs if (found := option_value(word, after, options)) is not None), "")
 
 
 def plain_words(command: Command) -> list[str]:

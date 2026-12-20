@@ -18,7 +18,7 @@ class Earlier:
     branches: dict[str, str] = field(default_factory=dict)
     committed: str = ""
     added: list[commit.Added] = field(default_factory=list)
-    changed: bool = False
+    has_changed: bool = False
     started: float = field(default_factory=time.monotonic)
 
 
@@ -30,7 +30,7 @@ def git_refusal(command: shell.Command, command_line: str, earlier: Earlier) -> 
     elif subcommand in ("switch", "checkout"):
         root = root_of(directory)
         earlier.branches[root] = approvals.branch_after(directory, arguments, earlier.branches.get(root, ""))
-    elif subcommand == "commit" and earlier.changed:
+    elif subcommand == "commit" and earlier.has_changed:
         return "Run git commit as its own command, after the commands that change files, so the commit check sees them."
     elif subcommand == "commit":
         files = commit.files_taken(directory, arguments, earlier.added)
@@ -45,14 +45,14 @@ def decide(command_line: str, directory: str, session: str = "") -> tuple[str, s
     questions: list[str] = []
     made, made_now = deletes.made_in(session), []
     earlier = Earlier()
-    writes = commit.writes_file(command_line)
+    is_writing = commit.writes_file(command_line)
 
     for command in shell.commands(command_line, directory):
         if hook_skips.skips_hooks(command):
             return "deny", "Commit hooks are the gate. Run without skipping them, and ask the user if one is broken."
 
         branch = earlier.branches.get(root_of(approvals.git_parts(command)[0]), "") if earlier.branches else ""
-        merge, merge_reason = merges.decide(command, branch, bool(earlier.committed))
+        merge, merge_reason = merges.decide(command, branch, has_new_commit=bool(earlier.committed))
         refusals = (
             deletes.problem(command, made),
             git_refusal(command, command_line, earlier) if command.name == "git" else "",
@@ -64,7 +64,7 @@ def decide(command_line: str, directory: str, session: str = "") -> tuple[str, s
         if refusal := next(filter(None, refusals), ""):
             return "deny", refusal
 
-        earlier.changed |= commit.changes_files(command, writes)
+        earlier.has_changed |= commit.changes_files(command, is_writing=is_writing)
         questions.append(merge_reason if merge == "ask" else approvals.needs_yes(command))
         made_now.append(deletes.made_repository(command))
 
@@ -80,7 +80,7 @@ def main(agent: str) -> None:
     event = events.read(sys.stdin.read())
     decision, reason = decide(event.command_line, event.directory, event.session)
 
-    if event.opens_request:
+    if event.is_opening_request:
         decision, reason = "deny", "Use gh or glab, so the final check is read."
 
     if decision:

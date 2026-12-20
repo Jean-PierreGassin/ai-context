@@ -1,6 +1,7 @@
 import dataclasses
 import json
 import os
+import pathlib
 import re
 
 from changes import agents, hook_answer
@@ -10,7 +11,7 @@ from changes import agents, hook_answer
 class Event:
     command_line: str
     directory: str
-    opens_request: bool
+    is_opening_request: bool
     is_wrapped: bool
     session: str
 
@@ -30,10 +31,11 @@ def read(text: str) -> Event:
     given = call.get("args", event.get("tool_input", {}))
     command_line = given.get("CommandLine") or given.get("command") or ""
     connector = given.get("ToolName") or call.get("name") or event.get("tool_name", "")
-    opens_request = bool(re.search("(create|update|merge|ready).*(pull|merge)_request", connector))
+    is_opening_request = bool(re.search("(create|update|merge|ready).*(pull|merge)_request", connector))
 
-    directory = os.path.join(event.get("cwd") or os.getcwd(), os.path.expanduser(given.get("Cwd") or ""))
+    cwd = event.get("cwd") or pathlib.Path.cwd()
+    directory = str(pathlib.Path(cwd, os.path.expanduser(given.get("Cwd") or "")))  # noqa: PTH111, RUF100
 
     session = re.sub(r"\s", "", str(event.get("session_id") or event.get("conversationId") or ""))
 
-    return Event(command_line, directory, opens_request, bool(call), session)
+    return Event(command_line, directory, is_opening_request, bool(call), session)

@@ -39,7 +39,7 @@ def is_published_crate(manifest: pathlib.Path, root: pathlib.Path) -> bool:
         shared = toml_at(workspace) if workspace else {}
         publish = shared.get("workspace", {}).get("package", {}).get("publish", True)
 
-    return publish is True or isinstance(publish, list) and bool(publish)
+    return publish is True or (isinstance(publish, list) and bool(publish))
 
 
 def is_rust_library_doc(file: SourceFile, first: int, comment: str) -> bool:

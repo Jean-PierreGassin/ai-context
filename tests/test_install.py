@@ -52,6 +52,7 @@ class InstallTest(unittest.TestCase):
 
     def act(self, command="install"):
         output = io.StringIO()
+
         with contextlib.redirect_stdout(output):
             install.main([command, "--home", str(self.home)])
         return output.getvalue()

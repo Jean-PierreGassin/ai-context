@@ -123,9 +123,7 @@ class GuardTest(GuardCase):
         )
 
     def test_a_connector_cannot_open_a_pull_request(self) -> None:
-        event = '{"tool_name": "mcp__codex_apps__github__create_pull_request"}'
-
-        self.prints('"deny"', "guard", "codex", text=event)
+        self.prints('"deny"', "guard", "codex", text='{"tool_name": "mcp__codex_apps__github__create_pull_request"}')
 
     def test_codex_hands_the_command_over(self) -> None:
         self.assertRegex(str(self.decide("npm publish", "codex")), "deny.*Give the user the exact command")

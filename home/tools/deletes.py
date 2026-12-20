@@ -48,7 +48,7 @@ def made_repository(command: Command) -> str:
         return ""
 
     path = place(directory, name)
-    is_new = not path.exists() or path.is_dir() and not any(path.iterdir())
+    is_new = not path.exists() or (path.is_dir() and not any(path.iterdir()))
 
     return str(path) if is_new else ""
 
@@ -84,24 +84,30 @@ def targets(command: Command) -> list[str]:
 
 
 def why_protected(path: pathlib.Path, made: set[pathlib.Path]) -> str:
-    installed = {target.split("/")[0] for agent in agents().values() for target in agent["files"]}
-    shared = {"", ".config", ".local/share", ".local/state", *installed}
-
     if path in SCRATCH_ROOTS or re.search(r"/claude-\d+(/s)?$", str(path)):
         return "every session's scratch files"
 
     if path == HOME or path in HOME.parents or path.parent == pathlib.Path("/"):
         return "the home folder or a system folder"
 
-    if any(root in path.parents for root in SCRATCH_ROOTS) and HOME not in path.parents:
-        return ""
+    is_scratch = any(root in path.parents for root in SCRATCH_ROOTS) and HOME not in path.parents
+
+    return "" if is_scratch else why_shared(path, made)
+
+
+def why_shared(path: pathlib.Path, made: set[pathlib.Path]) -> str:
+    installed = {target.split("/")[0] for agent in agents().values() for target in agent["files"]}
+    shared = {"", ".config", ".local/share", ".local/state", *installed}
 
     if path.parent in [HOME / name for name in shared]:
         return "a folder shared by other work"
 
-    if path in made or any(folder.name == "in" and folder.parent.name == ".amp" for folder in path.parents):
-        return ""
+    is_ours = path in made or any(folder.name == "in" and folder.parent.name == ".amp" for folder in path.parents)
 
+    return "" if is_ours else why_repository(path)
+
+
+def why_repository(path: pathlib.Path) -> str:
     if path.name == ".git" or (path / ".git").exists():
         return "a repository or worktree root"
 
@@ -110,10 +116,10 @@ def why_protected(path: pathlib.Path, made: set[pathlib.Path]) -> str:
 
 def problem(command: Command, made: set[pathlib.Path]) -> str:
     for target in targets(command):
-        folder = re.sub(r"(^|/)(\.?\*+)$", r"\1", target) or "."
         if not target or UNKNOWN in target:
             continue
 
+        folder = re.sub(r"(^|/)(\.?\*+)$", r"\1", target) or "."
         resolved = place(command.directory, folder)
 
         if reason := why_protected(resolved, made):

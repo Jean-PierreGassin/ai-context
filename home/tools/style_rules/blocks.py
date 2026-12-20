@@ -13,9 +13,7 @@ RUST_FUNCTION = re.compile(
     r".*\bfn\b|.*(?:^|[\s(,=])(?:move\s+)?\|[^|]*\|(?:\s*->\s*[^{};=]+?)?$|(?:.*\W)?async(?:\s+move)?$"
 )
 CLOSURE_LANGUAGE_FUNCTION = re.compile(r"(?!.*\b(?:class|struct|enum|protocol|extension|actor|interface|object)\b)")
-CASE_LABEL = re.compile(r"\s*(?:(?:case\b[^:]*|default)\s*:(?!:)\s*)+")
 ELSE = re.compile(r"else|elif|elsif")
-EXIT = re.compile(r"(?:return|throw|raise|continue|break|exit|sys\.exit|die|panic!?|next(?!\())\b")
 
 CONTINUES_PREVIOUS = r"\s*(?:\??->|\??\.|&&|\|\||[-+*/:?])"
 
@@ -31,7 +29,7 @@ class Block:
     closing: int = -1
     last: int = 0
     else_line: int = 0
-    exits: bool = False
+    will_exit: bool = False
 
     @property
     def ancestors(self) -> list[Block]:
@@ -56,13 +54,13 @@ def kind_of(header: str, function: re.Pattern[str]) -> str:
 
 
 def every_branch_exits(block: Block, blocks: list[Block], last_statement: str) -> bool:
-    if not EXIT.match(last_statement):
+    if not re.match(r"(?:return|throw|raise|continue|break|exit|sys\.exit|die|panic!?|next(?!\())\b", last_statement):
         return False
 
     if not ELSE.match(block.header):
         return bool(re.match(r"(?:if|unless)\b", block.header))
 
-    return any(other.exits for other in blocks if other.else_line == block.first and other.closing <= block.start)
+    return any(other.will_exit for other in blocks if other.else_line == block.first and other.closing <= block.start)
 
 
 def header_in(text: str) -> str:
@@ -80,7 +78,7 @@ def header_in(text: str) -> str:
 
         statement = f"{lines.pop()}\n{statement}"
 
-    label = CASE_LABEL.match(statement)
+    label = re.match(r"\s*(?:(?:case\b[^:]*|default)\s*:(?!:)\s*)+", statement)
     header = statement[label.end() :] if label else statement
 
     return header.lstrip()
@@ -111,7 +109,7 @@ def brace_blocks(code: str, function: re.Pattern[str] = FUNCTION) -> list[Block]
             if following := re.compile(r"\}\s*(?=else(?:if)?\b)").match(code, position):
                 current.else_line = line_of[following.end()]
                 statement = last_statement(code[current.opening + 1 : position])
-                current.exits = every_branch_exits(current, blocks, statement)
+                current.will_exit = every_branch_exits(current, blocks, statement)
 
             current = current.parent
 

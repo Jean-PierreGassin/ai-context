@@ -21,7 +21,7 @@ def turns_hooks_off_for_good(directory: str, arguments: list[str]) -> bool:
     folder = "".join(arguments[words.index("core.hookspath") + 1 :][:1])
     is_removal = any(word.lstrip("-").startswith("unset") for word in words)
 
-    return is_removal or bool(folder) and not has_hooks(directory, folder)
+    return is_removal or (bool(folder) and not has_hooks(directory, folder))
 
 
 def skips_hooks(command: Command) -> bool:
@@ -39,7 +39,6 @@ def skips_hooks(command: Command) -> bool:
     if subcommand == "config":
         return turns_hooks_off_for_good(directory, arguments)
 
-    if subcommand not in {"commit", "push", "pull", "merge", "am", "rebase", "cherry-pick", "revert"}:
-        return False
-
-    return "--no-verify" in flags or has_short_flag or turns_hooks_off or skips_manager
+    return subcommand in {"commit", "push", "pull", "merge", "am", "rebase", "cherry-pick", "revert"} and (
+        "--no-verify" in flags or has_short_flag or turns_hooks_off or skips_manager
+    )

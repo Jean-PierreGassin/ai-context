@@ -15,7 +15,7 @@ class Statement(NamedTuple):
     text: str
 
 
-def statements(code: str, is_python: bool) -> Iterator[Statement]:
+def statements(code: str, *, is_python: bool) -> Iterator[Statement]:
     offset, depth, is_continued = 0, 0, False
 
     for number, line in enumerate(code.split("\n"), 1):
@@ -31,8 +31,8 @@ def statements(code: str, is_python: bool) -> Iterator[Statement]:
         offset += len(line) + 1
 
 
-def indented_blocks(code: str, is_python: bool) -> list[Block]:
-    listed = [*statements(code, is_python), Statement(-1, 0, len(code), "")]
+def indented_blocks(code: str, *, is_python: bool) -> list[Block]:
+    listed = [*statements(code, is_python=is_python), Statement(-1, 0, len(code), "")]
     blocks: list[Block] = []
 
     for index, (indent, line, offset, text) in enumerate(listed, 1):
@@ -54,7 +54,7 @@ def indented_blocks(code: str, is_python: bool) -> list[Block]:
 
         outermost = min(statement.indent for statement in body)
         exits = [statement.text for statement in body if statement.indent == outermost]
-        block.exits = every_branch_exits(block, blocks, exits[-1])
+        block.will_exit = every_branch_exits(block, blocks, exits[-1])
         blocks.append(block)
 
     return blocks

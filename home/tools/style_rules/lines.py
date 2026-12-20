@@ -7,19 +7,14 @@ from style_rules.docs import is_published_doc
 from style_rules.lexer import STRING, blanked
 from style_rules.source import SCRIPT_FILES, Hit, SourceFile
 
-MAXIMUM_LINE_LENGTH = 120
-
-ANNOTATION = re.compile(
-    r"@(?:param|var|return|phpstan|psalm|template|extends|implements|use|mixin|property|method|throws)\b"
-)
-
 
 def prose_lines(first: int, docblock: str) -> Iterator[int]:
+    annotation = r"@(?:param|var|return|phpstan|psalm|template|extends|implements|use|mixin|property|method|throws)\b"
     is_annotation = False
 
     for number, line in enumerate(docblock.split("\n"), first):
         prose = line.strip().strip("/*").strip()
-        is_annotation = bool(prose) and (is_annotation or bool(ANNOTATION.match(prose)))
+        is_annotation = bool(prose) and (is_annotation or bool(re.match(annotation, prose)))
 
         if prose and not is_annotation:
             yield number
@@ -52,12 +47,13 @@ def long_lines(file: SourceFile) -> Iterator[Hit]:
     if not file.path.endswith(".php"):
         return
 
+    maximum_length = 120
     codes = file.lexed.code.split("\n")
     commented = {first + offset for first, text in file.lexed.comments for offset in range(text.count("\n") + 1)}
 
     for number, line in file.added_in(file.source):
         is_string_body = not codes[number - 1].strip() and number not in commented
-        is_too_long = len(re.sub(STRING, '""', line)) > MAXIMUM_LINE_LENGTH
+        is_too_long = len(re.sub(STRING, '""', line)) > maximum_length
 
         if is_too_long and not is_string_body and not re.match(r"\s*\*\s*@(?:method|property|mixin)\b", line):
             yield number, "line over 120"

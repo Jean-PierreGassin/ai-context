@@ -24,7 +24,7 @@ def files_taken(repo: str, arguments: list[str], added: list[Added]) -> list[str
         return []
 
     stages_all = any(re.fullmatch(r"-[a-zA-Z]*a[a-zA-Z]*|--all", word) for word in arguments)
-    named = [word for word in arguments if not word.startswith("-") and os.path.exists(os.path.join(repo, word))]
+    named = [word for word in arguments if not word.startswith("-") and os.path.exists(pathlib.Path(repo, word))]  # noqa: PTH110, RUF100
     listed = git(root, "diff", "--name-only", "--cached", last_commit(root)).splitlines()
     listed += git(root, "diff", "--name-only", last_commit(root)).splitlines() if stages_all else []
     dry_runs = [try_git(folder, "add", "--dry-run", *paths) for folder, paths in [*added, (repo, named)] if paths]
@@ -37,13 +37,13 @@ def writes_file(command_line: str) -> bool:
     return bool(re.search(r">(?!\s*/dev/null|&)", hide_literals(command_line)))
 
 
-def changes_files(command: Command, writes: bool) -> bool:
+def changes_files(command: Command, *, is_writing: bool) -> bool:
     if command.name != "git":
         reads = command.name in (
             *("cd", "cat", "echo", "printf", "pwd", "ls", "head", "tail", "grep", "rg"),
             *("wc", "cut", "sort", "uniq", "jq", "which", "test", "true", "date"),
         )
-        return not (command.hands_over or reads and not writes)
+        return not (command.hands_over or (reads and not is_writing))
 
     _, subcommand, arguments = git_parts(command)
     names = [word for word in arguments if not word.startswith("-")]
@@ -57,7 +57,7 @@ def changes_files(command: Command, writes: bool) -> bool:
         *("shortlog", "grep", "cat-file", "show-ref", "for-each-ref"),
     )
 
-    return writes or not (leaves_files or creates_branch or lists_stash)
+    return is_writing or not (leaves_files or creates_branch or lists_stash)
 
 
 def edited(path: str) -> str:
@@ -95,4 +95,4 @@ def refusal(repo: str, files: list[str], started: float) -> str:
 
 
 if __name__ == "__main__":
-    print(edited(os.path.abspath(sys.argv[1])))
+    print(edited(os.path.normpath(pathlib.Path(sys.argv[1]).absolute())))

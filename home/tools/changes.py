@@ -11,7 +11,6 @@ from collections import Counter
 HOME = pathlib.Path.home()
 SETTINGS = pathlib.Path(os.environ.get("XDG_CONFIG_HOME", HOME / ".config")) / "agents"
 STATE = pathlib.Path(os.environ.get("XDG_STATE_HOME", HOME / ".local" / "state")) / "agents"
-HUNK = re.compile(r"^@@ -\S+ \+(\d+)")
 
 
 def git(repo: str, *arguments: str) -> str:
@@ -119,7 +118,7 @@ def added_lines(repo: str, base: str) -> dict[str, dict[int, str]]:
             path, in_header = "", True
         elif in_header and line.startswith("+++ b/"):
             path = line.removeprefix("+++ b/").removesuffix("\t")
-        elif hunk := HUNK.match(line):
+        elif hunk := re.match(r"^@@ -\S+ \+(\d+)", line):
             number, in_header = int(hunk[1]), False
         elif line.startswith("+") and path and not in_header:
             added.setdefault(path, {})[number] = line[1:]

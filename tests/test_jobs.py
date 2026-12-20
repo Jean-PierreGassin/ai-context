@@ -83,8 +83,8 @@ class ReadOnlyTest(ToolTest):
 class RunJobTest(ToolTest):
     def answer(self, **changes: object) -> None:
         lists = {key: [] for key in ("unreachable", "sources", "reported", "bookmarks", "fixes")}
-        result = json.dumps({"structured_output": {"message": "", **lists, **changes}})
-        self.program("claude", f"cat >> {self.folder}/asked.txt\necho '{result}'")
+        reply = json.dumps({"structured_output": {"message": "", **lists, **changes}})
+        self.program("claude", f"cat >> {self.folder}/asked.txt\necho '{reply}'")
 
     def test_a_quiet_run_moves_the_bookmark(self) -> None:
         self.answer(bookmarks=[{"source": "tracker", "read_until": "2026-12-01T10:00Z"}], sources=["tracker: read it"])

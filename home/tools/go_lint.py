@@ -62,7 +62,7 @@ def lint(root: pathlib.Path, files: list[str]) -> int:
                     f"go_lint: {prefix[0]} ran out of time on a cold build; it keeps building in the background, so commit again in a few minutes"
                 )
 
-            refuse_broken(ran, read is golangci_findings, module, install)
+            refuse_broken(ran, is_golangci=read is golangci_findings, module=module, install=install)
 
             located = [(pathlib.Path(path), line, text) for path, line, text in read(module, ran)]
             vet_broke = read is vet_findings and not re.search(r"^\{$", ran[1] + ran[2], re.MULTILINE)
@@ -101,7 +101,7 @@ def gofmt(root: pathlib.Path, files: list[str]) -> int:
         if not shutil.which("gofmt"):
             raise SystemExit("go_lint: gofmt is missing, so install Go from go.dev/dl")
 
-        simplify = re.search(r"\bgofmt\b[^\n]*[ \t]-s\b", text) or listed and "simplify: false" not in config
+        simplify = re.search(r"\bgofmt\b[^\n]*[ \t]-s\b", text) or (listed and "simplify: false" not in config)
 
         for path in paths:
             before = (root / path).read_text(errors="replace")

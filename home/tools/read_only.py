@@ -1,6 +1,5 @@
 import itertools
 import json
-import os
 import pathlib
 import re
 import shutil
@@ -73,8 +72,6 @@ def is_known_command(name: str) -> bool:
 
 def is_read(command: shell.Command) -> bool:
     runs_code = {"npx", "bunx", "uvx", "node", "python", "python3", "ruby", "php", "perl", "make", "ssh", "osascript"}
-    plain_words = [word for word in command.words if not word.startswith("-")][: len(("gh", "issue", "list"))]
-    verbs = re.split(r"[ -]", " ".join(plain_words[1:]))
 
     if (
         command.environment
@@ -86,11 +83,22 @@ def is_read(command: shell.Command) -> bool:
     if command.name in {"cat", "head", "tail", "grep", "ls", "wc", "jq", "cut", "pwd", "echo", "which"}:
         return True
 
+    return is_tool_read(command)
+
+
+def is_tool_read(command: shell.Command) -> bool:
     if command.name == "curl":
         return is_page_load(command.words)
 
     if command.name == "git":
         return "-c" not in command.words and only_reads([git_parts(command)[1]])
+
+    return is_other_read(command)
+
+
+def is_other_read(command: shell.Command) -> bool:
+    plain_words = [word for word in command.words if not word.startswith("-")][: len(("gh", "issue", "list"))]
+    verbs = re.split(r"[ -]", " ".join(plain_words[1:]))
 
     if command.name == "gh" and verbs[:1] == ["api"]:
         return is_plain_request(command.words)
@@ -110,15 +118,21 @@ def is_allowed(event: dict) -> bool:
     if SECRET.search(f"{command_line} {places}".strip()):
         return False
 
-    if name.startswith("mcp__"):
-        return only_reads(re.split(r"[_\-.]|(?<=[a-z])(?=[A-Z])", name.split("__")[-1]))
-
     if name != "Bash":
-        return name in {"Read", "Grep", "Glob", "ToolSearch", "StructuredOutput"}
+        return is_tool_allowed(name)
 
     writes_file = re.search(r">(?!\s*/dev/null|&\d)", command_line)
 
-    return not writes_file and all(map(is_read, shell.commands(command_line, event.get("cwd") or os.getcwd())))
+    return not writes_file and all(
+        map(is_read, shell.commands(command_line, event.get("cwd") or str(pathlib.Path.cwd())))
+    )
+
+
+def is_tool_allowed(name: str) -> bool:
+    if name.startswith("mcp__"):
+        return only_reads(re.split(r"[_\-.]|(?<=[a-z])(?=[A-Z])", name.split("__")[-1]))
+
+    return name in {"Read", "Grep", "Glob", "ToolSearch", "StructuredOutput"}
 
 
 def main() -> None:

@@ -111,8 +111,8 @@ def single_use_constants(file: SourceFile) -> Iterator[Hit]:
         uses = [offset for offset in uses_of(file, defined[1]) if file.line_at(offset) != number]
 
         if len(uses) == 1 and is_in_function(file, uses[0]) and not is_known_elsewhere(file, defined[1]):
-            value = re.split(r";|\n(?=[^\s)\]}])", file.logic[file.logic.index(code) :], maxsplit=1)[0]
+            assigned = re.split(r";|\n(?=[^\s)\]}])", file.logic[file.logic.index(code) :], maxsplit=1)[0]
             advice = (
-                "make it a local variable there, its number needs a name" if numbers_to_name(file, value) else INLINE
+                "make it a local variable there, its number needs a name" if numbers_to_name(file, assigned) else INLINE
             )
             yield number, f"constant {defined[1]} is used once ({advice})"
