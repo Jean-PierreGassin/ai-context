@@ -8,7 +8,7 @@ from support import GuardCase
 class CommitTest(GuardCase):
     def setUp(self) -> None:
         super().setUp()
-        self.write({"enforce": "*\n"}, self.settings)
+        self.write({"policy.toml": '[repos."*"]\nmode = "enforce"\n'}, self.settings)
 
     def test_a_commit_runs_the_configured_checks(self) -> None:
         self.write({"commit": "lint Owner/* *.md,*.txt ! grep -n bad $FILES\n"}, self.settings)

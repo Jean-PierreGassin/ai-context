@@ -3,9 +3,12 @@ import pathlib
 import shlex
 from concurrent.futures import ThreadPoolExecutor
 
-from changes import repository, setting, try_git
+import policy
+import style
+from changes import added_lines, repository, setting, try_git
 from commit_line import run
 from shell_lint import is_shell_script
+from untracked import written_lines
 
 HERE = pathlib.Path(__file__).resolve().parent
 TOOLS = f"python3 -B {shlex.quote(str(HERE))}"
@@ -36,53 +39,62 @@ def lines(phase: str) -> list[str]:
 
 
 def planned(phase: str, root: str, files: list[str]) -> list[tuple[str, list[str]]]:
-    name, matches = repository(root), []
+    name, matches, off = repository(root), [], policy.of(root)["off"]
 
     for line in lines(phase):
         _, repository_glob, path_glob, command = line.split(maxsplit=3)
         paths = [path for path in files if any(fnmatch.fnmatch(path, glob) for glob in path_glob.split(","))]
         paths = [path for path in paths if "shell_lint.py" not in command or is_shell_script(pathlib.Path(root), path)]
 
-        if paths and fnmatch.fnmatch(name, repository_glob.lower()):
+        if paths and fnmatch.fnmatch(name, repository_glob.lower()) and policy.name_of(command) not in off:
             matches.append((command, paths))
 
     return matches
-
-
-def enforces(root: str) -> bool:
-    return any(
-        fnmatch.fnmatch(repository(root), glob.lower())
-        for glob in setting("enforce") or ("jean-pierregassin/*", "tixelrocks/*")
-    )
 
 
 def hook_is_on(root: str) -> bool:
     return "ai-context" in try_git(root, "hook", "list", "pre-commit").splitlines()
 
 
-def run_lint(root: str, files: list[str], deadline: float, environment: dict | None = None) -> list[str]:
+def run_lint(root: str, files: list[str], deadline: float, environment: dict | None = None) -> list[tuple[str, str]]:
     with ThreadPoolExecutor() as pool:
         plan = planned("lint", root, files)
         found = pool.map(lambda each: run(each[0], root, each[1], deadline, environment), plan)
 
-    return [finding for finding in found if finding]
+    return [(policy.name_of(command), text) for (command, _), text in zip(plan, found, strict=True) if text]
 
 
-def tool_of(command: str) -> str:
-    words = command.split()
-    script = next((word for word in words if word.endswith(".py")), words[0])
-    name = pathlib.Path(script).stem
+def findings(root: str, files: list[str], start: str, deadline: float) -> list[tuple[str, str]]:
+    found = run_lint(root, files, deadline, {"AI_CONTEXT_BASE": start})
+    lines = added_lines(root, start) | written_lines(root)
+    rules = style.open_findings(root, {path: lines[path] for path in files if path in lines}, start)
 
-    return " ".join([name, *words[words.index(script) + 1 : words.index(script) + 2]]).replace(" $FILES", "")
+    return found + [("house-rules", text) for text in rules if "house-rules" not in policy.of(root)["off"]]
+
+
+def blocking(root: str, found: list[tuple[str, str]]) -> list[str]:
+    rules = policy.of(root)
+
+    return [text for name, text in found if rules["mode"] == "enforce" and name not in rules["observe"]]
 
 
 def explain(root: str, files: list[str]) -> list[str]:
-    found = [f"{root} ({repository(root)}): {'enforce' if enforces(root) else 'observe, nothing blocks'}"]
+    rules = policy.of(root)
+    found = [
+        f"{root} ({repository(root)}): {rules['mode']}"
+        + "".join(f", {key}: {', '.join(rules[key])}" for key in ("observe", "off") if rules[key])
+    ]
     found.append(f"commit hook: {'on' if hook_is_on(root) else 'off, so only agent commits are checked'}")
 
     for command, paths in planned("lint", root, files):
         most = 5
         shown = ", ".join(paths[:most]) + (f" and {len(paths) - most} more" if len(paths) > most else "")
-        found.append(f"{tool_of(command)}: {shown}")
+        found.append(f"{policy.name_of(command)}: {shown}")
 
-    return [*found, "house rules (style.py): every changed source file, on added lines"]
+    formatted = [path for path in files if planned("format", root, [path])]
+    found += [
+        f"your formatter: {path} ({'the project owns layout, so check only' if policy.project_formats(root, path) else 'yours applies'})"
+        for path in formatted
+    ]
+
+    return [*found, "house-rules (style.py): every changed source file, on added lines"]
