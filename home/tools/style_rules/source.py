@@ -6,12 +6,19 @@ from functools import cached_property
 from changes import try_git
 from style_rules.blocks import CLOSURE_LANGUAGE_FUNCTION, FUNCTION, RUST_FUNCTION, Block, brace_blocks
 from style_rules.indents import indented_blocks
-from style_rules.lexer import ACROSS_LINES, BRACED, SCRIPTS, Lexed, blanked, lex
+from style_rules.lexer import ACROSS_LINES, BRACED, SCRIPTS, TOKENS, Lexed, blanked, lex
 
 Hit = tuple[int, str]
 
 SCRIPT_FILES = tuple(f".{extension}" for extension in SCRIPTS.split())
 BRACE_FILES = (".php", ".rs", *SCRIPT_FILES, *(f".{extension}" for extension in BRACED.split()))
+CODE_FILES = tuple(
+    extension for extension in TOKENS if extension not in {".json", ".jsonc", ".json5", ".yml", ".yaml", ".toml"}
+)
+ADJECTIVES = (
+    "(?:active|available|checked|closed|collapsed|complete|completed|dirty|disabled|done|empty|enabled|expanded"
+    "|hidden|loading|locked|open|optional|pending|readonly|ready|required|selected|valid|verified|visible)"
+)
 
 
 class SourceFile:

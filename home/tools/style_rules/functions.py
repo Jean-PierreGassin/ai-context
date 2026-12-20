@@ -58,7 +58,9 @@ def many_returns(file: SourceFile) -> Iterator[Hit]:
     owners = [[block for block in functions if block.opening < start < block.closing][-1:] for start in returns]
 
     for block in functions:
-        if owners.count([block]) > maximum_returns and file.has_added(block.first, block.last):
+        owned = [file.line_at(start) for start, owner in zip(returns, owners, strict=True) if owner == [block]]
+
+        if len(owned) > maximum_returns and set(owned) & set(file.added):
             yield block.first, "function with more than 3 returns"
 
 

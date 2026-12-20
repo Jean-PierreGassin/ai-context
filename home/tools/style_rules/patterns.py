@@ -2,7 +2,7 @@ import re
 from collections.abc import Iterator
 
 from style_rules.lexer import collapsed
-from style_rules.source import Hit, SourceFile
+from style_rules.source import ADJECTIVES, Hit, SourceFile
 
 
 def nested_parentheses(depth: int) -> str:
@@ -14,7 +14,9 @@ MODEL = r"\bclass\s+\w+\s+extends\s+\\?(?:[\w\\]*\\)?(?:Model|Authenticatable|Pi
 
 
 def rows_for(file: SourceFile, table: str) -> Iterator[list[str]]:
-    for row in table.replace("NESTED", NESTED).replace("MODEL", MODEL).strip().split("\n"):
+    for row in (
+        table.replace("NESTED", NESTED).replace("MODEL", MODEL).replace("ADJECTIVES", ADJECTIVES).strip().split("\n")
+    ):
         scope, *columns = re.split(r"\s{2,}", row.strip())
 
         if re.search(scope.replace("PHP", r"(?<!\.blade)\.php"), file.path):
@@ -39,7 +41,7 @@ def line_patterns(file: SourceFile) -> Iterator[Hit]:
         PHP$  code  final on an Eloquent model (models stay extendable)  \bfinal\b.*MODEL
         PHP$  code  in_array or array_search without strict: true  \b(?:in_array|array_search)\((?!NESTED(?:strict:|,\s*true\s*\)))NESTED\)
         PHP$  code  json_decode or json_encode without JSON_THROW_ON_ERROR  \bjson_(?:de|en)code\((?!NESTEDJSON_THROW_ON_ERROR)NESTED\)
-        PHP$  code  boolean name without is/has/can/should/was/will (name the yes-or-no question)  \bbool\s+\$(?!(?:is|has|can|should|was|will)(?:[A-Z0-9_]|\b))\w+
+        PHP$  code  boolean name without is/has/can/should/was/will (name the yes-or-no question)  \bbool\s+\$(?!(?:is|has|can|should|was|will)(?:[A-Z0-9_]|\b)|ADJECTIVES\b)\w+
         Test\.php$  code  Mockery::on (use withArgs() or Mockery::capture())  \bMockery::on\(
         Test\.php$  code  setTestNow (use freezeTime() and travel())  \bsetTestNow\(
         Test\.php$  text  hardcoded path in a request (use route())  \b(?:get|post|put|patch|delete|options)(?:Json)?\(\s*['"]/[^'"]

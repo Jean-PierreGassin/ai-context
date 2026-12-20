@@ -43,7 +43,9 @@ def posted_text(command: Command, command_line: str) -> str:
     words = re.split(r"[\s=\"'()`]+", command_line)
     paths = [pathlib.Path(resolve(command.directory, word)) for word in words if len(word) < longest_path]
 
-    return "\n".join([command_line, *(path.read_text(errors="replace") for path in paths if os.path.isfile(path))])  # noqa: PTH113, RUF100
+    texts = [path.read_text(errors="replace") for path in paths if os.path.isfile(path)]  # noqa: PTH113, RUF100
+
+    return "\n".join([command_line, *texts])
 
 
 def outgoing(command: Command, command_line: str, committed: str, branch: str) -> tuple[str, str]:
