@@ -6,7 +6,7 @@ description: Draft, open and edit pull requests. Use when writing a title or bod
 1. If the branch mixes unrelated changes, split it into one pull request per focus without asking.
 2. Finish `prove-change` on the last commit.
 3. If workflows request people by path or by a bot's risk rating, read them first. Should this change summon reviewers, report why and wait for the user.
-4. Open it as a Draft assigned to the user, unless they asked for Ready. When it waits for them, the body and your message give its level and the reason `risk.py` prints.
+4. Open it as a Draft assigned to the user, unless they asked for Ready. When it waits for them, your message gives its level and the reason `risk.py` prints.
 5. Never push to main or master: every change reaches them through a merged pull request. Amp-hosted skill and plugin repositories are the exception: they publish by pushing to main.
 
 ## Writing
@@ -14,6 +14,7 @@ description: Draft, open and edit pull requests. Use when writing a title or bod
 - The repository's enforced template and conventions win. Recent history alone is not a convention.
 - Title: ticket key first when there is one, then what now happens, in plain words. No emoji or `fix:` prefix.
 - Body: lead with what it does, in this shape: "This pull request adds X, because Y. It helps with Z. Later we plan to ...". Keep only the parts that apply. Then a before and after table, for several cases or any visible change, with its pictures. No headings, no change type, nothing else besides the table and its pictures.
+- Describe only the change. Leave out how it got here: its risk level and why, its final check, review rounds and what the guard decided.
 - The table shows what a person sees or runs, one row per case, the known gaps included.
 - Leave out what CI already shows: test runs, lint results, "tests pass", suite counts. Add a line on what you tried by hand only when CI cannot show it.
 - Name code only where the reader runs or types it. Describe what it does, not where it lives.
