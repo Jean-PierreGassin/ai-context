@@ -1,19 +1,15 @@
 import pathlib
 import shutil
 import subprocess
-import sys
 
 from changes import try_git
 
 INSTALL_SECONDS = 300
-WARM_SECONDS = 900
 
 
-def succeeds(command: list[str], seconds: int, given: str = "", folder: pathlib.Path | None = None) -> bool:
+def succeeds(command: list[str], seconds: int, given: str = "") -> bool:
     try:
-        done = subprocess.run(
-            command, input=given, cwd=folder, capture_output=True, text=True, timeout=seconds, check=False
-        )
+        done = subprocess.run(command, input=given, capture_output=True, text=True, timeout=seconds, check=False)
         return done.returncode == 0
     except (OSError, subprocess.TimeoutExpired):
         return False
@@ -47,38 +43,8 @@ def install_ruff() -> None:
         succeeds(["uv", "tool", "install", "-q", "ruff"], INSTALL_SECONDS)
 
 
-def install_rust_tools() -> None:
-    rustup = shutil.which("rustup") or str(pathlib.Path.home() / ".cargo/bin/rustup")
-    cargo = shutil.which("cargo") or str(pathlib.Path(rustup).with_name("cargo"))
-    installer = "curl --proto =https -sSf https://sh.rustup.rs | sh -s -- -y -q --profile minimal"
-    pins = ("rust-toolchain.toml", "rust-toolchain")
-    pinned = [repo for repo in repositories() if any((repo / pin).is_file() for pin in pins)]
-
-    if not pathlib.Path(rustup).is_file():
-        succeeds(["sh", "-c", installer], INSTALL_SECONDS)
-
-    for folder in pinned:
-        succeeds([rustup, "toolchain", "install"], INSTALL_SECONDS, folder=folder)
-
-    for folder in [None, *pinned]:
-        if not succeeds([cargo, "clippy", "--version"], INSTALL_SECONDS, folder=folder):
-            succeeds([rustup, "component", "add", "clippy"], INSTALL_SECONDS, folder=folder)
-
-    for repo in [repo for repo in repositories() if (repo / "Cargo.toml").is_file()]:
-        crates = try_git(str(repo), "ls-files", "--cached", "--others", "--exclude-standard", "*Cargo.toml").split()
-        warm = [
-            "env",
-            f"LINT_SECONDS={WARM_SECONDS}",
-            sys.executable,
-            pathlib.Path(__file__).with_name("rust_lint.py"),
-        ]
-
-        for crate in sorted(crates, key=lambda crate: (repo / crate).with_name("src").joinpath("main.rs").exists()):
-            succeeds([*warm, "clippy", crate], WARM_SECONDS + INSTALL_SECONDS, folder=repo)
-
-
 def install_for(found: set[str]) -> None:
-    steps = {".php": install_php_tools, ".py": install_ruff, ".rs": install_rust_tools}
+    steps = {".php": install_php_tools, ".py": install_ruff}
 
     for suffix in sorted(found & steps.keys()):
         steps[suffix]()
