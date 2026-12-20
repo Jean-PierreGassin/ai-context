@@ -25,7 +25,7 @@ class TfFmtTest(ToolTest):
 
         for name, workflow in workflows.items():
             self.write(
-                {".github/workflows/ci.yml": workflow, "main.tf": "", "Makefile": "fmt:\n\ttofu fmt\n"},
+                {".github/workflows/ci.yml": workflow, "infra/main.tf": "", "infra/Makefile": "fmt:\n\ttofu fmt\n"},
                 self.home / "workspace" / name,
             )
             self.git("init", "-q", str(self.home / "workspace" / name))

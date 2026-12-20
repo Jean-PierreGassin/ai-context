@@ -108,10 +108,12 @@ def install_terraform_tools() -> None:
         "tofu": "https://github.com/opentofu/opentofu/releases/download/v{0}/tofu_{0}_{1}_{2}.zip",
         "tflint": "https://github.com/terraform-linters/tflint/releases/download/v{0}/tflint_{1}_{2}.zip",
     }
-    repos = [repo for repo in repositories() if try_git(str(repo), "ls-files", "--cached", "--others", "*.tf")]
+    listed = [(repo, try_git(str(repo), "ls-files", "--cached", "--others", "*.tf").split()) for repo in repositories()]
+    repos = [repo for repo, names in listed if names]
+    folders = {(repo, str(pathlib.Path(name).parent)) for repo, names in listed for name in names}
     ci = "\n".join(path.read_text(errors="replace") for repo in repos for path in repo.glob(".github/workflows/*"))
     pins = dict(re.findall(r"\b(terraform|tofu|tflint)_version:[ \t]*[\"']?v?(\d+\.\d+\.\d+)", ci))
-    wanted = {"tflint", *pins, *(tool for repo in repos if (tool := formatter(repo, ".")))}
+    wanted = {"tflint", *pins, *(tool for repo, folder in folders if (tool := formatter(repo, folder)))}
 
     for tool in sorted(tool for tool in wanted if not shutil.which(tool)):
         if version := pins.get(tool) or latest_version(tool):
