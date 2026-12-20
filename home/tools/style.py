@@ -12,6 +12,7 @@ RULES = (
     patterns.line_patterns,
     patterns.spanning_patterns,
     patterns.new_file_patterns,
+    patterns.catch_all_folders,
     lines.comments,
     lines.base_test_case,
     lines.long_lines,

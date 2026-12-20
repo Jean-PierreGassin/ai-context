@@ -1,3 +1,4 @@
+import pathlib
 import re
 from collections.abc import Iterator
 
@@ -77,7 +78,6 @@ def new_file_patterns(file: SourceFile) -> Iterator[Hit]:
     for message, required in rows_for(
         file,
         r"""
-        (?:^|/)(?i:utils|services|common|helpers)/[^/]+$  new file in a utils/services/common/helpers folder (put it with its feature)  (?!)
         PHP$  new file without declare(strict_types=1)  \A(?!<\?php)|declare\s*\(\s*strict_types\s*=\s*1\s*\)
         \.(?:sh|bash)$  new shell script without set -euo pipefail  ^\s*set\s+-(?=[A-Za-z]*e)(?=[A-Za-z]*u)[A-Za-z]*(?:o|\s+-o)\s+pipefail\b
         \.vue$  template before script (put <script setup> first)  \A(?!(?:(?!^<script)[\s\S])*^<template[\s\S]*^<script)
@@ -85,3 +85,17 @@ def new_file_patterns(file: SourceFile) -> Iterator[Hit]:
     ):
         if not re.search(required, file.source, re.MULTILINE) and file.is_new:
             yield 1, message
+
+
+def catch_all_folders(file: SourceFile) -> Iterator[Hit]:
+    if not re.search(r"(?:^|/)(?i:utils|services|common|helpers)/[^/]+$", file.path) or not file.is_new:
+        return
+
+    nuxt = re.match(r"(|.*?/)((?:app/|server/)?)utils/[^/]+$", file.path)
+
+    if nuxt and any(
+        path for app in {nuxt[1], nuxt[1] + nuxt[2]} for path in (pathlib.Path(file.repo) / app).glob("nuxt.config.*")
+    ):
+        return
+
+    yield 1, "new file in a utils/services/common/helpers folder (put it with its feature)"

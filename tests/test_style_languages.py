@@ -38,3 +38,25 @@ class LanguagesTest(StyleCase):
                 None,
             ),
         )
+
+    def test_nuxt_utils_folders_are_allowed_only_in_a_nuxt_app(self) -> None:
+        self.check(("app/utils/a.ts", "export const a = 1;\n", "1 new file in"))
+        self.ship(
+            {
+                "web/nuxt.config.ts": "export default {};\n",
+                "webapp/nuxt.config.ts": "export default {};\n",
+                "app/nuxt.config.ts": "export default {};\n",
+            }
+        )
+        self.check(
+            ("web/app/utils/a.ts", "export const a = 1;\n", None),
+            ("web/utils/a.ts", "export const a = 1;\n", None),
+            ("webapp/utils/a.ts", "export const a = 1;\n", None),
+            ("web/server/utils/a.ts", "export const a = 1;\n", None),
+            ("web/app/helpers/a.ts", "export const a = 1;\n", "1 new file in"),
+            ("web/app/refunds/utils/a.ts", "export const a = 1;\n", "1 new file in"),
+            ("app/utils/a.ts", "export const a = 1;\n", None),
+            ("app/server/utils/a.ts", "export const a = 1;\n", None),
+            ("server/utils/a.ts", "export const a = 1;\n", "1 new file in"),
+            ("lib/utils/a.ts", "export const a = 1;\n", "1 new file in"),
+        )
