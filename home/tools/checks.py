@@ -67,13 +67,14 @@ def in_tier(command: str, tier: str) -> bool:
 def run_lint(root: str, files: list[str], deadline: float, environment: dict, tier: str) -> list[tuple[str, str]]:
     with ThreadPoolExecutor() as pool:
         plan = [(command, paths) for command, paths in planned("lint", root, files) if in_tier(command, tier)]
-        found = pool.map(lambda each: run(each[0], root, each[1], deadline, environment), plan)
+        skips: list[str] = []
+        found = list(pool.map(lambda each: run(each[0], root, each[1], deadline, environment, skips), plan))
 
     return [
         ("timed out" if TIMED_OUT in text else policy.name_of(command), text)
         for (command, _), text in zip(plan, found, strict=True)
         if text
-    ]
+    ] + [("skipped", text) for text in dict.fromkeys(skips)]
 
 
 def findings(root: str, files: list[str], start: str, deadline: float, tier: str = "all") -> list[tuple[str, str]]:
@@ -109,7 +110,7 @@ def settle(root: str, found: list[tuple[str, str]]) -> list[tuple[str, str]]:
 def blocking(root: str, found: list[tuple[str, str]]) -> list[str]:
     rules = policy.of(root)
 
-    never = {"round-trip", "contradicted", "timed out", *rules["observe"]}
+    never = {"round-trip", "contradicted", "timed out", "skipped", *rules["observe"]}
 
     return [text for name, text in found if rules["mode"] == "enforce" and name not in never]
 

@@ -36,11 +36,10 @@ class MatrixTest(ToolTest):
         folder = self.project("old", "tixelrocks/old", {**php, "eslint.config.js": "", "a.ts": ""})
         self.write({"a.php": "<?php\n\n$a = 1;\n", "a.ts": "export const k = 1\n"}, folder)
         done = self.eng(folder, "check")
-        self.assertEqual((0, ""), (done.returncode, done.stderr))
-        php = ["python3", "-B", str(TOOLS / "php_lint.py"), "phpstan", "a.php"]
-        skipped = subprocess.run(php, cwd=folder, env=self.environment, capture_output=True, text=True, check=False)
-        self.assertEqual(0, skipped.returncode)
-        self.assertIn("vendor/ is missing", skipped.stderr)
+        self.assertEqual(0, done.returncode)
+        self.assertIn("php_lint: phpstan skipped, the project's vendor/ is missing", done.stderr)
+        self.assertIn("eslint_lint: skipped, the project has no installed eslint", done.stderr)
+        self.assertNotIn("Fix each", done.stderr)
 
     def test_the_project_formatter_owns_layout_where_mine_would_disagree(self) -> None:
         self.write({"commit": "format * *.php sed -i 's/array()/[]/' $FILES\n"}, self.settings)

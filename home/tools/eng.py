@@ -28,10 +28,13 @@ def check(root: str, how: str, base: str, tier: str = "all", seconds: int = 60) 
     files, start = files_of(root, how, base)
     found = checks.findings(root, files, start, time.monotonic() + seconds, tier) if files else []
     blocking = checks.blocking(root, found)
-    observed = [f"(observe) {text}" for _, text in found if text not in blocking]
+    observed = [f"(observe) {text}" for name, text in found if text not in blocking and name != "skipped"]
+    skips = [text for name, text in found if name == "skipped" and tier == "all"]
 
-    if found:
+    if blocking or observed:
         print("\n".join([checks.INTRO, *blocking, *observed]), file=sys.stderr)
+
+    print("\n".join(skips), file=sys.stderr) if skips else None
 
     return 1 if blocking else 0
 
