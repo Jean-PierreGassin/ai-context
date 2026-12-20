@@ -88,7 +88,7 @@ def install_rust_tools() -> None:
             sys.executable,
             pathlib.Path(__file__).with_name("rust_lint.py"),
         ]
-        succeeds([*warm, "clippy", *crates], WARM_SECONDS, folder=repo)
+        succeeds([*warm, "clippy", *crates], WARM_SECONDS + INSTALL_SECONDS, folder=repo)
 
 
 def install_for(found: set[str]) -> None:
