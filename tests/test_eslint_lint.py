@@ -36,7 +36,7 @@ class EslintLintTest(ToolTest):
         return subprocess.run(command, cwd=self.repo, capture_output=True, text=True, check=True).stdout
 
     @unittest.skipUnless(shutil.which("node"), "needs node to load the generated config")
-    def test_my_rules_run_beside_the_project_config_without_its_rule_settings(self) -> None:
+    def test_my_rules_run_beside_the_project_config_except_those_it_turns_off(self) -> None:
         self.commit({"src/a.ts": "var a = 1\n", "eslint.config.js": "export default []\n"})
         self.write({"src/a.ts": "var a = 1\nvar b = 2\n"})
         self.fake_eslint()
@@ -45,7 +45,7 @@ class EslintLintTest(ToolTest):
         calls = (self.folder / "args.txt").read_text().splitlines()
         self.assertNotIn("--config", calls[0])
         mine = calls[1].split()[calls[1].split().index("--config") + 1]
-        project = {"plugins": {"vue": {}}, "rules": {"curly": "off"}, "files": ["**/*.vue"]}
+        project = {"plugins": {"vue": {}}, "rules": {"curly": "off", "no-nested-ternary": [0]}, "files": ["**/*.vue"]}
         self.write(
             {"eslint.config.js": f"export default [{json.dumps(project)}]\n", "package.json": '{"type": "module"}'}
         )
@@ -55,6 +55,7 @@ class EslintLintTest(ToolTest):
             )
         )
         self.assertEqual({"plugins": {"vue": {}}, "files": ["**/*.vue"]}, loaded[0])
-        self.assertEqual(["all"], loaded[-1]["rules"]["curly"][1:])
+        self.assertNotIn("curly", loaded[-1]["rules"])
+        self.assertNotIn("no-nested-ternary", loaded[-1]["rules"])
         self.assertIn("vue/require-v-for-key", loaded[-1]["rules"])
         self.assertNotIn("@typescript-eslint/no-explicit-any", loaded[-1]["rules"])

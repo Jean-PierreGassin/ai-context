@@ -28,7 +28,7 @@ def line_patterns(file: SourceFile) -> Iterator[Hit]:
     for text, message, pattern in rows_for(
         file,
         r"""
-        \.php$  code  chain with more than one link on a line  \??->\w+\(NESTED\)\??->|(?:\$\w+|\))(?:\??->\w+){2,}\s*\(|\b(?:[A-Z]\w*|self|static)::(?!query\(\)|factory\()\w+\(NESTED\)\??->\w+
+        \.php$  code  chain with more than one link on a line  \??->\w+\(NESTED\)\??->|(?:\$(?!this\b)\w+|\$this\??->\w+|\))(?:\??->\w+){2,}\s*\(|\b(?:[A-Z]\w*|self|static)::(?!query\(\)|factory\()\w+\(NESTED\)\??->\w+
         \.php$  code  new inside an argument list (hoist it unless it is the sole, simple argument)  ,\s*new\s|(?<![\w\\])(?!(?:and|array|case|catch|echo|else|elseif|fn|for|foreach|function|if|include|list|match|or|print|require|return|switch|throw|use|while|xor|yield)\b|\d)[\w\\]+\s*\((?:[^()]|\(NESTED\)|\((?!NESTED\))|\((?=[^()]*\bnew\s))*?\b(?!(?<=\w\()new\s+[\w\\]+(?:\(\s*(?:[\w$:>.-]|'[^']*'|"[^"]*")*\s*\))?\s*\))new\s
         \.php$  code  forceFill (use update([...]))  ->forceFill\(
         \.php$  code  array_merge into itself (collect the pieces, merge once after the loop)  (\$[\w>-]+)\s*=\s*array_merge\(\s*\1\s*,
