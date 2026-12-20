@@ -30,3 +30,18 @@ library = ["unreachable_pub"]
 [clippy.config]
 too-many-arguments-threshold = 4
 allow-unwrap-in-tests = true
+
+[eslint.rules]
+curly = ["error", "all"]
+no-nested-ternary = "error"
+no-restricted-syntax = ["error", "CallExpression[callee.name='reactive']", "CallExpression[callee.name='withDefaults']"]
+"@typescript-eslint/consistent-type-definitions" = ["error", "interface"]
+"@typescript-eslint/no-non-null-assertion" = "error"
+"@typescript-eslint/consistent-type-assertions" = ["error", { assertionStyle = "never" }]
+"@typescript-eslint/explicit-function-return-type" = "error"
+"@typescript-eslint/no-explicit-any" = "error"
+"vue/attributes-order" = "error"
+"vue/html-self-closing" = "error"
+"vue/multi-word-component-names" = "error"
+"vue/require-v-for-key" = "error"
+"vue/no-use-v-if-with-v-for" = "error"

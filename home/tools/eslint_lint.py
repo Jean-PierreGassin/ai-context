@@ -1,8 +1,10 @@
+import hashlib
 import json
 import os
 import pathlib
 import subprocess
 import sys
+import tomllib
 
 from changes import root_of
 from report import report
@@ -30,10 +32,46 @@ def has_config(root: pathlib.Path, package: pathlib.Path) -> bool:
     return in_manifest or any((folder / name).is_file() for folder in folders for name in configs)
 
 
-def lint(root: pathlib.Path, package: pathlib.Path, files: list[str]) -> list[tuple[str, int, int, str]]:
+def personal_config(root: pathlib.Path, package: pathlib.Path) -> pathlib.Path | None:
+    folders = [package, *package.parents][: len(package.relative_to(root).parts) + 1]
+    kinds = ("js", "mjs", "cjs", "ts", "mts", "cts")
+    found = next(
+        (
+            folder / f"eslint.config.{kind}"
+            for folder in folders
+            for kind in kinds
+            if (folder / f"eslint.config.{kind}").is_file()
+        ),
+        None,
+    )
+
+    if not found:
+        return None
+
+    mine = tomllib.loads(pathlib.Path(__file__).with_name("lint.toml").read_text())["eslint"]["rules"]
+    digest_length = 16
+    cache = pathlib.Path(os.environ.get("XDG_CACHE_HOME", pathlib.Path.home() / ".cache"))
+    folder = cache / "ai-context" / "eslint" / hashlib.sha256(str(found).encode()).hexdigest()[:digest_length]
+    folder.mkdir(parents=True, exist_ok=True)
+    text = """const mine = MINE
+const exported = (await import(PROJECT)).default
+const list = [await exported].flat(Infinity)
+const loaded = new Set(list.flatMap((entry) => Object.keys(entry?.plugins ?? {})))
+const usable = Object.entries(mine).filter(([name]) => !name.includes('/') || loaded.has(name.slice(0, name.lastIndexOf('/'))))
+export default [...list.map(({ rules, ...rest }) => rest), { files: ['**/*.{ts,tsx,js,jsx,mjs,cjs,vue}'], rules: Object.fromEntries(usable) }]
+""".replace("MINE", json.dumps(mine)).replace("PROJECT", json.dumps(found.as_uri()))
+    (folder / "eslint.config.mjs").write_text(text)
+
+    return folder / "eslint.config.mjs"
+
+
+def lint(
+    root: pathlib.Path, package: pathlib.Path, files: list[str], mine: pathlib.Path | None = None
+) -> list[tuple[str, int, int, str]]:
     seconds = int(os.environ.get("LINT_SECONDS", "0")) or None
     paths = [str(root / file) for file in files]
     command = [str(package / "node_modules/.bin/eslint"), "--format", "json", "--no-warn-ignored", *paths]
+    command[1:1] = ["--config", str(mine)] if mine else []
 
     try:
         done = subprocess.run(command, cwd=package, capture_output=True, text=True, timeout=seconds, check=False)
@@ -55,7 +93,7 @@ def lint(root: pathlib.Path, package: pathlib.Path, files: list[str]) -> list[tu
             str(pathlib.Path(result["filePath"]).relative_to(root)),
             each.get("line", 1),
             each.get("endLine") or each.get("line", 1),
-            f"{each.get('ruleId') or 'eslint'} {each['message']}",
+            f"{each.get('ruleId') or 'eslint'} {each['message']}{' (yours)' if mine else ''}",
         )
         for result in results
         for each in result.get("messages", [])
@@ -78,7 +116,15 @@ def main(given: list[str]) -> int:
         print("eslint_lint: skipped, the project has no installed eslint with a config", file=sys.stderr)
         return 0
 
-    return report(root, [found for package, chosen in groups.items() for found in lint(root, package, chosen)])
+    found = [each for package, chosen in groups.items() for each in lint(root, package, chosen)]
+    found += [
+        each
+        for package, chosen in groups.items()
+        if (mine := personal_config(root, package))
+        for each in lint(root, package, chosen, mine)
+    ]
+
+    return report(root, found)
 
 
 if __name__ == "__main__":
