@@ -75,18 +75,21 @@ class ShellLintTest(ToolTest):
         (self.programs / "git").symlink_to(shutil.which("git"))
         self.environment["PATH"] = str(self.programs)
 
-    def test_a_missing_tool_is_skipped_with_a_note(self) -> None:
+    def test_a_missing_tool_refuses_and_says_how_to_install_it(self) -> None:
         self.without_system_tools()
         self.write({"a.sh": "x\n"})
         done = self.tool("shell_lint", "shellcheck", "a.sh")
-        self.assertEqual(
-            (0, "shell_lint: shellcheck skipped, it is not installed here yet\n"), (done.returncode, done.stderr)
-        )
+        self.assertEqual(1, done.returncode)
+        self.assertIn("shellcheck is not installed here; the orb setup installs it", done.stderr)
 
-    def test_orb_setup_installs_missing_shellcheck_and_shfmt_with_apt(self) -> None:
+    def test_orb_setup_installs_shellcheck_and_shfmt_only_for_shell_repositories(self) -> None:
         self.without_system_tools()
         self.program("sudo", f"printf '%s\\n' \"$*\" >> {self.folder}/sudo.txt\nexit 1")
         self.program("uv", "true")
+        self.tool("orb")
+        self.assertFalse((self.folder / "sudo.txt").exists())
+        self.write({"run.sh": "x\n"}, self.home / "workspace/tools")
+        self.git("init", "-q", str(self.home / "workspace/tools"))
         self.tool("orb")
         calls = (self.folder / "sudo.txt").read_text().splitlines()
         self.assertIn("-n apt-get install -y -qq shellcheck shfmt", calls)
