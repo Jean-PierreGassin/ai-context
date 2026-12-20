@@ -5,6 +5,7 @@ import pathlib
 import subprocess
 import sys
 import tomllib
+from concurrent.futures import ThreadPoolExecutor
 
 from changes import root_of
 from commit_line import TIMED_OUT
@@ -119,13 +120,11 @@ def main(given: list[str]) -> int:
         print("eslint_lint: skipped, the project has no installed eslint with a config", file=sys.stderr)
         return 0
 
-    found = [each for package, chosen in groups.items() for each in lint(root, package, chosen)]
-    found += [
-        each
-        for package, chosen in groups.items()
-        if (mine := personal_config(root, package))
-        for each in lint(root, package, chosen, mine)
-    ]
+    runs = [(package, chosen, None) for package, chosen in groups.items()]
+    runs += [(package, chosen, mine) for package, chosen in groups.items() if (mine := personal_config(root, package))]
+
+    with ThreadPoolExecutor() as pool:
+        found = [each for done in pool.map(lambda run: lint(root, *run), runs) for each in done]
 
     return report(root, found)
 
