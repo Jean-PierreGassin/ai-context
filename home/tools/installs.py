@@ -64,7 +64,7 @@ def install_go_tools() -> None:
 def install_for(found: set[str]) -> None:
     steps = {".php": install_php_tools, ".py": install_ruff, ".go": install_go_tools}
 
-    for suffix in [suffix for suffix in steps if suffix in found]:
+    for suffix in sorted(found & steps.keys()):
         steps[suffix]()
 
 

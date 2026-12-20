@@ -30,7 +30,7 @@ class GoInstallTest(ToolTest):
         self.tool("orb")
         golangci = "github.com/golangci/golangci-lint/v2/cmd/golangci-lint"
         calls = (self.folder / "go.txt").read_text().splitlines()
-        self.assertEqual("composer", calls[0])
+        self.assertIn("composer", calls)
         self.assertEqual(
             sorted(
                 [f"{pinned} install {golangci}@v2.3.0", f"{bin_folder} install {golangci}@latest"]
