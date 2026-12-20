@@ -7,6 +7,7 @@ import sys
 import tomllib
 
 from changes import root_of
+from commit_line import TIMED_OUT
 from report import report
 
 
@@ -78,7 +79,7 @@ def lint(
     try:
         done = subprocess.run(command, cwd=package, capture_output=True, text=True, timeout=seconds, check=False)
     except subprocess.TimeoutExpired:
-        return []
+        raise SystemExit(f"eslint_lint: eslint {TIMED_OUT}") from None
 
     if done.returncode == 2 and "--no-warn-ignored" in done.stderr:
         command.remove("--no-warn-ignored")

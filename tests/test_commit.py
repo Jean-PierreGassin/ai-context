@@ -99,7 +99,8 @@ class CommitTest(GuardCase):
         first, second = map(int, (self.folder / "seen.txt").read_text().split())
         self.assertEqual((40, True), (first, second <= first - 2))
         started = time.monotonic()
-        self.assertEqual("", commit_line.run(f"sleep 30 & echo $! > {self.folder}/pid; wait", ".", [], started + 1))
+        late = f"sleep 30 & echo $! > {self.folder}/pid; wait"
+        self.assertEqual(f"{late}\n{commit_line.TIMED_OUT}", commit_line.run(late, ".", [], started + 1))
         self.assertLess(time.monotonic() - started, 5)
         time.sleep(0.5)
         left = ["ps", "-o", "stat=", "-p", (self.folder / "pid").read_text().strip()]
