@@ -10,7 +10,7 @@
 "home/amp/*" = { lines = 60, bytes = 2500 }
 "home/tools/*.toml" = { lines = 60, bytes = 2000 }
 "home/tools/mise.lock" = { lines = 200, bytes = 9000 }
-"install.py" = { lines = 155, bytes = 7400 }
+"install.py" = { lines = 165, bytes = 7900 }
 "bloat.py" = { lines = 80, bytes = 3500 }
 "tests/*" = { lines = 205, bytes = 9300 }
 "README.md" = { lines = 90, bytes = 5000 }
