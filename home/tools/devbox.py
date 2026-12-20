@@ -6,10 +6,23 @@ import re
 PROFILE = ".devbox/nix/profile/default/bin"
 
 
+def linking(start: pathlib.Path) -> pathlib.Path | None:
+    workspace = pathlib.Path.home() / "workspace"
+
+    for config in [workspace / "devbox.json", *workspace.glob("*/devbox.json")]:
+        links = [*config.parent.glob("*"), *config.parent.glob("workspace/*")]
+
+        if any(link.is_symlink() and link.resolve() == start for link in links):
+            return config.parent
+
+    return None
+
+
 def project_of(root: str) -> pathlib.Path | None:
     start = pathlib.Path(root).resolve()
+    above = next((folder for folder in [start, *start.parents] if (folder / "devbox.json").is_file()), None)
 
-    return next((folder for folder in [start, *start.parents] if (folder / "devbox.json").is_file()), None)
+    return above or linking(start)
 
 
 def environment(root: str, path: str) -> dict[str, str]:

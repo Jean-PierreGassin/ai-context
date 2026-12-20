@@ -47,6 +47,9 @@ class EngTest(GuardCase):
         push = ["git", "-C", str(self.repo), "push", "-q", "origin", "feature"]
         refused = subprocess.run(push, env=self.environment, capture_output=True, text=True, check=False)
         self.assertEqual((1, True), (refused.returncode, "slow app.txt" in refused.stderr))
+        self.program("phpstan", "echo 'phpstan skipped, PHP is not installed here' >&2")
+        passed = subprocess.run(push, env=self.environment, capture_output=True, text=True, check=False)
+        self.assertEqual((0, True), (passed.returncode, "phpstan skipped, PHP is not installed" in passed.stderr))
 
     def test_the_project_hooks_still_run_and_a_repository_can_opt_out(self) -> None:
         self.write({"policy.toml": '[repos."*"]\nmode = "enforce"\n'}, self.settings)

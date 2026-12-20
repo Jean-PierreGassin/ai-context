@@ -13,7 +13,9 @@ Finding = tuple[str, int, str]
 
 def failure(output: str) -> str:
     booted = re.search(r"^Error: (.+)$", output, re.MULTILINE) if "bootstrap failed" in output else None
+    crashed = re.search(r"^.*(?:crashed|memory limit|Allowed memory size).*$", output, re.MULTILINE)
     kept = [line for line in output.split("Stack trace:")[0].splitlines() if not re.match(r"(PHP )?Warning:", line)]
+    kept = [crashed[0].strip()] if crashed else kept
 
     if booted:
         return f"Larastan could not start the Laravel app: {booted[1]}. Check the .env and PHP extensions."

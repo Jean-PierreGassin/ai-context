@@ -1,6 +1,8 @@
 import json
+import os
 import subprocess
 import time
+from unittest import mock
 
 import commit_line
 from support import GuardCase
@@ -88,6 +90,11 @@ class CommitTest(GuardCase):
         (self.repo / "node_modules/.bin/prettier").chmod(0o755)
         said = self.tool("commit", "a.ts").stdout
         self.assertEqual(("const good = 1;\n", True), ((self.repo / "a.ts").read_text(), "a.ts was formatted" in said))
+        self.write({"package.json": '{"lint-staged": {"**/*.{js,ts}": ["eslint --fix"]}}', "a.ts": "const bad = 1;\n"})
+        self.write({"node_modules/.bin/eslint": '#!/bin/sh\n[ "$1" = --fix ] && sed -i s/bad/fixed/ "$2"\nexit 0\n'})
+        (self.repo / "node_modules/.bin/eslint").chmod(0o755)
+        self.tool("commit", "a.ts")
+        self.assertEqual("const fixed = 1;\n", (self.repo / "a.ts").read_text())
 
     def test_lint_lines_run_at_once_and_share_one_budget(self) -> None:
         wait = "for i in $(seq 50); do test -f {1} && break; sleep 0.1; done; test -f {1} && echo saw {1} $LINT_SECONDS"
@@ -123,6 +130,16 @@ class CommitTest(GuardCase):
         (self.folder / ".devbox/nix/profile/default/bin/php").chmod(0o755)
         said = commit_line.run(command, str(self.repo), []).splitlines()
         self.assertEqual(["devbox php", f"{self.folder}/ext"], said[1:])
+        shell = self.home / "workspace/tixshell"
+        (shell / "workspace").mkdir(parents=True)
+        (self.folder / ".devbox").rename(shell / ".devbox")
+        (self.folder / "devbox.json").rename(shell / "devbox.json")
+        (shell / "workspace/thing").symlink_to(self.repo)
+
+        with mock.patch.dict(os.environ, {"HOME": str(self.home)}):
+            said = commit_line.run(command, str(self.repo), []).splitlines()
+
+        self.assertEqual(["devbox php", f"{shell}/ext"], said[1:])
 
     def test_a_commit_of_thousands_of_files_checks_every_one_in_parts(self) -> None:
         files = [f"vendor/some-library/src/components/generated/{number:05}/file.txt" for number in range(3000)]

@@ -83,7 +83,7 @@ def phpstan(root: pathlib.Path, folder: pathlib.Path) -> list[str]:
     (folder / "phpstan.neon").write_text(f"includes:\n{includes}{strict}")
     loads = [] if (root / "vendor/bin/phpstan").is_file() else ["--autoload-file", str(root / "vendor/autoload.php")]
 
-    return ["analyse", "-c", str(folder / "phpstan.neon"), "--no-progress", *loads]
+    return ["analyse", "-c", str(folder / "phpstan.neon"), "--no-progress", "--memory-limit=4G", *loads]
 
 
 def reason_to_skip(root: pathlib.Path, tool: str) -> str:
