@@ -3,6 +3,8 @@ import json
 import php_lint
 from support import ToolTest
 
+LISTED = """case "$*" in *--test*) printf '%s' '{"files": [{"path": "a.php"}]}'; exit 1;; esac\n"""
+
 
 class PhpLintTest(ToolTest):
     def setUp(self) -> None:
@@ -28,16 +30,16 @@ class PhpLintTest(ToolTest):
         self.fake("pint")
         self.lint("pint", "a.php", "old/b.php")
         self.assertEqual(project, json.loads((self.folder / "pint.txt").read_text()))
-        self.assertTrue((self.folder / "pint-args.txt").read_text().strip().endswith(" a.php"))
+        self.assertTrue((self.folder / "pint-args.txt").read_text().strip().endswith(" --test --format=json a.php"))
 
     def test_without_a_config_nothing_is_added(self) -> None:
         self.fake("pint")
         self.assertIn("pint skipped, the project has no config for it", self.lint("pint", "a.php"))
         self.assertFalse((self.folder / "pint-args.txt").exists())
 
-        self.write({"composer.json": '{"require-dev": {"laravel/pint": "^1"}}'})
+        self.write({"composer.json": '{"require-dev": {"laravel/pint": "^1"}}', "a.php": ""})
         self.lint("pint", "a.php")
-        self.assertEqual("a.php", (self.folder / "pint-args.txt").read_text().strip())
+        self.assertEqual("--test --format=json a.php", (self.folder / "pint-args.txt").read_text().strip())
 
     def test_an_excluded_file_alone_runs_nothing(self) -> None:
         self.write({"pint.json": json.dumps({"exclude": ["legacy"]}), "legacy/a.php": ""})
@@ -71,21 +73,23 @@ class PhpLintTest(ToolTest):
         self.assertFalse((self.folder / "args.txt").exists())
 
         self.lint("phpstan", "tests/a.php", "app/c.php", "app/Legacy/b.php")
-        self.assertTrue((self.folder / "args.txt").read_text().strip().endswith("--no-progress app/c.php"))
+        self.assertTrue((self.folder / "args.txt").read_text().strip().endswith("--error-format=json app/c.php"))
 
     def test_orb_setup_adds_its_checks_once_and_skips_what_is_installed(self) -> None:
-        self.write({"commit": "lint * *.ts npx eslint $FILES"}, self.settings)
+        retired = "format * *.php python3 ~/.agents/tools/php_lint.py pint $FILES"
+        self.write({"commit": f"lint * *.ts npx eslint $FILES\n{retired}\n"}, self.settings)
         self.program("composer", f"echo composer >> {self.folder}/installed.txt")
         self.program("sudo", f"echo sudo >> {self.folder}/installed.txt")
+        self.program("uv", "true")
         self.tool("orb")
         self.write({".config/composer/vendor/bin/rector": ""}, self.home)
         self.tool("orb")
         lines = (self.settings / "commit").read_text().splitlines()
         self.assertEqual(
-            ["lint * *.ts npx eslint $FILES", "format * *.php python3 ~/.agents/tools/php_lint.py pint $FILES"],
+            ["lint * *.ts npx eslint $FILES", "lint * *.php python3 ~/.agents/tools/php_lint.py pint $FILES"],
             lines[:2],
         )
-        self.assertEqual(4, len(lines))
+        self.assertEqual(5, len(lines))
         self.assertEqual("composer", (self.folder / "installed.txt").read_text().strip())
 
     def test_orb_setup_signs_in_to_jira_and_puts_amp_first_in_devbox(self) -> None:
@@ -95,6 +99,7 @@ class PhpLintTest(ToolTest):
         self.environment |= {"ACLI_EMAIL": "me@example.com", "ACLI_API_TOKEN": "a-token"}
         self.program("composer", "true")
         self.program("sudo", "true")
+        self.program("uv", "true")
         project = self.home / "workspace/repo"
         self.write({".amp/bin/gh": "", ".amp/bin/composer": ""}, self.home)
         self.write(

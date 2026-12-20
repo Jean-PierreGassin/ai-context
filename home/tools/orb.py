@@ -10,11 +10,13 @@ from changes import SETTINGS
 def add_commit_checks() -> None:
     lint = "python3 ~/.agents/tools/php_lint.py"
     wanted = [
-        f"format * *.php {lint} pint $FILES",
-        *(f"lint * *.php {lint} {tool} $FILES" for tool in ("rector", "phpstan")),
+        *(f"lint * *.php {lint} {tool} $FILES" for tool in ("pint", "rector", "phpstan")),
+        "lint * *.py python3 ~/.agents/tools/lint.py ruff $FILES",
     ]
+    retired = [f"format * *.php {lint} pint $FILES"]
     path = SETTINGS / "commit"
-    text = path.read_text() if path.is_file() else ""
+    kept = path.read_text().splitlines(keepends=True) if path.is_file() else []
+    text = "".join(line for line in kept if line.strip() not in retired)
     added = "".join(f"{line}\n" for line in wanted if line not in text.splitlines())
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text + ("\n" if text and not text.endswith("\n") else "") + added)
@@ -95,6 +97,13 @@ def install_php_tools() -> None:
         succeeds(composer, install_seconds)
 
 
+def install_lint_tools() -> None:
+    install_seconds = 300
+
+    if shutil.which("uv") and not shutil.which("ruff"):
+        succeeds(["uv", "tool", "install", "-q", "ruff"], install_seconds)
+
+
 if __name__ == "__main__":
     for step in (sign_in_to_jira, put_amp_first_in_devbox):
         try:
@@ -104,3 +113,4 @@ if __name__ == "__main__":
 
     add_commit_checks()
     install_php_tools()
+    install_lint_tools()
