@@ -4,6 +4,7 @@ import shlex
 from concurrent.futures import ThreadPoolExecutor
 
 import policy
+import roundtrip
 import style
 from changes import repository, setting, try_git
 from commit_line import run
@@ -69,13 +70,33 @@ def findings(root: str, files: list[str], start: str, deadline: float) -> list[t
     lines = changed(root, start)
     rules = style.open_findings(root, {path: lines[path] for path in files if path in lines}, start)
 
-    return found + [("house-rules", text) for text in rules if "house-rules" not in policy.of(root)["off"]]
+    found += [("house-rules", text) for text in rules if "house-rules" not in policy.of(root)["off"]]
+
+    return settle(root, found + roundtrip.verdicts(root, planned("format", root, files), lines))
+
+
+def settle(root: str, found: list[tuple[str, str]]) -> list[tuple[str, str]]:
+    active, settled = policy.contradicted(root), []
+
+    for name, text in found:
+        lines = text.splitlines()
+        hits = {line: label for line in lines for mine, label in active if mine in line}
+        rest = [line for line in lines if line not in hits]
+        settled += [(name, "\n".join(rest))] if len(rest) > (1 if hits and name != "house-rules" else 0) else []
+        settled += [
+            ("contradicted", f"{line} (the project's {label} contradicts it, so the project's wins)")
+            for line, label in hits.items()
+        ]
+
+    return settled
 
 
 def blocking(root: str, found: list[tuple[str, str]]) -> list[str]:
     rules = policy.of(root)
 
-    return [text for name, text in found if rules["mode"] == "enforce" and name not in rules["observe"]]
+    never = {"round-trip", "contradicted", *rules["observe"]}
+
+    return [text for name, text in found if rules["mode"] == "enforce" and name not in never]
 
 
 def explain(root: str, files: list[str]) -> list[str]:
@@ -95,6 +116,10 @@ def explain(root: str, files: list[str]) -> list[str]:
     found += [
         f"your formatter: {path} ({'the project owns layout, so check only' if policy.project_formats(root, path) else 'yours applies'})"
         for path in formatted
+    ]
+
+    found += [
+        f"contradicted: your {mine} gives way to the project's {label}" for mine, label in policy.contradicted(root)
     ]
 
     return [*found, "house-rules (style.py): every changed source file, on added lines"]
