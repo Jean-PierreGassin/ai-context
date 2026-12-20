@@ -19,7 +19,7 @@ class TfFmtTest(ToolTest):
 
     def test_the_orb_installs_only_tflint_at_the_version_ci_pins(self) -> None:
         workflows = {
-            "iac": 'env:\n  TF: "1.11.4"\nwith:\n  terraform_version: ${{ env.TF }}\n  tflint_version: v0.66.0\n',
+            "iac": 'env:\n  TFL: "0.50.0"\nwith:\n  terraform_version: 1.11.4\n  tflint_version: ${{ env.TFL }}\n',
             "infra": "with:\n  tofu_version: ${{ env.TOFU }}\n",
         }
 
@@ -50,7 +50,7 @@ class TfFmtTest(ToolTest):
             installs.install_terraform_tools()
 
         self.assertEqual(1, len(fetched))
-        self.assertRegex(fetched[0], r"tflint/releases/download/v0\.66\.0/tflint_\w+\.zip$")
+        self.assertRegex(fetched[0], r"tflint/releases/download/v0\.50\.0/tflint_\w+\.zip$")
 
     def test_the_orb_ignores_formatters_named_in_gitignored_modules(self) -> None:
         project = self.home / "workspace/infra"
