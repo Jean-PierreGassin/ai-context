@@ -15,10 +15,6 @@ BRACE_FILES = (".php", ".rs", *SCRIPT_FILES, *(f".{extension}" for extension in 
 CODE_FILES = tuple(
     extension for extension in TOKENS if extension not in {".json", ".jsonc", ".json5", ".yml", ".yaml", ".toml"}
 )
-ADJECTIVES = (
-    "(?:active|available|checked|closed|collapsed|complete|completed|dirty|disabled|done|empty|enabled|expanded"
-    "|hidden|loading|locked|open|optional|pending|readonly|ready|required|selected|valid|verified|visible)"
-)
 
 
 class SourceFile:
