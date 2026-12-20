@@ -7,7 +7,13 @@ import time
 
 def run(command: str, root: str, files: list[str], deadline: float = 0) -> str:
     stop_seconds = 5
+    argument_bytes = 100_000
+    half = len(files) // 2
     filled = command.replace("$FILES", shlex.join(files))
+
+    if len(filled.encode()) > argument_bytes and half:
+        return "\n".join(filter(None, (run(command, root, part, deadline) for part in (files[:half], files[half:]))))
+
     seconds = deadline - time.monotonic() if deadline else 0
     told = os.environ | {"LINT_SECONDS": str(max(round(seconds) - stop_seconds, 1))} if seconds else None
     pipe = subprocess.PIPE

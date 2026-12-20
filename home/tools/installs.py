@@ -9,6 +9,7 @@ from changes import try_git
 from downloads import INSTALL_SECONDS, download, latest_tflint
 from go_install import is_stale
 from go_project import GOLANGCI_PACKAGE, PINNED, golangci_pin
+from shell_lint import is_shell_script
 
 
 def succeeds(command: list[str], seconds: int, given: str = "", folder: pathlib.Path | None = None) -> bool:
@@ -28,9 +29,11 @@ def repositories() -> list[pathlib.Path]:
 
 
 def languages() -> set[str]:
-    listed = [try_git(str(repo), "ls-files", "--cached", "--others", "--exclude-standard") for repo in repositories()]
+    git = ["ls-files", "--cached", "--others", "--exclude-standard"]
+    listed = [(repo, name) for repo in repositories() for name in try_git(str(repo), *git).splitlines()]
+    scripts = [(repo, name) for repo, name in listed if not pathlib.Path(name).suffix and (repo / name).is_file()]
 
-    return {pathlib.Path(name).suffix for text in listed for name in text.splitlines()}
+    return {pathlib.Path(name).suffix for _, name in listed} | {".sh" for each in scripts if is_shell_script(*each)}
 
 
 def install_php_tools() -> None:
@@ -47,6 +50,14 @@ def install_php_tools() -> None:
 def install_ruff() -> None:
     if shutil.which("uv") and not shutil.which("ruff"):
         succeeds(["uv", "tool", "install", "-q", "ruff"], INSTALL_SECONDS)
+
+
+def install_shell_tools() -> None:
+    missing = [tool for tool in ("shellcheck", "shfmt") if not shutil.which(tool)]
+    apt = ["sudo", "-n", "apt-get", "install", "-y", "-qq", *missing]
+
+    if missing and not succeeds(apt, INSTALL_SECONDS):
+        succeeds(["sudo", "-n", "apt-get", "update", "-qq"], INSTALL_SECONDS) and succeeds(apt, INSTALL_SECONDS)
 
 
 def install_terraform_tools() -> None:
@@ -101,9 +112,10 @@ def install_go_tools() -> None:
 
 def install_for(found: set[str]) -> None:
     steps = {".php": install_php_tools, ".py": install_ruff, ".tf": install_terraform_tools, ".go": install_go_tools}
+    steps |= {".sh": install_shell_tools, ".bash": install_shell_tools, ".bats": install_shell_tools}
 
-    for suffix in sorted(found & steps.keys()):
-        steps[suffix]()
+    for step in dict.fromkeys(steps[suffix] for suffix in sorted(found & steps.keys())):
+        step()
 
 
 if __name__ == "__main__":
