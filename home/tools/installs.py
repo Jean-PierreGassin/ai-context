@@ -3,6 +3,7 @@ import shutil
 import subprocess
 
 from changes import try_git
+from shell_lint import is_shell_script
 
 INSTALL_SECONDS = 300
 
@@ -22,9 +23,11 @@ def repositories() -> list[pathlib.Path]:
 
 
 def languages() -> set[str]:
-    listed = [try_git(str(repo), "ls-files", "--cached", "--others", "--exclude-standard") for repo in repositories()]
+    git = ["ls-files", "--cached", "--others", "--exclude-standard"]
+    listed = [(repo, name) for repo in repositories() for name in try_git(str(repo), *git).splitlines()]
+    scripts = [(repo, name) for repo, name in listed if not pathlib.Path(name).suffix and (repo / name).is_file()]
 
-    return {pathlib.Path(name).suffix for text in listed for name in text.splitlines()}
+    return {pathlib.Path(name).suffix for _, name in listed} | {".sh" for each in scripts if is_shell_script(*each)}
 
 
 def install_php_tools() -> None:
@@ -69,6 +72,7 @@ def install_shell_tools() -> None:
 
 def install_for(found: set[str]) -> None:
     steps = {".php": install_php_tools, ".py": install_ruff, ".sh": install_shell_tools, ".bash": install_shell_tools}
+    steps |= {".bats": install_shell_tools}
 
     for step in dict.fromkeys(steps[suffix] for suffix in sorted(found & steps.keys())):
         step()

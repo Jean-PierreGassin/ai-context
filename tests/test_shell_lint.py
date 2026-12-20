@@ -88,7 +88,7 @@ class ShellLintTest(ToolTest):
         self.program("uv", "true")
         self.tool("orb")
         self.assertFalse((self.folder / "sudo.txt").exists())
-        self.write({"run.sh": "x\n"}, self.home / "workspace/tools")
+        self.write({"run": "#!/usr/bin/env bash\n", "README": "#!x\n"}, self.home / "workspace/tools")
         self.git("init", "-q", str(self.home / "workspace/tools"))
         self.tool("orb")
         calls = (self.folder / "sudo.txt").read_text().splitlines()
