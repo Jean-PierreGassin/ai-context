@@ -91,12 +91,27 @@ class LintTest(ToolTest):
         self.assertEqual(0, self.tool("lint", "ruff", "a.py").returncode)
 
         self.fake_ruff([("a.py", 1, 2, "I001")], "x = 1\n\ny = 3\n")
-        self.assertEqual(0, self.tool("lint", "ruff", "a.py").returncode)
+        self.assertEqual(1, self.tool("lint", "ruff", "a.py").returncode)
+
+        self.commit({"d.py": "import os\nimport requests\n"})
+        self.write({"d.py": "import os\nimport requests\nimport zlib\n"})
+        self.fake_ruff([("d.py", 1, 3, "I001")], "import os\n\nimport requests\nimport zlib\n")
+        self.assertEqual(0, self.tool("lint", "ruff", "d.py").returncode)
 
         self.commit({"b.py": "import sys\nimport os\n"})
         self.write({"b.py": "import sys\nimport os\nimport abc\n"})
         self.fake_ruff([("b.py", 1, 3, "I001")], "import abc\nimport os\nimport sys\n")
         self.assertEqual(0, self.tool("lint", "ruff", "b.py").returncode)
+
+        self.commit({"c.py": "import os\n"})
+        self.write({"c.py": "import os\nimport requests\n"})
+        self.fake_ruff([("c.py", 1, 2, "I001")], "import os\n\nimport requests\n")
+        self.assertEqual(1, self.tool("lint", "ruff", "c.py").returncode)
+
+        self.commit({"e.py": "import os\n", "f.py": "import os\ndef f():\n    pass\n"})
+        self.write({"e.py": "import os\ndef f():\n    pass\n", "f.py": "import os\ndef f():\n    pass\nx = 1\n"})
+        self.fake_ruff([("e.py", 1, 1, "I001"), ("f.py", 1, 1, "I001")], "import os\n\n\n")
+        self.assertEqual(["e.py:1: I001 Do not use"], self.tool("lint", "ruff", "e.py", "f.py").stdout.splitlines())
 
     def test_without_ruff_it_is_skipped(self) -> None:
         done = self.tool("lint", "ruff", "a.py")
