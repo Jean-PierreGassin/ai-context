@@ -2,6 +2,7 @@ import http.client
 import io
 import pathlib
 import platform
+import re
 import shutil
 import subprocess
 import sys
@@ -65,29 +66,39 @@ def install_ruff() -> None:
         succeeds(["uv", "tool", "install", "-q", "ruff"], INSTALL_SECONDS)
 
 
-def install_tflint() -> None:
-    machine = {"x86_64": "amd64", "aarch64": "arm64"}.get(platform.machine(), platform.machine())
-    url = f"https://github.com/terraform-linters/tflint/releases/latest/download/tflint_{sys.platform}_{machine}.zip"
-    target = pathlib.Path.home() / ".local/bin/tflint"
-
-    if shutil.which("tflint"):
-        return
+def download(url: str, name: str) -> None:
+    target = pathlib.Path.home() / ".local/bin" / name
 
     try:
         with urllib.request.urlopen(url, timeout=INSTALL_SECONDS) as response:
-            binary = zipfile.ZipFile(io.BytesIO(response.read())).read("tflint")
+            binary = zipfile.ZipFile(io.BytesIO(response.read())).read(name)
     except (OSError, http.client.HTTPException, zipfile.BadZipFile, KeyError):
         return
 
     target.parent.mkdir(parents=True, exist_ok=True)
-    partial = target.with_name(".tflint.partial")
+    partial = target.with_name(f".{name}.partial")
     partial.write_bytes(binary)
     partial.chmod(0o755)
     partial.replace(target)
 
 
+def install_terraform_tools() -> None:
+    machine = {"x86_64": "amd64", "aarch64": "arm64"}.get(platform.machine(), platform.machine())
+    releases = {
+        "terraform": "https://releases.hashicorp.com/terraform/{0}/terraform_{0}_{1}_{2}.zip",
+        "tofu": "https://github.com/opentofu/opentofu/releases/download/v{0}/tofu_{0}_{1}_{2}.zip",
+        "tflint": "https://github.com/terraform-linters/tflint/releases/latest/download/tflint_{1}_{2}.zip",
+    }
+    ci = [path.read_text(errors="replace") for repo in repositories() for path in repo.glob(".github/workflows/*")]
+    pins = {"tflint": "", **dict(re.findall(r"\b(terraform|tofu)_version:[ \t]*[\"']?(\d+\.\d+\.\d+)", "\n".join(ci)))}
+
+    for tool, version in pins.items():
+        if not shutil.which(tool):
+            download(releases[tool].format(version, sys.platform, machine), tool)
+
+
 def install_for(found: set[str]) -> None:
-    steps = {".php": install_php_tools, ".py": install_ruff, ".tf": install_tflint}
+    steps = {".php": install_php_tools, ".py": install_ruff, ".tf": install_terraform_tools}
 
     for suffix in sorted(found & steps.keys()):
         steps[suffix]()

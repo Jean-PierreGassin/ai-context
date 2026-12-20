@@ -61,8 +61,8 @@ def run(command: list[str], root: pathlib.Path, deadline: float) -> subprocess.C
 
     try:
         process = subprocess.Popen(command, cwd=root, stdout=pipe, stderr=pipe, text=True, start_new_session=True)
-    except OSError:
-        return None
+    except OSError as error:
+        raise SystemExit(f"tf_lint: tflint could not run: {error.strerror}") from None
 
     try:
         stdout, stderr = process.communicate(timeout=max(deadline - time.monotonic(), 0))
@@ -92,9 +92,11 @@ def tflint(root: pathlib.Path, files: list[str]) -> int:
         except json.JSONDecodeError:
             verdict = {"errors": [{"message": done.stdout + done.stderr}]}
 
-        if not done or verdict.get("errors"):
-            why = verdict.get("errors", [{"message": "could not run or out of time"}])[0]["message"]
-            print(f"tf_lint: tflint skipped for {folder}: {why.strip()[:300]}", file=sys.stderr)
+        if verdict.get("errors"):
+            raise SystemExit(f"tf_lint: tflint failed in {folder}: {verdict['errors'][0]['message'].strip()[:300]}")
+
+        if not done:
+            print(f"tf_lint: tflint skipped for {folder}: out of time", file=sys.stderr)
             continue
 
         mine = [path for path in files if str(pathlib.Path(path).parent) == folder and (root / path).stat().st_size]
@@ -116,8 +118,7 @@ def fmt(root: pathlib.Path, files: list[str]) -> int:
 
     for path, tool in [(path, tool) for path in files if (tool := formatter(root, str(pathlib.Path(path).parent)))]:
         if not shutil.which(tool):
-            print(f"tf_lint: {tool} fmt skipped, {tool} is not installed here yet", file=sys.stderr)
-            continue
+            raise SystemExit(f"tf_lint: {tool} is not installed here, so install the version the project pins")
 
         before = (root / path).read_text(errors="replace")
         ran = subprocess.run([tool, "fmt", "-no-color", "-"], input=before, capture_output=True, text=True, check=False)
@@ -140,8 +141,7 @@ def main(arguments: list[str]) -> int:
         raise SystemExit("usage: tf_lint.py fmt|tflint <files>")
 
     if tool == "tflint" and not shutil.which("tflint"):
-        print("tf_lint: tflint skipped, it is not installed here yet", file=sys.stderr)
-        return 0
+        raise SystemExit("tf_lint: tflint is not installed, see github.com/terraform-linters/tflint")
 
     return fmt(root, files) if tool == "fmt" else tflint(root, files)
 
