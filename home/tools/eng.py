@@ -1,30 +1,16 @@
 import argparse
-import os
 import pathlib
-import shutil
-import subprocess
 import sys
 import time
 
 import checks
-import devbox
+import doctor
 import policy
 import roundtrip
 import toolset
 from changes import git, last_commit, merge_base, root_of, try_git
 from commit_line import run
 from report import changed
-
-HOOK_COMMAND = "test ! -f ~/.agents/tools/eng.py || python3 -B ~/.agents/tools/eng.py hook pre-commit"
-TOOLS = {
-    "Python": ["ruff"],
-    "PHP": ["php", "composer", "pint", "rector", "phpstan"],
-    "Go": ["go", "gofmt", "golangci-lint"],
-    "Terraform": ["tflint", "tofu", "terraform"],
-    "Shell": ["shellcheck", "shfmt"],
-    "Rust": ["cargo"],
-    "TypeScript": ["node"],
-}
 
 
 def files_of(root: str, how: str, base: str) -> tuple[list[str], str]:
@@ -38,10 +24,9 @@ def files_of(root: str, how: str, base: str) -> tuple[list[str], str]:
     return sorted({name for name in names if name}), start
 
 
-def check(root: str, how: str, base: str) -> int:
+def check(root: str, how: str, base: str, tier: str = "all", seconds: int = 60) -> int:
     files, start = files_of(root, how, base)
-    hook_seconds = 60
-    found = checks.findings(root, files, start, time.monotonic() + hook_seconds) if files else []
+    found = checks.findings(root, files, start, time.monotonic() + seconds, tier) if files else []
     blocking = checks.blocking(root, found)
     observed = [f"(observe) {text}" for _, text in found if text not in blocking]
 
@@ -66,41 +51,16 @@ def fix(root: str) -> int:
     return 0
 
 
-def hook(root: str) -> int:
+def hook(root: str, event: str) -> int:
+    push_seconds = 240
+
     if try_git(root, "rev-parse", "-q", "--verify", "MERGE_HEAD"):
         return 0
 
-    return check(root, "staged", "")
+    if event == "pre-push":
+        return check(root, "base", "", "slow", push_seconds)
 
-
-def doctor(root: str) -> list[str]:
-    version = try_git(root, "version").removeprefix("git version ")
-    major, minor = (int(part) for part in version.split(".")[:2]) if version else (0, 0)
-    first_with_config_hooks = (2, 54)
-    hooks_work = (major, minor) >= first_with_config_hooks
-    installed = try_git(root, "config", "--global", "hook.ai-context.command") == HOOK_COMMAND
-    found = [f"git {version}: {'config hooks work' if hooks_work else 'too old for config hooks, need 2.54'}"]
-    found.append(f"global commit hook: {'installed' if installed else 'not installed, run: eng.py hook install'}")
-
-    for language, names in TOOLS.items():
-        path = devbox.environment(root, f"{toolset.BIN}{os.pathsep}{os.environ.get('PATH', '')}")["PATH"]
-        shown = [f"{name} {'ok' if shutil.which(name, path=path) else 'missing'}" for name in names]
-        found.append(f"{language}: {', '.join(shown)}")
-
-    return found
-
-
-def install_hook(*, should_remove: bool) -> int:
-    settings = {"event": "pre-commit", "command": HOOK_COMMAND}
-
-    for key, value in settings.items():
-        name = f"hook.ai-context.{key}"
-        action = ["--unset-all", name] if should_remove else [name, value]
-        subprocess.run(["git", "config", "--global", *action], check=False)
-
-    print("removed the ai-context commit hook" if should_remove else "installed the ai-context commit hook")
-
-    return 0
+    return check(root, "staged", "", "fast")
 
 
 def show(lines: list[str]) -> int:
@@ -112,29 +72,29 @@ def show(lines: list[str]) -> int:
 def main(arguments: list[str]) -> int:
     parser = argparse.ArgumentParser(prog="eng", description="Run my checks the same way everywhere.")
     parser.add_argument("command", choices=("check", "fix", "explain", "doctor", "hook", "tools", "setup"))
-    parser.add_argument("what", nargs="?", default="", help="hook: pre-commit, install or uninstall")
+    parser.add_argument("what", nargs="?", default="", help="hook: pre-commit, pre-push, install or uninstall")
     parser.add_argument("--staged", action="store_true", help="check the staged files")
     parser.add_argument("--base", default="", help="check everything since this branch left REF")
-    options = parser.parse_args(arguments)
+    options = parser.parse_known_args(arguments)[0]
     root = root_of(".")
 
     if options.command in ("tools", "setup"):
-        install_hook(should_remove=False) if options.command == "setup" else None
+        doctor.install_hooks(should_remove=False) if options.command == "setup" else None
         return show([toolset.installed_or_why()])
 
     if options.command == "hook" and options.what in ("install", "uninstall"):
-        return install_hook(should_remove=options.what == "uninstall")
+        return doctor.install_hooks(should_remove=options.what == "uninstall")
 
     if not root:
         raise SystemExit("eng: not inside a Git repository")
 
     how = "staged" if options.staged else "base" if options.base else "changed"
     commands = {
-        "hook": lambda: hook(root),
+        "hook": lambda: hook(root, options.what),
         "check": lambda: check(root, how, options.base),
         "fix": lambda: fix(root),
         "explain": lambda: show(checks.explain(root, files_of(root, how, options.base)[0])),
-        "doctor": lambda: show(doctor(root)),
+        "doctor": lambda: show(doctor.doctor(root)),
     }
 
     return commands[options.command]()

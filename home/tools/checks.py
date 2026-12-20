@@ -25,6 +25,7 @@ BUILT_IN = [
     f"lint * *.rs,*Cargo.toml {TOOLS}/rust_lint.py clippy $FILES",
     f"lint * *.ts,*.tsx,*.js,*.jsx,*.mjs,*.cjs,*.vue {TOOLS}/eslint_lint.py $FILES",
 ]
+SLOW = {"phpstan", "phpstan-strict", "rector", "golangci-lint", "clippy"}
 INTRO = (
     "Fix each that this commit caused, and leave findings that were already there."
     " A rule that is wrong is the user's to change in ai-context."
@@ -53,13 +54,19 @@ def planned(phase: str, root: str, files: list[str]) -> list[tuple[str, list[str
     return matches
 
 
-def hook_is_on(root: str) -> bool:
-    return "ai-context" in try_git(root, "hook", "list", "pre-commit").splitlines()
+def hook_is_on(root: str, event: str = "pre-commit") -> bool:
+    return {"pre-commit": "ai-context", "pre-push": "ai-context-push"}[event] in try_git(
+        root, "hook", "list", event
+    ).splitlines()
 
 
-def run_lint(root: str, files: list[str], deadline: float, environment: dict | None = None) -> list[tuple[str, str]]:
+def in_tier(command: str, tier: str) -> bool:
+    return tier == "all" or (policy.name_of(command) in SLOW) == (tier == "slow")
+
+
+def run_lint(root: str, files: list[str], deadline: float, environment: dict, tier: str) -> list[tuple[str, str]]:
     with ThreadPoolExecutor() as pool:
-        plan = planned("lint", root, files)
+        plan = [(command, paths) for command, paths in planned("lint", root, files) if in_tier(command, tier)]
         found = pool.map(lambda each: run(each[0], root, each[1], deadline, environment), plan)
 
     return [
@@ -69,8 +76,12 @@ def run_lint(root: str, files: list[str], deadline: float, environment: dict | N
     ]
 
 
-def findings(root: str, files: list[str], start: str, deadline: float) -> list[tuple[str, str]]:
-    found = run_lint(root, files, deadline, {"AI_CONTEXT_BASE": start})
+def findings(root: str, files: list[str], start: str, deadline: float, tier: str = "all") -> list[tuple[str, str]]:
+    found = run_lint(root, files, deadline, {"AI_CONTEXT_BASE": start}, tier)
+
+    if tier == "slow":
+        return settle(root, found)
+
     lines = changed(root, start)
     rules = style.open_findings(root, {path: lines[path] for path in files if path in lines}, start)
 
@@ -110,11 +121,13 @@ def explain(root: str, files: list[str]) -> list[str]:
         + "".join(f", {key}: {', '.join(rules[key])}" for key in ("observe", "off") if rules[key])
     ]
     found.append(f"commit hook: {'on' if hook_is_on(root) else 'off, so only agent commits are checked'}")
+    found.append(f"push hook: {'on' if hook_is_on(root, 'pre-push') else 'off, so slow checks run only at turn end'}")
 
     for command, paths in planned("lint", root, files):
         most = 5
         shown = ", ".join(paths[:most]) + (f" and {len(paths) - most} more" if len(paths) > most else "")
-        found.append(f"{policy.name_of(command)}: {shown}")
+        when = "push and turn end" if policy.name_of(command) in SLOW else "edit, commit and turn end"
+        found.append(f"{policy.name_of(command)} ({when}): {shown}")
 
     formatted = [path for path in files if planned("format", root, [path])]
     found += [

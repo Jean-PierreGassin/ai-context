@@ -73,14 +73,21 @@ class CommitTest(GuardCase):
         self.assertEqual("", self.tool("commit", "old.ts").stdout.strip())
         self.assertIn("comment", self.tool("commit", "new.ts").stdout)
         self.assertEqual(
-            "app.txt was formatted, so read it again before the next edit",
+            "app.txt was formatted, so read it again before the next edit\nfalse",
             self.tool("commit", "app.txt").stdout.strip(),
         )
         self.assertEqual(
             ("good\n", "bad\n"), ((self.repo / "app.txt").read_text(), (self.repo / "other.txt").read_text())
         )
-        self.assertEqual("", self.tool("commit", "app.txt").stdout.strip())
+        self.assertEqual("false", self.tool("commit", "app.txt").stdout.strip())
         self.assertEqual("", self.tool("commit", "kept.ts").stdout.strip())
+
+    def test_an_edit_is_formatted_by_the_project_formatter_that_owns_it(self) -> None:
+        self.write({".prettierrc": "{}\n", "a.ts": "const bad = 1;\n"})
+        self.write({"node_modules/.bin/prettier": '#!/bin/sh\nfor f; do :; done\nsed -i s/bad/good/ "$f"\n'})
+        (self.repo / "node_modules/.bin/prettier").chmod(0o755)
+        said = self.tool("commit", "a.ts").stdout
+        self.assertEqual(("const good = 1;\n", True), ((self.repo / "a.ts").read_text(), "a.ts was formatted" in said))
 
     def test_lint_lines_run_at_once_and_share_one_budget(self) -> None:
         wait = "for i in $(seq 50); do test -f {1} && break; sleep 0.1; done; test -f {1} && echo saw {1} $LINT_SECONDS"
