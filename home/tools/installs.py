@@ -1,16 +1,10 @@
-import http.client
-import io
-import os
 import pathlib
-import platform
-import re
 import shutil
 import subprocess
 import sys
-import tarfile
-import urllib.request
 
 from changes import try_git
+from go_install import built_with, install_go
 from go_project import GOLANGCI_PACKAGE, PINNED, golangci_pin
 
 INSTALL_SECONDS = 300
@@ -71,41 +65,6 @@ def install_ruff() -> None:
         succeeds(["uv", "tool", "install", "-q", "ruff"], INSTALL_SECONDS)
 
 
-def as_number(version: tuple) -> tuple[int, ...]:
-    return tuple(int(part or 0) for part in version)
-
-
-def install_go(local: pathlib.Path, modules: list[pathlib.Path]) -> None:
-    machine = {"x86_64": "amd64", "aarch64": "arm64"}.get(platform.machine(), platform.machine())
-    wanted = [re.search(r"(?m)^go (\d+)\.(\d+)(?:\.(\d+))?", (module / "go.mod").read_text()) for module in modules]
-    versions = [found.groups() for found in wanted if found]
-    newest = max([*versions, ("1", "21", "0")], key=as_number)
-    go, asked = shutil.which("go"), {"env": os.environ | {"GOTOOLCHAIN": "local"}, "capture_output": True, "text": True}
-    have = go and subprocess.run([go, "env", "GOVERSION"], check=False, **asked).stdout
-
-    if not versions or as_number(re.findall(r"\d+", have or "")) >= as_number(newest):
-        return
-
-    url = f"https://go.dev/dl/go{newest[0]}.{newest[1]}.{newest[2] or 0}.{sys.platform}-{machine}.tar.gz"
-
-    try:
-        with urllib.request.urlopen(url, timeout=INSTALL_SECONDS) as response:
-            download = response.read()
-
-        shutil.rmtree(local / "share/go", ignore_errors=True)
-
-        with tarfile.open(fileobj=io.BytesIO(download), mode="r:gz") as archive:
-            archive.extractall(local / "share", filter="data")
-    except (OSError, http.client.HTTPException, tarfile.TarError):
-        return
-
-    (local / "bin").mkdir(parents=True, exist_ok=True)
-
-    for tool in ("go", "gofmt"):
-        (local / "bin" / tool).unlink(missing_ok=True)
-        (local / "bin" / tool).symlink_to(local / "share/go/bin" / tool)
-
-
 def install_go_tools() -> None:
     local = pathlib.Path.home() / ".local"
     found = [
@@ -114,10 +73,10 @@ def install_go_tools() -> None:
         for glob in ("go.mod", "*/go.mod", "*/*/go.mod")
         for mod in repo.glob(glob)
     ]
-    install_go(local, [module for _, module in found])
+    newest = install_go(local, [module for _, module in found], INSTALL_SECONDS)
     pins = {pin for repo, module in found if (pin := golangci_pin(repo, module))}
-    wanted = {PINNED / pin: f"v{pin}" for pin in pins if not (PINNED / pin / "golangci-lint").is_file()}
-    wanted |= {local / "bin": "latest"} if not shutil.which("golangci-lint") else {}
+    wanted = {PINNED / pin: f"v{pin}" for pin in pins if built_with(str(PINNED / pin / "golangci-lint")) < newest}
+    wanted |= {local / "bin": "latest"} if built_with("golangci-lint") < newest else {}
     go = shutil.which("go") or str(local / "bin/go")
 
     for folder, version in wanted.items():

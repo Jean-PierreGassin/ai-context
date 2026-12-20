@@ -1,6 +1,7 @@
 import os
 import pathlib
 import re
+import shutil
 
 PINNED = pathlib.Path.home() / ".local/share/golangci-lint"
 GOLANGCI_PACKAGE = "github.com/golangci/golangci-lint/v2/cmd/golangci-lint"
@@ -90,3 +91,11 @@ def golangci_binary(root: pathlib.Path, module: pathlib.Path) -> str:
     pinned = PINNED / str(golangci_pin(root, module)) / "golangci-lint"
 
     return str(pinned) if pinned.is_file() else "golangci-lint"
+
+
+def golangci_install(root: pathlib.Path, module: pathlib.Path) -> str:
+    pin = golangci_pin(root, module)
+    on_path = pathlib.Path(shutil.which("golangci-lint") or pathlib.Path.home() / ".local/bin/golangci-lint").parent
+    folder, version = {None: (on_path, "latest")}.get(pin, (PINNED / str(pin), f"v{pin}"))
+
+    return f"GOBIN={folder} go install {GOLANGCI_PACKAGE}@{version}"

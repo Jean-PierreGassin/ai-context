@@ -7,13 +7,14 @@ from support import ToolTest
 
 
 class GoInstallTest(ToolTest):
-    def test_orb_setup_installs_each_pinned_golangci_lint_once(self) -> None:
+    def test_orb_setup_installs_each_golangci_lint_once_and_again_when_built_with_an_older_go(self) -> None:
         for name in ("sudo", "uv"):
             self.program(name, "true")
         self.program("composer", f"echo composer >> {self.folder}/go.txt")
         self.program(
             "go",
-            f'echo "$GOBIN $@" >> {self.folder}/go.txt; mkdir -p "$GOBIN"; install /dev/null "$GOBIN/golangci-lint"',
+            f'echo "$GOBIN $@" >> {self.folder}/go.txt; mkdir -p "$GOBIN"; built="$GOBIN/golangci-lint"\n'
+            'printf "#!/bin/sh\\necho built with go1.26.7\\n" > "$built"; chmod +x "$built"',
         )
         project = self.home / "workspace/repo"
         self.write(
@@ -25,11 +26,16 @@ class GoInstallTest(ToolTest):
         self.tool("orb")
         self.tool("orb")
         bin_folder, pinned = self.home / ".local/bin", self.home / ".local/share/golangci-lint/2.3.0"
+        (pinned / "golangci-lint").write_text("#!/bin/sh\necho built with go1.20.1\n")
+        self.tool("orb")
         golangci = "github.com/golangci/golangci-lint/v2/cmd/golangci-lint"
         calls = (self.folder / "go.txt").read_text().splitlines()
         self.assertEqual("composer", calls[0])
         self.assertEqual(
-            sorted([f"{pinned} install {golangci}@v2.3.0", f"{bin_folder} install {golangci}@latest"]),
+            sorted(
+                [f"{pinned} install {golangci}@v2.3.0", f"{bin_folder} install {golangci}@latest"]
+                + [f"{pinned} install {golangci}@v2.3.0"]
+            ),
             sorted(call for call in calls if " install " in call),
         )
         self.assertIn(" vet -json ./.", calls)
@@ -75,12 +81,12 @@ class GoInstallTest(ToolTest):
             self.program("golangci-lint", f"echo '{said}' >&2\nexit 1")
             done = self.tool("go_lint", "lint", "a.go")
             self.assertEqual((1, said), (done.returncode, done.stderr.removeprefix("go_lint: ").split(", so ")[0]))
-            self.assertIn(f"go install {golangci}@latest", done.stderr)
+            self.assertIn(f"GOBIN={self.programs} go install {golangci}@latest", done.stderr)
         (self.programs / "golangci-lint").unlink()
         (self.programs / "git").symlink_to(shutil.which("git"))
         self.environment["PATH"] = str(self.programs)
         done = self.tool("go_lint", "lint", "a.go")
-        self.assertEqual(
-            (1, f"go_lint: golangci-lint is missing, so run go install {golangci}@latest\n"),
-            (done.returncode, done.stderr),
+        missing = (
+            f"go_lint: golangci-lint is missing, so run GOBIN={self.home}/.local/bin go install {golangci}@latest\n"
         )
+        self.assertEqual((1, missing), (done.returncode, done.stderr))

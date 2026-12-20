@@ -9,14 +9,13 @@ import time
 
 from changes import rewritten_lines, root_of
 from go_findings import golangci_findings, vet_findings
-from go_project import GOLANGCI_PACKAGE, golangci_binary, golangci_config, golangci_text, modules, project_text
+from go_project import golangci_binary, golangci_config, golangci_install, golangci_text, modules, project_text
 from report import report
 
-INSTALL = {"golangci-lint": f"run go install {GOLANGCI_PACKAGE}@latest"}
 OLD_GO = {
     "go.mod requires go >=": "so install the Go it asks for from go.dev/dl",
-    "export data version": f"so rebuild golangci-lint with this Go: go install {GOLANGCI_PACKAGE}@latest",
-    "used to build golangci-lint is lower": f"so rebuild golangci-lint with the Go go.mod asks for: {INSTALL['golangci-lint']}",
+    "export data version": "so rebuild golangci-lint with this Go: {install}",
+    "used to build golangci-lint is lower": "so rebuild golangci-lint with the Go go.mod asks for: {install}",
 }
 GOLANGCI = ["golangci-lint", "run", "--output.json.path=stdout", "--path-mode=abs", "--allow-parallel-runners"]
 GOLANGCI += ["--max-issues-per-linter=0", "--max-same-issues=0", "--output.text.path=stderr", "--show-stats=false"]
@@ -24,7 +23,7 @@ GOLANGCI += ["--max-issues-per-linter=0", "--max-same-issues=0", "--output.text.
 
 def ask(command: list[str], folder: pathlib.Path, deadline: float) -> tuple[int, str, str] | None:
     if not shutil.which(command[0]):
-        raise SystemExit(f"go_lint: {command[0]} is missing, so {INSTALL.get(command[0], 'install Go from go.dev/dl')}")
+        raise SystemExit(f"go_lint: {command[0]} is missing, so install Go from go.dev/dl")
 
     if (seconds := deadline - time.monotonic()) <= 0:
         return None
@@ -50,15 +49,22 @@ def lint(root: pathlib.Path, files: list[str]) -> int:
         packages = sorted({"./" + str((root / path).parent.relative_to(module)) for path in paths})
         runs = [(["go", "vet", "-json"], packages, vet_findings)]
         flags = golangci_config(root, module)
-        golangci = [golangci_binary(root, module), *GOLANGCI[1:], *(flags or [])]
+        golangci, install = (
+            [golangci_binary(root, module), *GOLANGCI[1:], *(flags or [])],
+            golangci_install(root, module),
+        )
+
+        if flags is not None and not shutil.which(golangci[0]):
+            raise SystemExit(f"go_lint: golangci-lint is missing, so run {install}")
+
         runs += [(golangci, packages, golangci_findings)] * (flags is not None)
 
         for at, (prefix, targets, read) in enumerate(runs):
             if not (ran := ask([*prefix, *targets], module, deadline)):
                 raise SystemExit(f"go_lint: {prefix[0]} ran out of time on a cold build, so commit again")
 
-            if too_old := re.search(rf".*({'|'.join(map(re.escape, OLD_GO))}).*", ran[1] + ran[2]):
-                raise SystemExit(f"go_lint: {too_old[0].strip()[:300]}, {OLD_GO[too_old[1]]}")
+            if too_old := re.search(rf".*({'|'.join(map(re.escape, OLD_GO))}).*", ran[2] + "\n" + ran[1]):
+                raise SystemExit(f"go_lint: {too_old[0].strip()[:300]}, {OLD_GO[too_old[1]].format(install=install)}")
 
             located = [(pathlib.Path(path), line, text) for path, line, text in read(module, ran)]
             vet_broke = read is vet_findings and not re.search(r"^\{$", ran[1] + ran[2], re.MULTILINE)
