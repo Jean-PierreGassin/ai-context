@@ -38,37 +38,21 @@ class GoInstallTest(ToolTest):
             ),
             sorted(call for call in calls if " install " in call),
         )
-        self.assertIn(" vet -json ./.", calls)
+        self.assertNotIn(" vet -json ./.", calls)
 
-    def test_orb_setup_installs_the_newest_go_the_modules_ask_for_when_its_go_is_older(self) -> None:
-        cases = [
-            ("", ["1.26.7", "1.27", "1.9.3"], ["go1.27.0"]),
-            ("", ["1.20", "1.19.3"], ["go1.21.0"]),
-            ("go1.26.7", ["1.27"], ["go1.27.0"]),
-            ("go1.27.5", ["1.27"], []),
-        ]
+    def test_orb_setup_never_installs_go_and_skips_golangci_lint_without_it(self) -> None:
+        self.write({"go.mod": "module m\n\ngo 1.27\n", "main.go": ""}, self.home / "api")
+        fetched = []
 
-        for at, (have, versions, expected) in enumerate(cases):
-            home = self.home / str(at)
-            self.program("go", f"echo {have}") if have else (self.programs / "go").unlink(missing_ok=True)
+        with (
+            mock.patch.dict(os.environ, {"HOME": str(self.home), "PATH": str(self.programs)}),
+            mock.patch.object(installs, "repositories", lambda: [self.home / "api"]),
+            mock.patch("urllib.request.urlopen", lambda url, timeout: fetched.append(url)),
+            mock.patch.object(installs, "succeeds", lambda command, *_, **__: fetched.append(command)),
+        ):
+            installs.install_go_tools()
 
-            for name, version in zip(("api", "cli", "old"), versions, strict=False):
-                self.write({"go.mod": f"module m\n\ngo {version}\n", "main.go": ""}, home / name)
-
-            fetched = []
-
-            def refuse_download(url: str, timeout: int, into: list = fetched) -> None:
-                into.append(url)
-                raise OSError(timeout)
-
-            with (
-                mock.patch.dict(os.environ, {"HOME": str(home), "PATH": str(self.programs)}),
-                mock.patch.object(installs, "repositories", lambda root=home: sorted(root.iterdir())),
-                mock.patch("urllib.request.urlopen", refuse_download),
-            ):
-                installs.install_go_tools()
-
-            self.assertEqual(expected, [url.split("/")[-1].split(".linux")[0] for url in fetched])
+        self.assertEqual([], fetched)
 
     def test_a_missing_or_older_golangci_lint_refuses_with_how_to_install_it(self) -> None:
         self.write({"go.mod": "module m\n", ".golangci.yml": 'version: "2"\n', "a.go": "package a\n"})
