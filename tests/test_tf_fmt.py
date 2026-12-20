@@ -17,7 +17,7 @@ class TfFmtTest(ToolTest):
         )
         self.assertEqual("old\nnew\nold\n", (self.repo / "main.tf").read_text())
 
-    def test_the_orb_installs_what_ci_pins_and_the_latest_of_what_the_project_runs(self) -> None:
+    def test_the_orb_installs_only_tflint_at_the_version_ci_pins(self) -> None:
         workflows = {
             "iac": 'env:\n  TF: "1.11.4"\nwith:\n  terraform_version: ${{ env.TF }}\n  tflint_version: v0.66.0\n',
             "infra": "with:\n  tofu_version: ${{ env.TOFU }}\n",
@@ -49,9 +49,8 @@ class TfFmtTest(ToolTest):
         ):
             installs.install_terraform_tools()
 
-        self.assertRegex(fetched[0], r"releases\.hashicorp\.com/terraform/1\.11\.4/terraform_1\.11\.4_\w+\.zip$")
-        self.assertRegex(fetched[1], r"tflint/releases/download/v0\.66\.0/tflint_\w+\.zip$")
-        self.assertEqual(["https://github.com/opentofu/opentofu/releases/latest"], fetched[2:])
+        self.assertEqual(1, len(fetched))
+        self.assertRegex(fetched[0], r"tflint/releases/download/v0\.66\.0/tflint_\w+\.zip$")
 
     def test_the_orb_ignores_formatters_named_in_gitignored_modules(self) -> None:
         project = self.home / "workspace/infra"
@@ -73,7 +72,6 @@ class TfFmtTest(ToolTest):
         ):
             installs.install_terraform_tools()
 
-        self.assertEqual([], [url for url in fetched if "terraform/" in url or "hashicorp" in url])
-        self.assertIn("https://github.com/opentofu/opentofu/releases/latest", fetched)
+        self.assertEqual([], fetched)
         init = f"{project / 'm'} --init --config={project / 'm/.tflint.hcl'}"
         self.assertEqual([init], (self.folder / "tflint.txt").read_text().splitlines())

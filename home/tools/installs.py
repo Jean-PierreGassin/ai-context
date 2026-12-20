@@ -7,7 +7,6 @@ import sys
 
 from changes import try_git
 from downloads import INSTALL_SECONDS, download, latest_version
-from tf_formatter import formatter
 
 
 def succeeds(command: list[str], seconds: int, given: str = "", folder: pathlib.Path | None = None) -> bool:
@@ -50,40 +49,24 @@ def install_ruff() -> None:
 
 def install_terraform_tools() -> None:
     machine = {"x86_64": "amd64", "aarch64": "arm64"}.get(platform.machine(), platform.machine())
-    releases = {
-        "terraform": "https://releases.hashicorp.com/terraform/{0}/terraform_{0}_{1}_{2}.zip",
-        "tofu": "https://github.com/opentofu/opentofu/releases/download/v{0}/tofu_{0}_{1}_{2}.zip",
-        "tflint": "https://github.com/terraform-linters/tflint/releases/download/v{0}/tflint_{1}_{2}.zip",
-    }
-    listed = [
-        (
-            repo,
-            try_git(
-                str(repo), "ls-files", "--cached", "--others", "--exclude-standard", "*.tf", "*.tfvars"
-            ).splitlines(),
-        )
+    release = "https://github.com/terraform-linters/tflint/releases/download/v{0}/tflint_{1}_{2}.zip"
+    listed = {
+        repo: try_git(str(repo), "ls-files", "--cached", "--others", "--exclude-standard", "*.tf", "*.tfvars")
         for repo in repositories()
-    ]
-    repos = [repo for repo, names in listed if names]
-    folders = {(repo, str(pathlib.Path(name).parent)) for repo, names in listed for name in names}
+    }
+    repos = [repo for repo, names in listed.items() if names]
     ci = "\n".join(
         path.read_text(errors="replace")
         for repo in repos
         for path in repo.glob(".github/workflows/*")
         if path.is_file()
     )
-    pins = dict(re.findall(r"\b(terraform|tofu|tflint)_version:[ \t]*[\"']?v?(\d+\.\d+\.\d+)", ci))
-    named = dict(re.findall(r"\b(terraform|tofu|tflint)_version:[ \t]*\$\{\{ *env\.(\w+) *\}\}", ci))
-    pins |= {
-        tool: set_to[1]
-        for tool, name in named.items()
-        if (set_to := re.search(rf"\b{name}:[ \t]*[\"']?v?(\d+\.\d+\.\d+)", ci))
-    }
-    wanted = {"tflint", *pins, *(tool for repo, folder in folders if (tool := formatter(repo, folder)))}
+    pin = re.search(r"\btflint_version:[ \t]*[\"']?v?(\d+\.\d+\.\d+)", ci)
+    named = re.search(r"\btflint_version:[ \t]*\$\{\{ *env\.(\w+) *\}\}", ci)
+    pin = pin or named and re.search(rf"\b{named[1]}:[ \t]*[\"']?v?(\d+\.\d+\.\d+)", ci)
 
-    for tool in sorted(tool for tool in wanted if not shutil.which(tool)):
-        if version := pins.get(tool) or latest_version(tool):
-            download(releases[tool].format(version, sys.platform, machine), tool)
+    if not shutil.which("tflint") and (version := pin and pin[1] or latest_version("tflint")):
+        download(release.format(version, sys.platform, machine), "tflint")
 
     tflint = shutil.which("tflint") or str(pathlib.Path.home() / ".local/bin/tflint")
     configs = [
