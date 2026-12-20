@@ -1,4 +1,7 @@
 import json
+import shutil
+import subprocess
+import unittest
 
 from support import ToolTest
 
@@ -17,7 +20,8 @@ class EslintLintTest(ToolTest):
         self.write({"web/src/a.ts": "var a = 1\nvar b = 2\n"})
         self.fake_eslint("web")
         done = self.tool("eslint_lint", "web/src/a.ts")
-        self.assertEqual((1, ["web/src/a.ts:2: no-var Unexpected var."]), (done.returncode, done.stdout.splitlines()))
+        project, mine = "web/src/a.ts:2: no-var Unexpected var.", "web/src/a.ts:2: no-var Unexpected var. (yours)"
+        self.assertEqual((1, [project, mine]), (done.returncode, done.stdout.splitlines()))
         self.assertIn("--format json", (self.folder / "args.txt").read_text())
 
     def test_without_an_installed_eslint_or_its_config_it_skips_with_the_reason(self) -> None:
@@ -27,3 +31,30 @@ class EslintLintTest(ToolTest):
         self.assertIn("no installed eslint with a config", done.stderr)
         self.fake_eslint()
         self.assertEqual(0, self.tool("eslint_lint", "src/a.ts").returncode)
+
+    def program_output(self, *command: str) -> str:
+        return subprocess.run(command, cwd=self.repo, capture_output=True, text=True, check=True).stdout
+
+    @unittest.skipUnless(shutil.which("node"), "needs node to load the generated config")
+    def test_my_rules_run_beside_the_project_config_without_its_rule_settings(self) -> None:
+        self.commit({"src/a.ts": "var a = 1\n", "eslint.config.js": "export default []\n"})
+        self.write({"src/a.ts": "var a = 1\nvar b = 2\n"})
+        self.fake_eslint()
+        done = self.tool("eslint_lint", "src/a.ts")
+        self.assertIn("src/a.ts:2: no-var Unexpected var. (yours)", done.stdout.splitlines())
+        calls = (self.folder / "args.txt").read_text().splitlines()
+        self.assertNotIn("--config", calls[0])
+        mine = calls[1].split()[calls[1].split().index("--config") + 1]
+        project = {"plugins": {"vue": {}}, "rules": {"curly": "off"}, "files": ["**/*.vue"]}
+        self.write(
+            {"eslint.config.js": f"export default [{json.dumps(project)}]\n", "package.json": '{"type": "module"}'}
+        )
+        loaded = json.loads(
+            self.program_output(
+                "node", "--input-type=module", "-e", f"console.log(JSON.stringify((await import('{mine}')).default))"
+            )
+        )
+        self.assertEqual({"plugins": {"vue": {}}, "files": ["**/*.vue"]}, loaded[0])
+        self.assertEqual(["all"], loaded[-1]["rules"]["curly"][1:])
+        self.assertIn("vue/require-v-for-key", loaded[-1]["rules"])
+        self.assertNotIn("@typescript-eslint/no-explicit-any", loaded[-1]["rules"])
