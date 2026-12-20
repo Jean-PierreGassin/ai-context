@@ -1,7 +1,7 @@
 import re
 from collections.abc import Iterator
 
-from changes import is_test, try_git
+from changes import try_git
 from style_rules.lexer import collapsed
 from style_rules.source import BRACE_FILES, SCRIPT_FILES, Hit, SourceFile
 
@@ -32,7 +32,7 @@ def is_named(code: str, start: int) -> bool:
 
 
 def numbers_to_name(file: SourceFile, code: str) -> list[re.Match[str]]:
-    if is_test(file.path) or CONFIG_PATH.search(file.path) or not file.path.endswith((*BRACE_FILES, ".py")):
+    if CONFIG_PATH.search(file.path) or not file.path.endswith((*BRACE_FILES, ".py")):
         return []
 
     numbers = re.finditer(r"(?<![\w.$#@])\d[\d_]*(?:\.\d+)?(?:[eE][+-]?\d+)?(?![\w.])(?!\s*=>)", code)
@@ -113,6 +113,8 @@ def single_use_constants(file: SourceFile) -> Iterator[Hit]:
         if len(uses) == 1 and is_in_function(file, uses[0]) and not is_known_elsewhere(file, defined[1]):
             assigned = re.split(r";|\n(?=[^\s)\]}])", file.logic[file.logic.index(code) :], maxsplit=1)[0]
             advice = (
-                "make it a local variable there, its number needs a name" if numbers_to_name(file, assigned) else INLINE
+                "make it a local variable there, its number needs a name"
+                if numbers_to_name(file, assigned)
+                else "put its value inline, or in a local variable, where it is used"
             )
             yield number, f"constant {defined[1]} is used once ({advice})"
