@@ -35,14 +35,13 @@ def line_patterns(file: SourceFile) -> Iterator[Hit]:
     for text, message, pattern in rows_for(
         file,
         r"""
-        \.php$  code  chain with more than one link on a line  ^(?!.*(?:FLUENT)).*?(?:\??->\w+\(NESTED\)\??->|(?:\$(?!this\b)\w+|\$this\??->\w+|\))(?:\??->\w+){2,}\s*\(|\b(?:[A-Z]\w*|self|static)::(?!query\(\)|factory\()\w+\(NESTED\)\??->\w+)
+        \.php$  code  chain with more than one link on a line  ^(?!.*(?:FLUENT)).*?(?:\??->\w+\(NESTED\)\??->\w+\(|\b(?:[A-Z]\w*|self|static)::(?!query\(\)|factory\()\w+\(NESTED\)\??->\w+\()
         \.php$  code  new inside an argument list (hoist it unless it is the sole, simple argument)  ^(?!\s*(?:return\s+)?event\(\s*new\s+[\w\\]+\((?!.*\bnew\s)).*?(?:,\s*new\s|(?<![\w\\])(?!(?:and|array|case|catch|echo|else|elseif|fn|for|foreach|function|if|include|list|match|or|print|require|return|switch|throw|use|while|xor|yield)\b|\d)[\w\\]+\s*\((?:[^()]|\(NESTED\)|\((?!NESTED\))|\((?=[^()]*\bnew\s))*?\b(?!(?<=\w\()new\s+[\w\\]+(?:\(\s*(?:[\w$:>.-]|'[^']*'|"[^"]*")*\s*\))?\s*\))new\s)
         \.php$  code  event(new ...) with several arguments on one line (one argument per line)  \bevent\(\s*new\s+[\w\\]+\((?:[^()]|\(NESTED\))*,(?:[^()]|\(NESTED\))*\S(?:[^()]|\(NESTED\))*\)
         \.php$  code  forceFill (use update([...]))  ->forceFill\(
         \.php$  code  array_merge into itself (collect the pieces, merge once after the loop)  (\$[\w>-]+)\s*=\s*array_merge\(\s*\1\s*,
         \.php$  short  call broken after its first argument (one argument per line)  \(\s*[^\s(,][^(]*,$
         \.php$  short  several arguments on one line of a broken call  ^(?!.*=>)[^,()\[\]{}]*,.+,$
-        PHP$  code  ternary ?: (use match or a guard)  \?:
         PHP$  code  ternary (use ??, match or a guard)  (?:^|\s)\?\s
         PHP$  code  concatenation (interpolate)  ["']\s*\.\s*\$|\$\w+(?:\??->\w+|\[[^\]]*\])*\s*\.\s*["']
         PHP$  code  final on an Eloquent model (models stay extendable)  \bfinal\b.*MODEL

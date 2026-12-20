@@ -52,7 +52,12 @@ class LanguagesTest(StyleCase):
             return [f"{finding.line} {finding.message}" for finding in found if "returns" in finding.message]
 
         self.assertEqual([], returns_found({2}))
-        self.assertEqual(["1 function with more than 3 returns"], returns_found({2, 4}))
+        self.assertEqual(
+            ["1 function with more than 3 returns (merge the branches or split the function)"], returns_found({2, 4})
+        )
+        self.ship({"a.py": source})
+        self.write({"a.py": source.replace("return c", "return c + 1")})
+        self.assertEqual([], returns_found({4}))
 
     def test_lines_over_120_in_every_language(self) -> None:
         long_sum = " + ".join(["total"] * 22)
@@ -64,3 +69,5 @@ class LanguagesTest(StyleCase):
             ("A.vue", f'<template>\n  <div class="{"px-4 " * 25}" />\n</template>\n', "2 line over 120"),
             ("a.yml", f"a: {'b' * 130}\n", None),
         )
+        self.ship({".prettierrc": "{}\n"})
+        self.check(("a.ts", f"const a = {long_sum};\n", None))

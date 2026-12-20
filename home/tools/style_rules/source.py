@@ -18,9 +18,9 @@ CODE_FILES = tuple(
 
 
 class SourceFile:
-    def __init__(self, repo: str, base: str, path: str, added: dict[int, str]) -> None:
+    def __init__(self, repo: str, base: str, path: str, added: dict[int, str], source: str | None = None) -> None:
         self.repo, self.base, self.path = repo, base, path
-        self.source = (pathlib.Path(repo) / path).read_text(errors="replace")
+        self.source = (pathlib.Path(repo) / path).read_text(errors="replace") if source is None else source
         self.lines = self.source.split("\n")
         self.added = {number: added[number] for number in sorted(added) if number <= len(self.lines)}
 

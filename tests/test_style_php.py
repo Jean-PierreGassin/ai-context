@@ -39,8 +39,7 @@ class PhpRulesTest(test_style.StyleCase):
         cases = [
             ("$post = $a->b()->c();\n", "5 chain"),
             ("$post = $this->a->b($c);\n", None),
-            ("$post = $this->a->b->c($d);\n", "5 chain"),
-            ("$post = $a->b->c($d);\n", "5 chain"),
+            ("$post = $this->a->b->c($d);\n$e = $row->alerts->has($f);\n", None),
             ("$post = Event::find($a)?->b();\n", "5 chain"),
             ("$a = User::factory()->create();\n$b = Task::query()->find($a);\n", None),
             ("$post = $a\n    ->b()\n    ->c();\n", None),
@@ -63,7 +62,7 @@ class PhpRulesTest(test_style.StyleCase):
             ("$a->forceFill(['b' => 1]);\n", "5 forceFill"),
             ("$a = array_merge($a, $b);\n", "5 array_merge"),
             ("$a = $b ? 'c' : 'd';\n", "5 ternary"),
-            ("$a = $b ?: 'c';\n", "5 ternary ?: (use match or a guard)"),
+            ("$a = $b ?: 'c';\n$d = $this->lookup->titles($e)->all();\n", None),
             ("$a = $b ?? 'c ? d : e';\n$this->f ??= [];\n\nfunction g(?H $h): ?H {}\n", None),
             ("$a = 'b ' . $c;\n", "5 concatenation"),
             ("$a = \"b {$c}\";\n$d = 'a.b' . 'c';\n", None),
