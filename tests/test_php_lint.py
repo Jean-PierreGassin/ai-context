@@ -1,4 +1,5 @@
 import json
+import shutil
 
 import php_lint
 from support import ToolTest
@@ -100,6 +101,12 @@ class PhpLintTest(ToolTest):
         )
         self.assertEqual(7, len(lines))
         self.assertEqual(["composer", "composer"], (self.folder / "installed.txt").read_text().split())
+        (self.programs / "composer").unlink()
+        (self.folder / "bare").mkdir()
+        (self.folder / "bare/git").symlink_to(shutil.which("git"))
+        self.environment["PATH"] = f"{self.programs}:{self.folder / 'bare'}"
+        self.tool("orb")
+        self.assertEqual("sudo", (self.folder / "installed.txt").read_text().split()[-1])
 
     def test_orb_setup_signs_in_to_jira_and_puts_amp_first_in_devbox(self) -> None:
         signed_in = self.folder / "signed-in"

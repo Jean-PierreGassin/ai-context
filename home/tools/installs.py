@@ -41,7 +41,7 @@ def languages() -> set[str]:
 def install_php_tools() -> None:
     apt = ["sudo", "-n", "apt-get", "install", "-y", "-qq", "php-cli", "php-mbstring", "php-xml", "php-curl", "php-zip"]
     apt += ["unzip", "composer"]
-    has_php = shutil.which("php") or succeeds(apt, INSTALL_SECONDS)
+    has_php = shutil.which("php") and shutil.which("composer") or succeeds(apt, INSTALL_SECONDS)
     has_php = (
         has_php
         or succeeds(["sudo", "-n", "apt-get", "update", "-qq"], INSTALL_SECONDS)
