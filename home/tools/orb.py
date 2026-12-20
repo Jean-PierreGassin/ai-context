@@ -4,7 +4,9 @@ import pathlib
 import shutil
 import subprocess
 
-from changes import SETTINGS, checkouts
+import installs
+from changes import SETTINGS
+from installs import succeeds
 
 
 def add_commit_checks() -> None:
@@ -21,16 +23,6 @@ def add_commit_checks() -> None:
     added = "".join(f"{line}\n" for line in wanted if line not in text.splitlines())
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text + ("\n" if text and not text.endswith("\n") else "") + added)
-
-
-def succeeds(command: list[str], seconds: int, given: str = "", folder: str | None = None) -> bool:
-    try:
-        done = subprocess.run(
-            command, input=given, cwd=folder, capture_output=True, text=True, timeout=seconds, check=False
-        )
-        return done.returncode == 0
-    except (OSError, subprocess.TimeoutExpired):
-        return False
 
 
 def sign_in_to_jira() -> None:
@@ -74,52 +66,6 @@ def put_amp_first_in_devbox() -> None:
                 file.writelines(f"/{relative}/{entry.name}\n" for entry in missing)
 
 
-def install_php_tools() -> None:
-    install_seconds = 300
-    apt = ["sudo", "-n", "apt-get", "install", "-y", "-qq", "php-cli", "php-mbstring", "php-xml", "php-curl", "php-zip"]
-    apt += ["unzip", "composer"]
-    has_php = shutil.which("php") or succeeds(apt, install_seconds)
-    has_php = (
-        has_php
-        or succeeds(["sudo", "-n", "apt-get", "update", "-qq"], install_seconds)
-        and succeeds(apt, install_seconds)
-    )
-    has_tools = (pathlib.Path.home() / ".config/composer/vendor/bin/rector").is_file()
-    composer = [
-        "composer",
-        "global",
-        "require",
-        "-q",
-        "--no-interaction",
-        "laravel/pint",
-        "rector/rector",
-        "phpstan/phpstan",
-    ]
-
-    if has_php and shutil.which("composer") and not has_tools:
-        succeeds(composer, install_seconds)
-
-
-def install_lint_tools() -> None:
-    install_seconds = 300
-
-    if shutil.which("uv") and not shutil.which("ruff"):
-        succeeds(["uv", "tool", "install", "-q", "ruff"], install_seconds)
-
-    if shutil.which("rustup") and not succeeds(["cargo", "clippy", "--version"], install_seconds):
-        succeeds(["rustup", "component", "add", "clippy"], install_seconds)
-
-    pins = ("rust-toolchain.toml", "rust-toolchain")
-    pinned = [
-        folder
-        for folder in checkouts()
-        if shutil.which("rustup") and any(pathlib.Path(folder, pin).is_file() for pin in pins)
-    ]
-
-    for folder in pinned:
-        succeeds(["rustup", "toolchain", "install"], install_seconds, folder=folder)
-
-
 if __name__ == "__main__":
     for step in (sign_in_to_jira, put_amp_first_in_devbox):
         try:
@@ -128,5 +74,4 @@ if __name__ == "__main__":
             pass
 
     add_commit_checks()
-    install_php_tools()
-    install_lint_tools()
+    installs.install_for(installs.languages())

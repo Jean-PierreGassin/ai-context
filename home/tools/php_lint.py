@@ -5,11 +5,11 @@ import os
 import pathlib
 import shutil
 import signal
-import subprocess
 import sys
 
 from changes import root_of
 from php_findings import report
+from phpstan_paths import phpstan_files
 
 PHPSTAN_CONFIGS = ("phpstan-baselined.neon", "phpstan.neon", "phpstan.neon.dist", "phpstan.dist.neon")
 
@@ -60,25 +60,6 @@ def pint(root: pathlib.Path, folder: pathlib.Path) -> list[str]:
     return ["--config", str(folder / "pint.json")]
 
 
-def inside(path: pathlib.Path, patterns: list[str]) -> bool:
-    return any(path.is_relative_to(pattern) or fnmatch.fnmatch(str(path), pattern) for pattern in patterns)
-
-
-def phpstan_files(root: pathlib.Path, folder: pathlib.Path, files: list[str]) -> list[str]:
-    command = [program(root, "phpstan"), "dump-parameters", "--json", *phpstan(root, folder)[1:3]]
-    dumped = subprocess.run(command, cwd=root, capture_output=True, text=True, check=False).stdout
-
-    try:
-        parameters = json.loads(dumped)
-    except json.JSONDecodeError:
-        return files
-
-    excluded = [path for paths in (parameters.get("excludePaths") or {}).values() for path in paths]
-    within = [path for path in files if inside(root / path, parameters.get("paths") or ["/"])]
-
-    return [path for path in within if not inside(root / path, excluded)]
-
-
 def rector(root: pathlib.Path, folder: pathlib.Path, files: list[str]) -> list[str]:
     calls = "".join(f"    (require {php_text(layer)})($config);\n" for layer in layers(root, "rector.php"))
     given = ", ".join(php_text(root / path) for path in files)
@@ -113,9 +94,13 @@ def reason_to_skip(root: pathlib.Path, tool: str) -> str:
         return "the project has no config for it and you have no rules for it"
 
     if tool != "pint" and not (root / "vendor/autoload.php").is_file():
-        return "it needs the project's vendor/"
+        raise SystemExit(f"php_lint: {tool} needs the project's vendor/, so run composer install first")
 
-    return "" if shutil.which("php") and program(root, tool) else "it is not installed here yet"
+    if not (shutil.which("php") and program(root, tool)):
+        package = {"pint": "laravel/pint"}.get(tool, f"{tool}/{tool}")
+        raise SystemExit(f"php_lint: {tool} is missing, so install PHP and composer global require {package}")
+
+    return ""
 
 
 def main(arguments: list[str]) -> int:
@@ -139,7 +124,9 @@ def main(arguments: list[str]) -> int:
     kept = {
         "pint": lambda: [path for path in files if not is_excluded(path, pint_config(root))],
         "rector": lambda: files,
-        "phpstan": lambda: phpstan_files(root, folder, files),
+        "phpstan": lambda: phpstan_files(
+            root, [program(root, tool), "dump-parameters", "--json", *phpstan(root, folder)[1:3]], files
+        ),
     }[tool]()
     options = rector(root, folder, kept) if tool == "rector" else tools[tool](root, folder)
 

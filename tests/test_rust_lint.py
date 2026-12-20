@@ -99,6 +99,8 @@ class RustLintTest(ToolTest):
 
         self.program("cargo", "exit 1")
         self.program("rustup", f'echo "$@" >> {self.folder}/rustup.txt')
+        self.write({"src/main.rs": ""}, self.home / "workspace/game")
+        self.git("init", "-q", str(self.home / "workspace/game"))
         self.tool("orb")
         self.assertEqual(["component add clippy"], (self.folder / "rustup.txt").read_text().splitlines())
         self.program("cargo", "true")
@@ -118,7 +120,7 @@ class RustLintTest(ToolTest):
 
         self.program("rustup", f'echo "$(pwd) $*" >> {self.folder}/rustup.txt')
         pinned, plain = self.home / "workspace/game", self.home / "workspace/site"
-        self.write({"rust-toolchain.toml": '[toolchain]\nchannel = "1.100.0"\n'}, pinned)
+        self.write({"rust-toolchain.toml": '[toolchain]\nchannel = "1.100.0"\n', "src/main.rs": ""}, pinned)
         self.write({"README.md": ""}, plain)
 
         for project in (pinned, plain):

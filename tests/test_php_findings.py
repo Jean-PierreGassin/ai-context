@@ -124,3 +124,21 @@ class PhpFindingsTest(ToolTest):
         (self.repo / "vendor/bin/phpstan").chmod(0o755)
         done = self.tool("php_lint", "phpstan", "b.php")
         self.assertEqual((1, ["b.php:3: new"]), (done.returncode, done.stdout.splitlines()), done.stderr)
+
+    def test_larastan_that_cannot_boot_refuses_with_its_error_alone(self) -> None:
+        self.commit({"phpstan.neon": "", "vendor/autoload.php": "<?php\n"})
+        self.write({"a.php": "<?php\nnew();\n"})
+        boot = "echo 'PHP Warning:  otel'; echo ' Laravel framework bootstrap failed'; echo 'Error: Class Memcached not found'"
+        self.write({"vendor/bin/phpstan": f"#!/bin/sh\n{boot}; echo 'Stack trace:'; echo '#0 vendor/a.php'; exit 1\n"})
+        (self.repo / "vendor/bin/phpstan").chmod(0o755)
+        done = self.tool("php_lint", "phpstan", "a.php")
+        self.assertEqual(1, done.returncode)
+        self.assertEqual(
+            "Larastan could not start the Laravel app: Class Memcached not found. Check the .env and PHP extensions.",
+            done.stderr.strip(),
+        )
+
+        crash = "echo 'PHP Warning:  otel'; echo 'Error: Class Memcached not found'"
+        self.write({"vendor/bin/phpstan": f"#!/bin/sh\n{crash}; echo 'Stack trace:'; echo '#0 vendor/a.php'; exit 1\n"})
+        done = self.tool("php_lint", "phpstan", "a.php")
+        self.assertEqual((1, "Error: Class Memcached not found"), (done.returncode, done.stderr.strip()))
