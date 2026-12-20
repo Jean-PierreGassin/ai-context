@@ -57,6 +57,8 @@ class TfFmtTest(ToolTest):
         project = self.home / "workspace/infra"
         self.write({".gitignore": ".terraform/\n", "main.tf": "", "Makefile": "f:\n\ttofu fmt\n"}, project)
         self.write({".terraform/m/main.tf": "", ".terraform/m/Makefile": "f:\n\tterraform fmt\n"}, project)
+        self.write({"m/.tflint.hcl": 'plugin "aws" {\n  source = "github.com/x/aws"\n}\n'}, project)
+        self.program("tflint", f'echo "$(pwd) $*" >> {self.folder}/tflint.txt')
         self.git("init", "-q", str(project))
         (self.programs / "git").symlink_to(shutil.which("git"))
         fetched = []
@@ -73,3 +75,5 @@ class TfFmtTest(ToolTest):
 
         self.assertEqual([], [url for url in fetched if "terraform/" in url or "hashicorp" in url])
         self.assertIn("https://github.com/opentofu/opentofu/releases/latest", fetched)
+        init = f"{project / 'm'} --init --config={project / 'm/.tflint.hcl'}"
+        self.assertEqual([init], (self.folder / "tflint.txt").read_text().splitlines())

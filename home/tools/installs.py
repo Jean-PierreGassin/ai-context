@@ -1,23 +1,20 @@
-import http.client
-import io
 import pathlib
 import platform
 import re
 import shutil
 import subprocess
 import sys
-import urllib.request
-import zipfile
 
 from changes import try_git
+from downloads import INSTALL_SECONDS, download, latest_version
 from tf_formatter import formatter
 
-INSTALL_SECONDS = 300
 
-
-def succeeds(command: list[str], seconds: int, given: str = "") -> bool:
+def succeeds(command: list[str], seconds: int, given: str = "", folder: pathlib.Path | None = None) -> bool:
     try:
-        done = subprocess.run(command, input=given, capture_output=True, text=True, timeout=seconds, check=False)
+        done = subprocess.run(
+            command, input=given, cwd=folder, capture_output=True, text=True, timeout=seconds, check=False
+        )
         return done.returncode == 0
     except (OSError, subprocess.TimeoutExpired):
         return False
@@ -67,40 +64,6 @@ def install_ruff() -> None:
         succeeds(["uv", "tool", "install", "-q", "ruff"], INSTALL_SECONDS)
 
 
-def download(url: str, name: str) -> None:
-    target = pathlib.Path.home() / ".local/bin" / name
-
-    try:
-        with urllib.request.urlopen(url, timeout=INSTALL_SECONDS) as response:
-            binary = zipfile.ZipFile(io.BytesIO(response.read())).read(name)
-    except (OSError, http.client.HTTPException, zipfile.BadZipFile, KeyError):
-        return
-
-    target.parent.mkdir(parents=True, exist_ok=True)
-    partial = target.with_name(f".{name}.partial")
-    partial.write_bytes(binary)
-    partial.chmod(0o755)
-    partial.replace(target)
-
-
-def latest_version(tool: str) -> str | None:
-    pages = {
-        "terraform": "https://checkpoint-api.hashicorp.com/v1/check/terraform",
-        "tofu": "https://github.com/opentofu/opentofu/releases/latest",
-        "tflint": "https://github.com/terraform-linters/tflint/releases/latest",
-    }
-
-    try:
-        with urllib.request.urlopen(pages[tool], timeout=INSTALL_SECONDS) as response:
-            page = response.url + response.read().decode(errors="replace")
-    except (OSError, http.client.HTTPException):
-        return None
-
-    found = re.search(r"current_version\W+(\d+\.\d+\.\d+)|/tag/v(\d+\.\d+\.\d+)", page)
-
-    return found and (found[1] or found[2])
-
-
 def install_terraform_tools() -> None:
     machine = {"x86_64": "amd64", "aarch64": "arm64"}.get(platform.machine(), platform.machine())
     releases = {
@@ -131,6 +94,18 @@ def install_terraform_tools() -> None:
     for tool in sorted(tool for tool in wanted if not shutil.which(tool)):
         if version := pins.get(tool) or latest_version(tool):
             download(releases[tool].format(version, sys.platform, machine), tool)
+
+    tflint = shutil.which("tflint") or str(pathlib.Path.home() / ".local/bin/tflint")
+    configs = [
+        repo / name
+        for repo in repos
+        for name in try_git(
+            str(repo), "ls-files", "--cached", "--others", "--exclude-standard", "*.tflint.hcl"
+        ).splitlines()
+    ]
+
+    for config in [config for config in configs if re.search(r"^\s*source\s*=", config.read_text(), re.MULTILINE)]:
+        succeeds([tflint, "--init", f"--config={config}"], INSTALL_SECONDS, folder=config.parent)
 
 
 def install_for(found: set[str]) -> None:

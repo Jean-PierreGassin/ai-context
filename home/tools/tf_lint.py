@@ -81,7 +81,7 @@ def tflint(root: pathlib.Path, files: list[str]) -> int:
             raise SystemExit(f"tf_lint: tflint failed in {folder}: {ours[0]['message'].strip()[:300]}")
 
         if not done:
-            raise SystemExit(f"tf_lint: tflint ran out of time in {folder}, so commit again")
+            raise SystemExit(f"tf_lint: tflint ran out of time in {folder}, so commit fewer folders at once")
 
         if errors:
             print(f"tf_lint: tflint skipped for {folder}: a file outside the commit is broken", file=sys.stderr)
