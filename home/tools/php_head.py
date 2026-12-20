@@ -1,3 +1,4 @@
+import hashlib
 import os
 import pathlib
 import re
@@ -26,8 +27,12 @@ def new_since_head(root: pathlib.Path, command: list[str], files: list[str], fou
     if not (found and before):
         return found
 
-    with tempfile.TemporaryDirectory() as folder:
-        head = pathlib.Path(folder)
+    head = pathlib.Path(tempfile.gettempdir()).resolve() / f"php-head-{hashlib.sha256(bytes(root)).hexdigest()[:12]}"
+    folder = str(head)
+    shutil.rmtree(head, ignore_errors=True)
+    head.mkdir()
+
+    try:
         index = {**os.environ, "GIT_INDEX_FILE": str(head / ".index")}
         subprocess.run(["git", "read-tree", "HEAD"], cwd=root, env=index, check=True)
         subprocess.run(["git", "checkout-index", "-a", f"--prefix={folder}/"], cwd=root, env=index, check=True)
@@ -57,5 +62,7 @@ def new_since_head(root: pathlib.Path, command: list[str], files: list[str], fou
         except SystemExit:
             print("php_lint: phpstan could not run on HEAD, so errors on old lines may be old ones", file=sys.stderr)
             return found
+    finally:
+        shutil.rmtree(head, ignore_errors=True)
 
     return [each for each in found if (moves.get(each[0], each[0]), each[2]) not in known]
