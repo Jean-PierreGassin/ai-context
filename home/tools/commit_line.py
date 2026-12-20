@@ -11,7 +11,7 @@ def run(command: str, root: str, files: list[str], deadline: float = 0) -> str:
     half = len(files) // 2
     filled = command.replace("$FILES", shlex.join(files))
 
-    if len(filled) > argument_bytes and half:
+    if len(filled.encode()) > argument_bytes and half:
         return "\n".join(filter(None, (run(command, root, part, deadline) for part in (files[:half], files[half:]))))
 
     seconds = deadline - time.monotonic() if deadline else 0
