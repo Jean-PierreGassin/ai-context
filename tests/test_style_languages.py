@@ -78,3 +78,21 @@ class LanguagesTest(StyleCase):
             ("tests/a.test.ts", f"describe('a', () => {{\n{body}}})\n", None),
             ("tests/a.test.ts", f"function helper() {{\n{body}}}\n", "1 function over 50 lines"),
         )
+
+    def test_nuxt_utils_folders_are_allowed_only_in_a_nuxt_app(self) -> None:
+        new_folder, source = "1 new file in a new utils", "export const a = 1;\n"
+        self.check(("app/utils/a.ts", source, new_folder))
+        config = "export default {};\n"
+        self.ship({"web/nuxt.config.ts": config, "webapp/nuxt.config.ts": config, "app/nuxt.config.ts": config})
+        self.check(
+            ("web/app/utils/a.ts", source, None),
+            ("web/utils/a.ts", source, None),
+            ("webapp/utils/a.ts", source, None),
+            ("web/server/utils/a.ts", source, None),
+            ("web/app/helpers/a.ts", source, new_folder),
+            ("web/app/refunds/utils/a.ts", source, new_folder),
+            ("app/utils/a.ts", source, None),
+            ("app/server/utils/a.ts", source, None),
+            ("server/utils/a.ts", source, new_folder),
+            ("lib/utils/a.ts", source, new_folder),
+        )

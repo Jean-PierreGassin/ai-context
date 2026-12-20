@@ -41,6 +41,9 @@ def unmirrored_tests(file: SourceFile) -> Iterator[Hit]:
 def generic_folders(file: SourceFile) -> Iterator[Hit]:
     folder = re.match(r"(.*?(?:^|/)(?i:utils|services|common|helpers))/[^/]+$", file.path)
     is_used = folder and try_git(file.repo, "ls-tree", "--name-only", file.base, "--", f"{folder[1]}/")
+    nuxt = re.match(r"(|.*?/)((?:app/|server/)?)utils/[^/]+$", file.path)
+    apps = {nuxt[1], nuxt[1] + nuxt[2]} if nuxt else set()
+    is_auto_imported = any(next((pathlib.Path(file.repo) / app).glob("nuxt.config.*"), None) for app in apps)
 
-    if folder and not is_test(file.path) and not is_used and file.is_new:
+    if folder and not is_test(file.path) and not is_used and not is_auto_imported and file.is_new:
         yield 1, "new file in a new utils/services/common/helpers folder (put it with its feature)"
