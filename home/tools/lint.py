@@ -66,9 +66,16 @@ def sorts_by_moving_added_lines(root: pathlib.Path, each: dict, changed: dict) -
     last = end["row"] - (end.get("column") == 1 and end["row"] > first)
     lines = pathlib.Path(each["filename"]).read_text(errors="replace").splitlines()[first - 1 : last]
     added = changed.get(str(pathlib.Path(each["filename"]).relative_to(root)), {})
-    sorted_lines = iter(edit["content"].splitlines())
+    old = [line for number, line in enumerate(lines, first) if number not in added]
+    unmatched = []
 
-    return all(line in sorted_lines for number, line in enumerate(lines, first) if number not in added)
+    for line in edit["content"].splitlines():
+        if old[:1] == [line]:
+            old.pop(0)
+        else:
+            unmatched.append(line)
+
+    return not old and set(unmatched) <= set(added.values())
 
 
 def main(arguments: list[str]) -> int:

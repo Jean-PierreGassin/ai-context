@@ -90,6 +90,9 @@ class LintTest(ToolTest):
         self.fake_ruff([("a.py", 1, 1, "B006")])
         self.assertEqual(0, self.tool("lint", "ruff", "a.py").returncode)
 
+        self.fake_ruff([("a.py", 1, 2, "I001")], "x = 1\n\ny = 3\n")
+        self.assertEqual(0, self.tool("lint", "ruff", "a.py").returncode)
+
         self.commit({"b.py": "import sys\nimport os\n"})
         self.write({"b.py": "import sys\nimport os\nimport abc\n"})
         self.fake_ruff([("b.py", 1, 3, "I001")], "import abc\nimport os\nimport sys\n")
