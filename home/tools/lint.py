@@ -59,7 +59,7 @@ def ruff(project: dict) -> list[str]:
 
 def sorts_by_moving_added_lines(root: pathlib.Path, each: dict, changed: dict) -> bool:
     edit = next(
-        iter((each.get("fix") or {}).get("edits") or []),
+        iter((each.get("fix") or {}).get("edits", [])),
         {"content": "", "location": each["location"], "end_location": each["end_location"]},
     )
     first, end = edit["location"]["row"], edit["end_location"]
