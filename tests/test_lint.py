@@ -4,13 +4,17 @@ from support import ToolTest
 
 
 class LintTest(ToolTest):
-    def fake_ruff(self, findings: list[tuple[str, int, int, str]]) -> None:
+    def fake_ruff(self, findings: list[tuple[str, int, int, str]], sorted_imports: str = "") -> None:
         output = [
             {"filename": str(self.repo / path), "location": {"row": row}, "end_location": {"row": end}, "code": code}
-            | {"message": "Do not use"}
+            | {"message": "Do not use", "fix": {"edits": [{"content": sorted_imports, "location": {"row": row}}]}}
             for path, row, end, code in findings
         ]
-        self.program("ruff", f"echo \"$@\" > {self.folder}/ruff-args.txt\necho '{json.dumps(output)}'\nexit 1")
+
+        for each in output:
+            each["fix"]["edits"][0]["end_location"] = {"row": each["end_location"]["row"] + 1, "column": 1}
+
+        self.program("ruff", f"echo \"$@\" > {self.folder}/ruff-args.txt\nprintf '%s' '{json.dumps(output)}'\nexit 1")
 
     def ruff_arguments(self) -> str:
         return (self.folder / "ruff-args.txt").read_text()
@@ -73,7 +77,8 @@ class LintTest(ToolTest):
                 ("a.py", 1, 2, "I001"),
                 ("a.py", 1, 2, "RET503"),
                 ("new.py", 1, 1, "B006"),
-            ]
+            ],
+            "x = 1\ny = 3\n",
         )
         done = self.tool("lint", "ruff", "a.py", "new.py")
         self.assertEqual(1, done.returncode)
@@ -84,6 +89,11 @@ class LintTest(ToolTest):
 
         self.fake_ruff([("a.py", 1, 1, "B006")])
         self.assertEqual(0, self.tool("lint", "ruff", "a.py").returncode)
+
+        self.commit({"b.py": "import sys\nimport os\n"})
+        self.write({"b.py": "import sys\nimport os\nimport abc\n"})
+        self.fake_ruff([("b.py", 1, 3, "I001")], "import abc\nimport os\nimport sys\n")
+        self.assertEqual(0, self.tool("lint", "ruff", "b.py").returncode)
 
     def test_without_ruff_it_is_skipped(self) -> None:
         done = self.tool("lint", "ruff", "a.py")
