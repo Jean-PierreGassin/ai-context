@@ -14,7 +14,7 @@ from report import report
 
 OLD_GO = {
     "go.mod requires go >=": "so install the Go it asks for from go.dev/dl",
-    "export data version": "so rebuild golangci-lint with this Go: {install}",
+    "export data version": "so rebuild golangci-lint with this Go ({install}), or if its pin predates this Go, raise the pin",
     "used to build golangci-lint is lower": "so rebuild golangci-lint with the Go go.mod asks for: {install}",
 }
 GOFMT_LISTED = re.compile(r"(?m)^formatters:(\n( .*)?)*?\n +enable:(.*\bgofmt\b|(\n +-.*)*?\n +- *gofmt\b)")
