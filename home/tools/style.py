@@ -57,6 +57,7 @@ def file_findings(file: SourceFile) -> set[Finding]:
         layout.packed_json,
         placement.database_unit_tests,
         placement.unmirrored_tests,
+        placement.generic_folders,
         sql.trim_mismatches,
     )
     hits = {} if file.is_generated else {hit for rule in rules for hit in rule(file)}
