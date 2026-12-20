@@ -106,7 +106,7 @@ def main(arguments: list[str]) -> int:
     program = next((str(path) for path in [root / ".venv/bin/ruff"] if path.is_file()), shutil.which("ruff"))
 
     if not program:
-        raise SystemExit("lint: ruff is not installed here, so run python3 ~/.agents/tools/installs.py")
+        raise SystemExit("lint: ruff is not installed here, so run uv tool install ruff")
 
     groups: dict[pathlib.Path | None, list[str]] = {}
 
@@ -120,7 +120,7 @@ def main(arguments: list[str]) -> int:
         done = subprocess.run(command, cwd=root, capture_output=True, text=True, check=False)
 
         if "Required version" in done.stderr:
-            raise SystemExit(f"lint: {done.stderr.split("Cause: ")[-1].strip()}; install the ruff the project pins")
+            raise SystemExit(f"lint: {done.stderr.split('Cause: ')[-1].strip()}; install the ruff the project pins")
 
         if done.returncode > 1:
             print(done.stderr.strip(), file=sys.stderr)

@@ -58,7 +58,7 @@ class PhpLintTest(ToolTest):
         self.write({"vendor/autoload.php": "<?php\n"})
         refused = self.tool("php_lint", "rector", "a.php")
         self.assertEqual(1, refused.returncode)
-        self.assertIn("rector is not installed here, so run python3 ~/.agents/tools/installs.py", refused.stderr)
+        self.assertIn("rector is missing, so install PHP and composer global require rector/rector", refused.stderr)
         self.fake("rector")
         self.lint("phpstan", "a.php")
         self.lint("rector", "a.php")
