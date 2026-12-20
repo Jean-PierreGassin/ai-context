@@ -12,6 +12,8 @@ def add_commit_checks() -> None:
     wanted = [
         *(f"lint * *.php {lint} {tool} $FILES" for tool in ("pint", "rector", "phpstan")),
         "lint * *.py python3 ~/.agents/tools/lint.py ruff $FILES",
+        "lint * *.sh,*.bash,*.bats python3 ~/.agents/tools/shell_lint.py shfmt $FILES",
+        "lint * *.sh,*.bash,*.bats python3 ~/.agents/tools/shell_lint.py shellcheck $FILES",
     ]
     retired = [f"format * *.php {lint} pint $FILES"]
     path = SETTINGS / "commit"
@@ -102,6 +104,12 @@ def install_lint_tools() -> None:
 
     if shutil.which("uv") and not shutil.which("ruff"):
         succeeds(["uv", "tool", "install", "-q", "ruff"], install_seconds)
+
+    missing = [tool for tool in ("shellcheck", "shfmt") if not shutil.which(tool)]
+    apt = ["sudo", "-n", "apt-get", "install", "-y", "-qq", *missing]
+
+    if missing and not succeeds(apt, install_seconds):
+        succeeds(["sudo", "-n", "apt-get", "update", "-qq"], install_seconds) and succeeds(apt, install_seconds)
 
 
 if __name__ == "__main__":
