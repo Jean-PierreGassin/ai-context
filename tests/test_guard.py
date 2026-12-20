@@ -144,3 +144,13 @@ glab api projects/1/merge_requests -f source_branch=feature"""
         self.expect("pass", "glab mr create --draft")
         opens = "gh pr create --draft"
         self.expect("deny", f"git commit --allow-empty -m x && {opens}", f"git switch main && {opens}")
+
+    def test_a_script_that_skips_hooks_is_refused(self) -> None:
+        self.write({"replay.sh": "#!/bin/sh\ngit cherry-pick x\ngit commit --no-verify -m x\n"})
+        self.write({"tidy.sh": "#!/bin/sh\ngit commit -m x\n", "go.py": 'run(["git", "commit", "--no-verify"])\n'})
+        (self.repo / "replay.sh").chmod(0o755)
+
+        for command in ("bash replay.sh", "./replay.sh", "python3 go.py"):
+            self.assertEqual("deny", self.decide(command)[0], command)
+
+        self.assertNotEqual("deny", self.decide("sh tidy.sh")[0])
