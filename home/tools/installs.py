@@ -33,29 +33,13 @@ def languages() -> set[str]:
 
 
 def install_php_tools() -> None:
-    apt = ["sudo", "-n", "apt-get", "install", "-y", "-qq", "php-cli", "php-mbstring", "php-xml", "php-curl", "php-zip"]
-    apt += ["unzip", "composer"]
-    has_php = shutil.which("php") and shutil.which("composer") or succeeds(apt, INSTALL_SECONDS)
-    has_php = (
-        has_php
-        or succeeds(["sudo", "-n", "apt-get", "update", "-qq"], INSTALL_SECONDS)
-        and succeeds(apt, INSTALL_SECONDS)
-    )
     has_tools = all(
         (pathlib.Path.home() / ".config/composer/vendor/bin" / name).is_file() for name in ("pint", "rector", "phpstan")
     )
-    composer = [
-        "composer",
-        "global",
-        "require",
-        "-q",
-        "--no-interaction",
-        "laravel/pint",
-        "rector/rector",
-        "phpstan/phpstan",
-    ]
+    composer = ["composer", "global", "require", "-q", "--no-interaction", "laravel/pint", "rector/rector"]
+    composer += ["phpstan/phpstan"]
 
-    if has_php and shutil.which("composer") and not has_tools:
+    if shutil.which("php") and shutil.which("composer") and not has_tools:
         succeeds(composer, INSTALL_SECONDS)
 
 
