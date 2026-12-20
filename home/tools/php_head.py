@@ -1,3 +1,4 @@
+import os
 import pathlib
 import re
 import shutil
@@ -27,8 +28,9 @@ def new_since_head(root: pathlib.Path, command: list[str], files: list[str], fou
 
     with tempfile.TemporaryDirectory() as folder:
         head = pathlib.Path(folder)
-        archive = subprocess.run(["git", "archive", "HEAD"], cwd=root, capture_output=True, check=True)
-        subprocess.run(["tar", "-x", "-C", folder], input=archive.stdout, check=True)
+        index = {**os.environ, "GIT_INDEX_FILE": str(head / ".index")}
+        subprocess.run(["git", "read-tree", "HEAD"], cwd=root, env=index, check=True)
+        subprocess.run(["git", "checkout-index", "-a", f"--prefix={folder}/"], cwd=root, env=index, check=True)
 
         configs = subprocess.run(
             ["git", "ls-files", "--others", "--", "*.neon", "*.neon.dist", "*.dist.neon", ":!vendor"],
