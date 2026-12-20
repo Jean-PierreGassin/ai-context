@@ -84,8 +84,12 @@ class LintTest(ToolTest):
         done = self.tool("lint", "ruff", "a.py", "new.py")
         self.assertEqual(1, done.returncode)
         self.assertEqual(
-            ["a.py:2: B006 Do not use", "a.py:1: I001 Do not use", "a.py:1: invalid-syntax Do not use"]
-            + ["new.py:1: B006 Do not use"],
+            [
+                "a.py:2: B006 Do not use",
+                "a.py:1: I001 Do not use",
+                "a.py:1: invalid-syntax Do not use",
+                "new.py:1: B006 Do not use",
+            ],
             done.stdout.splitlines(),
         )
 
