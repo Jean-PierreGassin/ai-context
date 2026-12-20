@@ -18,7 +18,10 @@ GOLANGCI += ["--max-issues-per-linter=0", "--max-same-issues=0", "--output.text.
 
 
 def ask(command: list[str], folder: pathlib.Path, deadline: float) -> tuple[int, str, str] | None:
-    if (seconds := deadline - time.monotonic()) <= 0 or not shutil.which(command[0]):
+    if not shutil.which(command[0]):
+        raise SystemExit(f"go_lint: {pathlib.Path(command[0]).name} is missing, see go.dev/dl or golangci-lint.run")
+
+    if (seconds := deadline - time.monotonic()) <= 0:
         return None
 
     pipe = subprocess.PIPE
@@ -69,7 +72,7 @@ def lint(root: pathlib.Path, files: list[str]) -> int:
 
         for at, (prefix, targets, read) in enumerate(runs):
             if not (ran := ask([*prefix, *targets], module, deadline)):
-                skipped.add(f"go_lint: {pathlib.Path(prefix[0]).name} skipped, not installed or out of time")
+                skipped.add(f"go_lint: {pathlib.Path(prefix[0]).name} skipped, out of time")
                 continue
 
             located = [(pathlib.Path(path), line, text) for path, line, text in read(module, ran)]
@@ -107,8 +110,7 @@ def gofmt(root: pathlib.Path, files: list[str]) -> int:
             continue
 
         if not shutil.which("gofmt"):
-            print("go_lint: gofmt skipped, not installed", file=sys.stderr)
-            return 0
+            raise SystemExit("go_lint: gofmt is missing, see go.dev/dl")
 
         simplify = re.search(r"\bgofmt\b[^\n]*[ \t]-s\b", text) or listed and "simplify: false" not in config
 

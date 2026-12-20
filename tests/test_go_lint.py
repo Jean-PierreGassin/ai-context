@@ -49,7 +49,7 @@ class GoLintTest(ToolTest):
         self.without_system_tools()
         self.write({"m2/go.mod": "module example.com/m2\n", "m2/b.go": "package b\n"})
         done = self.tool("go_lint", "lint", "a/a.go", "b/b.go", "m2/b.go")
-        self.assertEqual((0, "go_lint: go skipped, not installed or out of time\n"), (done.returncode, done.stderr))
+        self.assertEqual((1, True), (done.returncode, "go is missing, see go.dev/dl" in done.stderr))
 
     def test_golangci_runs_where_the_project_runs_it_or_has_a_config(self) -> None:
         self.write({"Taskfile.yml": "tasks:\n  lint:\n    cmds:\n      - golangci-lint run\n"})
@@ -100,6 +100,7 @@ class GoLintTest(ToolTest):
             }
         )
         self.program("golangci-lint", f"echo '{found}'")
+        self.program("go", "true")
         self.assertIn("svc/a/a.go:1: unused z", self.tool("go_lint", "lint", "svc/a/a.go").stdout)
 
     def test_settings_between_module_and_root_apply_to_it_only(self) -> None:
@@ -143,7 +144,7 @@ class GoLintTest(ToolTest):
         self.without_system_tools()
         done = self.tool("go_lint", "gofmt", "a/a.go")
         self.environment["PATH"] = path
-        self.assertEqual((0, "go_lint: gofmt skipped, not installed\n"), (done.returncode, done.stderr))
+        self.assertEqual((1, "go_lint: gofmt is missing, see go.dev/dl\n"), (done.returncode, done.stderr))
         self.write(
             {"Makefile": "GO ?= go\n\nfmt:\n\tgofumpt\n", ".golangci.yml": "formatters:\n  disable:\n    - gofmt\n"}
         )

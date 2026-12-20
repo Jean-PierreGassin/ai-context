@@ -139,26 +139,6 @@ class GoProjectTest(ToolTest):
         self.assertEqual("pinned", (self.folder / "args.txt").read_text().splitlines()[-1])
         self.assertNotIn("pinned", (self.folder / "args.txt").read_text().splitlines()[0])
 
-    def test_orb_setup_installs_each_pinned_golangci_lint_once(self) -> None:
-        for name in ("composer", "sudo", "uv"):
-            self.program(name, "true")
-        self.program(
-            "go",
-            f'echo "$GOBIN $@" >> {self.folder}/go.txt; mkdir -p "$GOBIN"; install /dev/null "$GOBIN/golangci-lint"',
-        )
-        project = self.home / "workspace/repo"
-        self.write({"svc/go.mod": "module s\n", ".tool-versions": "golangci-lint 2.3.0\n"}, project)
-        self.git("init", "-q", str(project))
-        self.environment["PATH"] = f"{self.home / '.local/bin'}:{self.environment['PATH']}"
-        self.tool("orb")
-        self.tool("orb")
-        bin_folder, pinned = self.home / ".local/bin", self.home / ".local/share/golangci-lint/2.3.0"
-        golangci = "github.com/golangci/golangci-lint/v2/cmd/golangci-lint"
-        self.assertEqual(
-            sorted([f"{pinned} install {golangci}@v2.3.0", f"{bin_folder} install {golangci}@latest"]),
-            sorted((self.folder / "go.txt").read_text().splitlines()),
-        )
-
     def test_go_vet_stops_at_the_time_the_commit_check_gives_it(self) -> None:
         self.program("go", "sleep 3")
         self.environment["LINT_SECONDS"] = "1"

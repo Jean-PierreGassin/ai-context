@@ -1,8 +1,16 @@
+import http.client
+import io
 import pathlib
+import platform
+import re
 import shutil
 import subprocess
+import sys
+import tarfile
+import urllib.request
 
 from changes import try_git
+from go_project import PINNED, golangci_pin
 
 INSTALL_SECONDS = 300
 
@@ -59,8 +67,53 @@ def install_ruff() -> None:
         succeeds(["uv", "tool", "install", "-q", "ruff"], INSTALL_SECONDS)
 
 
+def install_go(local: pathlib.Path, modules: list[pathlib.Path]) -> None:
+    machine = {"x86_64": "amd64", "aarch64": "arm64"}.get(platform.machine(), platform.machine())
+    wanted = [re.search(r"(?m)^go (\d+)\.(\d+)(?:\.(\d+))?", (module / "go.mod").read_text()) for module in modules]
+    newest = max((tuple(int(part or 0) for part in found.groups()) for found in wanted if found), default=None)
+
+    if not newest or shutil.which("go"):
+        return
+
+    url = f"https://go.dev/dl/go{'.'.join(map(str, newest))}.{sys.platform}-{machine}.tar.gz"
+
+    try:
+        with (
+            urllib.request.urlopen(url, timeout=INSTALL_SECONDS) as response,
+            tarfile.open(fileobj=io.BytesIO(response.read()), mode="r:gz") as archive,
+        ):
+            archive.extractall(local / "share", filter="data")
+    except (OSError, http.client.HTTPException, tarfile.TarError):
+        return
+
+    (local / "bin").mkdir(parents=True, exist_ok=True)
+
+    for tool in ("go", "gofmt"):
+        (local / "bin" / tool).unlink(missing_ok=True)
+        (local / "bin" / tool).symlink_to(local / "share/go/bin" / tool)
+
+
+def install_go_tools() -> None:
+    golangci = "github.com/golangci/golangci-lint/v2/cmd/golangci-lint"
+    local = pathlib.Path.home() / ".local"
+    found = [
+        (repo, mod.parent)
+        for repo in repositories()
+        for glob in ("go.mod", "*/go.mod", "*/*/go.mod")
+        for mod in repo.glob(glob)
+    ]
+    install_go(local, [module for _, module in found])
+    pins = {pin for repo, module in found if (pin := golangci_pin(repo, module))}
+    wanted = {PINNED / pin: f"v{pin}" for pin in pins if not (PINNED / pin / "golangci-lint").is_file()}
+    wanted |= {local / "bin": "latest"} if not shutil.which("golangci-lint") else {}
+    go = shutil.which("go") or str(local / "bin/go")
+
+    for folder, version in wanted.items():
+        succeeds(["env", f"GOBIN={folder}", go, "install", f"{golangci}@{version}"], INSTALL_SECONDS)
+
+
 def install_for(found: set[str]) -> None:
-    steps = {".php": install_php_tools, ".py": install_ruff}
+    steps = {".php": install_php_tools, ".py": install_ruff, ".go": install_go_tools}
 
     for suffix in sorted(found & steps.keys()):
         steps[suffix]()
