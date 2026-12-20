@@ -20,8 +20,11 @@ def folders_up(root: pathlib.Path, path: str) -> list[pathlib.Path]:
 def first_line(file: pathlib.Path) -> str:
     shebang_bytes = 200
 
-    with file.open("rb") as handle:
-        return handle.readline(shebang_bytes).decode(errors="replace")
+    try:
+        with file.open("rb") as handle:
+            return handle.readline(shebang_bytes).decode(errors="replace")
+    except OSError:
+        return ""
 
 
 def is_shell_script(root: pathlib.Path, path: str) -> bool:
