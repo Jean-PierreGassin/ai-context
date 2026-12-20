@@ -47,6 +47,7 @@ class PhpRulesTest(test_style.StyleCase):
             ("send(new A(new B($c)));\n", "5 new inside"),
             ("$this->a((new B)->c());\n", "5 new inside"),
             ("send(new A($b));\n$c = (new D)->get();\n", None),
+            ("$this->actingAs(User::factory()->admin()->create());\n$a = $b->paginate(25);\n", None),
             ("event(new A(\n    $b,\n    $c->d(),\n));\n", None),
             ("event(new A($b, $c->d()));\n", "5 event(new ...) with several arguments"),
             ("event(new A(new B($c)));\n", "5 new inside"),

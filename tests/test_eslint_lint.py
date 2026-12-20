@@ -59,3 +59,13 @@ class EslintLintTest(ToolTest):
         self.assertNotIn("no-nested-ternary", loaded[-1]["rules"])
         self.assertIn("vue/require-v-for-key", loaded[-1]["rules"])
         self.assertNotIn("@typescript-eslint/no-explicit-any", loaded[-1]["rules"])
+
+    def test_an_eslint_that_crashes_says_so_instead_of_passing(self) -> None:
+        self.commit({"src/a.ts": "var a = 1\n", "eslint.config.js": "export default []\n"})
+        self.write({"src/a.ts": "var a = 1\nvar b = 2\n"})
+        crash = "echo 'Oops! Something went wrong!' >&2; echo \"Cannot find module '/x/.nuxt/eslint.config.mjs'\" >&2; exit 2"
+        self.write({"node_modules/.bin/eslint": f"#!/bin/sh\n{crash}\n"})
+        (self.repo / "node_modules/.bin/eslint").chmod(0o755)
+        done = self.tool("eslint_lint", "src/a.ts")
+        self.assertEqual(0, done.returncode)
+        self.assertIn("eslint_lint: skipped, eslint failed (run nuxi prepare to generate .nuxt): Oops!", done.stderr)

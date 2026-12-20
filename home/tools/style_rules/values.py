@@ -42,7 +42,12 @@ def numbers_to_name(file: SourceFile, code: str) -> list[re.Match[str]]:
 
 def unnamed_literals(file: SourceFile) -> Iterator[Hit]:
     for number, code in file.added_in(file.logic):
-        unnamed = [found[0] for found in numbers_to_name(file, code) if not is_named(code, found.start())]
+        sized = r"(?:paginate|simplePaginate|cursorPaginate|limit|take|skip|chunk|chunkById|round)\(\s*-?$"
+        unnamed = [
+            found[0]
+            for found in numbers_to_name(file, code)
+            if not is_named(code, found.start()) and not re.search(sized, code[: found.start()])
+        ]
         is_constant = re.match(
             r"\s*(?:(?:export|public|private|protected|final|static|pub|readonly)\s+)*"
             r"(?:const|define\(|static\s+final|enum)\b|[A-Z][A-Z0-9_]*\s*(?::[^=]+)?=",

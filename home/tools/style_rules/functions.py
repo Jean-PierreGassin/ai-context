@@ -1,6 +1,7 @@
 import re
 from collections.abc import Iterator
 
+from changes import is_test
 from style_rules.blocks import Block
 from style_rules.lexer import collapsed
 from style_rules.patterns import MODEL
@@ -28,7 +29,12 @@ def deep_nesting(file: SourceFile) -> Iterator[Hit]:
 def long_functions(file: SourceFile) -> Iterator[Hit]:
     maximum_lines = 50
 
+    test_blocks = r"\b(?:describe|it|test|context|suite|beforeEach|afterEach)\s*\("
+
     for block in functions_in(file):
+        if is_test(file.path) and re.search(test_blocks, file.lines[block.first - 1]):
+            continue
+
         length = block.last - block.first + 1
         added = sum(block.first <= number <= block.last for number in file.added)
 

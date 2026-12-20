@@ -80,12 +80,14 @@ def edited(path: str) -> str:
     owner = project_formatter(root, file) if is_owned and not half_staged else ""
     before = pathlib.Path(path).read_bytes()
     found = [run(command, root, paths) for command, paths in planned("format", root, formatting)]
-    found += [run(owner, root, [file])] if owner else []
+    fixes_while_linting = "eslint" in owner
+    found += [run(owner, root, [file])] if owner and not fixes_while_linting else []
+    fixing = {"AI_CONTEXT_ESLINT_FIX": "1"} if fixes_while_linting else {}
+    linted = checks.run_lint(root, [file], time.monotonic() + edit_seconds, fixing, "fast")
 
     if pathlib.Path(path).read_bytes() != before:
         found.append(f"{file} was formatted, so read it again before the next edit")
 
-    linted = checks.run_lint(root, [file], time.monotonic() + edit_seconds, {}, "fast")
     found += [text for name, text in linted if name != "skipped"]
     found += style.open_findings(root, {file: changed(root).get(file, {})})
 

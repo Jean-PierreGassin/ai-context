@@ -71,3 +71,10 @@ class LanguagesTest(StyleCase):
         )
         self.ship({".prettierrc": "{}\n"})
         self.check(("a.ts", f"const a = {long_sum};\n", None))
+
+    def test_test_framework_blocks_are_not_long_functions(self) -> None:
+        body = "".join(f"  run{number}()\n" for number in range(60))
+        self.check(
+            ("tests/a.test.ts", f"describe('a', () => {{\n{body}}})\n", None),
+            ("tests/a.test.ts", f"function helper() {{\n{body}}}\n", "1 function over 50 lines"),
+        )
