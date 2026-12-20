@@ -103,7 +103,7 @@ class LintTest(ToolTest):
 
         self.commit({"g.py": "import os\nimport requests\n"})
         self.write({"g.py": "import os\nimport requests\n\n\nx = 1\n"})
-        self.fake_ruff([("g.py", 1, 4, "I001")], "import os\n\nimport requests\n\n\n")
+        self.fake_ruff([("g.py", 1, 4, "I001")], "import os\n\nimport requests\n\n")
         self.assertEqual(0, self.tool("lint", "ruff", "g.py").returncode)
 
         self.commit({"h.py": "from a import (\n    b,\n)\nimport requests\n"})

@@ -88,7 +88,9 @@ def sorts_by_moving_added_lines(root: pathlib.Path, each: dict, changed: dict) -
     moved = {line for start, stop, _ in changes for line in block[start - first : stop - first]}
 
     return all(set(range(start, stop)) <= added for start, stop, _ in changes) and all(
-        {start - 1, start} & added or set(lines) <= moved for start, stop, lines in changes if start == stop
+        {start - 1, start} & added or any(lines) and set(lines) - {""} <= moved
+        for start, stop, lines in changes
+        if start == stop
     )
 
 
