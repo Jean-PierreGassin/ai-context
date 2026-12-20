@@ -65,7 +65,7 @@ def install_ruff() -> None:
 
 def install_rust_tools() -> None:
     rustup = shutil.which("rustup") or str(pathlib.Path.home() / ".cargo/bin/rustup")
-    cargo = str(pathlib.Path(rustup).with_name("cargo"))
+    cargo = shutil.which("cargo") or str(pathlib.Path(rustup).with_name("cargo"))
     installer = "curl --proto =https -sSf https://sh.rustup.rs | sh -s -- -y -q --profile minimal"
     pins = ("rust-toolchain.toml", "rust-toolchain")
     pinned = [repo for repo in repositories() if any((repo / pin).is_file() for pin in pins)]
