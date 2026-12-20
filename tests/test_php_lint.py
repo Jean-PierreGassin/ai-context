@@ -100,7 +100,7 @@ class PhpLintTest(ToolTest):
             ["lint * *.ts npx eslint $FILES", "lint * *.php python3 ~/.agents/tools/php_lint.py pint $FILES"],
             lines[:2],
         )
-        self.assertEqual(5, len(lines))
+        self.assertEqual(7, len(lines))
         self.assertEqual(["composer", "composer"], (self.folder / "installed.txt").read_text().split())
         (self.programs / "composer").unlink()
         (self.folder / "bare").mkdir()

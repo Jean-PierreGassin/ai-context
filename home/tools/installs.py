@@ -3,6 +3,8 @@ import shutil
 import subprocess
 
 from changes import try_git
+from go_install import is_stale
+from go_project import GOLANGCI_PACKAGE, PINNED, golangci_pin
 
 INSTALL_SECONDS = 300
 
@@ -43,8 +45,24 @@ def install_ruff() -> None:
         succeeds(["uv", "tool", "install", "-q", "ruff"], INSTALL_SECONDS)
 
 
+def install_go_tools() -> None:
+    if not (go := shutil.which("go")):
+        return
+
+    found = [
+        (repo, mod.parent) for repo in repositories() for glob in ("go.mod", "*/go.mod") for mod in repo.glob(glob)
+    ]
+    on_path = pathlib.Path(shutil.which("golangci-lint") or pathlib.Path.home() / ".local/bin/golangci-lint").parent
+    pins = {pin for repo, module in found if (pin := golangci_pin(repo, module))}
+    wanted = {PINNED / pin: f"v{pin}" for pin in pins if is_stale(str(PINNED / pin / "golangci-lint"))}
+    wanted |= {on_path: "latest"} if is_stale("golangci-lint") else {}
+
+    for folder, version in wanted.items():
+        succeeds(["env", f"GOBIN={folder}", go, "install", f"{GOLANGCI_PACKAGE}@{version}"], INSTALL_SECONDS)
+
+
 def install_for(found: set[str]) -> None:
-    steps = {".php": install_php_tools, ".py": install_ruff}
+    steps = {".php": install_php_tools, ".py": install_ruff, ".go": install_go_tools}
 
     for suffix in sorted(found & steps.keys()):
         steps[suffix]()
