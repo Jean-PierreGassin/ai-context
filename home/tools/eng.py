@@ -5,9 +5,9 @@ import sys
 import time
 
 import checks
-import style
-from changes import added_lines, git, last_commit, merge_base, root_of, try_git
-from untracked import written_lines
+import policy
+from changes import git, last_commit, merge_base, root_of, try_git
+from commit_line import run
 
 HOOK_COMMAND = "test ! -f ~/.agents/tools/eng.py || python3 -B ~/.agents/tools/eng.py hook pre-commit"
 TOOLS = {
@@ -32,33 +32,37 @@ def files_of(root: str, how: str, base: str) -> tuple[list[str], str]:
     return sorted({name for name in names if name}), start
 
 
-def findings(root: str, files: list[str], start: str, seconds: int) -> list[str]:
-    deadline = time.monotonic() + seconds
-    found = checks.run_lint(root, files, deadline, {"AI_CONTEXT_BASE": start})
-    lines = added_lines(root, start) | written_lines(root)
-
-    return found + style.open_findings(root, {path: lines[path] for path in files if path in lines}, start)
-
-
-def check(root: str, how: str, base: str, *, should_block: bool) -> int:
+def check(root: str, how: str, base: str) -> int:
     files, start = files_of(root, how, base)
     hook_seconds = 60
-    found = findings(root, files, start, hook_seconds) if files else []
+    found = checks.findings(root, files, start, time.monotonic() + hook_seconds) if files else []
+    blocking = checks.blocking(root, found)
+    observed = [f"(observe) {text}" for _, text in found if text not in blocking]
 
-    if not found:
-        return 0
+    if found:
+        print("\n".join([checks.INTRO, *blocking, *observed]), file=sys.stderr)
 
-    mode = "" if should_block else "Observe only, nothing blocks here:\n"
-    print("\n".join([mode + checks.INTRO, *found]), file=sys.stderr)
+    return 1 if blocking else 0
 
-    return 1 if should_block else 0
+
+def fix(root: str) -> int:
+    files = files_of(root, "changed", "")[0]
+    owned = [path for path in files if not policy.project_formats(root, path)]
+
+    for command, paths in checks.planned("format", root, owned):
+        print(run(command, root, paths) or f"formatted {len(paths)} files with {policy.name_of(command)}")
+
+    for path in sorted(set(files) - set(owned)):
+        print(f"left {path}: the project's formatter owns its layout")
+
+    return 0
 
 
 def hook(root: str) -> int:
     if try_git(root, "rev-parse", "-q", "--verify", "MERGE_HEAD"):
         return 0
 
-    return check(root, "staged", "", should_block=checks.enforces(root))
+    return check(root, "staged", "")
 
 
 def doctor(root: str) -> list[str]:
@@ -98,7 +102,7 @@ def show(lines: list[str]) -> int:
 
 def main(arguments: list[str]) -> int:
     parser = argparse.ArgumentParser(prog="eng", description="Run my checks the same way everywhere.")
-    parser.add_argument("command", choices=("check", "explain", "doctor", "hook"))
+    parser.add_argument("command", choices=("check", "fix", "explain", "doctor", "hook"))
     parser.add_argument("what", nargs="?", default="", help="hook: pre-commit, install or uninstall")
     parser.add_argument("--staged", action="store_true", help="check the staged files")
     parser.add_argument("--base", default="", help="check everything since this branch left REF")
@@ -115,7 +119,8 @@ def main(arguments: list[str]) -> int:
     how = "staged" if options.staged else "base" if options.base else "changed"
     commands = {
         "hook": lambda: hook(root),
-        "check": lambda: check(root, how, options.base, should_block=True),
+        "check": lambda: check(root, how, options.base),
+        "fix": lambda: fix(root),
         "explain": lambda: show(checks.explain(root, files_of(root, how, options.base)[0])),
         "doctor": lambda: show(doctor(root)),
     }

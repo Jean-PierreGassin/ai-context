@@ -4,6 +4,7 @@ import re
 import sys
 
 import checks
+import policy
 import style
 from approvals import git_parts
 from changes import added_lines, git, last_commit, root_of, try_git
@@ -59,19 +60,6 @@ def changes_files(command: Command, writes: bool) -> bool:
     return writes or not (leaves_files or creates_branch or lists_stash)
 
 
-def format_files(root: str, files: list[str]) -> list[str]:
-    unstaged, staged = (set(git(root, "diff", "--name-only", *how).splitlines()) for how in ([], ["--cached"]))
-
-    failures = []
-
-    for command, paths in planned("format", root, [file for file in files if not {file} & unstaged & staged]):
-        failures.append(run(command, root, paths))
-        ready = [path for path in paths if path in staged]
-        git(root, "add", "--", *ready) if ready else None
-
-    return failures
-
-
 def edited(path: str) -> str:
     root = root_of(str(pathlib.Path(path).parent))
     file = os.path.relpath(path, root) if root else ""
@@ -80,7 +68,7 @@ def edited(path: str) -> str:
         return ""
 
     half_staged = all(try_git(root, "diff", "--name-only", *how, "--", file) for how in ([], ["--cached"]))
-    formatting = [] if half_staged else [file]
+    formatting = [] if half_staged or policy.project_formats(root, file) else [file]
     before = pathlib.Path(path).read_bytes()
     found = [run(command, root, paths) for command, paths in planned("format", root, formatting)]
 
@@ -97,14 +85,11 @@ def refusal(repo: str, files: list[str], started: float) -> str:
     root = root_of(repo)
     is_merging = try_git(root, "rev-parse", "-q", "--verify", "MERGE_HEAD")
 
-    if not files or is_merging or not checks.enforces(root) or checks.hook_is_on(root):
+    if not files or is_merging or policy.of(root)["mode"] != "enforce" or checks.hook_is_on(root):
         return ""
 
     lint_seconds = 45
-    found = format_files(root, files) + checks.run_lint(root, files, started + lint_seconds)
-    lines = added_lines(root, last_commit(root)) | written_lines(root)
-    found += style.open_findings(root, {path: lines[path] for path in files if path in lines})
-    found = [finding for finding in found if finding]
+    found = checks.blocking(root, checks.findings(root, files, last_commit(root), started + lint_seconds))
 
     return "\n".join([checks.INTRO, *found]) if found else ""
 

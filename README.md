@@ -20,7 +20,7 @@ To pass, the agent runs the change and saves what happened. Fresh subagents then
 - **Rules:** one page on scope, proof, Git and when to ask you.
 - **Skills:** thirteen short guides, for planning, testing, writing documentation and reviewing, loaded when needed. `draft-pr` overrides an Amp workspace skill.
 - **A guard:** it refuses commands that destroy work, skip Git hooks or leak secrets. It asks before a release, comment, review or merge, and merges only proven, green work.
-- **Style checks:** house rules and the project's linters for PHP, Python, TS/JS/Vue, Go, Rust, shell and Terraform check your added lines on every commit. Run `python3 ~/.agents/tools/eng.py hook install` once; `explain`, `check` and `doctor` show what runs.
+- **Style checks:** house rules and the project's linters for PHP, Python, TS/JS/Vue, Go, Rust, shell and Terraform check added lines on each commit. Run `python3 ~/.agents/tools/eng.py hook install` once; `explain`, `check`, `fix`, `doctor` help.
 - **A live view:** watch tests and servers run in a terminal with panes (Rex).
 - **Jobs:** read-only runs that sort new work, check production or write a brief.
 
@@ -48,7 +48,7 @@ Without settings, finished work waits as a draft pull request, and nothing is me
 |---|---|
 | `verify/<owner>-<name>.md` | How to run and check a project. The first agent to find out writes it |
 | `commit` | Checks beyond the built-in ones: `format` or `lint`, a repository glob, path globs (`a,b`), then a command with `$FILES` |
-| `enforce` | Repository globs where checks block, else they report. Default: `jean-pierregassin/*` `tixelrocks/*` |
+| `policy.toml` | `[repos."<glob>"]`: `mode` `enforce` or `observe`, tools to `observe` or `off`. Default: my orgs enforce |
 | `risk` | `L0` (a summary) to `L3` (you decide). `category <name> L1 <repository glob> [path globs]`: per file, the first fit, else `L2`; the change takes the highest. `trigger <name> L3 path\|line <pattern> [-- follow-up]` raises it |
 | `merge-allowed` | Repositories where finished `L0` and `L1` work merges without asking |
 | `full-send` | Where green work merges without a final check or asking |

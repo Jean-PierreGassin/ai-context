@@ -29,15 +29,15 @@ class EngTest(GuardCase):
     def test_a_commit_by_hand_is_refused_only_where_my_rules_enforce(self) -> None:
         done = self.commit_by_hand()
         self.assertEqual(0, done.returncode)
-        self.assertIn("Observe only, nothing blocks here", done.stderr)
-        self.write({"enforce": "owner/*\n"}, self.settings)
+        self.assertIn("(observe) echo bad", done.stderr)
+        self.write({"policy.toml": '[repos."owner/*"]\nmode = "enforce"\n'}, self.settings)
         refused = self.commit_by_hand("one\ntwo\nthree\n")
         self.assertEqual(1, refused.returncode)
         self.assertIn("bad app.txt", refused.stderr)
         self.assertEqual(("pass", ""), self.decide("git commit -m x"))
 
     def test_the_project_hooks_still_run_and_a_repository_can_opt_out(self) -> None:
-        self.write({"enforce": "*\n"}, self.settings)
+        self.write({"policy.toml": '[repos."*"]\nmode = "enforce"\n'}, self.settings)
         self.write({".husky/pre-commit": "#!/bin/sh\necho husky ran\n"})
         (self.repo / ".husky/pre-commit").chmod(0o755)
         self.git("config", "core.hooksPath", ".husky")
@@ -47,3 +47,22 @@ class EngTest(GuardCase):
         self.git("config", "hook.ai-context.enabled", "false")
         done = self.commit_by_hand()
         self.assertEqual((0, "husky ran"), (done.returncode, done.stderr.strip()))
+
+    def test_policy_observes_or_turns_off_one_tool_and_a_commit_never_rewrites(self) -> None:
+        self.write(
+            {"commit": "format * *.php sed -i s/bad/good/ $FILES\nlint * *.txt echo bad $FILES; false\n"}, self.settings
+        )
+        policy = '[repos."owner/*"]\nmode = "enforce"\nobserve = ["echo"]\n'
+        self.write({"policy.toml": policy}, self.settings)
+        self.write({"a.php": "bad\n", "web/b.php": "bad\n", "web/pint.json": "{}\n"})
+        done = self.commit_by_hand()
+        self.assertEqual(0, done.returncode)
+        self.assertIn("(observe) echo bad", done.stderr)
+        self.assertEqual("bad\n", (self.repo / "a.php").read_text())
+        self.write({"policy.toml": policy.replace('observe = ["echo"]', 'off = ["echo"]')}, self.settings)
+        self.assertEqual("", self.commit_by_hand("one\nthree\n").stderr)
+        self.write({"a.php": "bad\nbad\n", "web/b.php": "bad\nbad\n"})
+        fixed = self.tool("eng", "fix")
+        files = ((self.repo / "a.php").read_text(), (self.repo / "web/b.php").read_text())
+        self.assertEqual(("good\ngood\n", "bad\nbad\n"), files)
+        self.assertIn("left web/b.php: the project's formatter owns its layout", fixed.stdout)
