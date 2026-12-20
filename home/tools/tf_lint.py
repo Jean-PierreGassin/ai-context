@@ -106,7 +106,9 @@ def fmt(root: pathlib.Path, files: list[str]) -> int:
 
     for path, tool in [(path, tool) for path in files if (tool := formatter(root, str(pathlib.Path(path).parent)))]:
         if not shutil.which(tool):
-            raise SystemExit(f"tf_lint: {tool} is missing, so install the version CI pins from {RELEASES[tool]}")
+            raise SystemExit(
+                f"tf_lint: {tool} is missing, so install the version the project uses from {RELEASES[tool]}"
+            )
 
         before = (root / path).read_text(errors="replace")
         ran = subprocess.run([tool, "fmt", "-no-color", "-"], input=before, capture_output=True, text=True, check=False)

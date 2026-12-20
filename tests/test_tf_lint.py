@@ -106,7 +106,7 @@ class TfLintTest(ToolTest):
         self.assertEqual(
             (
                 1,
-                "tf_lint: terraform is missing, so install the version CI pins from releases.hashicorp.com/terraform\n",
+                "tf_lint: terraform is missing, so install the version the project uses from releases.hashicorp.com/terraform\n",
             ),
             (done.returncode, done.stderr),
         )
