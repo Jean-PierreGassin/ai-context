@@ -92,13 +92,19 @@ def reason_to_skip(root: pathlib.Path, tool: str) -> str:
         "phpstan": layers(root, "phpstan.neon", *PHPSTAN_CONFIGS),
     }
 
-    if not configs[tool]:
-        return "the project has no config for it and you have no rules for it"
+    reasons = [
+        (not configs[tool], "the project has no config for it and you have no rules for it"),
+        (
+            tool != "pint" and not (root / "vendor/autoload.php").is_file(),
+            "the project's vendor/ is missing, so run composer install to check it",
+        ),
+        (not shutil.which("php"), "PHP is not installed here, so install PHP to check PHP files"),
+    ]
 
-    if tool != "pint" and not (root / "vendor/autoload.php").is_file():
-        return "the project's vendor/ is missing, so run composer install to check it"
+    if reason := next((reason for applies, reason in reasons if applies), ""):
+        return reason
 
-    if not (shutil.which("php") and program(root, tool)):
+    if not program(root, tool):
         package = {"pint": "laravel/pint"}.get(tool, f"{tool}/{tool}")
         raise SystemExit(f"php_lint: {tool} is missing, so install PHP and composer global require {package}")
 

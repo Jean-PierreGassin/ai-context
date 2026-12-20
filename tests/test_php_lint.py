@@ -57,6 +57,16 @@ class PhpLintTest(ToolTest):
         self.assertFalse((self.folder / "phpstan.txt").exists())
 
         self.write({"vendor/autoload.php": "<?php\n"})
+        (self.programs / "php").unlink()
+        (self.programs / "git").symlink_to(shutil.which("git"))
+        normal, self.environment["PATH"] = self.environment["PATH"], str(self.programs)
+        skipped = self.tool("php_lint", "rector", "a.php")
+        self.assertEqual(
+            (0, "php_lint: rector skipped, PHP is not installed here, so install PHP to check PHP files\n"),
+            (skipped.returncode, skipped.stderr),
+        )
+        self.environment["PATH"] = normal
+        self.program("php", "true")
         refused = self.tool("php_lint", "rector", "a.php")
         self.assertEqual(1, refused.returncode)
         self.assertIn("rector is missing, so install PHP and composer global require rector/rector", refused.stderr)
@@ -75,7 +85,10 @@ class PhpLintTest(ToolTest):
     def test_phpstan_checks_only_files_in_the_project_paths(self) -> None:
         dumped = {"paths": [f"{self.repo}/app"], "excludePaths": {"analyseAndScan": [f"{self.repo}/app/Legacy"]}}
         self.write({"phpstan.neon": "", "vendor/autoload.php": "<?php\n"})
-        script = f'[ "$1" != dump-parameters ] || {{ echo \'{json.dumps(dumped)}\'; exit; }}\necho "$@" > {self.folder}/args.txt'
+        dumped_text = json.dumps(dumped)[:-1] + ', "ignoreErrors": "#\\<x\\\\<#"}'
+        script = (
+            f'[ "$1" != dump-parameters ] || {{ echo \'{dumped_text}\'; exit; }}\necho "$@" > {self.folder}/args.txt'
+        )
         self.write({"vendor/bin/phpstan": f"#!/bin/sh\n{script}\n"})
         (self.repo / "vendor/bin/phpstan").chmod(0o755)
 

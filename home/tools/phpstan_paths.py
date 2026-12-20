@@ -1,6 +1,7 @@
 import fnmatch
 import json
 import pathlib
+import re
 import subprocess
 
 
@@ -12,7 +13,9 @@ def phpstan_files(root: pathlib.Path, dump: list[str], files: list[str]) -> list
     dumped = subprocess.run(dump, cwd=root, capture_output=True, text=True, check=False).stdout
 
     try:
-        parameters = json.loads(dumped)
+        parameters = json.loads(
+            re.sub(r"\\(.)", lambda pair: pair[0] if pair[1] in '"\\/bfnrtu' else f"\\{pair[0]}", dumped)
+        )
     except json.JSONDecodeError:
         return files
 

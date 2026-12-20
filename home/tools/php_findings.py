@@ -86,7 +86,15 @@ def analysis_findings(root: pathlib.Path, tool: str, command: list[str], files: 
 
     if tool == "rector":
         return [
-            (each["file"], line, "rector " + ", ".join(name.rpartition("\\")[2] for name in each["applied_rectors"]))
+            (
+                each["file"],
+                line,
+                "rector "
+                + (
+                    ", ".join(name.rpartition("\\")[2] for name in each["applied_rectors"])
+                    or "would change this line, such as importing a name"
+                ),
+            )
             for each in verdict.get("file_diffs", [])
             for line in diff_lines(each["diff"])
         ]
