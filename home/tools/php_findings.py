@@ -3,9 +3,9 @@ import pathlib
 import re
 import subprocess
 import sys
-import tempfile
 
 from changes import added_lines, last_commit, rewritten_lines, untracked_lines
+from php_head import new_since_head
 
 Finding = tuple[str, int, str]
 
@@ -87,37 +87,6 @@ def analysis_findings(root: pathlib.Path, tool: str, command: list[str], files: 
     ]
 
 
-def new_since_head(root: pathlib.Path, command: list[str], files: list[str], found: list[Finding]) -> list[Finding]:
-    archive = subprocess.run(["git", "archive", "HEAD"], cwd=root, capture_output=True, check=False)
-
-    if not found or archive.returncode:
-        return found
-
-    with tempfile.TemporaryDirectory() as folder:
-        head = pathlib.Path(folder)
-        subprocess.run(["tar", "-x", "-C", folder], input=archive.stdout, check=True)
-
-        if not (head / "vendor").exists():
-            (head / "vendor").symlink_to(root / "vendor")
-
-        config = pathlib.Path(command[command.index("-c") + 1])
-        (head / ".head.neon").write_text(config.read_text().replace(str(root), folder))
-        moved = [command[0], *(word.replace(str(root), folder) for word in command[1:])]
-        moved[moved.index(str(config))] = str(head / ".head.neon")
-
-        try:
-            known = {
-                (path, text)
-                for path, _, text in analysis_findings(
-                    head, "phpstan", moved, [path for path in files if (head / path).is_file()]
-                )
-            }
-        except SystemExit:
-            return []
-
-    return [each for each in found if (each[0], each[2]) not in known]
-
-
 def report(root: pathlib.Path, tool: str, command: list[str], files: list[str]) -> int:
     if not files:
         return 0
@@ -132,7 +101,7 @@ def report(root: pathlib.Path, tool: str, command: list[str], files: list[str]) 
     old_lines = [each for each in dict.fromkeys(found) if each not in kept]
 
     if tool == "phpstan":
-        kept += new_since_head(root, command, files, old_lines)
+        kept += new_since_head(root, command, files, old_lines, analysis_findings)
 
     reported = [f"{path}:{line}: {text}" for path, line, text in kept]
 
