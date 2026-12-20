@@ -1,5 +1,6 @@
 import http.client
 import io
+import os
 import pathlib
 import platform
 import re
@@ -10,7 +11,7 @@ import tarfile
 import urllib.request
 
 from changes import try_git
-from go_project import PINNED, golangci_pin
+from go_project import GOLANGCI_PACKAGE, PINNED, golangci_pin
 
 INSTALL_SECONDS = 300
 WARM_SECONDS = 900
@@ -70,25 +71,30 @@ def install_ruff() -> None:
         succeeds(["uv", "tool", "install", "-q", "ruff"], INSTALL_SECONDS)
 
 
+def as_number(version: tuple) -> tuple[int, ...]:
+    return tuple(int(part or 0) for part in version)
+
+
 def install_go(local: pathlib.Path, modules: list[pathlib.Path]) -> None:
     machine = {"x86_64": "amd64", "aarch64": "arm64"}.get(platform.machine(), platform.machine())
     wanted = [re.search(r"(?m)^go (\d+)\.(\d+)(?:\.(\d+))?", (module / "go.mod").read_text()) for module in modules]
-    first_dotted_minor = 21
     versions = [found.groups() for found in wanted if found]
-    newest = max(versions, key=lambda version: tuple(int(part or 0) for part in version), default=None)
+    newest = max([*versions, ("1", "21", "0")], key=as_number)
+    go, asked = shutil.which("go"), {"env": os.environ | {"GOTOOLCHAIN": "local"}, "capture_output": True, "text": True}
+    have = go and subprocess.run([go, "env", "GOVERSION"], check=False, **asked).stdout
 
-    if not newest or shutil.which("go"):
+    if not versions or as_number(re.findall(r"\d+", have or "")) >= as_number(newest):
         return
 
-    major, minor, patch = newest
-    release = f"{major}.{minor}" + f".{patch or 0}" * bool(patch or int(minor) >= first_dotted_minor)
-    url = f"https://go.dev/dl/go{release}.{sys.platform}-{machine}.tar.gz"
+    url = f"https://go.dev/dl/go{newest[0]}.{newest[1]}.{newest[2] or 0}.{sys.platform}-{machine}.tar.gz"
 
     try:
-        with (
-            urllib.request.urlopen(url, timeout=INSTALL_SECONDS) as response,
-            tarfile.open(fileobj=io.BytesIO(response.read()), mode="r:gz") as archive,
-        ):
+        with urllib.request.urlopen(url, timeout=INSTALL_SECONDS) as response:
+            download = response.read()
+
+        shutil.rmtree(local / "share/go", ignore_errors=True)
+
+        with tarfile.open(fileobj=io.BytesIO(download), mode="r:gz") as archive:
             archive.extractall(local / "share", filter="data")
     except (OSError, http.client.HTTPException, tarfile.TarError):
         return
@@ -101,7 +107,6 @@ def install_go(local: pathlib.Path, modules: list[pathlib.Path]) -> None:
 
 
 def install_go_tools() -> None:
-    golangci = "github.com/golangci/golangci-lint/v2/cmd/golangci-lint"
     local = pathlib.Path.home() / ".local"
     found = [
         (repo, mod.parent)
@@ -116,7 +121,7 @@ def install_go_tools() -> None:
     go = shutil.which("go") or str(local / "bin/go")
 
     for folder, version in wanted.items():
-        succeeds(["env", f"GOBIN={folder}", go, "install", f"{golangci}@{version}"], INSTALL_SECONDS)
+        succeeds(["env", f"GOBIN={folder}", go, "install", f"{GOLANGCI_PACKAGE}@{version}"], INSTALL_SECONDS)
 
     for repo in sorted({repo for repo, _ in found}):
         sources = try_git(str(repo), "ls-files", "--cached", "--others", "--exclude-standard", "*.go").splitlines()

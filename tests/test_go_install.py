@@ -1,4 +1,5 @@
 import os
+import shutil
 from unittest import mock
 
 import installs
@@ -33,12 +34,20 @@ class GoInstallTest(ToolTest):
         )
         self.assertIn(" vet -json ./.", calls)
 
-    def test_orb_setup_installs_the_newest_go_the_modules_ask_for(self) -> None:
-        cases = {"go1.27.0": ["1.26.7", "1.27", "1.9.3"], "go1.20": ["1.20", "1.19.3"]}
+    def test_orb_setup_installs_the_newest_go_the_modules_ask_for_when_its_go_is_older(self) -> None:
+        cases = [
+            ("", ["1.26.7", "1.27", "1.9.3"], ["go1.27.0"]),
+            ("", ["1.20", "1.19.3"], ["go1.21.0"]),
+            ("go1.26.7", ["1.27"], ["go1.27.0"]),
+            ("go1.27.5", ["1.27"], []),
+        ]
 
-        for release, versions in cases.items():
+        for at, (have, versions, expected) in enumerate(cases):
+            home = self.home / str(at)
+            self.program("go", f"echo {have}") if have else (self.programs / "go").unlink(missing_ok=True)
+
             for name, version in zip(("api", "cli", "old"), versions, strict=False):
-                self.write({"go.mod": f"module m\n\ngo {version}\n", "main.go": ""}, self.home / release / name)
+                self.write({"go.mod": f"module m\n\ngo {version}\n", "main.go": ""}, home / name)
 
             fetched = []
 
@@ -47,21 +56,31 @@ class GoInstallTest(ToolTest):
                 raise OSError(timeout)
 
             with (
-                mock.patch.dict(os.environ, {"HOME": str(self.home / release), "PATH": str(self.programs)}),
-                mock.patch.object(installs, "repositories", lambda root=self.home / release: sorted(root.iterdir())),
+                mock.patch.dict(os.environ, {"HOME": str(home), "PATH": str(self.programs)}),
+                mock.patch.object(installs, "repositories", lambda root=home: sorted(root.iterdir())),
                 mock.patch("urllib.request.urlopen", refuse_download),
             ):
                 installs.install_go_tools()
 
-            self.assertEqual([release], [url.split("/")[-1].split(".linux")[0] for url in fetched])
+            self.assertEqual(expected, [url.split("/")[-1].split(".linux")[0] for url in fetched])
 
-    def test_a_golangci_lint_older_than_go_refuses(self) -> None:
+    def test_a_missing_or_older_golangci_lint_refuses_with_how_to_install_it(self) -> None:
         self.write({"go.mod": "module m\n", ".golangci.yml": 'version: "2"\n', "a.go": "package a\n"})
         self.program("go", "true")
         old = "a.go:1:1: could not import os (cannot decode, export data version 5 is greater than maximum 4)"
+        golangci = "github.com/golangci/golangci-lint/v2/cmd/golangci-lint"
         newer = "cannot load config: the Go language version (go1.26) used to build golangci-lint is lower than 1.27"
 
         for said in (old, newer):
             self.program("golangci-lint", f"echo '{said}' >&2\nexit 1")
             done = self.tool("go_lint", "lint", "a.go")
-            self.assertEqual((1, True), (done.returncode, "older than this Go" in done.stderr))
+            self.assertEqual((1, said), (done.returncode, done.stderr.removeprefix("go_lint: ").split(", so ")[0]))
+            self.assertIn(f"go install {golangci}@latest", done.stderr)
+        (self.programs / "golangci-lint").unlink()
+        (self.programs / "git").symlink_to(shutil.which("git"))
+        self.environment["PATH"] = str(self.programs)
+        done = self.tool("go_lint", "lint", "a.go")
+        self.assertEqual(
+            (1, f"go_lint: golangci-lint is missing, so run go install {golangci}@latest\n"),
+            (done.returncode, done.stderr),
+        )

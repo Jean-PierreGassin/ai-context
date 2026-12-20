@@ -1,4 +1,3 @@
-import json
 import os
 import pathlib
 import re
@@ -9,17 +8,23 @@ import sys
 import time
 
 from changes import rewritten_lines, root_of
-from go_project import golangci_binary, golangci_config, golangci_text, modules, project_text
+from go_findings import golangci_findings, vet_findings
+from go_project import GOLANGCI_PACKAGE, golangci_binary, golangci_config, golangci_text, modules, project_text
 from report import report
 
-LOCATION = re.compile(r"(\S+\.go):(\d+):\d+: (.*)")
+INSTALL = {"golangci-lint": f"run go install {GOLANGCI_PACKAGE}@latest"}
+OLD_GO = {
+    "go.mod requires go >=": "so install the Go it asks for from go.dev/dl",
+    "export data version": f"so rebuild golangci-lint with this Go: go install {GOLANGCI_PACKAGE}@latest",
+    "used to build golangci-lint is lower": f"so rebuild golangci-lint with the Go go.mod asks for: {INSTALL['golangci-lint']}",
+}
 GOLANGCI = ["golangci-lint", "run", "--output.json.path=stdout", "--path-mode=abs", "--allow-parallel-runners"]
 GOLANGCI += ["--max-issues-per-linter=0", "--max-same-issues=0", "--output.text.path=stderr", "--show-stats=false"]
 
 
 def ask(command: list[str], folder: pathlib.Path, deadline: float) -> tuple[int, str, str] | None:
     if not shutil.which(command[0]):
-        raise SystemExit(f"go_lint: {pathlib.Path(command[0]).name} is missing, see go.dev/dl or golangci-lint.run")
+        raise SystemExit(f"go_lint: {command[0]} is missing, so {INSTALL.get(command[0], 'install Go from go.dev/dl')}")
 
     if (seconds := deadline - time.monotonic()) <= 0:
         return None
@@ -37,28 +42,6 @@ def ask(command: list[str], folder: pathlib.Path, deadline: float) -> tuple[int,
     return process.returncode, stdout, stderr
 
 
-def vet_findings(module: pathlib.Path, ran: tuple[int, str, str]) -> list[tuple[str, int, str]]:
-    return [
-        (each["posn"].rsplit(":", 2)[0], int(each["posn"].rsplit(":", 2)[1]), f"{name} {each['message']}")
-        for unit in re.findall(r"^\{$.*?^\}$", ran[1] + ran[2], re.MULTILINE | re.DOTALL)
-        for analyzers in json.loads(unit).values()
-        for name, reports in analyzers.items()
-        for each in (reports if isinstance(reports, list) else [])
-    ] + [(str(module / path), int(line), text) for path, line, text in LOCATION.findall(ran[1] + ran[2])]
-
-
-def golangci_findings(module: pathlib.Path, ran: tuple[int, str, str]) -> list[tuple[str, int, str]]:
-    printed = json.loads(line[0]) if (line := re.search(r'^\{"Issues": ?.*$', ran[1], re.MULTILINE)) else {}
-    issues = [] if (printed.get("Report") or {}).get("Error") else printed.get("Issues") or []
-
-    return [
-        (str(module / where[1]), int(where[2]), f"{issue['FromLinter']} {where[3]}")
-        if (where := LOCATION.search(issue["Text"]))
-        else (issue["Pos"]["Filename"], issue["Pos"]["Line"], f"{issue['FromLinter']} {issue['Text']}")
-        for issue in issues
-    ]
-
-
 def lint(root: pathlib.Path, files: list[str]) -> int:
     guard_seconds = float(os.environ.get("LINT_SECONDS", "30"))
     deadline, found, skipped, seen = time.monotonic() + guard_seconds, [], set(), set()
@@ -74,8 +57,8 @@ def lint(root: pathlib.Path, files: list[str]) -> int:
             if not (ran := ask([*prefix, *targets], module, deadline)):
                 raise SystemExit(f"go_lint: {prefix[0]} ran out of time on a cold build, so commit again")
 
-            if re.search(r"export data version|used to build golangci-lint is lower", ran[1] + ran[2]):
-                raise SystemExit(f"go_lint: {prefix[0]} is older than this Go, so install one built with it")
+            if too_old := re.search(rf".*({'|'.join(map(re.escape, OLD_GO))}).*", ran[1] + ran[2]):
+                raise SystemExit(f"go_lint: {too_old[0].strip()[:300]}, {OLD_GO[too_old[1]]}")
 
             located = [(pathlib.Path(path), line, text) for path, line, text in read(module, ran)]
             vet_broke = read is vet_findings and not re.search(r"^\{$", ran[1] + ran[2], re.MULTILINE)
@@ -110,7 +93,7 @@ def gofmt(root: pathlib.Path, files: list[str]) -> int:
             continue
 
         if not shutil.which("gofmt"):
-            raise SystemExit("go_lint: gofmt is missing, see go.dev/dl")
+            raise SystemExit("go_lint: gofmt is missing, so install Go from go.dev/dl")
 
         simplify = re.search(r"\bgofmt\b[^\n]*[ \t]-s\b", text) or listed and "simplify: false" not in config
 

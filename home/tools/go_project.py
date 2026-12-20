@@ -3,6 +3,7 @@ import pathlib
 import re
 
 PINNED = pathlib.Path.home() / ".local/share/golangci-lint"
+GOLANGCI_PACKAGE = "github.com/golangci/golangci-lint/v2/cmd/golangci-lint"
 AUTOLOADED = [".golangci.yml", ".golangci.yaml", ".golangci.toml", ".golangci.json"]
 SETTINGS = ["[Tt]askfile*.y*ml", "tasks/*.y*ml", "[Mm]akefile", "GNUmakefile", "[Jj]ustfile", ".justfile"]
 SETTINGS += [".github/workflows/*.y*ml", ".pre-commit-config.y*ml", "*lefthook.y*ml", ".githooks/*", ".gitlab-ci.yml"]
