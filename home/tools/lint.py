@@ -94,7 +94,7 @@ def sorts_by_moving_added_lines(root: pathlib.Path, each: dict, changed: dict) -
         elif line or not borders(beside, index) & set(added.values()):
             unmatched.append(line)
 
-    return not old and set(unmatched) <= set(added.values())
+    return not old and "" not in unmatched and set(unmatched) <= set(added.values())
 
 
 def main(arguments: list[str]) -> int:
