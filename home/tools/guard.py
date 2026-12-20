@@ -1,4 +1,5 @@
 import sys
+import time
 from dataclasses import dataclass, field
 
 import approvals
@@ -18,6 +19,7 @@ class Earlier:
     committed: str = ""
     added: list[commit.Added] = field(default_factory=list)
     changed: bool = False
+    started: float = field(default_factory=time.monotonic)
 
 
 def git_refusal(command: shell.Command, command_line: str, earlier: Earlier) -> str:
@@ -34,7 +36,7 @@ def git_refusal(command: shell.Command, command_line: str, earlier: Earlier) -> 
         files = commit.files_taken(directory, arguments, earlier.added)
         earlier.committed += leaks.committed_text(directory, command_line, files)
 
-        return commit.refusal(directory, files)
+        return commit.refusal(directory, files, earlier.started)
 
     return ""
 
