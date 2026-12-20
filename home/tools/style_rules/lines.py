@@ -37,7 +37,10 @@ def comments(file: SourceFile) -> Iterator[Hit]:
         added = [number for number in numbers if number in file.added]
 
         if added and not is_directive and not is_published_doc(file, first, comment):
-            yield from ((number, "comment or docblock prose") for number in added)
+            yield from (
+                (number, "comment or docblock prose (make the code say it, then delete the comment)")
+                for number in added
+            )
 
 
 def base_test_case(file: SourceFile) -> Iterator[Hit]:
@@ -120,4 +123,7 @@ def boolean_names(file: SourceFile) -> Iterator[Hit]:
         )
 
         if number in file.added and not is_question and not is_outside_contract(file, found.start()):
-            yield number, "boolean name without is/has/can/should/was/will (name the yes-or-no question)"
+            yield (
+                number,
+                "boolean name without is/has/can/should/was/will (name the yes-or-no question, such as isActive or visible)",
+            )

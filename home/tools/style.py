@@ -5,7 +5,7 @@ from dataclasses import dataclass
 
 from changes import merge_base, root_of
 from report import changed
-from style_rules import functions, layout, lines, names, patterns, placement, returns, values
+from style_rules import functions, layout, lines, names, patterns, placement, returns, spans, sql, values
 from style_rules.source import SourceFile
 
 
@@ -36,8 +36,8 @@ def trunk(repo: str) -> str:
 def file_findings(file: SourceFile) -> set[Finding]:
     rules = (
         patterns.line_patterns,
-        patterns.spanning_patterns,
-        patterns.new_file_patterns,
+        spans.spanning_patterns,
+        spans.new_file_patterns,
         lines.comments,
         lines.base_test_case,
         lines.long_lines,
@@ -57,6 +57,7 @@ def file_findings(file: SourceFile) -> set[Finding]:
         layout.packed_json,
         placement.database_unit_tests,
         placement.unmirrored_tests,
+        sql.trim_mismatches,
     )
     hits = {} if file.is_generated else {hit for rule in rules for hit in rule(file)}
 
