@@ -91,13 +91,15 @@ class PhpLintTest(ToolTest):
         self.tool("orb")
         self.write({".config/composer/vendor/bin/rector": ""}, self.home)
         self.tool("orb")
+        self.write({f".config/composer/vendor/bin/{name}": "" for name in ("pint", "phpstan")}, self.home)
+        self.tool("orb")
         lines = (self.settings / "commit").read_text().splitlines()
         self.assertEqual(
             ["lint * *.ts npx eslint $FILES", "lint * *.php python3 ~/.agents/tools/php_lint.py pint $FILES"],
             lines[:2],
         )
         self.assertEqual(5, len(lines))
-        self.assertEqual("composer", (self.folder / "installed.txt").read_text().strip())
+        self.assertEqual(["composer", "composer"], (self.folder / "installed.txt").read_text().split())
 
     def test_orb_setup_signs_in_to_jira_and_puts_amp_first_in_devbox(self) -> None:
         signed_in = self.folder / "signed-in"

@@ -36,7 +36,9 @@ def install_php_tools() -> None:
         or succeeds(["sudo", "-n", "apt-get", "update", "-qq"], INSTALL_SECONDS)
         and succeeds(apt, INSTALL_SECONDS)
     )
-    has_tools = (pathlib.Path.home() / ".config/composer/vendor/bin/rector").is_file()
+    has_tools = all(
+        (pathlib.Path.home() / ".config/composer/vendor/bin" / name).is_file() for name in ("pint", "rector", "phpstan")
+    )
     composer = [
         "composer",
         "global",
