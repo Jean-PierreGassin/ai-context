@@ -11,12 +11,7 @@ from formatters import PRETTIER, staged_commands
 def of(root: str) -> dict:
     path = SETTINGS / "policy.toml"
     name = repository(root)
-    chosen = {
-        "mode": "enforce"
-        if any(fnmatch.fnmatch(name, glob) for glob in ("jean-pierregassin/*", "tixelrocks/*"))
-        else "observe"
-    }
-    chosen |= {"off": ["phpstan-strict"], "observe": []}
+    chosen = {"mode": "enforce", "off": ["phpstan-strict"], "observe": []}
 
     try:
         repos = tomllib.loads(path.read_text()).get("repos", {}) if path.is_file() else {}

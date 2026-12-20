@@ -12,7 +12,10 @@ class MatrixTest(ToolTest):
         folder = self.home / "workspace" / name
         self.write(files, folder)
         self.git("init", "-q", "-b", "main", str(folder), at=self.folder)
-        self.git("remote", "add", "origin", f"https://github.com/{remote}.git", at=folder)
+
+        if remote:
+            self.git("remote", "add", "origin", f"https://github.com/{remote}.git", at=folder)
+
         self.git("add", "-A", at=folder)
         self.git("commit", "-q", "-m", "start", at=folder)
 
@@ -23,13 +26,19 @@ class MatrixTest(ToolTest):
 
         return subprocess.run(command, cwd=folder, env=self.environment, capture_output=True, text=True, check=False)
 
-    def test_no_tooling_in_my_repositories_blocks_and_elsewhere_only_reports(self) -> None:
-        for remote, wanted in (("jean-pierregassin/mine", 1), ("tixelrocks/web", 1), ("someone/else", 0)):
-            folder = self.project(remote.replace("/", "-"), remote, {"a.ts": "export const a = 1\n"})
+    def test_no_tooling_blocks_in_every_repository_unless_opted_out(self) -> None:
+        for remote in ("jean-pierregassin/mine", "tixelrocks/web", "someone/else", ""):
+            folder = self.project(remote.replace("/", "-") or "local", remote, {"a.ts": "export const a = 1\n"})
             self.write({"new.ts": "const c = 1; // new\n"}, folder)
             done = self.eng(folder, "check")
-            self.assertEqual(wanted, done.returncode, remote)
-            self.assertIn("comment" if wanted else "(observe)", done.stderr, remote)
+            self.assertEqual(1, done.returncode, remote)
+            self.assertIn("comment", done.stderr, remote)
+            self.assertNotIn("(observe)", done.stderr, remote)
+
+        self.write({"policy.toml": '[repos."someone/else"]\nmode = "observe"\n'}, self.settings)
+        done = self.eng(self.home / "workspace" / "someone-else", "check")
+        self.assertEqual(0, done.returncode)
+        self.assertIn("(observe)", done.stderr)
 
     def test_missing_project_dependencies_skip_with_their_reason(self) -> None:
         php = {"composer.json": '{"require": {"php": "^8.1"}}', "phpstan.neon": "", "a.php": "<?php\n"}
