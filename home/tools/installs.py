@@ -1,17 +1,21 @@
 import pathlib
+import platform
+import re
 import shutil
 import subprocess
+import sys
 
 from changes import try_git
+from downloads import INSTALL_SECONDS, download, latest_tflint
 from go_install import is_stale
 from go_project import GOLANGCI_PACKAGE, PINNED, golangci_pin
 
-INSTALL_SECONDS = 300
 
-
-def succeeds(command: list[str], seconds: int, given: str = "") -> bool:
+def succeeds(command: list[str], seconds: int, given: str = "", folder: pathlib.Path | None = None) -> bool:
     try:
-        done = subprocess.run(command, input=given, capture_output=True, text=True, timeout=seconds, check=False)
+        done = subprocess.run(
+            command, input=given, cwd=folder, capture_output=True, text=True, timeout=seconds, check=False
+        )
         return done.returncode == 0
     except (OSError, subprocess.TimeoutExpired):
         return False
@@ -45,6 +49,40 @@ def install_ruff() -> None:
         succeeds(["uv", "tool", "install", "-q", "ruff"], INSTALL_SECONDS)
 
 
+def install_terraform_tools() -> None:
+    machine = {"x86_64": "amd64", "aarch64": "arm64"}.get(platform.machine(), platform.machine())
+    release = "https://github.com/terraform-linters/tflint/releases/download/v{0}/tflint_{1}_{2}.zip"
+    listed = {
+        repo: try_git(str(repo), "ls-files", "--cached", "--others", "--exclude-standard", "*.tf", "*.tfvars")
+        for repo in repositories()
+    }
+    repos = [repo for repo, names in listed.items() if names]
+    ci = "\n".join(
+        path.read_text(errors="replace")
+        for repo in repos
+        for path in repo.glob(".github/workflows/*")
+        if path.is_file()
+    )
+    pin = re.search(r"\btflint_version:[ \t]*[\"']?v?(\d+\.\d+\.\d+)", ci)
+    named = re.search(r"\btflint_version:[ \t]*\$\{\{ *env\.(\w+) *\}\}", ci)
+    pin = pin or named and re.search(rf"\b{named[1]}:[ \t]*[\"']?v?(\d+\.\d+\.\d+)", ci)
+
+    if not shutil.which("tflint") and (version := pin and pin[1] or latest_tflint()):
+        download(release.format(version, sys.platform, machine), "tflint")
+
+    tflint = shutil.which("tflint") or str(pathlib.Path.home() / ".local/bin/tflint")
+    configs = [
+        repo / name
+        for repo in repos
+        for name in try_git(
+            str(repo), "ls-files", "--cached", "--others", "--exclude-standard", "*.tflint.hcl"
+        ).splitlines()
+    ]
+
+    for config in [config for config in configs if re.search(r"^\s*source\s*=", config.read_text(), re.MULTILINE)]:
+        succeeds([tflint, "--init", f"--config={config}"], INSTALL_SECONDS, folder=config.parent)
+
+
 def install_go_tools() -> None:
     if not (go := shutil.which("go")):
         return
@@ -62,7 +100,7 @@ def install_go_tools() -> None:
 
 
 def install_for(found: set[str]) -> None:
-    steps = {".php": install_php_tools, ".py": install_ruff, ".go": install_go_tools}
+    steps = {".php": install_php_tools, ".py": install_ruff, ".tf": install_terraform_tools, ".go": install_go_tools}
 
     for suffix in sorted(found & steps.keys()):
         steps[suffix]()
