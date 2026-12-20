@@ -4,7 +4,7 @@ ai-context gives AI coding agents one set of working rules, and stops them from 
 
 It is for developers who let agents commit, push and open pull requests and want to read results. Install it once per computer.
 
-This is what an agent sees when it tries to skip the proof:
+An agent that skips the proof sees:
 
 ```text
 $ gh pr create --draft
@@ -13,12 +13,12 @@ deny: This commit has no passing final check.
       (prove-change says what goes in it).
 ```
 
-To pass, the agent runs the change and saves what happened. Fresh subagents then look for bugs and compare the evidence with your request. Another tries each finding, and only a real problem stops the change.
+To pass, the agent runs the change and saves what happened. Fresh subagents look for bugs and compare it with your request; only a confirmed problem stops the change.
 
 ## What you get
 
 - **Rules:** one page on scope, proof, Git and when to ask you.
-- **Skills:** thirteen short guides, for planning, testing, writing documentation and reviewing, loaded when needed. `draft-pr` overrides an Amp workspace skill.
+- **Skills:** thirteen short guides, for planning, testing, documentation and review. `draft-pr` overrides an Amp workspace skill.
 - **A guard:** it refuses commands that destroy work, skip Git hooks or leak secrets. It asks before a release, comment, review or merge, and merges only proven, green work.
 - **Style checks:** house rules and the project's linters for PHP, Python, TS/JS/Vue, Go, Rust, shell and Terraform check added lines on each commit. Run `python3 ~/.agents/tools/eng.py hook install` once; `explain`, `check`, `fix`, `doctor` help.
 - **A live view:** watch tests and servers run in a terminal with panes (Rex).
@@ -29,7 +29,7 @@ To pass, the agent runs the change and saves what happened. Fresh subagents then
 You need Git, Python 3.12 or newer as `python3`, and a [coding agent that fits](#which-agents-work). Pull requests also need `gh`, signed in.
 
 ```sh
-git clone https://github.com/Jean-PierreGassin/ai-context.git
+git clone --branch stable https://github.com/Jean-PierreGassin/ai-context.git
 cd ai-context
 python3 install.py install
 ```
@@ -38,7 +38,7 @@ Start a new agent session: the rules, skills and guard are on.
 
 The installer keeps your other settings. An option it needs, such as the approval mode, replaces yours until you uninstall. It lets the final check run without asking.
 
-To undo the last install, run `python3 install.py rollback`. To remove it and get your own values back, run `python3 install.py uninstall`.
+To update: `git fetch -f --tags && git checkout stable`, then install. To undo an install, run `python3 install.py rollback`. To remove it and get your own values back, run `python3 install.py uninstall`.
 
 ## Fit it to your projects
 
