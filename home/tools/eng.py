@@ -7,6 +7,7 @@ import sys
 import time
 
 import checks
+import devbox
 import policy
 import roundtrip
 import toolset
@@ -82,7 +83,7 @@ def doctor(root: str) -> list[str]:
     found.append(f"global commit hook: {'installed' if installed else 'not installed, run: eng.py hook install'}")
 
     for language, names in TOOLS.items():
-        path = f"{toolset.BIN}{os.pathsep}{os.environ.get('PATH', '')}"
+        path = devbox.environment(root, f"{toolset.BIN}{os.pathsep}{os.environ.get('PATH', '')}")["PATH"]
         shown = [f"{name} {'ok' if shutil.which(name, path=path) else 'missing'}" for name in names]
         found.append(f"{language}: {', '.join(shown)}")
 
@@ -102,13 +103,6 @@ def install_hook(*, should_remove: bool) -> int:
     return 0
 
 
-def tools() -> str:
-    try:
-        return toolset.install()
-    except (SystemExit, OSError, subprocess.SubprocessError) as error:
-        return f"the locked tools are not installed ({error}); run eng.py tools to try again"
-
-
 def show(lines: list[str]) -> int:
     print("\n".join(lines))
 
@@ -126,7 +120,7 @@ def main(arguments: list[str]) -> int:
 
     if options.command in ("tools", "setup"):
         install_hook(should_remove=False) if options.command == "setup" else None
-        return show([tools()])
+        return show([toolset.installed_or_why()])
 
     if options.command == "hook" and options.what in ("install", "uninstall"):
         return install_hook(should_remove=options.what == "uninstall")

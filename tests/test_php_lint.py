@@ -65,6 +65,10 @@ class PhpLintTest(ToolTest):
             (0, "php_lint: rector skipped, PHP is not installed here, so install PHP to check PHP files\n"),
             (skipped.returncode, skipped.stderr),
         )
+        self.write({"devbox.json": '{"packages": {"php": "8.3"}}'}, self.folder)
+        skipped = self.tool("php_lint", "rector", "a.php")
+        self.assertIn(f"PHP comes from the devbox in {self.folder}, so run devbox install there", skipped.stderr)
+        (self.folder / "devbox.json").unlink()
         self.environment["PATH"] = normal
         self.program("php", "true")
         refused = self.tool("php_lint", "rector", "a.php")

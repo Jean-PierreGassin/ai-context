@@ -9,6 +9,7 @@ import sys
 
 from changes import root_of
 from commit_line import TIMED_OUT
+from devbox import missing_php
 from php_findings import report
 from phpstan_paths import phpstan_files
 
@@ -99,7 +100,7 @@ def reason_to_skip(root: pathlib.Path, tool: str) -> str:
             tool != "pint" and not (root / "vendor/autoload.php").is_file(),
             "the project's vendor/ is missing, so run composer install to check it",
         ),
-        (not shutil.which("php"), "PHP is not installed here, so install PHP to check PHP files"),
+        (not shutil.which("php"), missing_php(str(root))),
     ]
 
     if reason := next((reason for applies, reason in reasons if applies), ""):
