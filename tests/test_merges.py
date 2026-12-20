@@ -63,6 +63,16 @@ class MergeTest(GuardCase):
         self.explain("head commit is not here", "gh pr merge 3")
         self.explain("by its number", 'gh pr merge "$(gh pr view --json number)"')
 
+    def test_a_full_send_repository_merges_without_a_final_check_or_a_question(self) -> None:
+        self.write({"full-send": "Owner/Thing\n"}, self.settings)
+        self.expect("pass", "gh pr merge 3 --squash", "gh pr ready 3", "gh pr create --draft --fill")
+        self.passed("L3")
+        self.expect("pass", "gh pr merge 3 --squash")
+        self.view("FAILURE")
+        self.explain("not green", "gh pr merge 3 --squash")
+        self.view("SUCCESS", body="- [ ] Run it")
+        self.explain("open checkboxes", "gh pr merge 3 --squash")
+
     def test_a_merge_request_has_the_same_gate(self) -> None:
         def glab(status: str, body: str = "") -> None:
             pipeline = json.dumps({"status": status}) if status else "null"

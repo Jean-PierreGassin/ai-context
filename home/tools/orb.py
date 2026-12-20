@@ -14,6 +14,12 @@ def add_commit_checks() -> None:
     wanted = [
         *(f"lint * *.php {lint} {tool} $FILES" for tool in ("pint", "rector", "phpstan")),
         "lint * *.py python3 ~/.agents/tools/lint.py ruff $FILES",
+        "lint * *.go python3 ~/.agents/tools/go_lint.py gofmt $FILES",
+        "lint * *.go python3 ~/.agents/tools/go_lint.py lint $FILES",
+        "lint * *.tf,*.tfvars python3 ~/.agents/tools/tf_lint.py fmt $FILES",
+        "lint * *.tf,*.tfvars python3 ~/.agents/tools/tf_lint.py tflint $FILES",
+        "lint * * python3 ~/.agents/tools/shell_lint.py shfmt $FILES",
+        "lint * * python3 ~/.agents/tools/shell_lint.py shellcheck $FILES",
         "lint * *.rs,*Cargo.toml python3 ~/.agents/tools/rust_lint.py clippy $FILES",
     ]
     retired = [f"format * *.php {lint} pint $FILES"]

@@ -100,7 +100,7 @@ class PhpLintTest(ToolTest):
             ["lint * *.ts npx eslint $FILES", "lint * *.php python3 ~/.agents/tools/php_lint.py pint $FILES"],
             lines[:2],
         )
-        self.assertEqual(6, len(lines))
+        self.assertEqual(12, len(lines))
         self.assertEqual(["composer", "composer"], (self.folder / "installed.txt").read_text().split())
         (self.programs / "composer").unlink()
         (self.folder / "bare").mkdir()
@@ -117,6 +117,7 @@ class PhpLintTest(ToolTest):
         self.program("composer", f"touch {self.folder}/composer-ran")
         self.program("sudo", "true")
         self.program("uv", "true")
+        self.program("tflint", "true")
         project = self.home / "workspace/repo"
         self.write({".amp/bin/gh": "", ".amp/bin/composer": ""}, self.home)
         self.write(
