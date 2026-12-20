@@ -100,3 +100,21 @@ class ShellLintTest(ToolTest):
 
     def read_args(self) -> str:
         return (self.folder / "args.txt").read_text().strip()
+
+    def test_extensionless_shell_scripts_are_checked_and_other_files_are_not(self) -> None:
+        self.write(
+            {
+                "bin/tool": "#!/usr/bin/env bash\necho $1\n",
+                "bin/run": "#!/bin/sh\necho $1\n",
+                "bin/py": "#!/usr/bin/env python3\nprint(1)\n",
+                "README.md": "# Read me\n",
+                ".zshrc": "echo $1\n",
+            }
+        )
+        self.fake_shellcheck([(2, 2)])
+        done = self.tool("shell_lint", "shellcheck", "bin/tool", "bin/run", "bin/py", "README.md", ".zshrc")
+        self.assertEqual(
+            ["bin/tool:2: SC2086 Double quote", "bin/run:2: SC2086 Double quote"], done.stdout.splitlines()
+        )
+        only_readme = self.tool("shell_lint", "shellcheck", "README.md")
+        self.assertEqual((0, ""), (only_readme.returncode, only_readme.stdout))
