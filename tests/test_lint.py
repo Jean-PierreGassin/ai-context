@@ -64,9 +64,7 @@ class LintTest(ToolTest):
         self.tool("lint", "ruff", "a.py")
         arguments = self.ruff_arguments()
         selected = "E,I,UP,SIM,FBT,RET,ARG,RUF,PL,PTH,C4,PIE,PERF,N,ERA,PLR0913"
-        self.assertIn(
-            f"--extend-select {selected} --extend-ignore PLR,PLR0911,PLR0915,PLR2004,SIM108 a.py", arguments
-        )
+        self.assertIn(f"--extend-select {selected} --extend-ignore PLR,PLR0911,PLR0915,PLR2004,SIM108 a.py", arguments)
         self.assertNotIn(",B,", arguments)
 
     def test_only_findings_on_added_lines_are_reported(self) -> None:
@@ -112,6 +110,11 @@ class LintTest(ToolTest):
         self.write({"h.py": "from a import (\n    b,\n)\nimport requests\nimport yaml\nf(\n    1,\n)\n"})
         self.fake_ruff([("h.py", 1, 5, "I001")], "from a import (\n    b,\n)\n\nimport requests\nimport yaml\n")
         self.assertEqual(0, self.tool("lint", "ruff", "h.py").returncode)
+
+        self.commit({"s.py": "import os\nimport sys\n"})
+        self.write({"s.py": "import os\nimport sys\nimport json\n"})
+        self.fake_ruff([("s.py", 1, 3, "I001")], "import json\nimport os\nimport sys\n")
+        self.assertEqual(1, self.tool("lint", "ruff", "s.py").returncode)
 
         self.write({"m.py": "from os.path import join, exists\n"})
         self.fake_ruff([("m.py", 1, 1, "I001")], "from os.path import exists, join\n")

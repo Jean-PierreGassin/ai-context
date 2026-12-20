@@ -80,11 +80,15 @@ def sorts_by_moving_added_lines(root: pathlib.Path, each: dict, changed: dict) -
     last = end["row"] - (end.get("column") == 1 and end["row"] > first)
     block = pathlib.Path(each["filename"]).read_text(errors="replace").splitlines()[first - 1 : last]
     added = changed.get(str(pathlib.Path(each["filename"]).relative_to(root)), {}).keys()
-    matcher = difflib.SequenceMatcher(None, block, edit["content"].splitlines(), autojunk=False)
-    changes = [(first + start, first + stop) for tag, start, stop, _, _ in matcher.get_opcodes() if tag != "equal"]
+    content = edit["content"].splitlines()
+    matcher = difflib.SequenceMatcher(None, block, content, autojunk=False)
+    changes = [
+        (first + i1, first + i2, content[j1:j2]) for tag, i1, i2, j1, j2 in matcher.get_opcodes() if tag != "equal"
+    ]
+    moved = {line for start, stop, _ in changes for line in block[start - first : stop - first]}
 
-    return all(set(range(start, stop)) <= added for start, stop in changes) and all(
-        {start - 1, start} & added for start, stop in changes if start == stop
+    return all(set(range(start, stop)) <= added for start, stop, _ in changes) and all(
+        {start - 1, start} & added or set(lines) <= moved for start, stop, lines in changes if start == stop
     )
 
 
