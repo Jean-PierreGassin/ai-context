@@ -40,6 +40,11 @@ class ShellLintTest(ToolTest):
         done = self.tool("shell_lint", "shfmt", "a.sh")
         self.assertEqual((1, ["a.sh:2: shfmt would reformat this line"]), (done.returncode, done.stdout.splitlines()))
         self.assertEqual("old\nnew\nold\n", (self.repo / "a.sh").read_text())
+        self.program("shfmt", "echo '<stdin>:3:1: arrays are a bash feature' >&2\nexit 1")
+        self.assertEqual(0, self.tool("shell_lint", "shfmt", "a.sh").returncode)
+        self.program("shfmt", "echo '<stdin>:2:1: arrays are a bash feature' >&2\nexit 1")
+        done = self.tool("shell_lint", "shfmt", "a.sh")
+        self.assertEqual((1, True), (done.returncode, "a.sh:2: shfmt cannot parse this line" in done.stdout))
 
     def test_shfmt_skips_files_outside_the_section_holding_the_shfmt_keys(self) -> None:
         self.program("shfmt", f'echo "$@" >> {self.folder}/args.txt')
@@ -81,6 +86,7 @@ class ShellLintTest(ToolTest):
         done = self.tool("shell_lint", "shellcheck", "a.sh")
         self.assertEqual(1, done.returncode)
         self.assertIn("shellcheck is not installed here; the orb setup installs it", done.stderr)
+        self.assertEqual(0, self.tool("shell_lint", "shfmt", "a.sh").returncode)
 
     def test_orb_setup_installs_shellcheck_and_shfmt_only_for_shell_repositories(self) -> None:
         self.without_system_tools()

@@ -85,7 +85,7 @@ def shellcheck(root: pathlib.Path, files: list[str], layer: dict) -> int:
 def shfmt(root: pathlib.Path, files: list[str]) -> int:
     found = []
 
-    for path in [path for path in files if has_shfmt_settings(root, path)]:
+    for path in files:
         before = (root / path).read_text(errors="replace")
         done = subprocess.run(
             ["shfmt", "--apply-ignore", f"--filename={path}"],
@@ -96,9 +96,15 @@ def shfmt(root: pathlib.Path, files: list[str]) -> int:
             check=False,
         )
 
-        if done.returncode:
+        unparsed = re.search(r":(\d+):\d+: (.*)", done.stderr)
+
+        if done.returncode and not unparsed:
             print(done.stderr.strip(), file=sys.stderr)
             return done.returncode
+
+        if unparsed:
+            found.append((path, int(unparsed[1]), int(unparsed[1]), f"shfmt cannot parse this line: {unparsed[2]}"))
+            continue
 
         found += [
             (path, n, n, "shfmt would reformat this line") for n in rewritten_lines(before, done.stdout) if done.stdout
@@ -116,6 +122,7 @@ def main(arguments: list[str]) -> int:
         raise SystemExit("usage: shell_lint.py shellcheck|shfmt <files>")
 
     scripts = [path for path in files if (root / path).is_file() and is_shell_script(root, path)]
+    scripts = [path for path in scripts if tool == "shellcheck" or has_shfmt_settings(root, path)]
 
     if not scripts:
         return 0
