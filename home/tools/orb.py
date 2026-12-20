@@ -12,6 +12,7 @@ def add_commit_checks() -> None:
     wanted = [
         *(f"lint * *.php {lint} {tool} $FILES" for tool in ("pint", "rector", "phpstan")),
         "lint * *.py python3 ~/.agents/tools/lint.py ruff $FILES",
+        "lint * *.rs,*Cargo.toml python3 ~/.agents/tools/rust_lint.py clippy $FILES",
     ]
     retired = [f"format * *.php {lint} pint $FILES"]
     path = SETTINGS / "commit"
@@ -102,6 +103,9 @@ def install_lint_tools() -> None:
 
     if shutil.which("uv") and not shutil.which("ruff"):
         succeeds(["uv", "tool", "install", "-q", "ruff"], install_seconds)
+
+    if shutil.which("rustup") and not succeeds(["cargo", "clippy", "--version"], install_seconds):
+        succeeds(["rustup", "component", "add", "clippy"], install_seconds)
 
 
 if __name__ == "__main__":
