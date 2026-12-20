@@ -13,7 +13,7 @@ class GoInstallTest(ToolTest):
         self.program("composer", f"echo composer >> {self.folder}/go.txt")
         self.program(
             "go",
-            f'echo "$GOBIN $@" >> {self.folder}/go.txt; mkdir -p "$GOBIN"; built="$GOBIN/golangci-lint"\n'
+            f'[ "$1" = env ] && echo go1.26.7 && exit 0\necho "$GOBIN $@" >> {self.folder}/go.txt; mkdir -p "$GOBIN"; built="$GOBIN/golangci-lint"\n'
             'printf "#!/bin/sh\\necho built with go1.26.7\\n" > "$built"; chmod +x "$built"',
         )
         project = self.home / "workspace/repo"
