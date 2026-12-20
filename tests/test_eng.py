@@ -26,14 +26,14 @@ class EngTest(GuardCase):
 
         return subprocess.run(command, env=self.environment, capture_output=True, text=True, check=False)
 
-    def test_a_commit_by_hand_is_refused_only_where_my_rules_enforce(self) -> None:
-        done = self.commit_by_hand()
-        self.assertEqual(0, done.returncode)
-        self.assertIn("(observe) echo bad", done.stderr)
-        self.write({"policy.toml": '[repos."owner/*"]\nmode = "enforce"\n'}, self.settings)
-        refused = self.commit_by_hand("one\ntwo\nthree\n")
+    def test_a_commit_by_hand_is_refused_unless_the_repository_opts_out(self) -> None:
+        refused = self.commit_by_hand()
         self.assertEqual(1, refused.returncode)
         self.assertIn("bad app.txt", refused.stderr)
+        self.write({"policy.toml": '[repos."owner/*"]\nmode = "observe"\n'}, self.settings)
+        done = self.commit_by_hand("one\ntwo\nthree\n")
+        self.assertEqual(0, done.returncode)
+        self.assertIn("(observe) echo bad", done.stderr)
         self.assertEqual(("pass", ""), self.decide("git commit -m x"))
 
     def test_slow_analysis_waits_for_the_push(self) -> None:
