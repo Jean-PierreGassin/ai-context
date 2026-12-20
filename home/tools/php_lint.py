@@ -76,7 +76,9 @@ def rector(root: pathlib.Path, folder: pathlib.Path, files: list[str]) -> list[s
 
 def phpstan(root: pathlib.Path, folder: pathlib.Path) -> list[str]:
     includes = "".join(f"    - {path}\n" for path in layers(root, "phpstan.neon", *PHPSTAN_CONFIGS))
-    (folder / "phpstan.neon").write_text(f"includes:\n{includes}")
+    unhidden = "    ignoreErrors!: []\n    reportUnmatchedIgnoredErrors: false\n"
+    strict = f"parameters:\n{unhidden}    tmpDir: {folder / 'tmp'}\n" if folder.name == "strict" else ""
+    (folder / "phpstan.neon").write_text(f"includes:\n{includes}{strict}")
     loads = [] if (root / "vendor/bin/phpstan").is_file() else ["--autoload-file", str(root / "vendor/autoload.php")]
 
     return ["analyse", "-c", str(folder / "phpstan.neon"), "--no-progress", *loads]
@@ -106,10 +108,11 @@ def reason_to_skip(root: pathlib.Path, tool: str) -> str:
 def main(arguments: list[str]) -> int:
     tools = {"pint": pint, "rector": rector, "phpstan": phpstan}
     tool, *files = arguments or [""]
+    is_strict, tool = tool == "phpstan-strict", tool.removesuffix("-strict")
     root = pathlib.Path(root_of("."))
 
     if tool not in tools or not files:
-        raise SystemExit("usage: php_lint.py pint|rector|phpstan <files>")
+        raise SystemExit("usage: php_lint.py pint|rector|phpstan|phpstan-strict <files>")
     signal.signal(signal.SIGALRM, lambda *_: sys.exit(0))
     signal.alarm(int(os.environ.get("LINT_SECONDS", "0")))
 
@@ -120,6 +123,7 @@ def main(arguments: list[str]) -> int:
     cache = pathlib.Path(os.environ.get("XDG_CACHE_HOME", pathlib.Path.home() / ".cache"))
     digest_length = 16
     folder = cache / "ai-context" / "php" / hashlib.sha256(str(root).encode()).hexdigest()[:digest_length]
+    folder = folder / "strict" if is_strict else folder
     folder.mkdir(parents=True, exist_ok=True)
     kept = {
         "pint": lambda: [path for path in files if not is_excluded(path, pint_config(root))],

@@ -13,7 +13,7 @@ from untracked import written_lines
 HERE = pathlib.Path(__file__).resolve().parent
 TOOLS = f"python3 -B {shlex.quote(str(HERE))}"
 BUILT_IN = [
-    *(f"lint * *.php {TOOLS}/php_lint.py {tool} $FILES" for tool in ("pint", "rector", "phpstan")),
+    *(f"lint * *.php {TOOLS}/php_lint.py {tool} $FILES" for tool in ("pint", "rector", "phpstan", "phpstan-strict")),
     f"lint * *.py {TOOLS}/lint.py ruff $FILES",
     f"lint * *.go {TOOLS}/go_lint.py gofmt $FILES",
     f"lint * *.go {TOOLS}/go_lint.py lint $FILES",

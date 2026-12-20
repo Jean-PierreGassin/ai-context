@@ -24,7 +24,7 @@ def of(root: str) -> dict:
         if any(fnmatch.fnmatch(name, glob) for glob in ("jean-pierregassin/*", "tixelrocks/*"))
         else "observe"
     }
-    chosen |= {"off": [], "observe": []}
+    chosen |= {"off": ["phpstan-strict"], "observe": []}
 
     try:
         repos = tomllib.loads(path.read_text()).get("repos", {}) if path.is_file() else {}
