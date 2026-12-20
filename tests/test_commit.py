@@ -100,3 +100,10 @@ class CommitTest(GuardCase):
         time.sleep(0.5)
         left = ["ps", "-o", "stat=", "-p", (self.folder / "pid").read_text().strip()]
         self.assertIn(subprocess.run(left, capture_output=True, text=True, check=False).stdout.strip()[:1], ("", "Z"))
+
+    def test_a_commit_of_thousands_of_files_checks_every_one_in_parts(self) -> None:
+        files = [f"vendor/some-library/src/components/generated/{number:05}/file.txt" for number in range(3000)]
+        self.assertEqual("", commit_line.run(f"printf '%s\\n' $FILES >> {self.folder}/seen.txt", ".", files))
+        self.assertEqual(sorted(files), sorted((self.folder / "seen.txt").read_text().splitlines()))
+        said = commit_line.run(": $FILES; echo found; false", ".", files)
+        self.assertEqual(True, said.startswith(": $FILES; echo found; false\nfound") and said.count("found") > 2)
