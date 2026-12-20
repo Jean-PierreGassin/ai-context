@@ -61,7 +61,9 @@ def root_of(repo: str) -> str:
 
 
 def last_commit(repo: str) -> str:
-    return try_git(repo, "rev-parse", "-q", "--verify", "HEAD") or "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
+    base = os.environ.get("AI_CONTEXT_BASE", "HEAD")
+
+    return try_git(repo, "rev-parse", "-q", "--verify", base) or "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 
 
 def merge_base(repo: str, base: str = "") -> str:

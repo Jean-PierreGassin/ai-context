@@ -5,17 +5,20 @@ import subprocess
 import time
 
 
-def run(command: str, root: str, files: list[str], deadline: float = 0) -> str:
+def run(command: str, root: str, files: list[str], deadline: float = 0, environment: dict | None = None) -> str:
     stop_seconds = 5
     argument_bytes = 100_000
     half = len(files) // 2
     filled = command.replace("$FILES", shlex.join(files))
 
     if len(filled.encode()) > argument_bytes and half:
-        return "\n".join(filter(None, (run(command, root, part, deadline) for part in (files[:half], files[half:]))))
+        return "\n".join(
+            filter(None, (run(command, root, part, deadline, environment) for part in (files[:half], files[half:])))
+        )
 
     seconds = deadline - time.monotonic() if deadline else 0
-    told = os.environ | {"LINT_SECONDS": str(max(round(seconds) - stop_seconds, 1))} if seconds else None
+    budget = {"LINT_SECONDS": str(max(round(seconds) - stop_seconds, 1))} if seconds else {}
+    told = os.environ | (environment or {}) | budget if environment or budget else None
     pipe = subprocess.PIPE
     process = subprocess.Popen(
         filled, shell=True, cwd=root, env=told, stdout=pipe, stderr=pipe, text=True, start_new_session=True

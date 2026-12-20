@@ -166,5 +166,4 @@ class LintTest(ToolTest):
         self.tool("orb")
         self.tool("orb")
         self.assertEqual(["tool install -q ruff"], (self.folder / "uv.txt").read_text().splitlines())
-        commit_lines = (self.settings / "commit").read_text().splitlines()
-        self.assertIn("lint * *.py python3 ~/.agents/tools/lint.py ruff $FILES", commit_lines)
+        self.assertEqual("pre-commit", self.git("config", "--global", "hook.ai-context.event"))

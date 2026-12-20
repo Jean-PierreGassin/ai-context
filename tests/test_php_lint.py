@@ -81,7 +81,7 @@ class PhpLintTest(ToolTest):
         self.lint("phpstan", "tests/a.php", "app/c.php", "app/Legacy/b.php")
         self.assertTrue((self.folder / "args.txt").read_text().strip().endswith("--error-format=json app/c.php"))
 
-    def test_orb_setup_adds_its_checks_once_and_skips_what_is_installed(self) -> None:
+    def test_orb_setup_installs_the_commit_hook_once_and_skips_what_is_installed(self) -> None:
         retired = "format * *.php python3 ~/.agents/tools/php_lint.py pint $FILES"
         self.write({"commit": f"lint * *.ts npx eslint $FILES\n{retired}\n"}, self.settings)
         self.program("composer", f"echo composer >> {self.folder}/installed.txt")
@@ -95,12 +95,8 @@ class PhpLintTest(ToolTest):
         self.tool("orb")
         self.write({f".config/composer/vendor/bin/{name}": "" for name in ("pint", "phpstan")}, self.home)
         self.tool("orb")
-        lines = (self.settings / "commit").read_text().splitlines()
-        self.assertEqual(
-            ["lint * *.ts npx eslint $FILES", "lint * *.php python3 ~/.agents/tools/php_lint.py pint $FILES"],
-            lines[:2],
-        )
-        self.assertEqual(12, len(lines))
+        self.assertEqual(f"lint * *.ts npx eslint $FILES\n{retired}\n", (self.settings / "commit").read_text())
+        self.assertEqual(["pre-commit"], self.git("config", "--global", "--get-all", "hook.ai-context.event").split())
         self.assertEqual(["composer", "composer"], (self.folder / "installed.txt").read_text().split())
         (self.programs / "composer").unlink()
         (self.folder / "bare").mkdir()
