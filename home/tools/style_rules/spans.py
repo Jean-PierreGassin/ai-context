@@ -25,8 +25,7 @@ def spanning_patterns(file: SourceFile) -> Iterator[Hit]:
             first, last = (file.line_at(offset) for offset in found.span("at"))
 
             if file.has_added(first, last) and not (
-                message.startswith("helper")
-                and was_above(file, file.lexed.code[found.start("at") :].split("\n")[0])
+                message.startswith("helper") and was_above(file, file.lexed.code[found.start("at") :].split("\n")[0])
             ):
                 yield first, message
 
