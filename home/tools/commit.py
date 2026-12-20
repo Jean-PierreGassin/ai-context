@@ -1,13 +1,13 @@
-import fnmatch
 import os
 import pathlib
 import re
 import sys
-from concurrent.futures import ThreadPoolExecutor
 
+import checks
 import style
 from approvals import git_parts
-from changes import added_lines, git, last_commit, repository, root_of, setting, try_git
+from changes import added_lines, git, last_commit, root_of, try_git
+from checks import planned
 from commit_line import run
 from quoting import hide_literals
 from shell import Command
@@ -59,26 +59,12 @@ def changes_files(command: Command, writes: bool) -> bool:
     return writes or not (leaves_files or creates_branch or lists_stash)
 
 
-def configured(phase: str, repo: str, files: list[str]) -> list[tuple[str, list[str]]]:
-    name = repository(repo)
-    matches = []
-
-    for line in setting("commit"):
-        line_phase, repository_glob, path_glob, command = line.split(maxsplit=3)
-        paths = [path for path in files if any(fnmatch.fnmatch(path, glob) for glob in path_glob.split(","))]
-
-        if line_phase == phase and paths and fnmatch.fnmatch(name, repository_glob.lower()):
-            matches.append((command, paths))
-
-    return matches
-
-
 def format_files(root: str, files: list[str]) -> list[str]:
     unstaged, staged = (set(git(root, "diff", "--name-only", *how).splitlines()) for how in ([], ["--cached"]))
 
     failures = []
 
-    for command, paths in configured("format", root, [file for file in files if not {file} & unstaged & staged]):
+    for command, paths in planned("format", root, [file for file in files if not {file} & unstaged & staged]):
         failures.append(run(command, root, paths))
         ready = [path for path in paths if path in staged]
         git(root, "add", "--", *ready) if ready else None
@@ -96,7 +82,7 @@ def edited(path: str) -> str:
     half_staged = all(try_git(root, "diff", "--name-only", *how, "--", file) for how in ([], ["--cached"]))
     formatting = [] if half_staged else [file]
     before = pathlib.Path(path).read_bytes()
-    found = [run(command, root, paths) for command, paths in configured("format", root, formatting)]
+    found = [run(command, root, paths) for command, paths in planned("format", root, formatting)]
 
     if pathlib.Path(path).read_bytes() != before:
         found.append(f"{file} was formatted, so read it again before the next edit")
@@ -109,31 +95,18 @@ def edited(path: str) -> str:
 
 def refusal(repo: str, files: list[str], started: float) -> str:
     root = root_of(repo)
+    is_merging = try_git(root, "rev-parse", "-q", "--verify", "MERGE_HEAD")
 
-    if not files or try_git(root, "rev-parse", "-q", "--verify", "MERGE_HEAD"):
+    if not files or is_merging or not checks.enforces(root) or checks.hook_is_on(root):
         return ""
 
     lint_seconds = 45
-    deadline = started + lint_seconds
-    found = format_files(root, files)
-
-    with ThreadPoolExecutor() as pool:
-        found += pool.map(lambda line: run(line[0], root, line[1], deadline), configured("lint", root, files))
-
+    found = format_files(root, files) + checks.run_lint(root, files, started + lint_seconds)
     lines = added_lines(root, last_commit(root)) | written_lines(root)
     found += style.open_findings(root, {path: lines[path] for path in files if path in lines})
     found = [finding for finding in found if finding]
 
-    return (
-        "\n".join(
-            [
-                "Fix each that this commit caused, and leave findings that were already there. A rule that is wrong is the user's to change in ai-context.",
-                *found,
-            ]
-        )
-        if found
-        else ""
-    )
+    return "\n".join([checks.INTRO, *found]) if found else ""
 
 
 if __name__ == "__main__":

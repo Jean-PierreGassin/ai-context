@@ -4,31 +4,9 @@ import pathlib
 import shutil
 import subprocess
 
+import eng
 import installs
-from changes import SETTINGS
 from installs import succeeds
-
-
-def add_commit_checks() -> None:
-    lint = "python3 ~/.agents/tools/php_lint.py"
-    wanted = [
-        *(f"lint * *.php {lint} {tool} $FILES" for tool in ("pint", "rector", "phpstan")),
-        "lint * *.py python3 ~/.agents/tools/lint.py ruff $FILES",
-        "lint * *.go python3 ~/.agents/tools/go_lint.py gofmt $FILES",
-        "lint * *.go python3 ~/.agents/tools/go_lint.py lint $FILES",
-        "lint * *.tf,*.tfvars python3 ~/.agents/tools/tf_lint.py fmt $FILES",
-        "lint * *.tf,*.tfvars python3 ~/.agents/tools/tf_lint.py tflint $FILES",
-        "lint * * python3 ~/.agents/tools/shell_lint.py shfmt $FILES",
-        "lint * * python3 ~/.agents/tools/shell_lint.py shellcheck $FILES",
-        "lint * *.rs,*Cargo.toml python3 ~/.agents/tools/rust_lint.py clippy $FILES",
-    ]
-    retired = [f"format * *.php {lint} pint $FILES"]
-    path = SETTINGS / "commit"
-    kept = path.read_text().splitlines(keepends=True) if path.is_file() else []
-    text = "".join(line for line in kept if line.strip() not in retired)
-    added = "".join(f"{line}\n" for line in wanted if line not in text.splitlines())
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text + ("\n" if text and not text.endswith("\n") else "") + added)
 
 
 def sign_in_to_jira() -> None:
@@ -79,5 +57,5 @@ if __name__ == "__main__":
         except OSError:
             pass
 
-    add_commit_checks()
+    eng.install_hook(should_remove=False)
     installs.install_for(installs.languages())
