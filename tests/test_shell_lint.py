@@ -138,5 +138,7 @@ class ShellLintTest(ToolTest):
         self.assertEqual(
             ["bin/tool:2: SC2086 Double quote", "bin/run:2: SC2086 Double quote"], done.stdout.splitlines()
         )
+        (self.repo / "bin/link").symlink_to("tool")
+        self.assertEqual("", self.tool("shell_lint", "shellcheck", "bin/link").stdout)
         only_readme = self.tool("shell_lint", "shellcheck", "README.md")
         self.assertEqual((0, ""), (only_readme.returncode, only_readme.stdout))

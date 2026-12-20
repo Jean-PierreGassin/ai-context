@@ -124,7 +124,8 @@ def main(arguments: list[str]) -> int:
     if tool not in ("shellcheck", "shfmt") or not files:
         raise SystemExit("usage: shell_lint.py shellcheck|shfmt <files>")
 
-    scripts = [path for path in files if (root / path).is_file() and is_shell_script(root, path)]
+    scripts = [path for path in files if not (root / path).is_symlink() and (root / path).is_file()]
+    scripts = [path for path in scripts if is_shell_script(root, path)]
     scripts = [path for path in scripts if tool == "shellcheck" or has_shfmt_settings(root, path)]
 
     if not scripts:
