@@ -2,6 +2,7 @@ import fnmatch
 import re
 from collections.abc import Iterator
 
+import policy
 from changes import repository, setting
 from style_rules.docs import is_published_doc
 from style_rules.fragments import ADJECTIVES
@@ -45,7 +46,7 @@ def base_test_case(file: SourceFile) -> Iterator[Hit]:
 
 
 def long_lines(file: SourceFile) -> Iterator[Hit]:
-    if not file.path.endswith(CODE_FILES):
+    if not file.path.endswith(CODE_FILES) or policy.project_formats(file.repo, file.path):
         return
 
     maximum_length = 120
@@ -59,7 +60,7 @@ def long_lines(file: SourceFile) -> Iterator[Hit]:
         is_too_long = len(line if is_markup else re.sub(STRING, '""', line)) > maximum_length
 
         if is_too_long and not is_string_body and not re.match(r"\s*\*\s*@(?:method|property|mixin)\b", line):
-            yield number, "line over 120"
+            yield number, "line over 120 characters (break it up)"
 
 
 def ternaries_in(expression: str) -> int:

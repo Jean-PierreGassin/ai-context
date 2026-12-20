@@ -101,7 +101,7 @@ class RulesTest(StyleCase):
             ("a.ts", "go(a, 0.5, b, 255);\ngo(0.0, b, 100, a, 1.0);\n", None),
             ("a.ts", "go(12, 40, 8, 16);\nrows = [\n  [12, 4, 'grass', 9],\n  14, -3,\n];\n", None),
             ("a.ts", "go(a, 3, 37);\n", "1 unnamed literal 3"),
-            ("tests/a.ts", "go(1500);\n", "1 unnamed literal 1500"),
+            ("tests/a.ts", "go(1500);\n", None),
             ("config/a.ts", "go(1500);\n", None),
         )
 

@@ -1,7 +1,7 @@
 import re
 from collections.abc import Iterator
 
-from changes import try_git
+from changes import is_test, try_git
 from style_rules.lexer import collapsed
 from style_rules.source import BRACE_FILES, SCRIPT_FILES, Hit, SourceFile
 
@@ -32,7 +32,7 @@ def is_named(code: str, start: int) -> bool:
 
 
 def numbers_to_name(file: SourceFile, code: str) -> list[re.Match[str]]:
-    if CONFIG_PATH.search(file.path) or not file.path.endswith((*BRACE_FILES, ".py")):
+    if is_test(file.path) or CONFIG_PATH.search(file.path) or not file.path.endswith((*BRACE_FILES, ".py")):
         return []
 
     numbers = re.finditer(r"(?<![\w.$#@])\d[\d_]*(?:\.\d+)?(?:[eE][+-]?\d+)?(?![\w.])(?!\s*=>)", code)

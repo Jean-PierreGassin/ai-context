@@ -42,28 +42,6 @@ def else_after_exit(file: SourceFile) -> Iterator[Hit]:
             yield block.else_line, "else after an early exit (drop the else and dedent its body)"
 
 
-def many_returns(file: SourceFile) -> Iterator[Hit]:
-    maximum_returns = 3
-    functions = functions_in(file)
-    passes_up = [
-        block
-        for block in file.blocks
-        if file.path.endswith(".go") and re.fullmatch(r"(?:if\s+)?err\s*!=\s*nil", block.header)
-    ]
-    returns = [
-        found.start()
-        for found in re.finditer(r"(?<![$>\w])return\b", file.lexed.code)
-        if not any(block.opening < found.start() < block.closing for block in passes_up)
-    ]
-    owners = [[block for block in functions if block.opening < start < block.closing][-1:] for start in returns]
-
-    for block in functions:
-        owned = [file.line_at(start) for start, owner in zip(returns, owners, strict=True) if owner == [block]]
-
-        if len(owned) > maximum_returns and set(owned) & set(file.added):
-            yield block.first, "function with more than 3 returns"
-
-
 def logs_in_execute(file: SourceFile) -> Iterator[Hit]:
     executes = [
         block for block in functions_in(file, "Action.php") if re.search(r"\bfunction execute\s*\(", block.header)
