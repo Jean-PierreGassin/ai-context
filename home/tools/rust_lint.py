@@ -49,14 +49,15 @@ def ask_cargo(arguments: list[str], cargo: pathlib.Path, environment: dict, dead
     return process.returncode, stdout, stderr
 
 
-def run_clippy(
-    root: pathlib.Path, cargo: pathlib.Path, layer: dict, deadline: float
-) -> tuple[int, str, str, pathlib.Path] | None:
+def run_clippy(root: pathlib.Path, cargo: pathlib.Path, layer: dict, deadline: float) -> tuple | None:
     environment = os.environ | {"RUSTUP_AUTO_INSTALL": "0"}
     version = ask_cargo(["clippy", "--version"], cargo, environment, deadline)
     located = ask_cargo(["locate-project", "--workspace", "--message-format", "plain"], cargo, environment, deadline)
 
-    if not version or version[0] or not located:
+    if version and version[0]:
+        raise SystemExit(f"rust_lint: clippy or its toolchain is missing for {cargo}, so add it with rustup there")
+
+    if not version or not located:
         return None
 
     if located[0] or "package" not in tomllib.loads(cargo.read_text()):
@@ -75,7 +76,7 @@ def run_clippy(
 
 def clippy(root: pathlib.Path, cargo: pathlib.Path, layer: dict, deadline: float) -> tuple[int, list, list, str]:
     if not (ran := run_clippy(root, cargo, layer, deadline)):
-        print(f"rust_lint: clippy skipped for {cargo}, not installed for it or out of time", file=sys.stderr)
+        print(f"rust_lint: clippy skipped for {cargo}, out of time", file=sys.stderr)
         return 0, [], [], ""
 
     returncode, stdout, stderr, workspace = ran
@@ -108,13 +109,11 @@ def main(arguments: list[str]) -> int:
     if tool != "clippy" or not given:
         raise SystemExit("usage: rust_lint.py clippy <files>")
 
-    has_cargo = bool(shutil.which("cargo"))
-
-    if files and not has_cargo:
-        print("rust_lint: clippy skipped, it is not installed here yet", file=sys.stderr)
-
-    if not (files and has_cargo):
+    if not files:
         return 0
+
+    if not shutil.which("cargo"):
+        raise SystemExit("rust_lint: cargo is missing, see rustup.rs")
 
     layer = tomllib.loads(pathlib.Path(__file__).with_name("lint.toml").read_text())["clippy"]
     guard_seconds = float(os.environ.get("LINT_SECONDS", "30"))
