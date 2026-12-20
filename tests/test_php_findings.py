@@ -1,5 +1,4 @@
 import json
-from concurrent.futures import ThreadPoolExecutor
 
 from support import ToolTest
 
@@ -62,14 +61,19 @@ class PhpFindingsTest(ToolTest):
         done = self.tool("php_lint", "pint", "a.php")
         self.assertEqual((0, ""), (done.returncode, done.stdout))
 
-    def test_phpstan_reports_new_errors_on_old_lines_but_not_old_ones(self) -> None:
+    def test_phpstan_reports_new_errors_on_old_lines_it_saw_absent_at_head(self) -> None:
         self.commit({"phpstan.neon": "", "vendor/autoload.php": "<?php\n", "a.php": "<?php\nold();\n"})
-        self.write({"a.php": "<?php\nold();\nnew();\n", "marker": ""})
         messages = """{"line": 2, "message": "old"}%s"""
         script = """[ "$1" = dump-parameters ] && exit\nnew=""; [ -f marker ] && new=', {"line": 2, "message": "new"}, {"line": 1, "message": "old"}'\n"""
         script += f"""printf '{{"files": {{"%s/a.php": {{"messages": [{messages}]}}}}}}' "$PWD" "$new"; exit 1"""
-        self.write({"vendor/bin/phpstan": f"#!/bin/sh\n{script}\n"})
+        self.write({"vendor/bin/phpstan": f"#!/bin/sh\n{script}\n", "a.php": "<?php\nold();\nnew();\n", "marker": ""})
         (self.repo / "vendor/bin/phpstan").chmod(0o755)
+        unseen = self.tool("php_lint", "phpstan", "a.php")
+        self.assertEqual((0, ""), (unseen.returncode, unseen.stdout), unseen.stderr)
+        self.write({"a.php": "<?php\nold();\n"})
+        (self.repo / "marker").unlink()
+        self.assertEqual(0, self.tool("php_lint", "phpstan", "a.php").returncode)
+        self.write({"a.php": "<?php\nold();\nnew();\n", "marker": ""})
         done = self.tool("php_lint", "phpstan", "a.php")
         self.assertEqual(
             (1, ["a.php:2: old", "a.php:2: new", "a.php:1: old"]),
@@ -92,25 +96,23 @@ class PhpFindingsTest(ToolTest):
             done = self.tool("php_lint", "pint", "a.php")
             self.assertEqual(wanted, (done.returncode, done.stdout.strip()), done.stderr)
 
-    def test_phpstan_checks_at_once_and_out_of_time_keep_the_new_error(self) -> None:
+    def test_phpstan_runs_once_and_out_of_time_says_so(self) -> None:
         self.commit({"phpstan.neon": "", "vendor/autoload.php": "<?php\n", "a.php": "<?php\nold();\n"})
-        self.write({"a.php": "<?php\nold();\nnew();\n", "marker": ""})
+        self.write({"a.php": "<?php\nold();\nnew();\n"})
         messages = """{"line": 2, "message": "old"}, {"line": 3, "message": "new"}"""
-        script = """[ "$1" = dump-parameters ] && exit\n[ -f marker ] || sleep "$HEAD_SECONDS"\n"""
+        script = (
+            f"""[ "$1" = dump-parameters ] && exit\necho run >> {self.folder}/runs.txt\nsleep "$SECONDS_TO_TAKE"\n"""
+        )
         script += f"""printf '{{"files": {{"%s/a.php": {{"messages": [{messages}]}}}}}}' "$PWD"; exit 1"""
         self.write({"vendor/bin/phpstan": f"#!/bin/sh\n{script}\n"})
         (self.repo / "vendor/bin/phpstan").chmod(0o755)
-        self.environment["HEAD_SECONDS"] = "1"
-
-        with ThreadPoolExecutor() as pool:
-            both = list(pool.map(lambda _: self.tool("php_lint", "phpstan", "a.php"), range(2)))
-
-        self.assertEqual([(1, ["a.php:3: new"])] * 2, [(done.returncode, done.stdout.splitlines()) for done in both])
-        self.environment |= {"HEAD_SECONDS": "9", "LINT_SECONDS": "3"}
+        self.environment["SECONDS_TO_TAKE"] = "0"
         done = self.tool("php_lint", "phpstan", "a.php")
-        self.assertEqual(["a.php:3: new"], done.stdout.splitlines())
-        self.assertIn("could not run on HEAD", done.stderr)
-        (self.repo / "marker").unlink()
+        self.assertEqual(
+            (1, ["a.php:3: new"], ["run"]),
+            (done.returncode, done.stdout.splitlines(), (self.folder / "runs.txt").read_text().split()),
+        )
+        self.environment |= {"SECONDS_TO_TAKE": "9", "LINT_SECONDS": "2"}
         done = self.tool("php_lint", "phpstan", "a.php")
         self.assertEqual((1, "php_lint: phpstan timed out"), (done.returncode, done.stderr[:27]))
 

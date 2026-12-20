@@ -124,7 +124,7 @@ def report(root: pathlib.Path, tool: str, command: list[str], files: list[str]) 
     old_lines = [each for each in dict.fromkeys(found) if each not in kept]
 
     if tool == "phpstan":
-        kept += new_since_head(root, command, files, old_lines, analysis_findings)
+        kept += new_since_head(root, command, files, found, old_lines)
 
     reported = [f"{path}:{line}: {text}" for path, line, text in kept]
 
