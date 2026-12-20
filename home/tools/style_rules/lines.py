@@ -4,8 +4,9 @@ from collections.abc import Iterator
 
 from changes import repository, setting
 from style_rules.docs import is_published_doc
+from style_rules.fragments import ADJECTIVES
 from style_rules.lexer import STRING, blanked
-from style_rules.source import ADJECTIVES, CODE_FILES, SCRIPT_FILES, Hit, SourceFile
+from style_rules.source import CODE_FILES, SCRIPT_FILES, Hit, SourceFile
 
 
 def prose_lines(first: int, docblock: str) -> Iterator[int]:

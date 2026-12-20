@@ -1,8 +1,9 @@
 import re
 from collections.abc import Iterator
 
+from style_rules.fragments import ADJECTIVES, FLUENT, MODEL
 from style_rules.lexer import collapsed
-from style_rules.source import ADJECTIVES, Hit, SourceFile
+from style_rules.source import Hit, SourceFile
 
 
 def nested_parentheses(depth: int) -> str:
@@ -10,12 +11,16 @@ def nested_parentheses(depth: int) -> str:
 
 
 NESTED = nested_parentheses(depth=4)
-MODEL = r"\bclass\s+\w+\s+extends\s+\\?(?:[\w\\]*\\)?(?:Model|Authenticatable|Pivot|MorphPivot)\b"
 
 
 def rows_for(file: SourceFile, table: str) -> Iterator[list[str]]:
     for row in (
-        table.replace("NESTED", NESTED).replace("MODEL", MODEL).replace("ADJECTIVES", ADJECTIVES).strip().split("\n")
+        table.replace("NESTED", NESTED)
+        .replace("MODEL", MODEL)
+        .replace("FLUENT", FLUENT)
+        .replace("ADJECTIVES", ADJECTIVES)
+        .strip()
+        .split("\n")
     ):
         scope, *columns = re.split(r"\s{2,}", row.strip())
 
@@ -30,13 +35,15 @@ def line_patterns(file: SourceFile) -> Iterator[Hit]:
     for text, message, pattern in rows_for(
         file,
         r"""
-        \.php$  code  chain with more than one link on a line  \??->\w+\(NESTED\)\??->|(?:\$(?!this\b)\w+|\$this\??->\w+|\))(?:\??->\w+){2,}\s*\(|\b(?:[A-Z]\w*|self|static)::(?!query\(\)|factory\()\w+\(NESTED\)\??->\w+
-        \.php$  code  new inside an argument list (hoist it unless it is the sole, simple argument)  ,\s*new\s|(?<![\w\\])(?!(?:and|array|case|catch|echo|else|elseif|fn|for|foreach|function|if|include|list|match|or|print|require|return|switch|throw|use|while|xor|yield)\b|\d)[\w\\]+\s*\((?:[^()]|\(NESTED\)|\((?!NESTED\))|\((?=[^()]*\bnew\s))*?\b(?!(?<=\w\()new\s+[\w\\]+(?:\(\s*(?:[\w$:>.-]|'[^']*'|"[^"]*")*\s*\))?\s*\))new\s
+        \.php$  code  chain with more than one link on a line  ^(?!.*(?:FLUENT)).*?(?:\??->\w+\(NESTED\)\??->|(?:\$(?!this\b)\w+|\$this\??->\w+|\))(?:\??->\w+){2,}\s*\(|\b(?:[A-Z]\w*|self|static)::(?!query\(\)|factory\()\w+\(NESTED\)\??->\w+)
+        \.php$  code  new inside an argument list (hoist it unless it is the sole, simple argument)  ^(?!\s*(?:return\s+)?event\(\s*new\s+[\w\\]+\((?!.*\bnew\s)).*?(?:,\s*new\s|(?<![\w\\])(?!(?:and|array|case|catch|echo|else|elseif|fn|for|foreach|function|if|include|list|match|or|print|require|return|switch|throw|use|while|xor|yield)\b|\d)[\w\\]+\s*\((?:[^()]|\(NESTED\)|\((?!NESTED\))|\((?=[^()]*\bnew\s))*?\b(?!(?<=\w\()new\s+[\w\\]+(?:\(\s*(?:[\w$:>.-]|'[^']*'|"[^"]*")*\s*\))?\s*\))new\s)
+        \.php$  code  event(new ...) with several arguments on one line (one argument per line)  \bevent\(\s*new\s+[\w\\]+\((?:[^()]|\(NESTED\))*,(?:[^()]|\(NESTED\))*\S(?:[^()]|\(NESTED\))*\)
         \.php$  code  forceFill (use update([...]))  ->forceFill\(
         \.php$  code  array_merge into itself (collect the pieces, merge once after the loop)  (\$[\w>-]+)\s*=\s*array_merge\(\s*\1\s*,
         \.php$  short  call broken after its first argument (one argument per line)  \(\s*[^\s(,][^(]*,$
         \.php$  short  several arguments on one line of a broken call  ^(?!.*=>)[^,()\[\]{}]*,.+,$
-        PHP$  code  ternary (use ??, match or a guard)  \?:|(?:^|\s)\?\s
+        PHP$  code  ternary ?: (use match or a guard)  \?:
+        PHP$  code  ternary (use ??, match or a guard)  (?:^|\s)\?\s
         PHP$  code  concatenation (interpolate)  ["']\s*\.\s*\$|\$\w+(?:\??->\w+|\[[^\]]*\])*\s*\.\s*["']
         PHP$  code  final on an Eloquent model (models stay extendable)  \bfinal\b.*MODEL
         PHP$  code  in_array or array_search without strict: true  \b(?:in_array|array_search)\((?!NESTED(?:strict:|,\s*true\s*\)))NESTED\)

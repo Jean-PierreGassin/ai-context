@@ -56,6 +56,7 @@ def contradicted(root: str) -> list[tuple[str, str]]:
     quote = "[\"']?"
     pairs = [
         ("ternary (use ??, match or a guard)", "SimplifyIfElseToTernaryRector", "rector SimplifyIfElseToTernaryRector"),
+        ("ternary ?: (use match or a guard)", "SimplifyIfElseToTernaryRector", "rector SimplifyIfElseToTernaryRector"),
         ("curly Expected {", rf"{quote}curly{quote}\s*:\s*\[\s*{quote}\w+{quote}\s*,\s*{quote}multi", "curly: multi"),
         (
             "consistent-type-definitions",
