@@ -69,9 +69,10 @@ def pull_request(command: Command) -> dict | None:
 
 def decide(command: Command, branch: str, has_new_commit: bool) -> tuple[str, str]:
     action = action_of(command)
+    is_full_send = target_repository(command) in {line.lower() for line in setting("full-send")}
 
     if opens_pull_request(command):
-        is_proven = not has_new_commit and records.passed_level(opened_commit(command, branch))
+        is_proven = is_full_send or (not has_new_commit and records.passed_level(opened_commit(command, branch)))
         return ("", "") if is_proven else ("deny", UNPROVEN)
 
     merges_request = (
@@ -85,10 +86,10 @@ def decide(command: Command, branch: str, has_new_commit: bool) -> tuple[str, st
     request = merge_request(command) if merges_request else pull_request(command)
     is_allowed = target_repository(command) in {line.lower() for line in setting("merge-allowed")}
 
-    return refusal(request, command.directory, is_allowed)
+    return refusal(request, command.directory, is_allowed=is_allowed, is_full_send=is_full_send)
 
 
-def refusal(request: dict | None, directory: str, is_allowed: bool) -> tuple[str, str]:
+def refusal(request: dict | None, directory: str, *, is_allowed: bool, is_full_send: bool) -> tuple[str, str]:
     if not request:
         return "deny", "It is unreadable. Name it by its number, and check that gh or glab is signed in."
 
@@ -105,16 +106,20 @@ def refusal(request: dict | None, directory: str, is_allowed: bool) -> tuple[str
             open_box,
             "Its description has open checkboxes. Do and tick each, or replace one with a row that says what stays open.",
         ),
-        (not level, UNPROVEN),
+        (not level and not is_full_send, UNPROVEN),
         (
-            level not in ("L0", "L1") and not why,
+            level and level not in ("L0", "L1") and not why,
             f"Its final check gives no reason for {level}. Rerun it to record one.",
         ),
     ]
-    questions = [
-        (level not in ("L0", "L1"), f"It is {level} because {why}."),
-        (not is_allowed, "Its repository is not in merge-allowed."),
-    ]
+    questions = (
+        []
+        if is_full_send
+        else [
+            (level not in ("L0", "L1"), f"It is {level} because {why}."),
+            (not is_allowed, "Its repository is not in merge-allowed."),
+        ]
+    )
     refused = next((reason for is_refused, reason in reasons if is_refused), "")
     asked = next((reason for is_asked, reason in questions if is_asked), "")
 
