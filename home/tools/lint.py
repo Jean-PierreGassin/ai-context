@@ -136,7 +136,7 @@ def main(arguments: list[str]) -> int:
     findings = [
         f"{path}:{found['location']['row']}: {found['code'] or 'syntax'} {found['message']}"
         for path, found in located
-        if rows(found) & changed.get(path, {}).keys()
+        if found["code"] in (None, "invalid-syntax") or rows(found) & changed.get(path, {}).keys()
     ]
     print("\n".join(findings)) if findings else None
 

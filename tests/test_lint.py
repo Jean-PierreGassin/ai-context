@@ -67,7 +67,7 @@ class LintTest(ToolTest):
         self.assertIn(f"--extend-select {selected} --extend-ignore PLR,PLR0911,PLR0915,PLR2004,SIM108 a.py", arguments)
         self.assertNotIn(",B,", arguments)
 
-    def test_only_findings_on_added_lines_are_reported(self) -> None:
+    def test_only_findings_on_added_lines_and_syntax_errors_are_reported(self) -> None:
         self.commit({"a.py": "x = 1\ny = 2\n"})
         self.write({"a.py": "x = 1\ny = 3\n", "new.py": "z = 1\n"})
         self.fake_ruff(
@@ -76,6 +76,7 @@ class LintTest(ToolTest):
                 ("a.py", 2, 2, "B006"),
                 ("a.py", 1, 2, "I001"),
                 ("a.py", 1, 2, "RET503"),
+                ("a.py", 1, 1, "invalid-syntax"),
                 ("new.py", 1, 1, "B006"),
             ],
             "x = 1\ny = 3\n",
@@ -83,7 +84,8 @@ class LintTest(ToolTest):
         done = self.tool("lint", "ruff", "a.py", "new.py")
         self.assertEqual(1, done.returncode)
         self.assertEqual(
-            ["a.py:2: B006 Do not use", "a.py:1: I001 Do not use", "new.py:1: B006 Do not use"],
+            ["a.py:2: B006 Do not use", "a.py:1: I001 Do not use", "a.py:1: invalid-syntax Do not use"]
+            + ["new.py:1: B006 Do not use"],
             done.stdout.splitlines(),
         )
 
