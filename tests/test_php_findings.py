@@ -137,3 +137,8 @@ class PhpFindingsTest(ToolTest):
             "Larastan could not start the Laravel app: Class Memcached not found. Check the .env and PHP extensions.",
             done.stderr.strip(),
         )
+
+        crash = "echo 'PHP Warning:  otel'; echo 'Error: Class Memcached not found'"
+        self.write({"vendor/bin/phpstan": f"#!/bin/sh\n{crash}; echo 'Stack trace:'; echo '#0 vendor/a.php'; exit 1\n"})
+        done = self.tool("php_lint", "phpstan", "a.php")
+        self.assertEqual((1, "Error: Class Memcached not found"), (done.returncode, done.stderr.strip()))

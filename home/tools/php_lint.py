@@ -97,7 +97,7 @@ def reason_to_skip(root: pathlib.Path, tool: str) -> str:
         raise SystemExit(f"php_lint: {tool} needs the project's vendor/, so run composer install first")
 
     if not (shutil.which("php") and program(root, tool)):
-        raise SystemExit(f"php_lint: {tool} is not installed here; the orb setup installs it, or run composer install")
+        raise SystemExit(f"php_lint: {tool} is not installed here, so run python3 ~/.agents/tools/installs.py")
 
     return ""
 

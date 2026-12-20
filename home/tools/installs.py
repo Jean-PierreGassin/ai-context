@@ -62,3 +62,7 @@ def install_for(found: set[str]) -> None:
 
     for suffix in sorted(found & steps.keys()):
         steps[suffix]()
+
+
+if __name__ == "__main__":
+    install_for(languages())

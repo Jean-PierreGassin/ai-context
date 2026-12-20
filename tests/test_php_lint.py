@@ -56,6 +56,9 @@ class PhpLintTest(ToolTest):
         self.assertFalse((self.folder / "phpstan.txt").exists())
 
         self.write({"vendor/autoload.php": "<?php\n"})
+        refused = self.tool("php_lint", "rector", "a.php")
+        self.assertEqual(1, refused.returncode)
+        self.assertIn("rector is not installed here, so run python3 ~/.agents/tools/installs.py", refused.stderr)
         self.fake("rector")
         self.lint("phpstan", "a.php")
         self.lint("rector", "a.php")
@@ -101,7 +104,7 @@ class PhpLintTest(ToolTest):
         login = f'echo "$@" >> {self.folder}/login.txt; cat > {self.folder}/token.txt; touch {signed_in}'
         self.program("acli", f'case "$3" in status) test -f {signed_in};; login) {login};; esac')
         self.environment |= {"ACLI_EMAIL": "me@example.com", "ACLI_API_TOKEN": "a-token"}
-        self.program("composer", "true")
+        self.program("composer", f"touch {self.folder}/composer-ran")
         self.program("sudo", "true")
         self.program("uv", "true")
         project = self.home / "workspace/repo"
@@ -123,6 +126,7 @@ class PhpLintTest(ToolTest):
         self.assertFalse((project / "devbox.d/bin/composer").is_symlink())
         excluded = (project / ".git/info/exclude").read_text().splitlines()
         self.assertEqual(["/devbox.d/bin/gh"], [line for line in excluded if not line.startswith("#")])
+        self.assertFalse((self.folder / "composer-ran").exists())
 
     def test_the_project_wins_where_user_rules_conflict(self) -> None:
         self.assertEqual(
