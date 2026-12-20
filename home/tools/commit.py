@@ -7,12 +7,12 @@ import checks
 import policy
 import style
 from approvals import git_parts
-from changes import added_lines, git, last_commit, root_of, try_git
+from changes import git, last_commit, root_of, try_git
 from checks import planned
 from commit_line import run
 from quoting import hide_literals
+from report import changed
 from shell import Command
-from untracked import written_lines
 
 Added = tuple[str, list[str]]
 
@@ -75,7 +75,7 @@ def edited(path: str) -> str:
     if pathlib.Path(path).read_bytes() != before:
         found.append(f"{file} was formatted, so read it again before the next edit")
 
-    lines = (added_lines(root, last_commit(root)) | written_lines(root)).get(file, {})
+    lines = changed(root).get(file, {})
     found += style.open_findings(root, {file: lines})
 
     return "\n".join(filter(None, found))
