@@ -65,6 +65,10 @@ class PhpLintTest(ToolTest):
         self.lint("rector", "a.php")
         includes = (self.folder / "phpstan.txt").read_text().splitlines()
         self.assertEqual(["includes:", f"    - {self.repo}/phpstan-baselined.neon"], includes)
+        self.lint("phpstan-strict", "a.php")
+        strict = (self.folder / "phpstan.txt").read_text().splitlines()
+        self.assertEqual(["parameters:", "    ignoreErrors!: []"], strict[2:4])
+        self.assertTrue(strict[-1].endswith("/strict/tmp"))
         self.assertIn(f"(require '{self.repo}/rector.php')($config);", (self.folder / "rector.txt").read_text())
         self.assertIn(f"--config {self.folder}/cache/ai-context/php/", (self.folder / "rector-args.txt").read_text())
 
