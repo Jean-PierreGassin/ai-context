@@ -42,8 +42,8 @@ class EslintLintTest(ToolTest):
         self.fake_eslint()
         done = self.tool("eslint_lint", "src/a.ts")
         self.assertIn("src/a.ts:2: no-var Unexpected var. (yours)", done.stdout.splitlines())
-        calls = (self.folder / "args.txt").read_text().splitlines()
-        self.assertNotIn("--config", calls[0])
+        calls = sorted((self.folder / "args.txt").read_text().splitlines(), key=lambda call: "--config" in call)
+        self.assertEqual((2, False), (len(calls), "--config" in calls[0]))
         mine = calls[1].split()[calls[1].split().index("--config") + 1]
         project = {"plugins": {"vue": {}}, "rules": {"curly": "off", "no-nested-ternary": [0]}, "files": ["**/*.vue"]}
         self.write(
