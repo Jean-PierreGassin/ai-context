@@ -142,7 +142,7 @@ class TfLintTest(ToolTest):
         self.program("tflint", "sleep 3")
         self.environment["LINT_SECONDS"] = "1"
         done = self.tool("tf_lint", "tflint", "envs/a/main.tf")
-        self.assertEqual((0, True), (done.returncode, "out of time" in done.stderr))
+        self.assertEqual((1, True), (done.returncode, "commit again" in done.stderr))
 
     def test_fmt_reads_every_name_the_task_runners_and_hooks_accept(self) -> None:
         self.program("tofu", f'echo "$@" >> {self.folder}/args.txt')
