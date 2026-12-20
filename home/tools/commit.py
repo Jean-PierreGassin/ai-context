@@ -85,7 +85,8 @@ def edited(path: str) -> str:
     if pathlib.Path(path).read_bytes() != before:
         found.append(f"{file} was formatted, so read it again before the next edit")
 
-    found += [text for _, text in checks.run_lint(root, [file], time.monotonic() + edit_seconds, {}, "fast")]
+    linted = checks.run_lint(root, [file], time.monotonic() + edit_seconds, {}, "fast")
+    found += [text for name, text in linted if name != "skipped"]
     found += style.open_findings(root, {file: changed(root).get(file, {})})
 
     return "\n".join(filter(None, found))

@@ -10,7 +10,14 @@ import toolset
 TIMED_OUT = "timed out before the commit deadline, so it checked nothing"
 
 
-def run(command: str, root: str, files: list[str], deadline: float = 0, environment: dict | None = None) -> str:
+def run(
+    command: str,
+    root: str,
+    files: list[str],
+    deadline: float = 0,
+    environment: dict | None = None,
+    skips: list[str] | None = None,
+) -> str:
     stop_seconds = 5
     argument_bytes = 100_000
     half = len(files) // 2
@@ -18,7 +25,9 @@ def run(command: str, root: str, files: list[str], deadline: float = 0, environm
 
     if len(filled.encode()) > argument_bytes and half:
         return "\n".join(
-            filter(None, (run(command, root, part, deadline, environment) for part in (files[:half], files[half:])))
+            filter(
+                None, (run(command, root, part, deadline, environment, skips) for part in (files[:half], files[half:]))
+            )
         )
 
     seconds = deadline - time.monotonic() if deadline else 0
@@ -37,4 +46,7 @@ def run(command: str, root: str, files: list[str], deadline: float = 0, environm
         process.wait()
         return f"{command}\n{TIMED_OUT}"
 
-    return "" if process.returncode == 0 else f"{command}\n{(stdout + stderr).strip()}"
+    is_clean = process.returncode == 0
+    (skips if skips is not None else []).extend(line for line in stderr.splitlines() if is_clean and " skipped" in line)
+
+    return "" if is_clean else f"{command}\n{(stdout + stderr).strip()}"
