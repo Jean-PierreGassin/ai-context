@@ -5,6 +5,7 @@ import shutil
 import subprocess
 
 from changes import SETTINGS
+from go_project import PINNED, golangci_pin
 
 
 def add_commit_checks() -> None:
@@ -12,6 +13,8 @@ def add_commit_checks() -> None:
     wanted = [
         *(f"lint * *.php {lint} {tool} $FILES" for tool in ("pint", "rector", "phpstan")),
         "lint * *.py python3 ~/.agents/tools/lint.py ruff $FILES",
+        "lint * *.go python3 ~/.agents/tools/go_lint.py gofmt $FILES",
+        "lint * *.go python3 ~/.agents/tools/go_lint.py lint $FILES",
     ]
     retired = [f"format * *.php {lint} pint $FILES"]
     path = SETTINGS / "commit"
@@ -102,6 +105,24 @@ def install_lint_tools() -> None:
 
     if shutil.which("uv") and not shutil.which("ruff"):
         succeeds(["uv", "tool", "install", "-q", "ruff"], install_seconds)
+
+    if shutil.which("go"):
+        install_golangci_lint(install_seconds)
+
+
+def install_golangci_lint(seconds: int) -> None:
+    golangci = "github.com/golangci/golangci-lint/v2/cmd/golangci-lint"
+    workspace = pathlib.Path.home() / "workspace"
+    repos = [repo for repo in [workspace, *workspace.glob("*")] if (repo / ".git").exists()]
+    found = [
+        (repo, mod.parent) for repo in repos for glob in ("go.mod", "*/go.mod", "*/*/go.mod") for mod in repo.glob(glob)
+    ]
+    pins = {pin for repo, module in found if (pin := golangci_pin(repo, module))}
+    wanted = {PINNED / pin: f"v{pin}" for pin in pins if not (PINNED / pin / "golangci-lint").is_file()}
+    wanted |= {pathlib.Path.home() / ".local/bin": "latest"} if not shutil.which("golangci-lint") else {}
+
+    for folder, version in wanted.items():
+        succeeds(["env", f"GOBIN={folder}", "go", "install", f"{golangci}@{version}"], seconds)
 
 
 if __name__ == "__main__":
