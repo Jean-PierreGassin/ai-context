@@ -4,9 +4,9 @@ import re
 import subprocess
 import sys
 
-from changes import added_lines, last_commit, rewritten_lines
+from changes import rewritten_lines
 from php_head import new_since_head
-from untracked import written_lines
+from report import changed
 
 Finding = tuple[str, int, str]
 
@@ -111,7 +111,7 @@ def report(root: pathlib.Path, tool: str, command: list[str], files: list[str]) 
         "rector": lambda: analysis_findings(root, tool, command, files),
         "phpstan": lambda: analysis_findings(root, tool, command, files),
     }[tool]()
-    added = added_lines(str(root), last_commit(str(root))) | written_lines(str(root))
+    added = changed(root)
     kept = [each for each in dict.fromkeys(found) if each[1] in added.get(each[0], {})]
     old_lines = [each for each in dict.fromkeys(found) if each not in kept]
 

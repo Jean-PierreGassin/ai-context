@@ -5,10 +5,10 @@ from concurrent.futures import ThreadPoolExecutor
 
 import policy
 import style
-from changes import added_lines, repository, setting, try_git
+from changes import repository, setting, try_git
 from commit_line import run
+from report import changed
 from shell_lint import is_shell_script
-from untracked import written_lines
 
 HERE = pathlib.Path(__file__).resolve().parent
 TOOLS = f"python3 -B {shlex.quote(str(HERE))}"
@@ -66,7 +66,7 @@ def run_lint(root: str, files: list[str], deadline: float, environment: dict | N
 
 def findings(root: str, files: list[str], start: str, deadline: float) -> list[tuple[str, str]]:
     found = run_lint(root, files, deadline, {"AI_CONTEXT_BASE": start})
-    lines = added_lines(root, start) | written_lines(root)
+    lines = changed(root, start)
     rules = style.open_findings(root, {path: lines[path] for path in files if path in lines}, start)
 
     return found + [("house-rules", text) for text in rules if "house-rules" not in policy.of(root)["off"]]
