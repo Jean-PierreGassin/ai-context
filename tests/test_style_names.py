@@ -13,6 +13,13 @@ class NamesTest(StyleCase):
             ("a.swift", "let canSend: Bool = true\nvar dirty: Bool = false\n", f"2 {BOOLEAN}"),
             ("a.go", "func a(force bool) {}\n", None),
             ("a.rs", "const IS_DEBUG: bool = true;\n", None),
+            ("a.rs", "const CANCELLED: bool = true;\n", f"1 {BOOLEAN}"),
+            ("a.rs", "const ISLAND: bool = true;\n", f"1 {BOOLEAN}"),
+            ("a.py", "def a(open: bool | None, shut: Optional[bool]) -> None:\n    pass\n", f"1 {BOOLEAN}"),
+            ("a.rs", "fn a(open: Option<bool>) {}\n", f"1 {BOOLEAN}"),
+            ("a.swift", "var dirty: Bool? = nil\n", f"1 {BOOLEAN}"),
+            ("a.ts", "type A = { open: boolean | null };\n", f"1 {BOOLEAN}"),
+            ("a.rs", "fn a(is_open: Option<bool>) {}\n", None),
             ("a.py", "keep = filter(lambda tile: bool(tile), tiles)\n", None),
             ("a.swift", "var seen: [String: Bool] = [:]\nview.setHidden(hidden: Bool.random())\n", None),
         )
