@@ -8,6 +8,7 @@ import sys
 import time
 import tomllib
 
+from background import keep_building
 from cargo_config import (
     clippy_config,
     crates_of,
@@ -38,7 +39,7 @@ def ask_cargo(arguments: list[str], cargo: pathlib.Path, environment: dict, dead
         os.killpg(process.pid, signal.SIGKILL)
 
         if arguments[0] == "clippy":
-            subprocess.Popen(["cargo", *arguments], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **options)
+            keep_building(["cargo", *arguments], options["cwd"], options["env"])
 
         return None
 

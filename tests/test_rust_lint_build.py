@@ -94,5 +94,6 @@ class RustBuildTest(ToolTest):
         self.environment["LINT_SECONDS"] = "1"
         done = self.tool("rust_lint", "clippy", "src/lib.rs")
         self.assertEqual((1, True), (done.returncode, "keeps building in the background" in done.stderr))
+        self.tool("rust_lint", "clippy", "src/lib.rs")
         time.sleep(4)
-        self.assertEqual(["start", "start", "end"], log.read_text().splitlines())
+        self.assertEqual(["start", "start", "start", "end"], log.read_text().splitlines())
