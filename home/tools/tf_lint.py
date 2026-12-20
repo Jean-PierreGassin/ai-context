@@ -111,7 +111,13 @@ def fmt(root: pathlib.Path, files: list[str]) -> int:
             )
 
         before = (root / path).read_text(errors="replace")
-        ran = subprocess.run([tool, "fmt", "-no-color", "-"], input=before, capture_output=True, text=True, check=False)
+
+        try:
+            ran = subprocess.run(
+                [tool, "fmt", "-no-color", "-"], input=before, capture_output=True, text=True, check=False
+            )
+        except OSError as error:
+            raise SystemExit(f"tf_lint: {tool} could not run: {error.strerror}") from None
 
         if ran.returncode:
             print(ran.stderr.strip().replace("<stdin>", path), file=sys.stderr)

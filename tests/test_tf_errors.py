@@ -14,3 +14,10 @@ class TfErrorsTest(ToolTest):
             self.program("tflint", f"echo '{output}'\nexit 2")
             done = self.tool("tf_lint", "tflint", "envs/a/main.tf")
             self.assertEqual((refused, refused == 1), (done.returncode, "tflint failed in envs/a" in done.stderr))
+
+    def test_a_broken_formatter_binary_refuses_with_one_line(self) -> None:
+        self.write({"main.tf": "a = 1\n", "Makefile": "fmt:\n\ttofu fmt\n"})
+        (self.programs / "tofu").write_bytes(b"\x7fELF\x02\x01")
+        (self.programs / "tofu").chmod(0o755)
+        done = self.tool("tf_lint", "fmt", "main.tf")
+        self.assertEqual((1, "tf_lint: tofu could not run: Exec format error\n"), (done.returncode, done.stderr))
