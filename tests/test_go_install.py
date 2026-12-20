@@ -90,3 +90,23 @@ class GoInstallTest(ToolTest):
             f"go_lint: golangci-lint is missing, so run GOBIN={self.home}/.local/bin go install {golangci}@latest\n"
         )
         self.assertEqual((1, missing), (done.returncode, done.stderr))
+        (self.programs / "go").unlink()
+        done = self.tool("go_lint", "lint", "a.go")
+        self.assertEqual((1, "go_lint: go is missing, so install Go from go.dev/dl\n"), (done.returncode, done.stderr))
+
+    def test_orb_setup_rebuilds_golangci_lint_built_with_an_older_go_than_the_one_on_path(self) -> None:
+        self.program("go", f'[ "$1" = env ] && echo go1.27.5 || echo "$@" >> {self.folder}/go.txt')
+        self.program("golangci-lint", "echo built with go1.26.7")
+        (self.programs / "env").symlink_to(shutil.which("env"))
+        self.write({"go.mod": "module m\n\ngo 1.26.7\n"}, self.home / "cli")
+
+        with (
+            mock.patch.dict(os.environ, {"HOME": str(self.home), "PATH": str(self.programs)}),
+            mock.patch.object(installs, "repositories", lambda: [self.home / "cli"]),
+        ):
+            installs.install_go_tools()
+
+        self.assertIn(
+            "install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@latest",
+            (self.folder / "go.txt").read_text(),
+        )

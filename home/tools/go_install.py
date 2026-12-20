@@ -35,8 +35,10 @@ def install_go(local: pathlib.Path, modules: list[pathlib.Path], seconds: int) -
     go, asked = shutil.which("go"), {"env": os.environ | {"GOTOOLCHAIN": "local"}, "capture_output": True, "text": True}
     have = go and subprocess.run([go, "env", "GOVERSION"], check=False, **asked).stdout
 
-    if not versions or as_number(re.findall(r"\d+", have or "")) >= as_number(newest):
-        return as_number(newest)[:2]
+    running = as_number(re.findall(r"\d+", have or ""))
+
+    if not versions or running >= as_number(newest):
+        return max(running, as_number(newest))[:2]
 
     url = f"https://go.dev/dl/go{newest[0]}.{newest[1]}.{newest[2] or 0}.{sys.platform}-{machine}.tar.gz"
 

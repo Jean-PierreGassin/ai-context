@@ -84,9 +84,8 @@ class GoLintTest(ToolTest):
         self.assertIn("unused y is unused", self.tool("go_lint", "lint", "a/a.go").stdout)
         self.program("golangci-lint", "echo 'unsupported version of the configuration' >&2\nexit 3")
         done = self.tool("go_lint", "lint", "a/a.go")
-        self.assertEqual((1, ["a/a.go:3: printf bad"]), (done.returncode, done.stdout.splitlines()))
-        self.assertIn("golangci-lint run skipped in", done.stderr)
-        self.assertIn("unsupported version of the configuration", done.stderr)
+        self.assertEqual((1, ""), (done.returncode, done.stdout))
+        self.assertIn(": unsupported version of the configuration, so fix what it names", done.stderr)
 
     def test_a_golangci_config_in_a_module_subfolder_counts(self) -> None:
         self.write(

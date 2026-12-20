@@ -17,8 +17,10 @@ OLD_GO = {
     "export data version": "so rebuild golangci-lint with this Go: {install}",
     "used to build golangci-lint is lower": "so rebuild golangci-lint with the Go go.mod asks for: {install}",
 }
+GOFMT_LISTED = re.compile(r"(?m)^formatters:(\n( .*)?)*?\n +enable:(.*\bgofmt\b|(\n +-.*)*?\n +- *gofmt\b)")
 GOLANGCI = ["golangci-lint", "run", "--output.json.path=stdout", "--path-mode=abs", "--allow-parallel-runners"]
 GOLANGCI += ["--max-issues-per-linter=0", "--max-same-issues=0", "--output.text.path=stderr", "--show-stats=false"]
+GOLANGCI += ["--fix=false"]
 
 
 def ask(command: list[str], folder: pathlib.Path, deadline: float) -> tuple[int, str, str] | None:
@@ -41,6 +43,15 @@ def ask(command: list[str], folder: pathlib.Path, deadline: float) -> tuple[int,
     return process.returncode, stdout, stderr
 
 
+def refuse_broken(ran: tuple[int, str, str], is_golangci: bool, module: pathlib.Path, install: str) -> None:
+    if too_old := re.search(rf".{{0,200}}({'|'.join(map(re.escape, OLD_GO))}).{{0,100}}", ran[2] + "\n" + ran[1]):
+        raise SystemExit(f"go_lint: {too_old[0].strip()}, {OLD_GO[too_old[1]].format(install=install)}")
+
+    if is_golangci and ran[0] and not re.search(r'^\{"Issues"', ran[1], re.MULTILINE):
+        said = next(iter((ran[2] or ran[1]).strip().splitlines()), "no output")
+        raise SystemExit(f"go_lint: golangci-lint failed in {module}: {said[:300]}, so fix what it names")
+
+
 def lint(root: pathlib.Path, files: list[str]) -> int:
     guard_seconds = float(os.environ.get("LINT_SECONDS", "30"))
     deadline, found, skipped, seen = time.monotonic() + guard_seconds, [], set(), set()
@@ -49,12 +60,10 @@ def lint(root: pathlib.Path, files: list[str]) -> int:
         packages = sorted({"./" + str((root / path).parent.relative_to(module)) for path in paths})
         runs = [(["go", "vet", "-json"], packages, vet_findings)]
         flags = golangci_config(root, module)
-        golangci, install = (
-            [golangci_binary(root, module), *GOLANGCI[1:], *(flags or [])],
-            golangci_install(root, module),
-        )
+        golangci = [golangci_binary(root, module), *GOLANGCI[1:], *(flags or [])]
+        install = golangci_install(root, module)
 
-        if flags is not None and not shutil.which(golangci[0]):
+        if flags is not None and shutil.which("go") and not shutil.which(golangci[0]):
             raise SystemExit(f"go_lint: golangci-lint is missing, so run {install}")
 
         runs += [(golangci, packages, golangci_findings)] * (flags is not None)
@@ -63,8 +72,7 @@ def lint(root: pathlib.Path, files: list[str]) -> int:
             if not (ran := ask([*prefix, *targets], module, deadline)):
                 raise SystemExit(f"go_lint: {prefix[0]} ran out of time on a cold build, so commit again")
 
-            if too_old := re.search(rf".*({'|'.join(map(re.escape, OLD_GO))}).*", ran[2] + "\n" + ran[1]):
-                raise SystemExit(f"go_lint: {too_old[0].strip()[:300]}, {OLD_GO[too_old[1]].format(install=install)}")
+            refuse_broken(ran, read is golangci_findings, module, install)
 
             located = [(pathlib.Path(path), line, text) for path, line, text in read(module, ran)]
             vet_broke = read is vet_findings and not re.search(r"^\{$", ran[1] + ran[2], re.MULTILINE)
@@ -79,7 +87,9 @@ def lint(root: pathlib.Path, files: list[str]) -> int:
             found += [
                 (str(path.relative_to(root)), line, line, text)
                 for path, line, text in located
-                if path.is_relative_to(root) and not (text.startswith(("govet", "typecheck")) and (path, line) in seen)
+                if path.is_relative_to(root)
+                and not (text.startswith(("govet", "typecheck")) and (path, line) in seen)
+                and not (text.startswith("gofmt ") and GOFMT_LISTED.search(golangci_text(root, module)))
             ]
             seen |= {(path, line) for path, line, _ in located}
 
@@ -93,7 +103,7 @@ def gofmt(root: pathlib.Path, files: list[str]) -> int:
 
     for module, paths in modules(root, files).items():
         text, config = project_text(root, module), golangci_text(root, module)
-        listed = re.search(r"(?m)^formatters:(\n( .*)?)*?\n +enable:(.*\bgofmt\b|(\n +-.*)*?\n +- *gofmt\b)", config)
+        listed = GOFMT_LISTED.search(config)
 
         if not (re.search(r"(?i)(?:\bgo|\$[({]go[)}])(?:[ \t]+|-)fmt\b|\bgofmt\b", text) or listed):
             continue
