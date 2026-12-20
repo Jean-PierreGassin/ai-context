@@ -6,7 +6,7 @@ import subprocess
 import sys
 
 from changes import try_git
-from downloads import INSTALL_SECONDS, download, latest_version
+from downloads import INSTALL_SECONDS, download, latest_tflint
 
 
 def succeeds(command: list[str], seconds: int, given: str = "", folder: pathlib.Path | None = None) -> bool:
@@ -65,7 +65,7 @@ def install_terraform_tools() -> None:
     named = re.search(r"\btflint_version:[ \t]*\$\{\{ *env\.(\w+) *\}\}", ci)
     pin = pin or named and re.search(rf"\b{named[1]}:[ \t]*[\"']?v?(\d+\.\d+\.\d+)", ci)
 
-    if not shutil.which("tflint") and (version := pin and pin[1] or latest_version("tflint")):
+    if not shutil.which("tflint") and (version := pin and pin[1] or latest_tflint()):
         download(release.format(version, sys.platform, machine), "tflint")
 
     tflint = shutil.which("tflint") or str(pathlib.Path.home() / ".local/bin/tflint")

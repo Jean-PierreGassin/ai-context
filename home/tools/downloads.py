@@ -24,19 +24,13 @@ def download(url: str, name: str) -> None:
     partial.replace(target)
 
 
-def latest_version(tool: str) -> str | None:
-    pages = {
-        "terraform": "https://checkpoint-api.hashicorp.com/v1/check/terraform",
-        "tofu": "https://github.com/opentofu/opentofu/releases/latest",
-        "tflint": "https://github.com/terraform-linters/tflint/releases/latest",
-    }
-
+def latest_tflint() -> str | None:
     try:
-        with urllib.request.urlopen(pages[tool], timeout=INSTALL_SECONDS) as response:
-            page = response.url + response.read().decode(errors="replace")
+        with urllib.request.urlopen(
+            "https://github.com/terraform-linters/tflint/releases/latest", timeout=INSTALL_SECONDS
+        ) as response:
+            found = re.search(r"/tag/v(\d+\.\d+\.\d+)", response.url)
     except (OSError, http.client.HTTPException):
         return None
 
-    found = re.search(r"current_version\W+(\d+\.\d+\.\d+)|/tag/v(\d+\.\d+\.\d+)", page)
-
-    return found and (found[1] or found[2])
+    return found and found[1]

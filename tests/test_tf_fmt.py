@@ -16,6 +16,12 @@ class TfFmtTest(ToolTest):
             (1, ["main.tf:2: tofu fmt would reformat this line"]), (done.returncode, done.stdout.splitlines())
         )
         self.assertEqual("old\nnew\nold\n", (self.repo / "main.tf").read_text())
+        self.program("tofu", "sleep 2; cat")
+        self.environment["LINT_SECONDS"] = "1"
+        done = self.tool("tf_lint", "fmt", "main.tf")
+        self.assertEqual(
+            (1, "tf_lint: tofu fmt ran out of time, so commit fewer files at once\n"), (done.returncode, done.stderr)
+        )
 
     def test_the_orb_installs_only_tflint_at_the_version_ci_pins(self) -> None:
         workflows = {

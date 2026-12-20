@@ -68,7 +68,7 @@ def tflint(root: pathlib.Path, files: list[str]) -> int:
 
 
 def fmt(root: pathlib.Path, files: list[str]) -> int:
-    found = []
+    found, deadline = [], time.monotonic() + float(os.environ.get("LINT_SECONDS", "30"))
 
     for path, tool in [(path, tool) for path in files if (tool := formatter(root, str(pathlib.Path(path).parent)))]:
         if not shutil.which(tool):
@@ -80,10 +80,17 @@ def fmt(root: pathlib.Path, files: list[str]) -> int:
 
         try:
             ran = subprocess.run(
-                [tool, "fmt", "-no-color", "-"], input=before, capture_output=True, text=True, check=False
+                [tool, "fmt", "-no-color", "-"],
+                input=before,
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=max(deadline - time.monotonic(), 0),
             )
         except OSError as error:
             raise SystemExit(f"tf_lint: {tool} could not run: {error.strerror}") from None
+        except subprocess.TimeoutExpired:
+            raise SystemExit(f"tf_lint: {tool} fmt ran out of time, so commit fewer files at once") from None
 
         if ran.returncode:
             print(ran.stderr.strip().replace("<stdin>", path), file=sys.stderr)
