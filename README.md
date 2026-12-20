@@ -20,7 +20,7 @@ To pass, the agent runs the change and saves what happened. Fresh subagents look
 - **Rules:** one page on scope, proof, Git and when to ask you.
 - **Skills:** thirteen short guides, for planning, testing, documentation and review. `draft-pr` overrides an Amp workspace skill.
 - **A guard:** it refuses commands that destroy work, skip Git hooks or leak secrets. It asks before a release, comment, review or merge, and merges only proven, green work.
-- **Style checks:** house rules and the project's linters for PHP, Python, TS/JS/Vue, Go, Rust, shell and Terraform check added lines on each commit. Run `python3 ~/.agents/tools/eng.py hook install` once; `explain`, `check`, `fix`, `doctor` help.
+- **Style checks:** house rules and the project's linters for PHP, Python, TS/JS/Vue, Go, Rust, shell and Terraform check added lines after each agent edit, at each turn's end and on every commit. `~/.agents/tools/eng.py` has `explain`, `check`, `fix` and `doctor`.
 - **A live view:** watch tests and servers run in a terminal with panes (Rex).
 - **Jobs:** read-only runs that sort new work, check production or write a brief.
 
@@ -34,9 +34,9 @@ cd ai-context
 python3 install.py install
 ```
 
-Start a new agent session: the rules, skills and guard are on.
+It also installs a global Git hook and the pinned linters. Start a new agent session: everything is on.
 
-The installer keeps your other settings. An option it needs, such as the approval mode, replaces yours until you uninstall. It lets the final check run without asking.
+It keeps your other settings; an option it needs, such as the approval mode, replaces yours until you uninstall.
 
 To update: `git fetch -f --tags && git checkout stable`, then install. To undo an install, run `python3 install.py rollback`. To remove it and get your own values back, run `python3 install.py uninstall`.
 

@@ -4,7 +4,6 @@ import pathlib
 import shutil
 import subprocess
 
-import eng
 import installs
 from installs import succeeds
 
@@ -57,5 +56,4 @@ if __name__ == "__main__":
         except OSError:
             pass
 
-    eng.install_hook(should_remove=False)
     installs.install_for(installs.languages())

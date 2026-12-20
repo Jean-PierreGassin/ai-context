@@ -84,11 +84,6 @@ def install_go_tools() -> None:
 
 
 def install_for(found: set[str]) -> None:
-    try:
-        print(toolset.install())
-    except (SystemExit, OSError, subprocess.SubprocessError) as error:
-        print(f"eng tools: {error}")
-
     steps = {".php": install_php_tools, ".tf": install_terraform_tools, ".go": install_go_tools}
 
     for suffix in sorted(found & steps.keys()):
