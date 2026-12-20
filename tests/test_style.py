@@ -101,7 +101,7 @@ class RulesTest(StyleCase):
             ("a.ts", "go(a, 0.5, b, 255);\ngo(0.0, b, 100, a, 1.0);\n", None),
             ("a.ts", "go(12, 40, 8, 16);\nrows = [\n  [12, 4, 'grass', 9],\n  14, -3,\n];\n", None),
             ("a.ts", "go(a, 3, 37);\n", "1 unnamed literal 3"),
-            ("tests/a.ts", "go(1500);\n", None),
+            ("tests/a.ts", "go(1500);\n", "1 unnamed literal 1500"),
             ("config/a.ts", "go(1500);\n", None),
         )
 
@@ -122,7 +122,7 @@ class RulesTest(StyleCase):
         )
 
     def test_one_fix_leaves_no_finding(self) -> None:
-        inline, local = "its value inline where it is used", "a local variable there, its number needs a name"
+        inline, local = "variable, where it is used", "its number needs a name"
 
         python, script = "def a(b):\n    {}return b > {}\n", "function a() {{\n  {}go({});\n}}\n"
         php = PHP.format("    const int MAX = 4500;\n\n", "go(self::MAX);")

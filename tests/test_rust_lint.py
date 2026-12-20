@@ -41,7 +41,7 @@ class RustLintTest(ToolTest):
             arguments.strip().endswith("-Aclippy::too_many_lines -Aclippy::pedantic -Aclippy::todo --cap-lints=warn")
         )
         config = (self.folder / "clippy.txt").read_text()
-        self.assertIn("allow-unwrap-in-tests = true\n", config)
+        self.assertNotIn("allow-unwrap-in-tests", config)
         self.assertIn("too-many-arguments-threshold = 6", config)
         self.assertNotIn("too-many-arguments-threshold = 4", config)
 

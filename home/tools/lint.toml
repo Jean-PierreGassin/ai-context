@@ -29,7 +29,6 @@ library = ["unreachable_pub"]
 
 [clippy.config]
 too-many-arguments-threshold = 4
-allow-unwrap-in-tests = true
 
 [eslint.rules]
 curly = ["error", "all"]
