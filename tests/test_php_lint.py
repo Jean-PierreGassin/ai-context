@@ -101,6 +101,7 @@ class PhpLintTest(ToolTest):
 
         self.lint("phpstan", "tests/a.php", "app/c.php", "app/Legacy/b.php")
         self.assertTrue((self.folder / "args.txt").read_text().strip().endswith("--error-format=json app/c.php"))
+        self.assertIn(" --memory-limit=4G ", (self.folder / "args.txt").read_text())
 
     def test_orb_setup_installs_the_php_tools_once_and_leaves_my_commit_file_alone(self) -> None:
         retired = "format * *.php python3 ~/.agents/tools/php_lint.py pint $FILES"

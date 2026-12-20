@@ -143,6 +143,10 @@ class PhpFindingsTest(ToolTest):
             done.stderr.strip(),
         )
 
+        limit = "PHPStan process crashed because it reached configured PHP memory limit: 128M"
+        self.write({"vendor/bin/phpstan": f"#!/bin/sh\necho 'Stack trace:'; echo '{limit}' >&2; exit 1\n"})
+        self.assertEqual(limit, self.tool("php_lint", "phpstan", "a.php").stderr.strip())
+
         crash = "echo 'PHP Warning:  otel'; echo 'Error: Class Memcached not found'"
         self.write({"vendor/bin/phpstan": f"#!/bin/sh\n{crash}; echo 'Stack trace:'; echo '#0 vendor/a.php'; exit 1\n"})
         done = self.tool("php_lint", "phpstan", "a.php")
