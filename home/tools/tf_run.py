@@ -77,7 +77,10 @@ def folder_verdict(root: pathlib.Path, folder: str, config: pathlib.Path, deadli
         ours = [each for each, name in named if not name or name in files]
 
         if ours:
-            raise SystemExit(f"tf_lint: tflint failed in {folder}: {ours[0]['message'].strip()[:300]}")
+            where = ours[0].get("range") or {}
+            place = f"{where.get('filename')}:{where.get('start', {}).get('line', 1)}: " * bool(where.get("filename"))
+            said = ": ".join(filter(None, (ours[0].get(key, "").strip() for key in ("summary", "message"))))
+            raise SystemExit(f"tf_lint: tflint failed in {folder}: {place}{said[:300]}")
 
         if not named:
             return verdict

@@ -29,7 +29,10 @@ class TfErrorsTest(ToolTest):
         for broken in ("envs/a/main.tf", "", "envs/a/a.tfvars"):
             self.fake_tflint(broken, "false")
             done = self.tool("tf_lint", "tflint", "envs/a/main.tf", "envs/a/a.tfvars")
-            self.assertEqual((1, True), (done.returncode, "tflint failed in envs/a: Unclosed" in done.stderr))
+            self.assertEqual(
+                (1, True),
+                (done.returncode, "tflint failed in envs/a: " in done.stderr and "Unclosed block" in done.stderr),
+            )
 
     def test_a_broken_file_outside_the_commit_is_left_out_and_the_commit_still_checked(self) -> None:
         cases = [
@@ -45,10 +48,22 @@ class TfErrorsTest(ToolTest):
             ["a.tfvars", "main.tf", "wip.tf"], sorted(path.name for path in (self.repo / "envs").glob("*/*"))
         )
 
+    def test_a_refusal_names_the_file_line_and_both_parts_of_the_error(self) -> None:
+        error = {
+            "summary": "Module not found",
+            "message": "",
+            "range": {"filename": "envs/a/main.tf", "start": {"line": 3}},
+        }
+        self.program("tflint", f"echo '{json.dumps({'errors': [error]})}'\nexit 2")
+        done = self.tool("tf_lint", "tflint", "envs/a/main.tf")
+        self.assertEqual("tf_lint: tflint failed in envs/a: envs/a/main.tf:3: Module not found\n", done.stderr)
+
     def test_a_committed_tfvars_tflint_would_not_load_is_passed_to_it(self) -> None:
         self.fake_tflint("envs/a/prod.tfvars", 'case "$*" in *--var-file=prod.tfvars*) false;; esac')
         done = self.tool("tf_lint", "tflint", "envs/a/main.tf", "envs/a/prod.tfvars")
-        self.assertEqual((1, True), (done.returncode, "tflint failed in envs/a: Unclosed" in done.stderr))
+        self.assertEqual(
+            (1, True), (done.returncode, "tflint failed in envs/a: " in done.stderr and "Unclosed block" in done.stderr)
+        )
 
     def test_a_folder_tflint_cannot_check_at_all_refuses(self) -> None:
         self.fake_tflint("envs/mod/main.tf", "false")
