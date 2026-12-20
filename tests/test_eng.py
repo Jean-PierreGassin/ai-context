@@ -71,3 +71,22 @@ class EngTest(GuardCase):
         files = ((self.repo / "a.php").read_text(), (self.repo / "web/b.php").read_text())
         self.assertEqual(("good\ngood\n", "bad\nbad\n"), files)
         self.assertIn("left web/b.php: the project's formatter owns its layout", fixed.stdout)
+
+    def test_one_install_sets_up_the_hook_and_tools_and_uninstall_removes_the_hook(self) -> None:
+        home = self.folder / "fresh"
+        home.mkdir()
+        command = ["python3", "-B", str(TOOLS.parents[1] / "install.py")]
+        told = self.environment | {"HOME": str(home)}
+
+        def act(name: str) -> str:
+            done = subprocess.run(
+                [*command, name, "--home", str(home)], env=told, capture_output=True, text=True, check=True
+            )
+            return done.stdout
+
+        said = act("install")
+        self.assertIn("installed the ai-context commit hook", said)
+        self.assertIn("the locked tools are not installed", said)
+        self.assertIn("eng.py hook pre-commit", (home / ".gitconfig").read_text())
+        act("uninstall")
+        self.assertNotIn("ai-context", (home / ".gitconfig").read_text())

@@ -102,6 +102,13 @@ def install_hook(*, should_remove: bool) -> int:
     return 0
 
 
+def tools() -> str:
+    try:
+        return toolset.install()
+    except (SystemExit, OSError, subprocess.SubprocessError) as error:
+        return f"the locked tools are not installed ({error}); run eng.py tools to try again"
+
+
 def show(lines: list[str]) -> int:
     print("\n".join(lines))
 
@@ -110,16 +117,16 @@ def show(lines: list[str]) -> int:
 
 def main(arguments: list[str]) -> int:
     parser = argparse.ArgumentParser(prog="eng", description="Run my checks the same way everywhere.")
-    parser.add_argument("command", choices=("check", "fix", "explain", "doctor", "hook", "tools"))
+    parser.add_argument("command", choices=("check", "fix", "explain", "doctor", "hook", "tools", "setup"))
     parser.add_argument("what", nargs="?", default="", help="hook: pre-commit, install or uninstall")
     parser.add_argument("--staged", action="store_true", help="check the staged files")
     parser.add_argument("--base", default="", help="check everything since this branch left REF")
-    parser.add_argument("--repo", default=".")
     options = parser.parse_args(arguments)
-    root = root_of(options.repo)
+    root = root_of(".")
 
-    if options.command == "tools":
-        return show([toolset.install()])
+    if options.command in ("tools", "setup"):
+        install_hook(should_remove=False) if options.command == "setup" else None
+        return show([tools()])
 
     if options.command == "hook" and options.what in ("install", "uninstall"):
         return install_hook(should_remove=options.what == "uninstall")

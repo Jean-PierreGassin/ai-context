@@ -1,7 +1,9 @@
 import argparse
 import datetime
 import json
+import os
 import shutil
+import subprocess
 import sys
 from pathlib import Path
 
@@ -148,7 +150,14 @@ def main(arguments=None):
     home = options.home.resolve()
     if options.command == "rollback":
         return rollback(home)
+    setup(home, "hook", "uninstall") if options.command == "uninstall" else None
     update(home, source_files() if options.command == "install" else {})
+    setup(home, "setup") if options.command == "install" else None
+
+
+def setup(home, *command):
+    if (eng := home / ".agents/tools/eng.py").is_file():
+        subprocess.run([sys.executable, "-B", str(eng), *command], env=os.environ | {"HOME": str(home)}, check=False)
 
 
 if __name__ == "__main__":
