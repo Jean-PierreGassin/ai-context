@@ -4,16 +4,52 @@ from support import ToolTest
 
 
 class TfErrorsTest(ToolTest):
-    def test_a_tflint_error_refuses_only_for_a_file_in_the_commit(self) -> None:
+    def setUp(self) -> None:
+        super().setUp()
         self.commit({"envs/a/main.tf": "one\n"})
         self.write({"envs/a/main.tf": "one\ntwo\n", "envs/a/wip.tf": "resource {\n"})
 
-        for broken, refused in [("wip.tf", 0), ("main.tf", 1), (None, 1)]:
-            where = {"range": {"filename": broken}} if broken else {}
-            output = json.dumps({"issues": [], "errors": [{"message": "Unclosed block", **where}]})
-            self.program("tflint", f"echo '{output}'\nexit 2")
+    def fake_tflint(self, broken: str, until: str) -> None:
+        error = json.dumps({"errors": [{"message": "Unclosed block", "range": {"filename": broken}}]})
+        issue = json.dumps(
+            {
+                "issues": [
+                    {
+                        "rule": {"name": "r"},
+                        "message": "m",
+                        "range": {"filename": "DIR/main.tf", "start": {"line": 2}, "end": {"line": 2}},
+                    }
+                ]
+            }
+        )
+        found = f"echo '{issue}' | sed \"s|DIR|$D|\"; exit 2"
+        self.program("tflint", f"D=${{1#--chdir=}}\nif {until}; then {found}; fi\necho '{error}'\nexit 2")
+
+    def test_a_tflint_error_refuses_only_for_a_file_in_the_commit(self) -> None:
+        for broken in ("envs/a/main.tf", ""):
+            self.fake_tflint(broken, "false")
             done = self.tool("tf_lint", "tflint", "envs/a/main.tf")
-            self.assertEqual((refused, refused == 1), (done.returncode, "tflint failed in envs/a" in done.stderr))
+            self.assertEqual((1, True), (done.returncode, "tflint failed in envs/a: Unclosed" in done.stderr))
+
+    def test_a_broken_file_outside_the_commit_is_left_out_and_the_commit_still_checked(self) -> None:
+        cases = [
+            ("envs/a/wip.tf", '[ ! -e "$D/wip.tf" ]'),
+            ("envs/mod/main.tf", 'case "$*" in *call-module-type=none*) true;; *) false;; esac'),
+        ]
+
+        for broken, until in cases:
+            self.fake_tflint(broken, until)
+            done = self.tool("tf_lint", "tflint", "envs/a/main.tf")
+            self.assertEqual((1, "envs/a/main.tf:2: r m\n"), (done.returncode, done.stdout))
+        self.assertEqual(["main.tf", "wip.tf"], sorted(path.name for path in (self.repo / "envs").glob("*/*")))
+
+    def test_a_folder_tflint_cannot_check_at_all_refuses(self) -> None:
+        self.fake_tflint("envs/mod/main.tf", "false")
+        done = self.tool("tf_lint", "tflint", "envs/a/main.tf")
+        self.assertEqual(
+            (1, "tf_lint: tflint could not check envs/a, because envs/mod/main.tf is broken\n"),
+            (done.returncode, done.stderr),
+        )
 
     def test_a_broken_formatter_binary_refuses_with_one_line(self) -> None:
         self.write({"main.tf": "a = 1\n", "Makefile": "fmt:\n\ttofu fmt\n"})

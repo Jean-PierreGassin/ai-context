@@ -1,9 +1,7 @@
-import json
 import os
 import pathlib
 import re
 import shutil
-import signal
 import subprocess
 import sys
 import time
@@ -12,6 +10,7 @@ import tomllib
 from changes import rewritten_lines, root_of
 from report import report
 from tf_formatter import RELEASES, formatter
+from tf_run import folder_verdict, run
 
 
 def own_config(root: pathlib.Path, folder: str) -> pathlib.Path | None:
@@ -37,24 +36,6 @@ def in_last_commit(root: pathlib.Path, path: str) -> bool:
     return found.returncode == 0
 
 
-def run(command: list[str], root: pathlib.Path, deadline: float) -> subprocess.CompletedProcess | None:
-    pipe = subprocess.PIPE
-
-    try:
-        process = subprocess.Popen(command, cwd=root, stdout=pipe, stderr=pipe, text=True, start_new_session=True)
-    except OSError as error:
-        raise SystemExit(f"tf_lint: tflint could not run: {error.strerror}") from None
-
-    try:
-        stdout, stderr = process.communicate(timeout=max(deadline - time.monotonic(), 0))
-    except subprocess.TimeoutExpired:
-        os.killpg(process.pid, signal.SIGKILL)
-        process.communicate()
-        return None
-
-    return subprocess.CompletedProcess(command, process.returncode, stdout, stderr)
-
-
 def tflint(root: pathlib.Path, files: list[str]) -> int:
     guard_seconds = float(os.environ.get("LINT_SECONDS", "30"))
     deadline, found, initialised = time.monotonic() + guard_seconds, [], set()
@@ -66,26 +47,7 @@ def tflint(root: pathlib.Path, files: list[str]) -> int:
             run(["tflint", "--init", f"--config={config}"], root, deadline)
             initialised.add(config)
 
-        done = run(["tflint", f"--chdir={folder}", f"--config={config}", "--format=json"], root, deadline)
-
-        try:
-            verdict = json.loads(done.stdout) if done else {}
-        except json.JSONDecodeError:
-            verdict = {"errors": [{"message": done.stdout + done.stderr}]}
-
-        errors = verdict.get("errors", [])
-        named = [(each, each.get("range", {}).get("filename")) for each in errors]
-        ours = [each for each, name in named if not name or {name, str(pathlib.Path(folder, name))} & set(files)]
-
-        if ours:
-            raise SystemExit(f"tf_lint: tflint failed in {folder}: {ours[0]['message'].strip()[:300]}")
-
-        if not done:
-            raise SystemExit(f"tf_lint: tflint ran out of time in {folder}, so commit fewer folders at once")
-
-        if errors:
-            print(f"tf_lint: tflint skipped for {folder}: a file outside the commit is broken", file=sys.stderr)
-            continue
+        verdict = folder_verdict(root, folder, config, deadline, files)
 
         mine = [path for path in files if str(pathlib.Path(path).parent) == folder and (root / path).stat().st_size]
         first = min(mine, default="")
