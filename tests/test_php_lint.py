@@ -48,12 +48,12 @@ class PhpLintTest(ToolTest):
         self.lint("pint", "legacy/a.php")
         self.assertFalse((self.folder / "pint-args.txt").exists())
 
-    def test_rector_and_phpstan_need_the_project_vendor(self) -> None:
+    def test_rector_and_phpstan_skip_without_the_project_vendor(self) -> None:
         self.write({"phpstan-baselined.neon": "", "phpstan.neon": "", "rector.php": "<?php\n"})
         self.fake("phpstan")
-        refused = self.tool("php_lint", "phpstan", "a.php")
-        self.assertEqual(1, refused.returncode)
-        self.assertIn("phpstan needs the project's vendor/, so run composer install first", refused.stderr)
+        skipped = self.tool("php_lint", "phpstan", "a.php")
+        self.assertEqual(0, skipped.returncode)
+        self.assertIn("phpstan skipped, the project's vendor/ is missing, so run composer install", skipped.stderr)
         self.assertFalse((self.folder / "phpstan.txt").exists())
 
         self.write({"vendor/autoload.php": "<?php\n"})
