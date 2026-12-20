@@ -28,16 +28,16 @@ class PhpLintTest(ToolTest):
         self.fake("pint")
         self.lint("pint", "a.php", "old/b.php")
         self.assertEqual(project, json.loads((self.folder / "pint.txt").read_text()))
-        self.assertTrue((self.folder / "pint-args.txt").read_text().strip().endswith(" a.php"))
+        self.assertTrue((self.folder / "pint-args.txt").read_text().strip().endswith(" --stdin-filename=a.php -"))
 
     def test_without_a_config_nothing_is_added(self) -> None:
         self.fake("pint")
         self.assertIn("pint skipped, the project has no config for it", self.lint("pint", "a.php"))
         self.assertFalse((self.folder / "pint-args.txt").exists())
 
-        self.write({"composer.json": '{"require-dev": {"laravel/pint": "^1"}}'})
+        self.write({"composer.json": '{"require-dev": {"laravel/pint": "^1"}}', "a.php": ""})
         self.lint("pint", "a.php")
-        self.assertEqual("a.php", (self.folder / "pint-args.txt").read_text().strip())
+        self.assertEqual("--stdin-filename=a.php -", (self.folder / "pint-args.txt").read_text().strip())
 
     def test_an_excluded_file_alone_runs_nothing(self) -> None:
         self.write({"pint.json": json.dumps({"exclude": ["legacy"]}), "legacy/a.php": ""})
@@ -71,10 +71,40 @@ class PhpLintTest(ToolTest):
         self.assertFalse((self.folder / "args.txt").exists())
 
         self.lint("phpstan", "tests/a.php", "app/c.php", "app/Legacy/b.php")
-        self.assertTrue((self.folder / "args.txt").read_text().strip().endswith("--no-progress app/c.php"))
+        self.assertTrue((self.folder / "args.txt").read_text().strip().endswith("--error-format=json app/c.php"))
+
+    def test_only_lines_the_commit_adds_are_reported_and_nothing_is_rewritten(self) -> None:
+        self.commit({"pint.json": "{}", "rector.php": "<?php\n", "phpstan.neon": "", "vendor/autoload.php": "<?php\n"})
+        self.commit({"a.php": "<?php\nold();\n"})
+        self.write({"a.php": "<?php\nold();\nnew();\n"})
+        rector = {
+            "file_diffs": [
+                {"file": "a.php", "changes": [{"rector": "R\\Old", "line": 2}, {"rector": "R\\New", "line": 3}]}
+            ]
+        }
+        phpstan = {
+            "files": {
+                f"{self.repo}/a.php": {"messages": [{"line": 2, "message": "old"}, {"line": 3, "message": "new"}]}
+            }
+        }
+        fakes = {
+            "pint": "tr a-z A-Z",
+            "rector": f"printf '%s' '{json.dumps(rector)}'; exit 2",
+            "phpstan": f"[ \"$1\" = dump-parameters ] || printf '%s' '{json.dumps(phpstan)}'; exit 1",
+        }
+
+        for tool, script in fakes.items():
+            self.write({f"vendor/bin/{tool}": f"#!/bin/sh\n{script}\n"})
+            (self.repo / "vendor/bin" / tool).chmod(0o755)
+            done = self.tool("php_lint", tool, "a.php")
+            self.assertEqual(1, done.returncode, done.stderr)
+            self.assertEqual(["3"], [line.split(":")[1] for line in done.stdout.splitlines()], done.stdout)
+
+        self.assertEqual("<?php\nold();\nnew();\n", (self.repo / "a.php").read_text())
 
     def test_orb_setup_adds_its_checks_once_and_skips_what_is_installed(self) -> None:
-        self.write({"commit": "lint * *.ts npx eslint $FILES"}, self.settings)
+        retired = "format * *.php python3 ~/.agents/tools/php_lint.py pint $FILES"
+        self.write({"commit": f"lint * *.ts npx eslint $FILES\n{retired}\n"}, self.settings)
         self.program("composer", f"echo composer >> {self.folder}/installed.txt")
         self.program("sudo", f"echo sudo >> {self.folder}/installed.txt")
         self.tool("orb")
@@ -82,7 +112,7 @@ class PhpLintTest(ToolTest):
         self.tool("orb")
         lines = (self.settings / "commit").read_text().splitlines()
         self.assertEqual(
-            ["lint * *.ts npx eslint $FILES", "format * *.php python3 ~/.agents/tools/php_lint.py pint $FILES"],
+            ["lint * *.ts npx eslint $FILES", "lint * *.php python3 ~/.agents/tools/php_lint.py pint $FILES"],
             lines[:2],
         )
         self.assertEqual(4, len(lines))

@@ -1,3 +1,4 @@
+import difflib
 import fnmatch
 import json
 import os
@@ -122,6 +123,17 @@ def added_lines(repo: str, base: str) -> dict[str, dict[int, str]]:
             number += 1
 
     return added
+
+
+def rewritten_lines(before: str, after: str) -> set[int]:
+    opcodes = difflib.SequenceMatcher(None, before.splitlines(), after.splitlines(), autojunk=False).get_opcodes()
+    rewritten: set[int] = set()
+
+    for tag, start, end, _, _ in opcodes:
+        if tag != "equal":
+            rewritten |= set(range(start + 1, end + 1)) if end > start else {start, start + 1}
+
+    return rewritten
 
 
 def untracked_lines(repo: str) -> dict[str, dict[int, str]]:

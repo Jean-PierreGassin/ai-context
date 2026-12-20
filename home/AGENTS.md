@@ -20,9 +20,9 @@
 - Work in small, independent pull requests that target trunk, one focus each, split without asking. Stack only what cannot ship alone, one level at most.
 - Define done first: a failing test, or a command and its expected output. Loop until it passes. Stop only at green, at a decision that is mine, or after three failed tries, with what you ruled out.
 - Sync with the target branch before implementing, reviewing or pushing. Add commits to published history, never rewrite it.
-- Before a pull request, run the repository's format, lint, static analysis and change-scoped tests. Leave the full suite to CI.
+- Before a pull request, check the repository's format, lint, static analysis and change-scoped tests; fix only your lines. CI runs the rest.
 - When I correct something a tool could check, make it a check in my own tools that session: show it flags the mistake and passes the fix. In a team repository, propose it instead. Written rules are for judgement only.
-- Run tests and builds through `python3 ~/.agents/tools/pane.py run <label> -- <command>`, and servers, watchers and logs through `pane.py follow` in the same way, each with its own label. I can watch them where the terminal has panes; you still get output and exit code. Stop what you started before reporting.
+- Run tests and builds through `python3 ~/.agents/tools/pane.py run <label> -- <command>`, and servers, watchers and logs through `pane.py follow`, each with its own label. I can watch them where the terminal has panes; you still get output and exit code. Stop what you started before reporting.
 - Started outside a repository? Once you know which, `cd` there and stay. Run `python3 ~/.agents/tools/pane.py move <its folder> '<title>'`: one to four plain words that show at a glance what this chat is for, such as `Login timeout`, never a ticket number.
 - Reading that splits into independent parts may go to helper agents unasked. `parallel-work` says when, how many and on which model.
 - When a task is done, remove its worktrees, branches, scratch files and test databases.

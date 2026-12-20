@@ -8,6 +8,7 @@ import subprocess
 import sys
 
 from changes import root_of
+from php_findings import report
 
 PHPSTAN_CONFIGS = ("phpstan-baselined.neon", "phpstan.neon", "phpstan.neon.dist", "phpstan.dist.neon")
 
@@ -137,13 +138,9 @@ def main(arguments: list[str]) -> int:
         "rector": lambda: files,
         "phpstan": lambda: phpstan_files(root, folder, files),
     }[tool]()
-
-    if not kept:
-        return 0
-
     options = rector(root, folder, kept) if tool == "rector" else tools[tool](root, folder)
 
-    return subprocess.run([program(root, tool), *options, *kept], cwd=root, check=False).returncode
+    return report(root, tool, [program(root, tool), *options], kept)
 
 
 if __name__ == "__main__":
