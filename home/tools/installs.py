@@ -89,6 +89,12 @@ def install_terraform_tools() -> None:
         if path.is_file()
     )
     pins = dict(re.findall(r"\b(terraform|tofu|tflint)_version:[ \t]*[\"']?v?(\d+\.\d+\.\d+)", ci))
+    named = dict(re.findall(r"\b(terraform|tofu|tflint)_version:[ \t]*\$\{\{ *env\.(\w+) *\}\}", ci))
+    pins |= {
+        tool: set_to[1]
+        for tool, name in named.items()
+        if (set_to := re.search(rf"\b{name}:[ \t]*[\"']?v?(\d+\.\d+\.\d+)", ci))
+    }
     wanted = {"tflint", *pins, *(tool for repo, folder in folders if (tool := formatter(repo, folder)))}
 
     for tool in sorted(tool for tool in wanted if not shutil.which(tool)):

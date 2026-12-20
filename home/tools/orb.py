@@ -15,7 +15,7 @@ def add_commit_checks() -> None:
         *(f"lint * *.php {lint} {tool} $FILES" for tool in ("pint", "rector", "phpstan")),
         "lint * *.py python3 ~/.agents/tools/lint.py ruff $FILES",
         "lint * *.tf,*.tfvars python3 ~/.agents/tools/tf_lint.py fmt $FILES",
-        "lint * *.tf python3 ~/.agents/tools/tf_lint.py tflint $FILES",
+        "lint * *.tf,*.tfvars python3 ~/.agents/tools/tf_lint.py tflint $FILES",
     ]
     retired = [f"format * *.php {lint} pint $FILES"]
     path = SETTINGS / "commit"

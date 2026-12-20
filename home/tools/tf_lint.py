@@ -49,7 +49,11 @@ def tflint(root: pathlib.Path, files: list[str]) -> int:
 
         verdict = folder_verdict(root, folder, config, deadline, files)
 
-        mine = [path for path in files if str(pathlib.Path(path).parent) == folder and (root / path).stat().st_size]
+        mine = [
+            path
+            for path in files
+            if path.endswith(".tf") and str(pathlib.Path(path).parent) == folder and (root / path).stat().st_size
+        ]
         first = min(mine, default="")
         is_new_module = not had_terraform(root, folder)
         found += [

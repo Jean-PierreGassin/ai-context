@@ -19,7 +19,7 @@ class TfFmtTest(ToolTest):
 
     def test_the_orb_installs_what_ci_pins_and_the_latest_of_what_the_project_runs(self) -> None:
         workflows = {
-            "iac": 'with:\n  terraform_version: "1.11.4"\n  tflint_version: v0.66.0\n',
+            "iac": 'env:\n  TF: "1.11.4"\nwith:\n  terraform_version: ${{ env.TF }}\n  tflint_version: v0.66.0\n',
             "infra": "with:\n  tofu_version: ${{ env.TOFU }}\n",
         }
 

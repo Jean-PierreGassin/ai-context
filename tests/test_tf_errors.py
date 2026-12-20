@@ -7,7 +7,7 @@ class TfErrorsTest(ToolTest):
     def setUp(self) -> None:
         super().setUp()
         self.commit({"envs/a/main.tf": "one\n"})
-        self.write({"envs/a/main.tf": "one\ntwo\n", "envs/a/wip.tf": "resource {\n"})
+        self.write({"envs/a/main.tf": "one\ntwo\n", "envs/a/wip.tf": "resource {\n", "envs/a/a.tfvars": "a = 1\n"})
 
     def fake_tflint(self, broken: str, until: str) -> None:
         error = json.dumps({"errors": [{"message": "Unclosed block", "range": {"filename": broken}}]})
@@ -26,9 +26,9 @@ class TfErrorsTest(ToolTest):
         self.program("tflint", f"D=${{1#--chdir=}}\nif {until}; then {found}; fi\necho '{error}'\nexit 2")
 
     def test_a_tflint_error_refuses_only_for_a_file_in_the_commit(self) -> None:
-        for broken in ("envs/a/main.tf", ""):
+        for broken in ("envs/a/main.tf", "", "envs/a/a.tfvars"):
             self.fake_tflint(broken, "false")
-            done = self.tool("tf_lint", "tflint", "envs/a/main.tf")
+            done = self.tool("tf_lint", "tflint", "envs/a/main.tf", "envs/a/a.tfvars")
             self.assertEqual((1, True), (done.returncode, "tflint failed in envs/a: Unclosed" in done.stderr))
 
     def test_a_broken_file_outside_the_commit_is_left_out_and_the_commit_still_checked(self) -> None:
@@ -41,7 +41,9 @@ class TfErrorsTest(ToolTest):
             self.fake_tflint(broken, until)
             done = self.tool("tf_lint", "tflint", "envs/a/main.tf")
             self.assertEqual((1, "envs/a/main.tf:2: r m\n"), (done.returncode, done.stdout))
-        self.assertEqual(["main.tf", "wip.tf"], sorted(path.name for path in (self.repo / "envs").glob("*/*")))
+        self.assertEqual(
+            ["a.tfvars", "main.tf", "wip.tf"], sorted(path.name for path in (self.repo / "envs").glob("*/*"))
+        )
 
     def test_a_folder_tflint_cannot_check_at_all_refuses(self) -> None:
         self.fake_tflint("envs/mod/main.tf", "false")
