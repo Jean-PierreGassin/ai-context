@@ -86,6 +86,7 @@ class PhpLintTest(ToolTest):
         self.write({"commit": f"lint * *.ts npx eslint $FILES\n{retired}\n"}, self.settings)
         self.program("composer", f"echo composer >> {self.folder}/installed.txt")
         self.program("sudo", f"echo sudo >> {self.folder}/installed.txt")
+        self.program("php", "true")
         self.program("uv", "true")
         self.write({"a.php": ""}, self.home / "workspace/site")
         self.git("init", "-q", str(self.home / "workspace/site"))
@@ -106,7 +107,7 @@ class PhpLintTest(ToolTest):
         (self.folder / "bare/git").symlink_to(shutil.which("git"))
         self.environment["PATH"] = f"{self.programs}:{self.folder / 'bare'}"
         self.tool("orb")
-        self.assertEqual("sudo", (self.folder / "installed.txt").read_text().split()[-1])
+        self.assertEqual(["composer", "composer"], (self.folder / "installed.txt").read_text().split())
 
     def test_orb_setup_signs_in_to_jira_and_puts_amp_first_in_devbox(self) -> None:
         signed_in = self.folder / "signed-in"
