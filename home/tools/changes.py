@@ -6,6 +6,7 @@ import pathlib
 import re
 import subprocess
 import tomllib
+from collections import Counter
 
 HOME = pathlib.Path.home()
 SETTINGS = pathlib.Path(os.environ.get("XDG_CONFIG_HOME", HOME / ".config")) / "agents"
@@ -126,12 +127,16 @@ def added_lines(repo: str, base: str) -> dict[str, dict[int, str]]:
 
 
 def rewritten_lines(before: str, after: str) -> set[int]:
-    opcodes = difflib.SequenceMatcher(None, before.splitlines(), after.splitlines(), autojunk=False).get_opcodes()
+    old, new = before.split("\n"), after.split("\n")
+    lost, gained = Counter(old) - Counter(new), Counter(new) - Counter(old)
+    opcodes = difflib.SequenceMatcher(None, old, new, autojunk=False).get_opcodes()
     rewritten: set[int] = set()
 
-    for tag, start, end, _, _ in opcodes:
-        if tag != "equal":
-            rewritten |= set(range(start + 1, end + 1)) if end > start else {start, start + 1}
+    for _, start, end, first, last in [opcode for opcode in opcodes if opcode[0] != "equal"]:
+        rewritten |= {number for number in range(start + 1, end + 1) if old[number - 1] in lost}
+
+        if any(line in gained for line in new[first:last]):
+            rewritten |= set(range(start + 1, end + 1)) or {start, start + 1}
 
     return rewritten
 

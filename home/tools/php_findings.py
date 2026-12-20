@@ -1,5 +1,6 @@
 import json
 import pathlib
+import re
 import subprocess
 import sys
 
@@ -16,6 +17,12 @@ def pint_findings(root: pathlib.Path, command: list[str], files: list[str]) -> l
         stdin = [*command, f"--stdin-filename={path}", "-"]
         done = subprocess.run(stdin, input=before, cwd=root, capture_output=True, text=True, check=False)
 
+        if done.returncode and "--stdin-filename" in done.stdout + done.stderr:
+            print(
+                "php_lint: pint skipped, the project's pint is older than 1.26 and cannot read stdin", file=sys.stderr
+            )
+            return []
+
         if done.returncode:
             sys.exit(done.stderr.strip() or done.stdout.strip() or done.returncode)
 
@@ -23,6 +30,18 @@ def pint_findings(root: pathlib.Path, command: list[str], files: list[str]) -> l
         found += [(path, line, "pint would reformat this line") for line in rewritten_lines(before, after)]
 
     return found
+
+
+def diff_lines(diff: str) -> set[int]:
+    lines = set()
+
+    for hunk in re.split(r"^(?=@@ )", diff, flags=re.MULTILINE)[1:]:
+        start, body = int(re.match(r"@@ -(\d+)", hunk)[1]), hunk.split("\n")[1:]
+        before = "\n".join(line[1:] for line in body if line[:1] in (" ", "-"))
+        after = "\n".join(line[1:] for line in body if line[:1] in (" ", "+"))
+        lines |= {start - 1 + number for number in rewritten_lines(before, after)}
+
+    return lines
 
 
 def analysis_findings(root: pathlib.Path, tool: str, command: list[str], files: list[str]) -> list[Finding]:
@@ -40,9 +59,11 @@ def analysis_findings(root: pathlib.Path, tool: str, command: list[str], files: 
         sys.exit((done.stdout + done.stderr).strip() or done.returncode)
 
     if tool == "rector":
-        changes = [(each["file"], change) for each in verdict.get("file_diffs", []) for change in each["changes"]]
-
-        return [(path, change["line"], "rector " + change["rector"].rpartition("\\")[2]) for path, change in changes]
+        return [
+            (each["file"], line, "rector " + ", ".join(name.rpartition("\\")[2] for name in each["applied_rectors"]))
+            for each in verdict.get("file_diffs", [])
+            for line in diff_lines(each["diff"])
+        ]
 
     general = verdict.get("errors") or []
     print("\n".join(map(str, general)), file=sys.stderr) if general else None

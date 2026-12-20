@@ -77,11 +77,8 @@ class PhpLintTest(ToolTest):
         self.commit({"pint.json": "{}", "rector.php": "<?php\n", "phpstan.neon": "", "vendor/autoload.php": "<?php\n"})
         self.commit({"a.php": "<?php\nold();\n"})
         self.write({"a.php": "<?php\nold();\nnew();\n"})
-        rector = {
-            "file_diffs": [
-                {"file": "a.php", "changes": [{"rector": "R\\Old", "line": 2}, {"rector": "R\\New", "line": 3}]}
-            ]
-        }
+        diff = "--- Original\n+++ New\n@@ -1,3 +1,3 @@\n <?php\n-old();\n-new();\n+OLD();\n+NEW();\n"
+        rector = {"file_diffs": [{"file": "a.php", "diff": diff, "applied_rectors": ["R\\Upper"]}]}
         phpstan = {
             "files": {
                 f"{self.repo}/a.php": {"messages": [{"line": 2, "message": "old"}, {"line": 3, "message": "new"}]}
@@ -101,6 +98,14 @@ class PhpLintTest(ToolTest):
             self.assertEqual(["3"], [line.split(":")[1] for line in done.stdout.splitlines()], done.stdout)
 
         self.assertEqual("<?php\nold();\nnew();\n", (self.repo / "a.php").read_text())
+
+    def test_a_formatter_reordering_old_lines_does_not_blame_an_added_one(self) -> None:
+        self.commit({"pint.json": "{}", "a.php": "<?php\nzed();\nfoo();\n"})
+        self.write({"a.php": "<?php\nzed();\nfoo();\nqux();\n"})
+        self.write({"vendor/bin/pint": "#!/bin/sh\nsort\n"})
+        (self.repo / "vendor/bin/pint").chmod(0o755)
+        done = self.tool("php_lint", "pint", "a.php")
+        self.assertEqual((0, ""), (done.returncode, done.stdout))
 
     def test_orb_setup_adds_its_checks_once_and_skips_what_is_installed(self) -> None:
         retired = "format * *.php python3 ~/.agents/tools/php_lint.py pint $FILES"
