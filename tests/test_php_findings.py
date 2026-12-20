@@ -111,10 +111,11 @@ class PhpFindingsTest(ToolTest):
         self.assertEqual(["a.php:3: new"], done.stdout.splitlines())
         self.assertIn("could not run on HEAD", done.stderr)
 
-    def test_a_file_moved_with_plain_mv_reports_only_its_new_line(self) -> None:
+    def test_a_file_moved_with_plain_mv_next_to_a_new_repository_reports_only_its_new_line(self) -> None:
         self.commit({"phpstan.neon": "", "vendor/autoload.php": "<?php\n", "a.php": "<?php\nold();\n"})
         (self.repo / "a.php").unlink()
         self.write({"b.php": "<?php\nold();\nnew();\n", "marker": ""})
+        self.git("init", "-q", str(self.repo / "nested"))
         messages = """{"line": 2, "message": "old"}%s"""
         script = """[ "$1" = dump-parameters ] && exit\nfor file; do :; done\n"""
         script += """new=""; [ -f marker ] && new=', {"line": 3, "message": "new"}'\n"""

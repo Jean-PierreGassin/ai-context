@@ -11,7 +11,7 @@ from changes import added_lines, git, last_commit, repository, root_of, setting,
 from commit_line import run
 from quoting import hide_literals
 from shell import Command
-from untracked import untracked_lines
+from untracked import written_lines
 
 Added = tuple[str, list[str]]
 
@@ -101,11 +101,7 @@ def edited(path: str) -> str:
     if pathlib.Path(path).read_bytes() != before:
         found.append(f"{file} was formatted, so read it again before the next edit")
 
-    if try_git(root, "ls-files", "--", file):
-        lines = added_lines(root, last_commit(root)).get(file, {})
-    else:
-        lines = dict(enumerate(pathlib.Path(path).read_text(errors="replace").splitlines(), 1))
-
+    lines = (added_lines(root, last_commit(root)) | written_lines(root)).get(file, {})
     found += style.open_findings(root, {file: lines})
 
     return "\n".join(filter(None, found))
@@ -124,7 +120,7 @@ def refusal(repo: str, files: list[str], started: float) -> str:
     with ThreadPoolExecutor() as pool:
         found += pool.map(lambda line: run(line[0], root, line[1], deadline), configured("lint", root, files))
 
-    lines = added_lines(root, last_commit(root)) | untracked_lines(root)
+    lines = added_lines(root, last_commit(root)) | written_lines(root)
     found += style.open_findings(root, {path: lines[path] for path in files if path in lines})
     found = [finding for finding in found if finding]
 

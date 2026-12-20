@@ -6,8 +6,7 @@ import tomllib
 from dataclasses import dataclass
 
 import records
-from changes import added_lines, changed_files, matches_any, merge_base, repository, setting, try_git
-from untracked import untracked_lines
+from changes import added_lines, changed_files, matches_any, merge_base, repository, setting, try_git, untracked_lines
 
 
 @dataclass(frozen=True)

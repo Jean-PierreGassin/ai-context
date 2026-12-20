@@ -4,10 +4,9 @@ import re
 import sys
 
 from approvals import git_parts, push_targets
-from changes import added_lines, last_commit, output_of, repository, setting, try_git
+from changes import added_lines, last_commit, output_of, repository, setting, try_git, untracked_lines
 from github import action_of, target_repository, value_of, writes_through_api
 from shell import Command, resolve
-from untracked import untracked_lines
 
 SECRET = re.compile(
     r"-----BEGIN [A-Z ]*PRIVATE KEY|\bAKIA[0-9A-Z]{16}\b|\bgh[pousr]_\w{36}|\bgithub_pat_\w{22}|\bsk-[\w-]{32}"

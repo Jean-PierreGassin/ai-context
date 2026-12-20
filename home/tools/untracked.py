@@ -2,10 +2,11 @@ import contextlib
 import os
 import pathlib
 import shutil
+import subprocess
 import tempfile
 from collections.abc import Iterator
 
-from changes import added_lines, git, last_commit, root_of, try_git, untracked_files
+from changes import added_lines, git, last_commit, root_of, try_git, untracked_files, untracked_lines
 
 
 @contextlib.contextmanager
@@ -20,18 +21,23 @@ def untracked_in_index(root: str) -> Iterator[None]:
             shutil.copy(index, os.environ["GIT_INDEX_FILE"])
 
         try:
-            try_git(root, "add", "--intent-to-add", "--", *untracked_files(root))
+            files = [path for path in untracked_files(root) if pathlib.Path(root, path).is_file()]
+            try_git(root, "add", "--intent-to-add", "--", *files)
             yield
         finally:
             os.environ.clear()
             os.environ.update(before)
 
 
-def untracked_lines(repo: str) -> dict[str, dict[int, str]]:
+def written_lines(repo: str) -> dict[str, dict[int, str]]:
     root = root_of(repo)
-    files = set(untracked_files(root))
+    lines = untracked_lines(root)
 
-    with untracked_in_index(root):
-        added = added_lines(root, last_commit(root))
+    try:
+        with untracked_in_index(root):
+            moved = git(root, "diff", "-M", "--name-only", "--diff-filter=R", "HEAD").splitlines()
+            added = added_lines(root, last_commit(root))
+    except subprocess.CalledProcessError:
+        return lines
 
-    return {path: lines for path, lines in added.items() if path in files}
+    return lines | {path: added.get(path, {}) for path in moved if path in lines}
