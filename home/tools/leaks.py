@@ -5,7 +5,7 @@ import sys
 
 from approvals import git_parts, push_targets
 from changes import added_lines, last_commit, output_of, repository, setting, try_git, untracked_lines
-from github import action_of, target_repository, writes_through_api
+from github import action_of, target_repository, value_of, writes_through_api
 from shell import Command, resolve
 
 SECRET = re.compile(
@@ -82,6 +82,32 @@ def refusal(name: str, text: str) -> str:
         return ""
 
     return f"This would publish {', '.join(dict.fromkeys(found))} in {name or 'public'}. Take it out first."
+
+
+def substituted_body(command: Command, command_line: str) -> str:
+    """A heredoc body is on the command line; a body like `$(cat file)` is in the file it names."""
+    return command_line if "<<" in command_line else posted_text(command, command_line)
+
+
+def harness_detail(command: Command, command_line: str) -> str:
+    if action_of(command) not in ("pr create", "pr new", "pr edit"):
+        return ""
+
+    body, file = value_of(command.words, "-b", "--body"), value_of(command.words, "-F", "--body-file")
+    body_file = pathlib.Path(resolve(command.directory, file or "."))
+    posted = [
+        value_of(command.words, "-t", "--title"),
+        body,
+        substituted_body(command, command_line) if "\x00" in body or file == "-" else "",
+    ]
+    posted.append(body_file.read_text(errors="replace") if body_file.is_file() else "")
+    tool_output = (
+        r"\bL[0-3] \((?:summary only|you check the result|you read the diff|you decide)\):"
+        r"|final check (?:passed|missing) on [0-9a-f]{7,}|(?m:^final check: (?:pass|review needed|not run|fail|stopped)$)"
+    )
+    found = dict.fromkeys(match[0] for match in re.finditer(tool_output, "\n".join(posted)))
+
+    return f"Pull requests describe the change for people. Take out {', '.join(found)}." if found else ""
 
 
 def problem(command: Command, command_line: str, committed: str, branch: str) -> str:

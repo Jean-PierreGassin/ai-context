@@ -1,9 +1,13 @@
+import subprocess
+import time
+
+import commit_line
 from support import GuardCase
 
 
 class CommitTest(GuardCase):
     def test_a_commit_runs_the_configured_checks(self) -> None:
-        self.write({"commit": "lint Owner/* *.txt ! grep -n bad $FILES\n"}, self.settings)
+        self.write({"commit": "lint Owner/* *.md,*.txt ! grep -n bad $FILES\n"}, self.settings)
         self.write({"app.txt": "bad\n"})
         self.assertRegex(str(self.decide("git commit -am x")), "deny.*bad")
         self.write({"app.txt": "fine\n"})
@@ -72,3 +76,27 @@ class CommitTest(GuardCase):
         )
         self.assertEqual("", self.tool("commit", "app.txt").stdout.strip())
         self.assertEqual("", self.tool("commit", "kept.ts").stdout.strip())
+
+    def test_lint_lines_run_at_once_and_share_one_budget(self) -> None:
+        wait = "for i in $(seq 50); do test -f {1} && break; sleep 0.1; done; test -f {1} && echo saw {1} $LINT_SECONDS"
+        lines = [
+            f"lint * *.txt touch {mine}; {wait.format(mine, other)}; false" for mine, other in (("a", "b"), ("b", "a"))
+        ]
+        self.write({"commit": "\n".join(lines) + "\n"}, self.settings)
+        self.write({"app.txt": "two\n"})
+        said = self.decide("git commit -am x")[1]
+        self.assertRegex(said, r"saw b (39|40)\b")
+        self.assertRegex(said, r"saw a (39|40)\b")
+
+    def test_the_budget_is_shared_by_every_commit_in_a_command_and_ends_a_late_line(self) -> None:
+        self.write({"commit": f"lint * *.txt sleep 2; echo $LINT_SECONDS >> {self.folder}/seen.txt\n"}, self.settings)
+        self.write({"app.txt": "two\n"})
+        self.expect("pass", "git commit -am x && git commit -am y")
+        first, second = map(int, (self.folder / "seen.txt").read_text().split())
+        self.assertEqual((40, True), (first, second <= first - 2))
+        started = time.monotonic()
+        self.assertEqual("", commit_line.run(f"sleep 30 & echo $! > {self.folder}/pid; wait", ".", [], started + 1))
+        self.assertLess(time.monotonic() - started, 5)
+        time.sleep(0.5)
+        left = ["ps", "-o", "stat=", "-p", (self.folder / "pid").read_text().strip()]
+        self.assertIn(subprocess.run(left, capture_output=True, text=True, check=False).stdout.strip()[:1], ("", "Z"))

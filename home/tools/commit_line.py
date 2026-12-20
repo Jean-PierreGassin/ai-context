@@ -1,0 +1,25 @@
+import os
+import shlex
+import signal
+import subprocess
+import time
+
+
+def run(command: str, root: str, files: list[str], deadline: float = 0) -> str:
+    stop_seconds = 5
+    filled = command.replace("$FILES", shlex.join(files))
+    seconds = deadline - time.monotonic() if deadline else 0
+    told = os.environ | {"LINT_SECONDS": str(max(round(seconds) - stop_seconds, 1))} if seconds else None
+    pipe = subprocess.PIPE
+    process = subprocess.Popen(
+        filled, shell=True, cwd=root, env=told, stdout=pipe, stderr=pipe, text=True, start_new_session=True
+    )
+
+    try:
+        stdout, stderr = process.communicate(timeout=seconds or None)
+    except subprocess.TimeoutExpired:
+        os.killpg(process.pid, signal.SIGKILL)
+        process.wait()
+        return ""
+
+    return "" if process.returncode == 0 else f"{command}\n{(stdout + stderr).strip()}"
