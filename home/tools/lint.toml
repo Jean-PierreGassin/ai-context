@@ -14,3 +14,19 @@ enable = [
     "add-default-case", "avoid-nullary-conditions", "deprecate-which", "quote-safe-variables", "require-double-brackets",
     "require-variable-braces",
 ]
+
+[clippy]
+warn = [
+    "clippy::pedantic", "clippy::allow_attributes", "clippy::allow_attributes_without_reason", "clippy::unwrap_used",
+    "clippy::dbg_macro", "clippy::todo",
+    "missing_debug_implementations", "rust_2018_idioms", "unused_qualifications",
+]
+deny = ["unsafe_code"]
+allow = [
+    "clippy::must_use_candidate", "clippy::missing_errors_doc", "clippy::missing_panics_doc", "clippy::too_many_lines",
+]
+library = ["unreachable_pub"]
+
+[clippy.config]
+too-many-arguments-threshold = 4
+allow-unwrap-in-tests = true
