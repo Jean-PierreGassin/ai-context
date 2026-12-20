@@ -4,7 +4,7 @@ import pathlib
 import shutil
 import subprocess
 
-from changes import SETTINGS
+from changes import SETTINGS, checkouts
 
 
 def add_commit_checks() -> None:
@@ -23,9 +23,11 @@ def add_commit_checks() -> None:
     path.write_text(text + ("\n" if text and not text.endswith("\n") else "") + added)
 
 
-def succeeds(command: list[str], seconds: int, given: str = "") -> bool:
+def succeeds(command: list[str], seconds: int, given: str = "", folder: str | None = None) -> bool:
     try:
-        done = subprocess.run(command, input=given, capture_output=True, text=True, timeout=seconds, check=False)
+        done = subprocess.run(
+            command, input=given, cwd=folder, capture_output=True, text=True, timeout=seconds, check=False
+        )
         return done.returncode == 0
     except (OSError, subprocess.TimeoutExpired):
         return False
@@ -106,6 +108,16 @@ def install_lint_tools() -> None:
 
     if shutil.which("rustup") and not succeeds(["cargo", "clippy", "--version"], install_seconds):
         succeeds(["rustup", "component", "add", "clippy"], install_seconds)
+
+    pins = ("rust-toolchain.toml", "rust-toolchain")
+    pinned = [
+        folder
+        for folder in checkouts()
+        if shutil.which("rustup") and any(pathlib.Path(folder, pin).is_file() for pin in pins)
+    ]
+
+    for folder in pinned:
+        succeeds(["rustup", "toolchain", "install"], install_seconds, folder=folder)
 
 
 if __name__ == "__main__":

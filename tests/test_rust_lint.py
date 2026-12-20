@@ -111,3 +111,19 @@ class RustLintTest(ToolTest):
         self.environment["LINT_SECONDS"] = "1"
         done = self.tool("rust_lint", "clippy", "src/lib.rs")
         self.assertEqual((0, True), (done.returncode, "out of time" in done.stderr))
+
+    def test_orb_setup_installs_the_toolchain_each_checkout_pins(self) -> None:
+        for name in ("composer", "sudo", "uv"):
+            self.program(name, "true")
+
+        self.program("rustup", f'echo "$(pwd) $*" >> {self.folder}/rustup.txt')
+        pinned, plain = self.home / "workspace/game", self.home / "workspace/site"
+        self.write({"rust-toolchain.toml": '[toolchain]\nchannel = "1.100.0"\n'}, pinned)
+        self.write({"README.md": ""}, plain)
+
+        for project in (pinned, plain):
+            self.git("init", "-q", str(project))
+
+        self.tool("orb")
+        calls = (self.folder / "rustup.txt").read_text().splitlines()
+        self.assertEqual([f"{pinned} toolchain install"], [call for call in calls if "toolchain install" in call])
