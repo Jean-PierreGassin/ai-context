@@ -11,9 +11,19 @@ from untracked import written_lines
 Finding = tuple[str, int, str]
 
 
+def failure(output: str) -> str:
+    booted = re.search(r"^Error: (.+)$", output, re.MULTILINE) if "bootstrap failed" in output else None
+    kept = [line for line in output.split("Stack trace:")[0].splitlines() if not re.match(r"(PHP )?Warning:", line)]
+
+    if booted:
+        return f"Larastan could not start the Laravel app: {booted[1]}. Check the .env and PHP extensions."
+
+    return "\n".join(kept).strip() or "the tool failed without saying why"
+
+
 def verdict_of(done: subprocess.CompletedProcess) -> dict:
     if done.returncode and not done.stdout.lstrip().startswith("{"):
-        sys.exit((done.stdout + done.stderr).strip() or 1)
+        sys.exit(failure(done.stdout + done.stderr))
 
     verdict = json.loads(done.stdout or "{}")
     entries = [each for key in ("errors", "fatal_errors") for each in verdict.get(key) or []]

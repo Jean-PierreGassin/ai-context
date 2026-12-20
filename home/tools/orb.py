@@ -4,8 +4,9 @@ import pathlib
 import shutil
 import subprocess
 
+import installs
 from changes import SETTINGS
-from go_project import PINNED, golangci_pin
+from installs import succeeds
 
 
 def add_commit_checks() -> None:
@@ -23,14 +24,6 @@ def add_commit_checks() -> None:
     added = "".join(f"{line}\n" for line in wanted if line not in text.splitlines())
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text + ("\n" if text and not text.endswith("\n") else "") + added)
-
-
-def succeeds(command: list[str], seconds: int, given: str = "") -> bool:
-    try:
-        done = subprocess.run(command, input=given, capture_output=True, text=True, timeout=seconds, check=False)
-        return done.returncode == 0
-    except (OSError, subprocess.TimeoutExpired):
-        return False
 
 
 def sign_in_to_jira() -> None:
@@ -74,57 +67,6 @@ def put_amp_first_in_devbox() -> None:
                 file.writelines(f"/{relative}/{entry.name}\n" for entry in missing)
 
 
-def install_php_tools() -> None:
-    install_seconds = 300
-    apt = ["sudo", "-n", "apt-get", "install", "-y", "-qq", "php-cli", "php-mbstring", "php-xml", "php-curl", "php-zip"]
-    apt += ["unzip", "composer"]
-    has_php = shutil.which("php") or succeeds(apt, install_seconds)
-    has_php = (
-        has_php
-        or succeeds(["sudo", "-n", "apt-get", "update", "-qq"], install_seconds)
-        and succeeds(apt, install_seconds)
-    )
-    has_tools = (pathlib.Path.home() / ".config/composer/vendor/bin/rector").is_file()
-    composer = [
-        "composer",
-        "global",
-        "require",
-        "-q",
-        "--no-interaction",
-        "laravel/pint",
-        "rector/rector",
-        "phpstan/phpstan",
-    ]
-
-    if has_php and shutil.which("composer") and not has_tools:
-        succeeds(composer, install_seconds)
-
-
-def install_lint_tools() -> None:
-    install_seconds = 300
-
-    if shutil.which("uv") and not shutil.which("ruff"):
-        succeeds(["uv", "tool", "install", "-q", "ruff"], install_seconds)
-
-    if shutil.which("go"):
-        install_golangci_lint(install_seconds)
-
-
-def install_golangci_lint(seconds: int) -> None:
-    golangci = "github.com/golangci/golangci-lint/v2/cmd/golangci-lint"
-    workspace = pathlib.Path.home() / "workspace"
-    repos = [repo for repo in [workspace, *workspace.glob("*")] if (repo / ".git").exists()]
-    found = [
-        (repo, mod.parent) for repo in repos for glob in ("go.mod", "*/go.mod", "*/*/go.mod") for mod in repo.glob(glob)
-    ]
-    pins = {pin for repo, module in found if (pin := golangci_pin(repo, module))}
-    wanted = {PINNED / pin: f"v{pin}" for pin in pins if not (PINNED / pin / "golangci-lint").is_file()}
-    wanted |= {pathlib.Path.home() / ".local/bin": "latest"} if not shutil.which("golangci-lint") else {}
-
-    for folder, version in wanted.items():
-        succeeds(["env", f"GOBIN={folder}", "go", "install", f"{golangci}@{version}"], seconds)
-
-
 if __name__ == "__main__":
     for step in (sign_in_to_jira, put_amp_first_in_devbox):
         try:
@@ -133,5 +75,4 @@ if __name__ == "__main__":
             pass
 
     add_commit_checks()
-    install_php_tools()
-    install_lint_tools()
+    installs.install_for(installs.languages())
