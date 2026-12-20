@@ -20,6 +20,7 @@ class ShellLintTest(ToolTest):
             (done.returncode, done.stdout.splitlines()),
         )
         self.assertIn("--enable=add-default-case,avoid-nullary-conditions,deprecate-which,", self.read_args())
+        self.assertIn(",require-double-brackets,require-variable-braces ", self.read_args())
         self.write({".shellcheckrc": "disable=SC2086\n"})
         self.tool("shell_lint", "shellcheck", "bin/a.sh")
         self.assertEqual("--format=json1 --external-sources --exclude=SC1091 bin/a.sh", self.read_args())
@@ -100,6 +101,16 @@ class ShellLintTest(ToolTest):
         calls = (self.folder / "sudo.txt").read_text().splitlines()
         self.assertIn("-n apt-get install -y -qq shellcheck shfmt", calls)
         self.assertIn("-n apt-get update -qq", calls)
+
+    def test_a_new_bash_shebang_must_go_through_env(self) -> None:
+        self.commit({"old.sh": "#!/bin/bash\nx\n"})
+        bash, posix = "#!/usr/bin/bash\n", "#!/bin/sh\n"
+        self.write({"old.sh": "#!/bin/bash\ny\n", "new.sh": bash, "posix.sh": posix, "env.sh": "#!/usr/bin/env bash\n"})
+        self.fake_shellcheck([])
+        done = self.tool("shell_lint", "shellcheck", "old.sh", "new.sh", "posix.sh", "env.sh")
+        self.assertEqual(
+            (1, ["new.sh:1: start the script with #!/usr/bin/env bash"]), (done.returncode, done.stdout.splitlines())
+        )
 
     def test_a_failing_shellcheck_run_is_reported(self) -> None:
         self.write({"a.sh": "x\n"})

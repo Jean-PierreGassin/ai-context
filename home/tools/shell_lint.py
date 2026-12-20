@@ -79,6 +79,9 @@ def shellcheck(root: pathlib.Path, files: list[str], layer: dict) -> int:
         comments = json.loads(done.stdout or "{}").get("comments", [])
         found += [(path, each["line"], each["line"], f"SC{each['code']} {each['message']}") for each in comments]
 
+        if re.match(r"#!\s*/(?:usr/)?bin/bash\b", first_line(root / path)):
+            found.append((path, 1, 1, "start the script with #!/usr/bin/env bash"))
+
     return report(root, found)
 
 
