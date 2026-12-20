@@ -70,6 +70,29 @@
           }
         ]
       }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "^(Edit|Write|MultiEdit)$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 -B \"$HOME/.agents/tools/harness.py\" claude edit",
+            "timeout": 30
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 -B \"$HOME/.agents/tools/harness.py\" claude turn",
+            "timeout": 60
+          }
+        ]
+      }
     ]
   },
   "extraKnownMarketplaces": {
