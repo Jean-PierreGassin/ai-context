@@ -96,7 +96,7 @@ def reason_to_skip(root: pathlib.Path, tool: str) -> str:
         return "the project has no config for it and you have no rules for it"
 
     if tool != "pint" and not (root / "vendor/autoload.php").is_file():
-        raise SystemExit(f"php_lint: {tool} needs the project's vendor/, so run composer install first")
+        return "the project's vendor/ is missing, so run composer install to check it"
 
     if not (shutil.which("php") and program(root, tool)):
         package = {"pint": "laravel/pint"}.get(tool, f"{tool}/{tool}")
