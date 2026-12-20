@@ -135,9 +135,7 @@ def main(arguments: list[str]) -> int:
         return 0
 
     if not shutil.which(tool):
-        raise SystemExit(
-            f"shell_lint: {tool} is not installed here; the orb setup installs it, or run apt-get install {tool}"
-        )
+        raise SystemExit(f"shell_lint: {tool} is not installed here, so run python3 ~/.agents/tools/eng.py tools")
 
     layer = tomllib.loads(pathlib.Path(__file__).with_name("lint.toml").read_text())["shellcheck"]
 

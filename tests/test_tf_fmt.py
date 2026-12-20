@@ -23,41 +23,6 @@ class TfFmtTest(ToolTest):
             (1, "tf_lint: tofu fmt ran out of time, so commit fewer files at once\n"), (done.returncode, done.stderr)
         )
 
-    def test_the_orb_installs_only_tflint_at_the_version_ci_pins(self) -> None:
-        workflows = {
-            "iac": 'env:\n  TFL: "0.50.0"\nwith:\n  terraform_version: 1.11.4\n  tflint_version: ${{ env.TFL }}\n',
-            "infra": "with:\n  tofu_version: ${{ env.TOFU }}\n",
-        }
-
-        for name, workflow in workflows.items():
-            self.write(
-                {".github/workflows/ci.yml": workflow, "infra/main.tf": "", "infra/Makefile": "fmt:\n\ttofu fmt\n"},
-                self.home / "workspace" / name,
-            )
-            self.git("init", "-q", str(self.home / "workspace" / name))
-
-        (self.programs / "git").symlink_to(shutil.which("git"))
-        ignored = {
-            ".gitignore": ".terraform/\n",
-            ".terraform/m/main.tf": "",
-            ".terraform/m/Makefile": "f:\n\tterraform fmt\n",
-        }
-        self.write(ignored, self.home / "workspace/infra")
-        fetched = []
-
-        def refuse_download(url: str, timeout: int) -> None:
-            fetched.append(url)
-            raise OSError(timeout)
-
-        with (
-            mock.patch.dict(os.environ, {"HOME": str(self.home), "PATH": str(self.programs)}),
-            mock.patch("urllib.request.urlopen", refuse_download),
-        ):
-            installs.install_terraform_tools()
-
-        self.assertEqual(1, len(fetched))
-        self.assertRegex(fetched[0], r"tflint/releases/download/v0\.50\.0/tflint_\w+\.zip$")
-
     def test_the_orb_ignores_formatters_named_in_gitignored_modules(self) -> None:
         project = self.home / "workspace/infra"
         self.write({".gitignore": ".terraform/\n", "main.tf": "", "Makefile": "f:\n\ttofu fmt\n"}, project)
@@ -75,6 +40,7 @@ class TfFmtTest(ToolTest):
         with (
             mock.patch.dict(os.environ, {"HOME": str(self.home), "PATH": str(self.programs)}),
             mock.patch("urllib.request.urlopen", refuse_download),
+            mock.patch.object(installs.toolset, "BIN", self.folder / "none"),
         ):
             installs.install_terraform_tools()
 

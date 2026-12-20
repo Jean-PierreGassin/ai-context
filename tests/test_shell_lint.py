@@ -86,22 +86,8 @@ class ShellLintTest(ToolTest):
         self.write({"a.sh": "x\n"})
         done = self.tool("shell_lint", "shellcheck", "a.sh")
         self.assertEqual(1, done.returncode)
-        self.assertIn("shellcheck is not installed here; the orb setup installs it", done.stderr)
+        self.assertIn("shellcheck is not installed here, so run python3 ~/.agents/tools/eng.py tools", done.stderr)
         self.assertEqual(0, self.tool("shell_lint", "shfmt", "a.sh").returncode)
-
-    def test_orb_setup_installs_shellcheck_and_shfmt_only_for_shell_repositories(self) -> None:
-        self.without_system_tools()
-        self.program("sudo", f"printf '%s\\n' \"$*\" >> {self.folder}/sudo.txt\nexit 1")
-        self.program("uv", "true")
-        self.tool("orb")
-        self.assertFalse((self.folder / "sudo.txt").exists())
-        self.write({"run": "#!/usr/bin/env bash\n", "README": "#!x\n", "data": ""}, self.home / "workspace/tools")
-        (self.home / "workspace/tools/data").chmod(0)
-        self.git("init", "-q", str(self.home / "workspace/tools"))
-        self.tool("orb")
-        calls = (self.folder / "sudo.txt").read_text().splitlines()
-        self.assertIn("-n apt-get install -y -qq shellcheck shfmt", calls)
-        self.assertIn("-n apt-get update -qq", calls)
 
     def test_a_new_bash_shebang_must_go_through_env(self) -> None:
         self.commit({"old.sh": "#!/bin/bash\nx\n"})

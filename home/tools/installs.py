@@ -1,15 +1,16 @@
+import os
 import pathlib
-import platform
 import re
 import shutil
 import subprocess
-import sys
 
+import toolset
 from changes import try_git
-from downloads import INSTALL_SECONDS, download, latest_tflint
 from go_install import is_stale
 from go_project import GOLANGCI_PACKAGE, PINNED, golangci_pin
 from shell_lint import is_shell_script
+
+INSTALL_SECONDS = 300
 
 
 def succeeds(command: list[str], seconds: int, given: str = "", folder: pathlib.Path | None = None) -> bool:
@@ -47,41 +48,13 @@ def install_php_tools() -> None:
         succeeds(composer, INSTALL_SECONDS)
 
 
-def install_ruff() -> None:
-    if shutil.which("uv") and not shutil.which("ruff"):
-        succeeds(["uv", "tool", "install", "-q", "ruff"], INSTALL_SECONDS)
-
-
-def install_shell_tools() -> None:
-    missing = [tool for tool in ("shellcheck", "shfmt") if not shutil.which(tool)]
-    apt = ["sudo", "-n", "apt-get", "install", "-y", "-qq", *missing]
-
-    if missing and not succeeds(apt, INSTALL_SECONDS):
-        succeeds(["sudo", "-n", "apt-get", "update", "-qq"], INSTALL_SECONDS) and succeeds(apt, INSTALL_SECONDS)
-
-
 def install_terraform_tools() -> None:
-    machine = {"x86_64": "amd64", "aarch64": "arm64"}.get(platform.machine(), platform.machine())
-    release = "https://github.com/terraform-linters/tflint/releases/download/v{0}/tflint_{1}_{2}.zip"
     listed = {
         repo: try_git(str(repo), "ls-files", "--cached", "--others", "--exclude-standard", "*.tf", "*.tfvars")
         for repo in repositories()
     }
     repos = [repo for repo, names in listed.items() if names]
-    ci = "\n".join(
-        path.read_text(errors="replace")
-        for repo in repos
-        for path in repo.glob(".github/workflows/*")
-        if path.is_file()
-    )
-    pin = re.search(r"\btflint_version:[ \t]*[\"']?v?(\d+\.\d+\.\d+)", ci)
-    named = re.search(r"\btflint_version:[ \t]*\$\{\{ *env\.(\w+) *\}\}", ci)
-    pin = pin or named and re.search(rf"\b{named[1]}:[ \t]*[\"']?v?(\d+\.\d+\.\d+)", ci)
-
-    if not shutil.which("tflint") and (version := pin and pin[1] or latest_tflint()):
-        download(release.format(version, sys.platform, machine), "tflint")
-
-    tflint = shutil.which("tflint") or str(pathlib.Path.home() / ".local/bin/tflint")
+    tflint = shutil.which("tflint", path=f"{toolset.BIN}:{os.environ.get('PATH', '')}") or "tflint"
     configs = [
         repo / name
         for repo in repos
@@ -111,11 +84,15 @@ def install_go_tools() -> None:
 
 
 def install_for(found: set[str]) -> None:
-    steps = {".php": install_php_tools, ".py": install_ruff, ".tf": install_terraform_tools, ".go": install_go_tools}
-    steps |= {".sh": install_shell_tools, ".bash": install_shell_tools, ".bats": install_shell_tools}
+    try:
+        print(toolset.install())
+    except (SystemExit, OSError, subprocess.SubprocessError) as error:
+        print(f"eng tools: {error}")
 
-    for step in dict.fromkeys(steps[suffix] for suffix in sorted(found & steps.keys())):
-        step()
+    steps = {".php": install_php_tools, ".tf": install_terraform_tools, ".go": install_go_tools}
+
+    for suffix in sorted(found & steps.keys()):
+        steps[suffix]()
 
 
 if __name__ == "__main__":

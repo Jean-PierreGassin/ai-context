@@ -110,7 +110,7 @@ def main(arguments: list[str]) -> int:
         raise SystemExit("usage: tf_lint.py fmt|tflint <files>")
 
     if tool == "tflint" and not shutil.which("tflint"):
-        raise SystemExit(f"tf_lint: tflint is missing, so install it from {RELEASES['tflint']}")
+        raise SystemExit("tf_lint: tflint is missing, so run python3 ~/.agents/tools/eng.py tools")
 
     return fmt(root, files) if tool == "fmt" else tflint(root, files)
 

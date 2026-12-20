@@ -33,6 +33,7 @@ class ToolTest(unittest.TestCase):
         identity = {f"{role}_{key}": "t@example.com" for role in roles for key in ("NAME", "EMAIL")}
         python = pathlib.Path(sys.executable).parent
         self.environment = kept | identity | {"HOME": str(self.home), "PATH": f"{self.programs}:{python}:/usr/bin:/bin"}
+        self.environment["ENG_MISE_URL"] = f"file://{self.folder}/no-mise"
         self.repo = self.folder / "thing"
         self.git("init", "-q", "-b", "main", str(self.repo), at=self.folder)
         self.commit({"app.txt": "one\n"}, "start")

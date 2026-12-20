@@ -151,19 +151,3 @@ class LintTest(ToolTest):
         done = self.tool("lint", "ruff", "a.py")
         self.assertEqual((2, "unknown rule selector\n"), (done.returncode, done.stderr))
         self.assertIn("usage: lint.py ruff <files>", self.tool("lint", "ruff").stderr)
-
-    def test_orb_setup_installs_ruff_once_when_a_repository_has_python(self) -> None:
-        self.program("composer", "true")
-        self.program("sudo", "true")
-        self.program(
-            "uv",
-            f'echo "$@" >> {self.folder}/uv.txt; printf "#!/bin/sh\\n" > {self.programs}/ruff; chmod +x {self.programs}/ruff',
-        )
-        self.tool("orb")
-        self.assertFalse((self.folder / "uv.txt").exists())
-        self.write({"a.py": ""}, self.home / "workspace/repos/tools")
-        self.git("init", "-q", str(self.home / "workspace/repos/tools"))
-        self.tool("orb")
-        self.tool("orb")
-        self.assertEqual(["tool install -q ruff"], (self.folder / "uv.txt").read_text().splitlines())
-        self.assertEqual("pre-commit", self.git("config", "--global", "hook.ai-context.event"))
