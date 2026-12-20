@@ -1,4 +1,5 @@
 import json
+import time
 
 from support import ToolTest
 
@@ -140,10 +141,13 @@ class GoProjectTest(ToolTest):
         self.assertNotIn("pinned", (self.folder / "args.txt").read_text().splitlines()[0])
 
     def test_go_vet_stops_at_the_time_the_commit_check_gives_it(self) -> None:
-        self.program("go", "sleep 3")
+        self.program("go", f"echo start >> {self.folder}/go.txt; sleep 2; echo end >> {self.folder}/go.txt")
         self.environment["LINT_SECONDS"] = "1"
         done = self.tool("go_lint", "lint", "a/a.go")
-        self.assertEqual((1, True), (done.returncode, "out of time" in done.stderr and "commit again" in done.stderr))
+        self.assertEqual((1, True), (done.returncode, "keeps building in the background" in done.stderr))
+        self.tool("go_lint", "lint", "a/a.go")
+        time.sleep(3)
+        self.assertEqual(["start", "start", "start", "end"], (self.folder / "go.txt").read_text().split())
 
     def test_pins_and_settings_in_every_name_and_a_folder_among_them(self) -> None:
         self.fake_golangci("a/a.go")

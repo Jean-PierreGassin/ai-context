@@ -3,6 +3,11 @@ import pathlib
 import re
 
 LOCATION = re.compile(r"(\S+\.go):(\d+):\d+: (.*)")
+OLD_GO = {
+    "go.mod requires go >=": "so install the Go it asks for from go.dev/dl",
+    "export data version": "so rebuild golangci-lint with this Go ({install}), or if its pin predates this Go, raise the pin",
+    "used to build golangci-lint is lower": "so rebuild golangci-lint with the Go go.mod asks for: {install}",
+}
 
 
 def vet_findings(module: pathlib.Path, ran: tuple[int, str, str]) -> list[tuple[str, int, str]]:
@@ -25,3 +30,12 @@ def golangci_findings(module: pathlib.Path, ran: tuple[int, str, str]) -> list[t
         else (issue["Pos"]["Filename"], issue["Pos"]["Line"], f"{issue['FromLinter']} {issue['Text']}")
         for issue in issues
     ]
+
+
+def refuse_broken(ran: tuple[int, str, str], is_golangci: bool, module: pathlib.Path, install: str) -> None:
+    if too_old := re.search(rf".{{0,200}}({'|'.join(map(re.escape, OLD_GO))}).{{0,100}}", ran[2] + "\n" + ran[1]):
+        raise SystemExit(f"go_lint: {too_old[0].strip()}, {OLD_GO[too_old[1]].format(install=install)}")
+
+    if is_golangci and ran[0] and not re.search(r'^\{"Issues"', ran[1], re.MULTILINE):
+        said = next(iter((ran[2] or ran[1]).strip().splitlines()), "no output")
+        raise SystemExit(f"go_lint: golangci-lint failed in {module}: {said[:300]}, so fix what it names")

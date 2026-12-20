@@ -7,16 +7,12 @@ import subprocess
 import sys
 import time
 
+from background import keep_building
 from changes import rewritten_lines, root_of
-from go_findings import golangci_findings, vet_findings
+from go_findings import golangci_findings, refuse_broken, vet_findings
 from go_project import golangci_binary, golangci_config, golangci_install, golangci_text, modules, project_text
 from report import report
 
-OLD_GO = {
-    "go.mod requires go >=": "so install the Go it asks for from go.dev/dl",
-    "export data version": "so rebuild golangci-lint with this Go ({install}), or if its pin predates this Go, raise the pin",
-    "used to build golangci-lint is lower": "so rebuild golangci-lint with the Go go.mod asks for: {install}",
-}
 GOFMT_LISTED = re.compile(r"(?m)^formatters:(\n( .*)?)*?\n +enable:(.*\bgofmt\b|(\n +-.*)*?\n +- *gofmt\b)")
 GOLANGCI = ["golangci-lint", "run", "--output.json.path=stdout", "--path-mode=abs", "--allow-parallel-runners"]
 GOLANGCI += ["--max-issues-per-linter=0", "--max-same-issues=0", "--output.text.path=stderr", "--show-stats=false"]
@@ -36,20 +32,12 @@ def ask(command: list[str], folder: pathlib.Path, deadline: float) -> tuple[int,
     try:
         stdout, stderr = process.communicate(timeout=seconds)
     except subprocess.TimeoutExpired:
+        keep_building(command, folder)
         return None
     finally:
         os.killpg(process.pid, signal.SIGKILL) if process.poll() is None else None
 
     return process.returncode, stdout, stderr
-
-
-def refuse_broken(ran: tuple[int, str, str], is_golangci: bool, module: pathlib.Path, install: str) -> None:
-    if too_old := re.search(rf".{{0,200}}({'|'.join(map(re.escape, OLD_GO))}).{{0,100}}", ran[2] + "\n" + ran[1]):
-        raise SystemExit(f"go_lint: {too_old[0].strip()}, {OLD_GO[too_old[1]].format(install=install)}")
-
-    if is_golangci and ran[0] and not re.search(r'^\{"Issues"', ran[1], re.MULTILINE):
-        said = next(iter((ran[2] or ran[1]).strip().splitlines()), "no output")
-        raise SystemExit(f"go_lint: golangci-lint failed in {module}: {said[:300]}, so fix what it names")
 
 
 def lint(root: pathlib.Path, files: list[str]) -> int:
@@ -70,7 +58,9 @@ def lint(root: pathlib.Path, files: list[str]) -> int:
 
         for at, (prefix, targets, read) in enumerate(runs):
             if not (ran := ask([*prefix, *targets], module, deadline)):
-                raise SystemExit(f"go_lint: {prefix[0]} ran out of time on a cold build, so commit again")
+                raise SystemExit(
+                    f"go_lint: {prefix[0]} ran out of time on a cold build; it keeps building in the background, so commit again in a few minutes"
+                )
 
             refuse_broken(ran, read is golangci_findings, module, install)
 
