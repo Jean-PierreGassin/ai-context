@@ -26,7 +26,7 @@ class LintTest(ToolTest):
         arguments = self.ruff_arguments()
         self.assertIn("--force-exclude", arguments)
         self.assertIn("--extend-select E,F,I,UP,B,SIM,FBT,RET,ARG,RUF,PL,PTH,PIE,PERF,N,ERA ", arguments)
-        self.assertIn("--extend-ignore B905,E501,PLR0913,PLR0915,PLR0917,PLR2004 a.py", arguments)
+        self.assertIn("--extend-ignore B905,E501,PLR0913,PLR0915,PLR0917,PLR2004,SIM108 a.py", arguments)
 
         (self.repo / "ruff.toml").unlink()
         self.write({"pyproject.toml": "[tool.ruff]\nrequired-version = '==0.5.0'\n"})
@@ -64,7 +64,9 @@ class LintTest(ToolTest):
         self.tool("lint", "ruff", "a.py")
         arguments = self.ruff_arguments()
         selected = "E,I,UP,SIM,FBT,RET,ARG,RUF,PL,PTH,C4,PIE,PERF,N,ERA,PLR0913"
-        self.assertIn(f"--extend-select {selected} --extend-ignore PLR,PLR0911,PLR0915,PLR0917,PLR2004 a.py", arguments)
+        self.assertIn(
+            f"--extend-select {selected} --extend-ignore PLR,PLR0911,PLR0915,PLR0917,PLR2004,SIM108 a.py", arguments
+        )
         self.assertNotIn(",B,", arguments)
 
     def test_only_findings_on_added_lines_are_reported(self) -> None:
