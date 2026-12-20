@@ -5,7 +5,7 @@ from dataclasses import dataclass
 
 from changes import merge_base, root_of
 from report import changed
-from style_rules import functions, layout, lines, names, patterns, values
+from style_rules import functions, layout, lines, names, patterns, placement, values
 from style_rules.source import SourceFile
 
 
@@ -55,6 +55,8 @@ def file_findings(file: SourceFile) -> set[Finding]:
         values.unnamed_literals,
         values.single_use_constants,
         layout.packed_json,
+        placement.database_unit_tests,
+        placement.unmirrored_tests,
     )
     hits = {} if file.is_generated else {hit for rule in rules for hit in rule(file)}
 

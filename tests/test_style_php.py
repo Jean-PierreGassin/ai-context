@@ -129,3 +129,18 @@ class PhpRulesTest(test_style.StyleCase):
     def test_a_rewritten_file_is_not_a_new_one(self) -> None:
         self.ship({"app/Order.php": "<?php\n\nfinal class Order\n{\n}\n"})
         self.assertEqual(self.found("app/Order.php", "<?php\n\nfinal class Invoice\n{\n}\n"), [])
+
+    def test_tests_sit_where_the_project_puts_them(self) -> None:
+        self.ship({"tests/Integration/.keep": "", "app/Services/Payments/Gateway.php": "<?php\n"})
+        start = "<?php\n\ndeclare(strict_types=1);\n\n"
+        database, plain = (
+            f"{start}it('pays', function () {{\n    User::factory()->create();\n}});\n",
+            f"{start}it('adds');\n",
+        )
+        moved = "database test in tests/Unit (a test that uses the database goes under tests/Integration)"
+        self.check(
+            ("tests/Unit/Services/Payments/GatewayTest.php", database, f"6 {moved}"),
+            ("tests/Integration/Services/Payments/GatewayTest.php", database, None),
+            ("tests/Unit/Money/GatewayTest.php", plain, "1 test outside its source's path"),
+            ("tests/Feature/Payments/GatewayTest.php", plain, None),
+        )
