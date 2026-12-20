@@ -1,3 +1,4 @@
+import style
 import test_style
 
 HEADER = "<?php\n\ndeclare(strict_types=1);\n\n"
@@ -149,4 +150,14 @@ class PhpRulesTest(test_style.StyleCase):
             ("app/Services/Payments/Refunds/Gateway.php", start, None),
             ("app/Services/Refunds.php", start, None),
             ("app/Support/Helpers/Money.php", start, "1 new file in a new utils/services/common/helpers folder"),
+        )
+
+    def test_only_a_new_helper_above_the_tests_counts(self) -> None:
+        test = "tests/Feature/HelperTest.php"
+        old = f"{HEADER}function makeUser(int $a)\n{{\n}}\n\nit('a', function () {{\n}});\n"
+        self.ship({test: old})
+        self.write({test: old.replace("int $a", "int $a, int $b")})
+        lines = {5: "function makeUser(int $a, int $b)"}
+        self.assertEqual(
+            [], [f.message for f in style.findings(str(self.repo), {test: lines}) if "helper" in f.message]
         )
