@@ -37,8 +37,8 @@ class LintTest(ToolTest):
         self.assertTrue(self.ruff_arguments().strip().endswith("--line-length 120 a.py"))
         (self.repo / ".venv/bin/ruff").unlink()
         done = self.tool("lint", "ruff", "a.py")
-        self.assertEqual(0, done.returncode)
-        self.assertIn("ruff skipped, the project pins another version", done.stderr)
+        self.assertEqual(1, done.returncode)
+        self.assertIn("does not match; install the ruff the project pins", done.stderr)
 
     def test_a_nested_config_and_the_one_it_extends_win(self) -> None:
         base = 'line-length = 90\n[lint]\nignore = ["FBT"]\n'
@@ -141,10 +141,10 @@ class LintTest(ToolTest):
         self.fake_ruff([("e.py", 1, 1, "I001"), ("f.py", 1, 1, "I001")], "import os\n\n\n")
         self.assertEqual(["e.py:1: I001 Do not use"], self.tool("lint", "ruff", "e.py", "f.py").stdout.splitlines())
 
-    def test_without_ruff_it_is_skipped(self) -> None:
+    def test_without_ruff_the_commit_is_refused(self) -> None:
         done = self.tool("lint", "ruff", "a.py")
-        self.assertEqual(0, done.returncode)
-        self.assertIn("ruff skipped, it is not installed here yet", done.stderr)
+        self.assertEqual(1, done.returncode)
+        self.assertIn("ruff is not installed here", done.stderr)
 
     def test_a_broken_project_config_fails_with_ruff_message(self) -> None:
         self.program("ruff", "echo 'unknown rule selector' >&2\nexit 2")
@@ -152,13 +152,17 @@ class LintTest(ToolTest):
         self.assertEqual((2, "unknown rule selector\n"), (done.returncode, done.stderr))
         self.assertIn("usage: lint.py ruff <files>", self.tool("lint", "ruff").stderr)
 
-    def test_orb_setup_installs_ruff_with_uv_once(self) -> None:
+    def test_orb_setup_installs_ruff_once_when_a_repository_has_python(self) -> None:
         self.program("composer", "true")
         self.program("sudo", "true")
         self.program(
             "uv",
             f'echo "$@" >> {self.folder}/uv.txt; printf "#!/bin/sh\\n" > {self.programs}/ruff; chmod +x {self.programs}/ruff',
         )
+        self.tool("orb")
+        self.assertFalse((self.folder / "uv.txt").exists())
+        self.write({"a.py": ""}, self.home / "workspace/repos/tools")
+        self.git("init", "-q", str(self.home / "workspace/repos/tools"))
         self.tool("orb")
         self.tool("orb")
         self.assertEqual(["tool install -q ruff"], (self.folder / "uv.txt").read_text().splitlines())

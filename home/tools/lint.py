@@ -106,8 +106,7 @@ def main(arguments: list[str]) -> int:
     program = next((str(path) for path in [root / ".venv/bin/ruff"] if path.is_file()), shutil.which("ruff"))
 
     if not program:
-        print("lint: ruff skipped, it is not installed here yet", file=sys.stderr)
-        return 0
+        raise SystemExit("lint: ruff is not installed here; the orb setup installs it, or run uv tool install ruff")
 
     groups: dict[pathlib.Path | None, list[str]] = {}
 
@@ -121,8 +120,7 @@ def main(arguments: list[str]) -> int:
         done = subprocess.run(command, cwd=root, capture_output=True, text=True, check=False)
 
         if "Required version" in done.stderr:
-            print(f"lint: ruff skipped, the project pins another version than {program}", file=sys.stderr)
-            continue
+            raise SystemExit(f"lint: {done.stderr.strip().splitlines()[-1]}; install the ruff the project pins")
 
         if done.returncode > 1:
             print(done.stderr.strip(), file=sys.stderr)

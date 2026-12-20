@@ -50,7 +50,9 @@ class PhpLintTest(ToolTest):
     def test_rector_and_phpstan_need_the_project_vendor(self) -> None:
         self.write({"phpstan-baselined.neon": "", "phpstan.neon": "", "rector.php": "<?php\n"})
         self.fake("phpstan")
-        self.assertIn("phpstan skipped, it needs the project's vendor/", self.lint("phpstan", "a.php"))
+        refused = self.tool("php_lint", "phpstan", "a.php")
+        self.assertEqual(1, refused.returncode)
+        self.assertIn("phpstan needs the project's vendor/, so run composer install first", refused.stderr)
         self.assertFalse((self.folder / "phpstan.txt").exists())
 
         self.write({"vendor/autoload.php": "<?php\n"})
@@ -81,6 +83,8 @@ class PhpLintTest(ToolTest):
         self.program("composer", f"echo composer >> {self.folder}/installed.txt")
         self.program("sudo", f"echo sudo >> {self.folder}/installed.txt")
         self.program("uv", "true")
+        self.write({"a.php": ""}, self.home / "workspace/site")
+        self.git("init", "-q", str(self.home / "workspace/site"))
         self.tool("orb")
         self.write({".config/composer/vendor/bin/rector": ""}, self.home)
         self.tool("orb")
