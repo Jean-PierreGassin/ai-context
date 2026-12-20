@@ -9,6 +9,7 @@
 "home/gemini/*" = { lines = 60, bytes = 2000 }
 "home/amp/*" = { lines = 60, bytes = 2500 }
 "home/tools/*.toml" = { lines = 60, bytes = 2000 }
+"home/tools/mise.lock" = { lines = 200, bytes = 9000 }
 "install.py" = { lines = 155, bytes = 7400 }
 "bloat.py" = { lines = 80, bytes = 3500 }
 "tests/*" = { lines = 205, bytes = 9300 }
