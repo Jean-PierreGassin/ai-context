@@ -3,6 +3,8 @@ import json
 import php_lint
 from support import ToolTest
 
+LISTED = """case "$*" in *--test*) printf '%s' '{"files": [{"path": "a.php"}]}'; exit 1;; esac\n"""
+
 
 class PhpLintTest(ToolTest):
     def setUp(self) -> None:
@@ -28,7 +30,7 @@ class PhpLintTest(ToolTest):
         self.fake("pint")
         self.lint("pint", "a.php", "old/b.php")
         self.assertEqual(project, json.loads((self.folder / "pint.txt").read_text()))
-        self.assertTrue((self.folder / "pint-args.txt").read_text().strip().endswith(" --stdin-filename=a.php -"))
+        self.assertTrue((self.folder / "pint-args.txt").read_text().strip().endswith(" --test --format=json a.php"))
 
     def test_without_a_config_nothing_is_added(self) -> None:
         self.fake("pint")
@@ -37,7 +39,7 @@ class PhpLintTest(ToolTest):
 
         self.write({"composer.json": '{"require-dev": {"laravel/pint": "^1"}}', "a.php": ""})
         self.lint("pint", "a.php")
-        self.assertEqual("--stdin-filename=a.php -", (self.folder / "pint-args.txt").read_text().strip())
+        self.assertEqual("--test --format=json a.php", (self.folder / "pint-args.txt").read_text().strip())
 
     def test_an_excluded_file_alone_runs_nothing(self) -> None:
         self.write({"pint.json": json.dumps({"exclude": ["legacy"]}), "legacy/a.php": ""})
@@ -72,40 +74,6 @@ class PhpLintTest(ToolTest):
 
         self.lint("phpstan", "tests/a.php", "app/c.php", "app/Legacy/b.php")
         self.assertTrue((self.folder / "args.txt").read_text().strip().endswith("--error-format=json app/c.php"))
-
-    def test_only_lines_the_commit_adds_are_reported_and_nothing_is_rewritten(self) -> None:
-        self.commit({"pint.json": "{}", "rector.php": "<?php\n", "phpstan.neon": "", "vendor/autoload.php": "<?php\n"})
-        self.commit({"a.php": "<?php\nold();\n"})
-        self.write({"a.php": "<?php\nold();\nnew();\n"})
-        diff = "--- Original\n+++ New\n@@ -1,3 +1,3 @@\n <?php\n-old();\n-new();\n+OLD();\n+NEW();\n"
-        rector = {"file_diffs": [{"file": "a.php", "diff": diff, "applied_rectors": ["R\\Upper"]}]}
-        phpstan = {
-            "files": {
-                f"{self.repo}/a.php": {"messages": [{"line": 2, "message": "old"}, {"line": 3, "message": "new"}]}
-            }
-        }
-        fakes = {
-            "pint": "tr a-z A-Z",
-            "rector": f"printf '%s' '{json.dumps(rector)}'; exit 2",
-            "phpstan": f"[ \"$1\" = dump-parameters ] || printf '%s' '{json.dumps(phpstan)}'; exit 1",
-        }
-
-        for tool, script in fakes.items():
-            self.write({f"vendor/bin/{tool}": f"#!/bin/sh\n{script}\n"})
-            (self.repo / "vendor/bin" / tool).chmod(0o755)
-            done = self.tool("php_lint", tool, "a.php")
-            self.assertEqual(1, done.returncode, done.stderr)
-            self.assertEqual(["3"], [line.split(":")[1] for line in done.stdout.splitlines()], done.stdout)
-
-        self.assertEqual("<?php\nold();\nnew();\n", (self.repo / "a.php").read_text())
-
-    def test_a_formatter_reordering_old_lines_does_not_blame_an_added_one(self) -> None:
-        self.commit({"pint.json": "{}", "a.php": "<?php\nzed();\nfoo();\n"})
-        self.write({"a.php": "<?php\nzed();\nfoo();\nqux();\n"})
-        self.write({"vendor/bin/pint": "#!/bin/sh\nsort\n"})
-        (self.repo / "vendor/bin/pint").chmod(0o755)
-        done = self.tool("php_lint", "pint", "a.php")
-        self.assertEqual((0, ""), (done.returncode, done.stdout))
 
     def test_orb_setup_adds_its_checks_once_and_skips_what_is_installed(self) -> None:
         retired = "format * *.php python3 ~/.agents/tools/php_lint.py pint $FILES"

@@ -136,7 +136,7 @@ def rewritten_lines(before: str, after: str) -> set[int]:
         rewritten |= {number for number in range(start + 1, end + 1) if old[number - 1] in lost}
 
         if any(line in gained for line in new[first:last]):
-            rewritten |= set(range(start + 1, end + 1)) or {start, start + 1}
+            rewritten |= set(range(min(start + 1, end), max(end, start + 1) + 1))
 
     return rewritten
 

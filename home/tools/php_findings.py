@@ -9,25 +9,38 @@ from changes import added_lines, last_commit, rewritten_lines, untracked_lines
 Finding = tuple[str, int, str]
 
 
+def verdict_of(done: subprocess.CompletedProcess) -> dict:
+    if done.returncode and not done.stdout.lstrip().startswith("{"):
+        sys.exit((done.stdout + done.stderr).strip() or 1)
+
+    verdict = json.loads(done.stdout or "{}")
+    entries = [each for key in ("errors", "fatal_errors") for each in verdict.get(key) or []]
+    errors = [each["message"] for each in entries if isinstance(each, dict)]
+    errors += [each for each in entries if isinstance(each, str)]
+
+    if errors:
+        sys.exit("\n".join(errors))
+
+    return verdict
+
+
 def pint_findings(root: pathlib.Path, command: list[str], files: list[str]) -> list[Finding]:
+    listed = verdict_of(
+        subprocess.run(
+            [*command, "--test", "--format=json", *files], cwd=root, capture_output=True, text=True, check=False
+        )
+    ).get("files", [])
     found = []
 
-    for path in files:
+    if any("path" not in each for each in listed):
+        print("php_lint: pint skipped, the project's pint is older than 1.26 and cannot read stdin", file=sys.stderr)
+        return []
+
+    for path in [each["path"] for each in listed]:
         before = (root / path).read_text(errors="replace")
         stdin = [*command, f"--stdin-filename={path}", "-"]
         done = subprocess.run(stdin, input=before, cwd=root, capture_output=True, text=True, check=False)
-
-        if done.returncode and "--stdin-filename" in done.stdout + done.stderr:
-            print(
-                "php_lint: pint skipped, the project's pint is older than 1.26 and cannot read stdin", file=sys.stderr
-            )
-            return []
-
-        if done.returncode:
-            sys.exit(done.stderr.strip() or done.stdout.strip() or done.returncode)
-
-        after = done.stdout or before
-        found += [(path, line, "pint would reformat this line") for line in rewritten_lines(before, after)]
+        found += [(path, line, "pint would reformat this line") for line in rewritten_lines(before, done.stdout)]
 
     return found
 
@@ -53,10 +66,7 @@ def analysis_findings(root: pathlib.Path, tool: str, command: list[str], files: 
         check=False,
     )
 
-    try:
-        verdict = json.loads(done.stdout or "{}")
-    except json.JSONDecodeError:
-        sys.exit((done.stdout + done.stderr).strip() or done.returncode)
+    verdict = verdict_of(done)
 
     if tool == "rector":
         return [
@@ -65,11 +75,12 @@ def analysis_findings(root: pathlib.Path, tool: str, command: list[str], files: 
             for line in diff_lines(each["diff"])
         ]
 
-    general = verdict.get("errors") or []
-    print("\n".join(map(str, general)), file=sys.stderr) if general else None
-
     return [
-        (str(pathlib.Path(path).relative_to(root)), message.get("line", 0), message["message"])
+        (
+            str(pathlib.Path(path.split(" (in context of ")[0]).relative_to(root)),
+            message.get("line", 0),
+            message["message"],
+        )
         for path, file in (verdict.get("files") or {}).items()
         for message in file["messages"]
     ]
@@ -79,9 +90,17 @@ def report(root: pathlib.Path, tool: str, command: list[str], files: list[str]) 
     if not files:
         return 0
 
-    found = pint_findings(root, command, files) if tool == "pint" else analysis_findings(root, tool, command, files)
+    found = {
+        "pint": lambda: pint_findings(root, command, files),
+        "rector": lambda: analysis_findings(root, tool, command, files),
+        "phpstan": lambda: analysis_findings(root, tool, command, files),
+    }[tool]()
     added = added_lines(str(root), last_commit(str(root))) | untracked_lines(str(root))
     reported = [f"{path}:{line}: {text}" for path, line, text in dict.fromkeys(found) if line in added.get(path, {})]
-    print("\n".join(reported)) if reported else None
 
-    return 1 if reported else 0
+    if not reported:
+        return 0
+
+    print("\n".join(reported))
+
+    return 1
