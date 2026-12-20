@@ -22,7 +22,7 @@ def formatter(root: pathlib.Path, folder: str) -> str | None:
         for runs in [*re.finditer(command, text), *re.finditer(named, text)]:
             variable = re.search(rf"\b{runs[2] or runs[3]}\b[ \t]*[:?]?[:=][ \t]*[\"']?(tofu|terraform)\b", text)
 
-            if tool := runs[1] or variable and variable[1]:
+            if tool := runs[1] or (variable and variable[1]):
                 return "tofu" if re.search(r"--tf-path=\S*\btofu\b", text) else tool
 
     return None

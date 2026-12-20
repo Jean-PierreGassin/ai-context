@@ -40,6 +40,10 @@ def main() -> int:
         print("Give a test command, on a branch that changes more than tests.")
         return 2
 
+    return prove(root, base, test_command, files, current)
+
+
+def prove(root: str, base: str, test_command: list[str], files: dict[str, pathlib.Path], current: dict) -> int:
     if subprocess.run(test_command, check=False).returncode != 0:
         print("not proven: the tests fail with the change too")
         return 1
@@ -48,18 +52,15 @@ def main() -> int:
         for path, file in files.items():
             put(file, *at_commit(root, base, path))
 
-        result = subprocess.run(test_command, check=False)
+        without_change = subprocess.run(test_command, check=False)
     finally:
         for path, file in files.items():
             put(file, *current.get(path, (None,)))
 
-    if result.returncode == 0:
-        print("not proven: the tests pass without the change")
-        return 1
+    is_proven = without_change.returncode != 0
+    print("proven: the tests fail without the change" if is_proven else "not proven: the tests pass without the change")
 
-    print("proven: the tests fail without the change")
-
-    return 0
+    return 0 if is_proven else 1
 
 
 if __name__ == "__main__":

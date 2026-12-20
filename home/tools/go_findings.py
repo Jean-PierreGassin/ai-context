@@ -32,7 +32,7 @@ def golangci_findings(module: pathlib.Path, ran: tuple[int, str, str]) -> list[t
     ]
 
 
-def refuse_broken(ran: tuple[int, str, str], is_golangci: bool, module: pathlib.Path, install: str) -> None:
+def refuse_broken(ran: tuple[int, str, str], *, is_golangci: bool, module: pathlib.Path, install: str) -> None:
     if too_old := re.search(rf".{{0,200}}({'|'.join(map(re.escape, OLD_GO))}).{{0,100}}", ran[2] + "\n" + ran[1]):
         raise SystemExit(f"go_lint: {too_old[0].strip()}, {OLD_GO[too_old[1]].format(install=install)}")
 

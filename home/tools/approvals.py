@@ -57,23 +57,30 @@ def needs_yes(command: Command) -> str:
     if "publish" in words and command.name in ("npm", "pnpm", "yarn", "cargo", "uv") and "--dry-run" not in words:
         return "This publishes a release."
 
-    if command.name != "gh":
-        return ""
+    return github_question(words, action_of(command)) if command.name == "gh" else ""
 
-    action = action_of(command)
 
+def github_question(words: list[str], action: str) -> str:
     if action in ("pr create", "pr new") and not {"--draft", "-d"} & set(words):
         return "Opening it Ready is the user's call. Open a Draft."
 
     if re.fullmatch("repo (delete|archive|rename)", action) or value_of(words, "-X", "--method").upper() == "DELETE":
         return "This removes or renames something on GitHub."
 
+    return release_question(words, action)
+
+
+def release_question(words: list[str], action: str) -> str:
     if action in ("repo create", "repo edit") and re.search(r"--public|--visibility.public", " ".join(words)):
         return "This makes a repository public."
 
     if action in {"release create", "release edit", "release delete", "release upload", "workflow run"}:
         return "This can release."
 
+    return post_question(words, action)
+
+
+def post_question(words: list[str], action: str) -> str:
     closing_note = re.fullmatch("(pr|issue) (close|reopen)", action) and value_of(words, "-c", "--comment")
     is_comment = action in {"pr comment", "issue comment"} and not is_bot_request(value_of(words, "-b", "--body"))
     asks_person = action == "pr review" or any(word.startswith("--add-reviewer") for word in words)

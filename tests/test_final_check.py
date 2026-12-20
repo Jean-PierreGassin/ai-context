@@ -62,7 +62,7 @@ class FinalCheckTest(CheckCase):
 
     def test_a_changed_calculation_needs_a_comparison(self) -> None:
         self.change({"app.txt": "two\n"})
-        self.reviewer(changes_data=True)
+        self.reviewer(is_changing_data=True)
         self.expect("It changes data or a calculation: add old/, new/")
         self.write({"old/out.txt": "1\n", "new/out.txt": "1\n", "input.txt": "x.csv\n"}, self.evidence)
         self.expect("final check: pass")
@@ -145,7 +145,7 @@ class FinalCheckTest(CheckCase):
         self.change({"app.txt": "two\n"})
         self.reviewer(self.finding("It prints one."))
         self.check()
-        self.reviewer(changes_data=True)
+        self.reviewer(is_changing_data=True)
         self.expect("It prints one.\n- important: evidence: It changes data")
 
     def test_the_reviewer_sees_what_was_waved_through(self) -> None:

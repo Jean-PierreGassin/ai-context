@@ -31,7 +31,7 @@ def is_shell_script(root: pathlib.Path, path: str) -> bool:
     file = root / path
     is_named = file.suffix in (".sh", ".bash", ".bats")
 
-    return is_named or not file.suffix and bool(re.match(r"#!\s*\S*/(?:env\s+)?(?:ba|da|k)?sh\b", first_line(file)))
+    return is_named or (not file.suffix and bool(re.match(r"#!\s*\S*/(?:env\s+)?(?:ba|da|k)?sh\b", first_line(file))))
 
 
 def has_own_shellcheckrc(root: pathlib.Path, path: str) -> bool:

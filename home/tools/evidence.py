@@ -4,8 +4,6 @@ import pathlib
 import recipe
 from changes import matches_any
 
-PICTURES = {".png", ".jpg", ".jpeg", ".webp"}
-
 
 def texts(folder: pathlib.Path) -> dict[str, list[str]]:
     files = [path for path in sorted(folder.rglob("*")) if path.is_file()]
@@ -33,7 +31,7 @@ def missing_data(folder: pathlib.Path) -> list[str]:
 
 
 def missing_pictures(folder: pathlib.Path) -> list[str]:
-    results = [path.stem for path in folder.glob("result*") if path.suffix in PICTURES]
+    results = [path.stem for path in folder.glob("result*") if path.suffix in {".png", ".jpg", ".jpeg", ".webp"}]
     targets = [stem.replace("result", "target", 1) for stem in results]
     missing = [f"Add the agreed {name} as a picture or .md." for name in targets if not any(folder.glob(f"{name}.*"))]
 
@@ -42,12 +40,12 @@ def missing_pictures(folder: pathlib.Path) -> list[str]:
 
 def missing(folder: pathlib.Path, files: list[str], recipe_text: str, committed_at: int) -> list[str]:
     visual = ["*.png", "*.jpg", "*.svg", "*.css", "*.scss", "*.vue", "*.tsx", "*.jsx", "*.html", "*.blade.php"]
-    data = ["*migrations/*", "*.sql", "*.csv"]
     is_prose = all(matches_any([file], ["*.md", "*.txt", "LICENSE*"]) for file in files)
     needed = ["goal.md"] if is_prose else ["goal.md", "run.txt"]
     found = [f"Add {name} to {folder}." for name in needed if not (folder / name).is_file()]
+    has_data = matches_any(files, ["*migrations/*", "*.sql", "*.csv", *recipe.globs(recipe_text, "data")])
 
-    if matches_any(files, data + recipe.globs(recipe_text, "data")) or (folder / "new").exists():
+    if has_data or (folder / "new").exists():
         found += missing_data(folder)
 
     if matches_any(files, visual + recipe.globs(recipe_text, "visual")) or any(folder.glob("result*")):

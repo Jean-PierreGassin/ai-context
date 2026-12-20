@@ -36,7 +36,9 @@ def merge_request(command: Command) -> dict | None:
     takes_value = {"-R", "--repo", "-m", "--message", "--squash-message", "--sha"}
     words = command.words[len(("glab", "mr", "merge")) :]
     chosen = [
-        word for before, word in zip(["", *words], words) if not word.startswith("-") and before not in takes_value
+        word
+        for before, word in zip(["", *words], words, strict=False)
+        if not word.startswith("-") and before not in takes_value
     ]
     repository = value_of(command.words, "-R", "--repo")
     in_repository = ["-R", repository] if repository else []
@@ -67,7 +69,7 @@ def pull_request(command: Command) -> dict | None:
     return {"headRefOid": request["headRefOid"], "states": states, "body": request.get("body")}
 
 
-def decide(command: Command, branch: str, has_new_commit: bool) -> tuple[str, str]:
+def decide(command: Command, branch: str, *, has_new_commit: bool) -> tuple[str, str]:
     action = action_of(command)
     is_full_send = target_repository(command) in {line.lower() for line in setting("full-send")}
 

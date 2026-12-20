@@ -126,10 +126,7 @@ def read(folder: pathlib.Path, last: dict) -> dict:
     if lacks_comparison({"changes_data": changes_data}, folder):
         return {"missing": [MISSING]}
 
-    if not last and not suspects:
-        return {"findings": [], "earlier": [], "changes_data": changes_data}
-
-    answer = judged or {}
+    answer = (judged or {}) if last or suspects else {"findings": [], "earlier": [], "changes_data": changes_data}
 
     if last:
         before = blocking_before(last)

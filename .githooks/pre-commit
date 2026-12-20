@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-unset $(git rev-parse --local-env-vars)
+while read -r name; do unset "${name}"; done < <(git rev-parse --local-env-vars)
 python3 bloat.py .

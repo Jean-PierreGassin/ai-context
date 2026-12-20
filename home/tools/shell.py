@@ -1,4 +1,5 @@
 import os
+import pathlib
 import re
 import shlex
 from collections.abc import Iterator
@@ -8,12 +9,7 @@ from changes import root_of
 from quoting import PUNCTUATION, hide_literals, show_literals, tokens
 
 UNKNOWN = "\0"
-SUBSTITUTION = re.compile(r"[$<>]\(([^()]*)\)|`([^`]*)`")
 ASSIGNMENT = re.compile(r"([A-Za-z_]\w*)=(.*)", re.DOTALL)
-VARIABLE = re.compile(r"\$(?:(\w+)|\{(\w+)(?::?[-?+=]([^}]*))?\})")
-KEYWORDS = {"{", "}", "!", "if", "then", "else", "elif", "fi", "do", "done", "while", "until"}
-WRAPPERS = {"sudo", "env", "command", "nohup", "time", "exec", "xargs", "nice", "timeout"}
-SHELLS = {"sh", "bash", "zsh"}
 
 
 @dataclass
@@ -24,7 +20,7 @@ class Command:
 
     @property
     def name(self) -> str:
-        return os.path.basename(self.words[0]) if self.words else ""
+        return self.words[0].rpartition("/")[2] if self.words else ""
 
     @property
     def hands_over(self) -> bool:
@@ -40,11 +36,11 @@ def expand(word: str, variables: dict[str, str]) -> str:
 
         return variables.get(name, os.environ.get(name, "")) or default or ""
 
-    return VARIABLE.sub(value, word)
+    return re.sub(r"\$(?:(\w+)|\{(\w+)(?::?[-?+=]([^}]*))?\})", value, word)
 
 
 def resolve(directory: str, path: str) -> str:
-    return os.path.normpath(os.path.join(directory, os.path.expanduser(path)))
+    return os.path.normpath(pathlib.Path(directory, os.path.expanduser(path)))  # noqa: PTH111, RUF100
 
 
 def split_words(text: str) -> Iterator[tuple[str, list[str]]]:
@@ -69,15 +65,16 @@ def unwrap(words: list[str], variables: dict[str, str]) -> tuple[list[str], dict
     environment: dict[str, str] = {}
     is_wrapped = False
     takes_value = ("-u", "-g", "-I", "-C")
+    keywords = {"{", "}", "!", "if", "then", "else", "elif", "fi", "do", "done", "while", "until"}
 
     while words:
         assignment = ASSIGNMENT.fullmatch(words[0])
 
         if assignment:
             environment[assignment[1]] = expand(assignment[2], variables)
-        elif words[0] in WRAPPERS:
+        elif words[0] in {"sudo", "env", "command", "nohup", "time", "exec", "xargs", "nice", "timeout"}:
             is_wrapped = True
-        elif words[0] not in KEYWORDS and not (is_wrapped and re.match(r"-|[\d.]+[smhd]?$", words[0])):
+        elif words[0] not in keywords and not (is_wrapped and re.match(r"-|[\d.]+[smhd]?$", words[0])):
             break
         elif is_wrapped and words[0] in takes_value:
             words = words[1:]
@@ -93,11 +90,11 @@ def commands(
     variables = {} if variables is None else variables
     text = hide_literals(text)
 
-    while found := SUBSTITUTION.search(text):
+    while found := re.search(r"[$<>]\(([^()]*)\)|`([^`]*)`", text):
         inner = (found[1] or found[2] or "").strip()
         yield from commands(inner, directory, dict(variables))
-        result = root_of(directory) if inner == "git rev-parse --show-toplevel" else UNKNOWN
-        text = text[: found.start()] + result + text[found.end() :]
+        replacement = root_of(directory) if inner == "git rev-parse --show-toplevel" else UNKNOWN
+        text = text[: found.start()] + replacement + text[found.end() :]
 
     outer, exported = [], dict(inherited or {})
 
@@ -116,7 +113,7 @@ def commands(
             variables.update({name: UNKNOWN for name in words[1:] if name.isidentifier()})
         elif command.name == "cd" and UNKNOWN not in words[-1] and words[-1] != "-":
             directory = resolve(directory, words[-1] if len(words) > 1 else "~")
-        elif command.name in SHELLS | {"eval"} and (script := script_of(words)):
+        elif command.name in {"sh", "bash", "zsh", "eval"} and (script := script_of(words)):
             yield from commands(script, directory, variables, command.environment)
         else:
             yield command

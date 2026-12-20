@@ -1,3 +1,4 @@
+import contextlib
 import json
 import os
 import pathlib
@@ -51,9 +52,7 @@ def put_amp_first_in_devbox() -> None:
 
 if __name__ == "__main__":
     for step in (sign_in_to_jira, put_amp_first_in_devbox):
-        try:
+        with contextlib.suppress(OSError):
             step()
-        except OSError:
-            pass
 
     installs.install_for(installs.languages())

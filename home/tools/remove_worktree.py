@@ -19,13 +19,17 @@ def reason_to_keep(root: str, branch: str) -> str:
     if pathlib.Path.cwd().is_relative_to(root):
         return "the current folder is inside it"
 
+    return reason_to_keep_changes(root, branch, head)
+
+
+def reason_to_keep_changes(root: str, branch: str, head: str) -> str:
     if git(root, "status", "--porcelain"):
         return "it has uncommitted changes"
 
-    if try_git(root, "branch", "--remotes", "--contains", head) or merge_base(root) == head:
-        return ""
+    is_pushed = try_git(root, "branch", "--remotes", "--contains", head) or merge_base(root) == head
+    is_kept_elsewhere = is_pushed or (branch and merged_head(root, branch) == head)
 
-    return "" if branch and merged_head(root, branch) == head else "its last commit is on no remote and in no merged PR"
+    return "" if is_kept_elsewhere else "its last commit is on no remote and in no merged PR"
 
 
 def main(path: str) -> int:

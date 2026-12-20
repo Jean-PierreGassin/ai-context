@@ -47,7 +47,7 @@ def remember(path: pathlib.Path, memory: dict, answer: dict) -> None:
     path.write_text(json.dumps({"bookmarks": bookmarks, "reported": reported}, indent=2))
 
 
-def start(job: str, memory: dict, will_draft: bool) -> int:
+def start(job: str, memory: dict, *, will_draft: bool) -> int:
     thread = os.environ.get("AMP_CURRENT_THREAD_ID")
 
     if not thread:
@@ -85,7 +85,7 @@ def handed_in() -> dict:
     return answer
 
 
-def draft(fix: dict, budget: float, is_in_thread: bool) -> str:
+def draft(fix: dict, budget: float, *, is_in_thread: bool) -> str:
     root = root_of(fix["checkout"])
     branch = f"draft/{''.join(letter if letter.isalnum() else '-' for letter in fix['name'].lower())}"
     folder = STATE / "drafts" / pathlib.Path(root).name / branch.removeprefix("draft/")
@@ -122,7 +122,7 @@ def main() -> int:
     memory = json.loads(path.read_text()) if path.is_file() else {}
 
     if options.prompt:
-        return start(options.job, memory, options.draft)
+        return start(options.job, memory, will_draft=options.draft)
 
     asked = (str(HOME), prompt_for(options.job, memory), schema(), headless.Way(budget=options.budget))
     answer = handed_in() if options.answer else headless.ask(*asked)
@@ -136,7 +136,8 @@ def main() -> int:
         (SETTINGS / "sources").write_text("\n".join(answer["sources"]) + "\n")
 
     fixes = [
-        draft(fix, options.budget, options.answer) if options.draft else fix["task"] for fix in answer["fixes"][:1]
+        draft(fix, options.budget, is_in_thread=options.answer) if options.draft else fix["task"]
+        for fix in answer["fixes"][:1]
     ]
     failures = [f"Could not read {source}" for source in answer["unreachable"]]
     sys.stdout.writelines(f"{text}\n" for text in [answer["message"], *fixes, *failures] if text)

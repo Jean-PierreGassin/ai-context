@@ -36,14 +36,14 @@ class Way:
     pictures: tuple[str, ...] = ()
     budget: float = 5
     is_cheap: bool = False
-    runs_code: bool = False
+    can_run_code: bool = False
 
 
 def ask_claude(folder: str, text: str, schema: dict, way: Way) -> str:
     hooks = [{"matcher": ".*", "hooks": [{"type": "command", "command": ONLY_READS, "onFailure": "block"}]}]
     reading = ["--permission-mode", "dontAsk", "--settings", json.dumps({"hooks": {"PreToolUse": hooks}})]
     command = ["claude", "-p", "--no-session-persistence", "--output-format", "json", "--setting-sources", "user"]
-    command += ["--permission-mode", "auto"] if way.runs_code else reading
+    command += ["--permission-mode", "auto"] if way.can_run_code else reading
     command += ["--model", "sonnet"] if way.is_cheap else []
     command += ["--json-schema", json.dumps(schema), "--max-budget-usd", str(way.budget)]
     output = run(command, folder, text)
@@ -58,9 +58,9 @@ def ask_codex(folder: str, text: str, schema: dict, way: Way) -> str:
         shape, answer = pathlib.Path(scratch, "schema.json"), pathlib.Path(scratch, "answer.json")
         shape.write_text(json.dumps(schema))
         command = ["codex", "exec", "--ephemeral", "--skip-git-repo-check"]
-        command += ["--cd", folder if way.runs_code else scratch, "--sandbox", "workspace-write"]
+        command += ["--cd", folder if way.can_run_code else scratch, "--sandbox", "workspace-write"]
         command += ["-c", "sandbox_workspace_write.network_access=true"]
-        command += [] if way.runs_code else ["--dangerously-bypass-hook-trust", "-c", f"hooks.PreToolUse={hook}"]
+        command += [] if way.can_run_code else ["--dangerously-bypass-hook-trust", "-c", f"hooks.PreToolUse={hook}"]
         command += ["-c", "model_reasoning_effort=low"] if way.is_cheap else []
         command += ["--output-schema", str(shape), "--output-last-message", str(answer)]
         command += [word for picture in way.pictures for word in ("--image", picture)]

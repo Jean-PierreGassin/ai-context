@@ -87,7 +87,7 @@ def phpstan(root: pathlib.Path, folder: pathlib.Path) -> list[str]:
 def reason_to_skip(root: pathlib.Path, tool: str) -> str:
     composer = root / "composer.json"
     configs = {
-        "pint": layers(root, "pint.json") or composer.is_file() and "laravel/pint" in composer.read_text(),
+        "pint": layers(root, "pint.json") or (composer.is_file() and "laravel/pint" in composer.read_text()),
         "rector": layers(root, "rector.php"),
         "phpstan": layers(root, "phpstan.neon", *PHPSTAN_CONFIGS),
     }

@@ -107,12 +107,12 @@ class CheckCase(ToolTest):
         return {"place": "app.txt:1", "problem": problem, "status": status, "severity": severity, "proof": ""}
 
     def reviewer(
-        self, *findings: dict, suspected: int = 1, changes_data: bool = False, earlier: list | None = None
+        self, *findings: dict, suspected: int = 1, is_changing_data: bool = False, earlier: list | None = None
     ) -> None:
         suspects = [{"place": "app.txt:1", "problem": "Maybe.", "how_to_show": "cat app.txt"}] * suspected
         self.answers = {
-            "find": {"findings": suspects, "changes_data": changes_data},
-            "verify": {"findings": [*findings], "earlier": earlier or [], "changes_data": changes_data},
+            "find": {"findings": suspects, "changes_data": is_changing_data},
+            "verify": {"findings": [*findings], "earlier": earlier or [], "changes_data": is_changing_data},
         }
 
     def check(self, *arguments: str) -> tuple[int, str]:

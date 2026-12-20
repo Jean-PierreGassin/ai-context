@@ -104,14 +104,14 @@ def is_broken_elsewhere(
     workspace = (manifest(cargo, root, "workspace") or cargo).parent
     is_shared = any(path.endswith((".rs", "Cargo.toml")) and (root / path).is_relative_to(workspace) for path in edited)
 
-    return all(is_edited_elsewhere(path, edited, is_shared and path not in files) for path in paths)
+    return all(is_edited_elsewhere(path, edited, is_shared=is_shared and path not in files) for path in paths)
 
 
-def is_edited_elsewhere(path: str | None, edited: set[str], is_shared: bool) -> bool:
+def is_edited_elsewhere(path: str | None, edited: set[str], *, is_shared: bool) -> bool:
     if path and is_generated(pathlib.Path(path)):
         return any(pathlib.Path(each).name == "build.rs" for each in edited)
 
-    return path in edited or bool(path) and (path.startswith("/") or is_shared)
+    return path in edited or (bool(path) and (path.startswith("/") or is_shared))
 
 
 def outside_commit(root: pathlib.Path, files: list[str]) -> tuple[set[str], bool]:

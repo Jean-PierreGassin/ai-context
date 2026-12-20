@@ -29,14 +29,16 @@ def problems(run: pathlib.Path, commit: str) -> list[str]:
         return []
 
     commits = sealed_commits(run)
+    found = {
+        "run.txt was not written by record.py alone: delete it and record the commands. Notes go in notes.txt.": (
+            commits is None
+        ),
+        "run.txt is older than the commit: record a run of this commit, with nothing uncommitted.": (
+            commits is not None and commit not in commits
+        ),
+    }
 
-    if commits is None:
-        return ["run.txt was not written by record.py alone: delete it and record the commands. Notes go in notes.txt."]
-
-    if commit not in commits:
-        return ["run.txt is older than the commit: record a run of this commit, with nothing uncommitted."]
-
-    return []
+    return [problem for problem, is_found in found.items() if is_found]
 
 
 def record(run: pathlib.Path, command: list[str]) -> int:

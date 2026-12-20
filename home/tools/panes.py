@@ -17,9 +17,9 @@ class NoPaneError(Exception):
 
 def rex(*arguments: str) -> Any:
     try:
-        result = subprocess.run(["rex", *arguments], capture_output=True, text=True, check=True, timeout=10)
+        done = subprocess.run(["rex", *arguments], capture_output=True, text=True, check=True, timeout=10)
 
-        return json.loads(result.stdout) if "--json" in arguments else result.stdout
+        return json.loads(done.stdout) if "--json" in arguments else done.stdout
     except (OSError, subprocess.SubprocessError, ValueError) as error:
         raise NoPaneError(getattr(error, "stderr", "") or str(error)) from error
 

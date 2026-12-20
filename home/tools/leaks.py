@@ -43,7 +43,7 @@ def posted_text(command: Command, command_line: str) -> str:
     words = re.split(r"[\s=\"'()`]+", command_line)
     paths = [pathlib.Path(resolve(command.directory, word)) for word in words if len(word) < longest_path]
 
-    return "\n".join([command_line, *(path.read_text(errors="replace") for path in paths if os.path.isfile(path))])
+    return "\n".join([command_line, *(path.read_text(errors="replace") for path in paths if os.path.isfile(path))])  # noqa: PTH113, RUF100
 
 
 def outgoing(command: Command, command_line: str, committed: str, branch: str) -> tuple[str, str]:
@@ -55,15 +55,17 @@ def outgoing(command: Command, command_line: str, committed: str, branch: str) -
     if action_of(command) == "repo create" and "--push" in command.words and "--public" in command.words:
         return "", committed + pushed_text(command.directory, ["new"], branch)
 
+    return posted(command, command_line)
+
+
+def posted(command: Command, command_line: str) -> tuple[str, str]:
     if action_of(command).startswith("gist "):
         return "", posted_text(command, command_line)
 
     is_api_write = action_of(command).startswith("api ") and writes_through_api(command.words)
+    is_post = is_api_write or action_of(command).endswith((" create", " new", " edit", " comment", " review", " merge"))
 
-    if is_api_write or action_of(command).endswith((" create", " new", " edit", " comment", " review", " merge")):
-        return target_repository(command), posted_text(command, command_line)
-
-    return "", ""
+    return (target_repository(command), posted_text(command, command_line)) if is_post else ("", "")
 
 
 def private_parts(text: str) -> list[str]:

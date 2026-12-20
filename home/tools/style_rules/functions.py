@@ -7,21 +7,18 @@ from style_rules.patterns import MODEL
 from style_rules.source import SCRIPT_FILES, Hit, SourceFile
 from style_rules.values import INLINE, is_filled_later, numbers_to_name, uses_of
 
-MAXIMUM_CONTROL_DEPTH = 3
-MAXIMUM_FUNCTION_LINES = 50
-MAXIMUM_RETURNS = 3
-
 
 def functions_in(file: SourceFile, suffix: str = "") -> list[Block]:
     return [block for block in file.blocks if block.kind == "function" and file.path.endswith(suffix)]
 
 
 def deep_nesting(file: SourceFile) -> Iterator[Hit]:
+    maximum_depth = 3
     flagged = set()
 
     for block in file.blocks:
         levels = [outer for outer in (block, *block.ancestors) if outer.kind in ("control", "continuation")]
-        is_too_deep = block.kind == "control" and len(levels) > MAXIMUM_CONTROL_DEPTH
+        is_too_deep = block.kind == "control" and len(levels) > maximum_depth
 
         if is_too_deep and block.first in file.added and not flagged.intersection(levels):
             flagged.add(block)
@@ -29,21 +26,24 @@ def deep_nesting(file: SourceFile) -> Iterator[Hit]:
 
 
 def long_functions(file: SourceFile) -> Iterator[Hit]:
+    maximum_lines = 50
+
     for block in functions_in(file):
         length = block.last - block.first + 1
         added = sum(block.first <= number <= block.last for number in file.added)
 
-        if added and length - added <= MAXIMUM_FUNCTION_LINES < length:
+        if added and length - added <= maximum_lines < length:
             yield block.first, "function over 50 lines (split it into named steps)"
 
 
 def else_after_exit(file: SourceFile) -> Iterator[Hit]:
     for block in file.blocks:
-        if block.exits and block.else_line in file.added:
+        if block.will_exit and block.else_line in file.added:
             yield block.else_line, "else after an early exit (drop the else and dedent its body)"
 
 
 def many_returns(file: SourceFile) -> Iterator[Hit]:
+    maximum_returns = 3
     functions = functions_in(file)
     passes_up = [
         block
@@ -58,7 +58,7 @@ def many_returns(file: SourceFile) -> Iterator[Hit]:
     owners = [[block for block in functions if block.opening < start < block.closing][-1:] for start in returns]
 
     for block in functions:
-        if owners.count([block]) > MAXIMUM_RETURNS and file.has_added(block.first, block.last):
+        if owners.count([block]) > maximum_returns and file.has_added(block.first, block.last):
             yield block.first, "function with more than 3 returns"
 
 
@@ -93,7 +93,7 @@ def is_simple(value: str) -> bool:
     return not re.search(r"[()\[\]{}]|[,\\+*/%.|&=?:-]$", collapsed(value))
 
 
-def statement_after(lines: list[str], use: str, is_fixed: bool) -> str:
+def statement_after(lines: list[str], use: str, *, is_fixed: bool) -> str:
     statement = ""
 
     for line in lines:
@@ -124,9 +124,9 @@ def single_use_locals(file: SourceFile) -> Iterator[Hit]:
         use = rf"(?<![\w$.]){re.escape(name)}(?![\w$])"
         uses = [offset for offset in uses_of(file, re.escape(name)) if body.opening <= offset < body.closing]
         is_fixed = not re.search(r"[A-Za-z_$]", re.sub(fixed, "", file.lines[number - 1].partition("=")[2]))
-        statement = statement_after(file.logic.split("\n")[number : body.last], use, is_fixed)
+        statement = statement_after(file.logic.split("\n")[number : body.last], use, is_fixed=is_fixed)
         before, *after = re.split(use, statement)
-        is_changed = is_filled_later(file, re.escape(name), line) or not is_fixed and re.search(r";|\{\n", before)
+        is_changed = is_filled_later(file, re.escape(name), line) or (not is_fixed and re.search(r";|\{\n", before))
         is_beside = re.match(r"\s*", statement)[0] == indent and not re.search(repeated, statement)
 
         if len(uses) == len((line, *after)) == 2 and is_beside and not is_changed:
