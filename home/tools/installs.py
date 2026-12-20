@@ -1,10 +1,12 @@
 import pathlib
 import shutil
 import subprocess
+import sys
 
 from changes import try_git
 
 INSTALL_SECONDS = 300
+WARM_SECONDS = 900
 
 
 def succeeds(command: list[str], seconds: int, given: str = "", folder: pathlib.Path | None = None) -> bool:
@@ -63,6 +65,7 @@ def install_ruff() -> None:
 
 def install_rust_tools() -> None:
     rustup = shutil.which("rustup") or str(pathlib.Path.home() / ".cargo/bin/rustup")
+    cargo = str(pathlib.Path(rustup).with_name("cargo"))
     installer = "curl --proto =https -sSf https://sh.rustup.rs | sh -s -- -y -q --profile minimal"
     pins = ("rust-toolchain.toml", "rust-toolchain")
     pinned = [repo for repo in repositories() if any((repo / pin).is_file() for pin in pins)]
@@ -74,10 +77,18 @@ def install_rust_tools() -> None:
         succeeds([rustup, "toolchain", "install"], INSTALL_SECONDS, folder=folder)
 
     for folder in [None, *pinned]:
-        if not succeeds(
-            [str(pathlib.Path(rustup).with_name("cargo")), "clippy", "--version"], INSTALL_SECONDS, folder=folder
-        ):
+        if not succeeds([cargo, "clippy", "--version"], INSTALL_SECONDS, folder=folder):
             succeeds([rustup, "component", "add", "clippy"], INSTALL_SECONDS, folder=folder)
+
+    for repo in [repo for repo in repositories() if (repo / "Cargo.toml").is_file()]:
+        crates = try_git(str(repo), "ls-files", "--cached", "--others", "--exclude-standard", "*Cargo.toml").split()
+        warm = [
+            "env",
+            f"LINT_SECONDS={WARM_SECONDS}",
+            sys.executable,
+            pathlib.Path(__file__).with_name("rust_lint.py"),
+        ]
+        succeeds([*warm, "clippy", *crates], WARM_SECONDS, folder=repo)
 
 
 def install_for(found: set[str]) -> None:

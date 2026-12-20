@@ -76,8 +76,7 @@ def run_clippy(root: pathlib.Path, cargo: pathlib.Path, layer: dict, deadline: f
 
 def clippy(root: pathlib.Path, cargo: pathlib.Path, layer: dict, deadline: float) -> tuple[int, list, list, str]:
     if not (ran := run_clippy(root, cargo, layer, deadline)):
-        print(f"rust_lint: clippy skipped for {cargo}, out of time", file=sys.stderr)
-        return 0, [], [], ""
+        raise SystemExit(f"rust_lint: clippy ran out of time on {cargo}, likely a cold build, so commit again")
 
     returncode, stdout, stderr, workspace = ran
     found, errors = [], []
