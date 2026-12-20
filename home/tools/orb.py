@@ -1,8 +1,14 @@
+import http.client
+import io
 import json
 import os
 import pathlib
+import platform
 import shutil
 import subprocess
+import sys
+import urllib.request
+import zipfile
 
 from changes import SETTINGS
 
@@ -12,6 +18,8 @@ def add_commit_checks() -> None:
     wanted = [
         *(f"lint * *.php {lint} {tool} $FILES" for tool in ("pint", "rector", "phpstan")),
         "lint * *.py python3 ~/.agents/tools/lint.py ruff $FILES",
+        "lint * *.tf,*.tfvars python3 ~/.agents/tools/tf_lint.py fmt $FILES",
+        "lint * *.tf python3 ~/.agents/tools/tf_lint.py tflint $FILES",
     ]
     retired = [f"format * *.php {lint} pint $FILES"]
     path = SETTINGS / "commit"
@@ -97,11 +105,32 @@ def install_php_tools() -> None:
         succeeds(composer, install_seconds)
 
 
+def install_tflint(seconds: int) -> None:
+    machine = {"x86_64": "amd64", "aarch64": "arm64"}.get(platform.machine(), platform.machine())
+    url = f"https://github.com/terraform-linters/tflint/releases/latest/download/tflint_{sys.platform}_{machine}.zip"
+    target = pathlib.Path.home() / ".local/bin/tflint"
+
+    try:
+        with urllib.request.urlopen(url, timeout=seconds) as response:
+            binary = zipfile.ZipFile(io.BytesIO(response.read())).read("tflint")
+    except (OSError, http.client.HTTPException, zipfile.BadZipFile, KeyError):
+        return
+
+    target.parent.mkdir(parents=True, exist_ok=True)
+    partial = target.with_name(".tflint.partial")
+    partial.write_bytes(binary)
+    partial.chmod(0o755)
+    partial.replace(target)
+
+
 def install_lint_tools() -> None:
     install_seconds = 300
 
     if shutil.which("uv") and not shutil.which("ruff"):
         succeeds(["uv", "tool", "install", "-q", "ruff"], install_seconds)
+
+    if not shutil.which("tflint"):
+        install_tflint(install_seconds)
 
 
 if __name__ == "__main__":
