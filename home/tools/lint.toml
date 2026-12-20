@@ -34,11 +34,11 @@ allow-unwrap-in-tests = true
 [eslint.rules]
 curly = ["error", "all"]
 no-nested-ternary = "error"
-no-restricted-syntax = ["error", "CallExpression[callee.name='reactive']", "CallExpression[callee.name='withDefaults']"]
+no-restricted-syntax = ["error", "CallExpression[callee.name='reactive']"]
 "@typescript-eslint/consistent-type-definitions" = ["error", "interface"]
 "@typescript-eslint/no-non-null-assertion" = "error"
 "@typescript-eslint/consistent-type-assertions" = ["error", { assertionStyle = "never" }]
-"@typescript-eslint/explicit-function-return-type" = "error"
+"@typescript-eslint/explicit-module-boundary-types" = "error"
 "@typescript-eslint/no-explicit-any" = "error"
 "vue/attributes-order" = "error"
 "vue/html-self-closing" = "error"

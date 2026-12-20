@@ -38,7 +38,9 @@ class PhpRulesTest(test_style.StyleCase):
     def test_expressions(self) -> None:
         cases = [
             ("$post = $a->b()->c();\n", "5 chain"),
-            ("$post = $this->a->b($c);\n", "5 chain"),
+            ("$post = $this->a->b($c);\n", None),
+            ("$post = $this->a->b->c($d);\n", "5 chain"),
+            ("$post = $a->b->c($d);\n", "5 chain"),
             ("$post = Event::find($a)?->b();\n", "5 chain"),
             ("$a = User::factory()->create();\n$b = Task::query()->find($a);\n", None),
             ("$post = $a\n    ->b()\n    ->c();\n", None),

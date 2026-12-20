@@ -57,7 +57,9 @@ def personal_config(root: pathlib.Path, package: pathlib.Path) -> pathlib.Path |
 const exported = (await import(PROJECT)).default
 const list = [await exported].flat(Infinity)
 const loaded = new Set(list.flatMap((entry) => Object.keys(entry?.plugins ?? {})))
-const usable = Object.entries(mine).filter(([name]) => !name.includes('/') || loaded.has(name.slice(0, name.lastIndexOf('/'))))
+const isOff = (value) => ['off', 0].includes([value].flat()[0])
+const off = new Set(list.flatMap((entry) => Object.keys(entry?.rules ?? {}).filter((name) => isOff(entry.rules[name]))))
+const usable = Object.entries(mine).filter(([name]) => !off.has(name) && (!name.includes('/') || loaded.has(name.slice(0, name.lastIndexOf('/')))))
 export default [...list.map(({ rules, ...rest }) => rest), { files: ['**/*.{ts,tsx,js,jsx,mjs,cjs,vue}'], rules: Object.fromEntries(usable) }]
 """.replace("MINE", json.dumps(mine)).replace("PROJECT", json.dumps(found.as_uri()))
     (folder / "eslint.config.mjs").write_text(text)
