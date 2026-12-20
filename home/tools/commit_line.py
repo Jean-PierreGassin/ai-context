@@ -4,6 +4,8 @@ import signal
 import subprocess
 import time
 
+import toolset
+
 
 def run(command: str, root: str, files: list[str], deadline: float = 0, environment: dict | None = None) -> str:
     stop_seconds = 5
@@ -18,7 +20,9 @@ def run(command: str, root: str, files: list[str], deadline: float = 0, environm
 
     seconds = deadline - time.monotonic() if deadline else 0
     budget = {"LINT_SECONDS": str(max(round(seconds) - stop_seconds, 1))} if seconds else {}
-    told = os.environ | (environment or {}) | budget if environment or budget else None
+    told = (
+        os.environ | {"PATH": f"{toolset.BIN}{os.pathsep}{os.environ.get('PATH', '')}"} | (environment or {}) | budget
+    )
     pipe = subprocess.PIPE
     process = subprocess.Popen(
         filled, shell=True, cwd=root, env=told, stdout=pipe, stderr=pipe, text=True, start_new_session=True

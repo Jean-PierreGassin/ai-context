@@ -106,7 +106,7 @@ def main(arguments: list[str]) -> int:
     program = next((str(path) for path in [root / ".venv/bin/ruff"] if path.is_file()), shutil.which("ruff"))
 
     if not program:
-        raise SystemExit("lint: ruff is not installed here, so run uv tool install ruff")
+        raise SystemExit("lint: ruff is not installed here, so run python3 ~/.agents/tools/eng.py tools")
 
     groups: dict[pathlib.Path | None, list[str]] = {}
 

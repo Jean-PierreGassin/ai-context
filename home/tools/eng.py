@@ -1,4 +1,5 @@
 import argparse
+import os
 import shutil
 import subprocess
 import sys
@@ -6,6 +7,7 @@ import time
 
 import checks
 import policy
+import toolset
 from changes import git, last_commit, merge_base, root_of, try_git
 from commit_line import run
 
@@ -75,7 +77,8 @@ def doctor(root: str) -> list[str]:
     found.append(f"global commit hook: {'installed' if installed else 'not installed, run: eng.py hook install'}")
 
     for language, names in TOOLS.items():
-        shown = [f"{name} {'ok' if shutil.which(name) else 'missing'}" for name in names]
+        path = f"{toolset.BIN}{os.pathsep}{os.environ.get('PATH', '')}"
+        shown = [f"{name} {'ok' if shutil.which(name, path=path) else 'missing'}" for name in names]
         found.append(f"{language}: {', '.join(shown)}")
 
     return found
@@ -102,13 +105,16 @@ def show(lines: list[str]) -> int:
 
 def main(arguments: list[str]) -> int:
     parser = argparse.ArgumentParser(prog="eng", description="Run my checks the same way everywhere.")
-    parser.add_argument("command", choices=("check", "fix", "explain", "doctor", "hook"))
+    parser.add_argument("command", choices=("check", "fix", "explain", "doctor", "hook", "tools"))
     parser.add_argument("what", nargs="?", default="", help="hook: pre-commit, install or uninstall")
     parser.add_argument("--staged", action="store_true", help="check the staged files")
     parser.add_argument("--base", default="", help="check everything since this branch left REF")
     parser.add_argument("--repo", default=".")
     options = parser.parse_args(arguments)
     root = root_of(options.repo)
+
+    if options.command == "tools":
+        return show([toolset.install()])
 
     if options.command == "hook" and options.what in ("install", "uninstall"):
         return install_hook(should_remove=options.what == "uninstall")
