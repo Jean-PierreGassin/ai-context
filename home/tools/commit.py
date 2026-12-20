@@ -2,6 +2,7 @@ import os
 import pathlib
 import re
 import sys
+import time
 
 import checks
 import policy
@@ -10,6 +11,7 @@ from approvals import git_parts
 from changes import git, last_commit, root_of, try_git
 from checks import planned
 from commit_line import run
+from formatters import project_formatter
 from quoting import hide_literals
 from report import changed
 from shell import Command
@@ -71,16 +73,20 @@ def edited(path: str) -> str:
     if not file or file.startswith("..") or try_git(root, "check-ignore", file):
         return ""
 
+    edit_seconds = 20
     half_staged = all(try_git(root, "diff", "--name-only", *how, "--", file) for how in ([], ["--cached"]))
-    formatting = [] if half_staged or policy.project_formats(root, file) else [file]
+    is_owned = policy.project_formats(root, file)
+    formatting = [] if half_staged or is_owned else [file]
+    owner = project_formatter(root, file) if is_owned and not half_staged else ""
     before = pathlib.Path(path).read_bytes()
     found = [run(command, root, paths) for command, paths in planned("format", root, formatting)]
+    found += [run(owner, root, [file])] if owner else []
 
     if pathlib.Path(path).read_bytes() != before:
         found.append(f"{file} was formatted, so read it again before the next edit")
 
-    lines = changed(root).get(file, {})
-    found += style.open_findings(root, {file: lines})
+    found += [text for _, text in checks.run_lint(root, [file], time.monotonic() + edit_seconds, {}, "fast")]
+    found += style.open_findings(root, {file: changed(root).get(file, {})})
 
     return "\n".join(filter(None, found))
 
@@ -93,7 +99,7 @@ def refusal(repo: str, files: list[str], started: float) -> str:
         return ""
 
     lint_seconds = 45
-    found = checks.blocking(root, checks.findings(root, files, last_commit(root), started + lint_seconds))
+    found = checks.blocking(root, checks.findings(root, files, last_commit(root), started + lint_seconds, "fast"))
 
     return "\n".join([checks.INTRO, *found]) if found else ""
 

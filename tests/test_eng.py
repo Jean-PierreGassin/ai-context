@@ -36,6 +36,18 @@ class EngTest(GuardCase):
         self.assertIn("bad app.txt", refused.stderr)
         self.assertEqual(("pass", ""), self.decide("git commit -m x"))
 
+    def test_slow_analysis_waits_for_the_push(self) -> None:
+        self.write({"commit": "lint * *.txt phpstan $FILES\n"}, self.settings)
+        self.write({"policy.toml": '[repos."*"]\nmode = "enforce"\n'}, self.settings)
+        self.program("phpstan", "echo slow $@; false")
+        self.assertEqual(0, self.commit_by_hand().returncode)
+        command = f"python3 -B {TOOLS / 'eng.py'} hook pre-push"
+        self.git("config", "--global", "hook.ai-context-push.event", "pre-push")
+        self.git("config", "--global", "hook.ai-context-push.command", command)
+        push = ["git", "-C", str(self.repo), "push", "-q", "origin", "feature"]
+        refused = subprocess.run(push, env=self.environment, capture_output=True, text=True, check=False)
+        self.assertEqual((1, True), (refused.returncode, "slow app.txt" in refused.stderr))
+
     def test_the_project_hooks_still_run_and_a_repository_can_opt_out(self) -> None:
         self.write({"policy.toml": '[repos."*"]\nmode = "enforce"\n'}, self.settings)
         self.write({".husky/pre-commit": "#!/bin/sh\necho husky ran\n"})
@@ -85,8 +97,9 @@ class EngTest(GuardCase):
             return done.stdout
 
         said = act("install")
-        self.assertIn("installed the ai-context commit hook", said)
+        self.assertIn("installed the ai-context commit and push hooks", said)
         self.assertIn("the locked tools are not installed", said)
         self.assertIn("eng.py hook pre-commit", (home / ".gitconfig").read_text())
+        self.assertIn("eng.py hook pre-push", (home / ".gitconfig").read_text())
         act("uninstall")
         self.assertNotIn("ai-context", (home / ".gitconfig").read_text())
