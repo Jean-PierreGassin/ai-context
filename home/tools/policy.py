@@ -55,7 +55,12 @@ def contradicted(root: str) -> list[tuple[str, str]]:
     text = "\n".join(path.read_text(errors="replace") for path in configs)
     quote = "[\"']?"
     pairs = [
-        ("ternary (use ??, match or a guard)", "SimplifyIfElseToTernaryRector", "rector SimplifyIfElseToTernaryRector"),
+        ("ternary (use if, match or a guard)", "SimplifyIfElseToTernaryRector", "rector SimplifyIfElseToTernaryRector"),
+        (
+            "ternary on a null check (use ?? or ?->)",
+            "SimplifyIfElseToTernaryRector",
+            "rector SimplifyIfElseToTernaryRector",
+        ),
         ("curly Expected {", rf"{quote}curly{quote}\s*:\s*\[\s*{quote}\w+{quote}\s*,\s*{quote}multi", "curly: multi"),
         (
             "consistent-type-definitions",

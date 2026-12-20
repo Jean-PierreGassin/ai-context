@@ -157,7 +157,7 @@ class CommandTest(StyleCase):
         self.write({"a.sh": "echo a # old\necho b # c\n"})
         status, output = self.run_command()
         self.assertEqual(status, 1)
-        self.assertRegex(output, r"\A[0-9a-f]{8} a\.sh:2 comment or docblock prose: echo b # c\n\Z")
+        self.assertRegex(output, r"\A[0-9a-f]{8} a\.sh:2 comment or docblock prose \(make [^)]*\): echo b # c\n\Z")
 
     def test_no_one_keeps_a_finding(self) -> None:
         self.write({"a.py": "a = 1  # one\n"})
