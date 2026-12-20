@@ -92,6 +92,9 @@ class LintTest(ToolTest):
         self.fake_ruff([("a.py", 1, 1, "B006")])
         self.assertEqual(0, self.tool("lint", "ruff", "a.py").returncode)
 
+    def test_an_unsorted_import_block_is_reported_only_when_the_added_lines_can_fix_it(self) -> None:
+        self.commit({"a.py": "x = 1\ny = 2\n"})
+        self.write({"a.py": "x = 1\ny = 3\n"})
         self.fake_ruff([("a.py", 1, 2, "I001")], "x = 1\n\ny = 3\n")
         self.assertEqual(1, self.tool("lint", "ruff", "a.py").returncode)
 
@@ -104,6 +107,15 @@ class LintTest(ToolTest):
         self.write({"g.py": "import os\nimport requests\n\n\nx = 1\n"})
         self.fake_ruff([("g.py", 1, 4, "I001")], "import os\n\nimport requests\n\n\n")
         self.assertEqual(0, self.tool("lint", "ruff", "g.py").returncode)
+
+        self.commit({"h.py": "from a import (\n    b,\n)\nimport requests\n"})
+        self.write({"h.py": "from a import (\n    b,\n)\nimport requests\nimport yaml\nf(\n    1,\n)\n"})
+        self.fake_ruff([("h.py", 1, 5, "I001")], "from a import (\n    b,\n)\n\nimport requests\nimport yaml\n")
+        self.assertEqual(0, self.tool("lint", "ruff", "h.py").returncode)
+
+        self.write({"m.py": "from os.path import join, exists\n"})
+        self.fake_ruff([("m.py", 1, 1, "I001")], "from os.path import exists, join\n")
+        self.assertEqual(1, self.tool("lint", "ruff", "m.py").returncode)
 
         self.commit({"b.py": "import sys\nimport os\n"})
         self.write({"b.py": "import sys\nimport os\nimport abc\n"})

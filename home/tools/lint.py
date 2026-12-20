@@ -1,3 +1,4 @@
+import difflib
 import json
 import pathlib
 import shutil
@@ -73,28 +74,18 @@ def rows(found: dict) -> set[int]:
     return set(range(found["location"]["row"], last + 1))
 
 
-def borders(lines: list[str], index: int) -> set[str]:
-    return {*[line for line in lines[:index] if line][-1:], *[line for line in lines[index + 1 :] if line][:1]}
-
-
 def sorts_by_moving_added_lines(root: pathlib.Path, each: dict, changed: dict) -> bool:
     edit = import_edit(each)
     first, end = edit["location"]["row"], edit["end_location"]
     last = end["row"] - (end.get("column") == 1 and end["row"] > first)
-    source = pathlib.Path(each["filename"]).read_text(errors="replace").splitlines()
-    added = changed.get(str(pathlib.Path(each["filename"]).relative_to(root)), {})
-    old = [line for number, line in enumerate(source[first - 1 : last], first) if number not in added]
-    content = edit["content"].splitlines()
-    beside = [*content, *source[last : last + 1]]
-    unmatched = []
+    block = pathlib.Path(each["filename"]).read_text(errors="replace").splitlines()[first - 1 : last]
+    added = changed.get(str(pathlib.Path(each["filename"]).relative_to(root)), {}).keys()
+    matcher = difflib.SequenceMatcher(None, block, edit["content"].splitlines(), autojunk=False)
+    changes = [(first + start, first + stop) for tag, start, stop, _, _ in matcher.get_opcodes() if tag != "equal"]
 
-    for index, line in enumerate(content):
-        if old[:1] == [line]:
-            old.pop(0)
-        elif line or not borders(beside, index) & set(added.values()):
-            unmatched.append(line)
-
-    return not old and "" not in unmatched and set(unmatched) <= set(added.values())
+    return all(set(range(start, stop)) <= added for start, stop in changes) and all(
+        {start - 1, start} & added for start, stop in changes if start == stop
+    )
 
 
 def main(arguments: list[str]) -> int:
