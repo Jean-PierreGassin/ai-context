@@ -46,10 +46,11 @@ Without settings, finished work waits as a draft pull request, and nothing is me
 
 | File | What it decides |
 |---|---|
-| `verify/<owner>-<name>.md` | How to run and check a project. The first agent to work it out writes it |
+| `verify/<owner>-<name>.md` | How to run and check a project. The first agent to find out writes it |
 | `commit` | What runs on a commit: `format` or `lint`, a repository glob, path globs (`a,b`, no spaces), then a command with `$FILES` |
 | `risk` | `L0` (a summary) to `L3` (you decide). `category <name> L1 <repository glob> [path globs]`: per file, the first fit, else `L2`; the change takes the highest. `trigger <name> L3 path\|line <pattern> [-- follow-up]` raises it |
 | `merge-allowed` | Repositories where finished `L0` and `L1` work merges without asking |
+| `full-send` | Where green work merges without a final check or asking |
 | `release` | What releases a repository: `auto` (a merge) or `tag` |
 | `public-denylist` | Patterns that must never reach a public repository. To cover pushes you type, run `python3 ~/.agents/tools/leaks.py "$1"` in a `pre-push` hook |
 | `style-check` | `camel-case-constants <repository glob>`, for camelCase script constants. `allow-name <word> <repository glob>`, for a generic word that names its domain |
@@ -60,18 +61,18 @@ Run `python3 ~/.agents/tools/run_job.py` with `brief`, `production-check` or `ne
 
 ## Which agents work
 
-Everything goes to `~/.agents`. `home/tools/agents.toml` lists what each supported agent needs besides that, such as the settings that turn on the guard. To add an agent, add an entry, its settings file and a size cap. Some agents keep the guard off until you trust it once.
+Everything goes to `~/.agents`. `home/tools/agents.toml` lists what each supported agent needs besides that, such as the settings that turn on the guard. To add one, add an entry, its settings file and a size cap. Some agents keep the guard off until you trust it once.
 
 Any other agent gets the rules and skills only. If it doesn't read `~/.agents`, point it at `AGENTS.md` and `skills` in there. The review needs an agent that can start subagents, and jobs need Amp or an agent in `home/tools/headless.py`.
 
 ## Know the limits
 
 - The guard sees only commands that go through an agent. It is not a sandbox, and a script can still do what the guard would refuse.
-- The rules are opinionated. They come from one developer's way of working, with small pull requests on GitHub.
+- The rules come from one developer's way of working, with small pull requests on GitHub.
 
 ## Contributing
 
-Everything that gets installed is in `home/`. Run the tests with `python3 -m tests`. To check file sizes on each commit, run `git config core.hooksPath .githooks`. Each file has a size cap in `limits.toml`, so that every file stays quick to read. Split a file that outgrows its cap, or raise the cap in a pull request of its own.
+Everything that gets installed is in `home/`. Run the tests with `python3 -m tests`. To check file sizes on each commit, run `git config core.hooksPath .githooks`. Each file has a size cap in `limits.toml`. Split a file that outgrows its cap, or raise the cap in a pull request of its own.
 
 ## License
 
