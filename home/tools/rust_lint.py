@@ -26,16 +26,8 @@ def ask_cargo(arguments: list[str], cargo: pathlib.Path, environment: dict, dead
     if (seconds := deadline - time.monotonic()) <= 0:
         return None
 
-    capture = subprocess.PIPE
-    process = subprocess.Popen(
-        ["cargo", *arguments],
-        cwd=cargo.parent,
-        env=environment,
-        stdout=capture,
-        stderr=capture,
-        text=True,
-        start_new_session=True,
-    )
+    options = {"cwd": cargo.parent, "env": environment, "text": True, "start_new_session": True}
+    process = subprocess.Popen(["cargo", *arguments], stdout=subprocess.PIPE, stderr=subprocess.PIPE, **options)
 
     for stop in (signal.SIGTERM, signal.SIGINT):
         signal.signal(stop, lambda *_: (os.killpg(process.pid, signal.SIGKILL), sys.exit(1)))
@@ -44,6 +36,10 @@ def ask_cargo(arguments: list[str], cargo: pathlib.Path, environment: dict, dead
         stdout, stderr = process.communicate(timeout=seconds)
     except subprocess.TimeoutExpired:
         os.killpg(process.pid, signal.SIGKILL)
+
+        if arguments[0] == "clippy":
+            subprocess.Popen(["cargo", *arguments], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **options)
+
         return None
 
     return process.returncode, stdout, stderr
@@ -76,7 +72,9 @@ def run_clippy(root: pathlib.Path, cargo: pathlib.Path, layer: dict, deadline: f
 
 def clippy(root: pathlib.Path, cargo: pathlib.Path, layer: dict, deadline: float) -> tuple[int, list, list, str]:
     if not (ran := run_clippy(root, cargo, layer, deadline)):
-        raise SystemExit(f"rust_lint: clippy ran out of time on {cargo}, likely a cold build, so commit again")
+        raise SystemExit(
+            f"rust_lint: clippy ran out of time on {cargo}, likely a cold build; it keeps building in the background, so commit again in a few minutes"
+        )
 
     returncode, stdout, stderr, workspace = ran
     found, errors = [], []

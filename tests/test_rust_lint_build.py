@@ -1,4 +1,5 @@
 import json
+import time
 
 from support import ToolTest
 
@@ -81,3 +82,17 @@ class RustBuildTest(ToolTest):
         self.assertEqual((101, "failed to load manifest\n"), (done.returncode, done.stderr))
         self.program("cargo", f'[ "$2" != --version ] || exit 0\n{locate}\nexit 0')
         self.assertEqual((0, ""), (self.tool("rust_lint", "clippy", "Cargo.toml").returncode, ""))
+
+    def test_a_cold_build_past_the_time_keeps_building_in_the_background(self) -> None:
+        self.write({"Cargo.toml": "[package]\nname = 'a'\n", "src/lib.rs": "fn a() {}\n"})
+        log = self.folder / "clippy.txt"
+        self.program(
+            "cargo",
+            f'case "$1 $2" in *--version) exit 0;; locate-project*) echo "$PWD/Cargo.toml";; clippy*)\n'
+            f"  echo start >> {log}; sleep 3; echo end >> {log};; esac",
+        )
+        self.environment["LINT_SECONDS"] = "1"
+        done = self.tool("rust_lint", "clippy", "src/lib.rs")
+        self.assertEqual((1, True), (done.returncode, "keeps building in the background" in done.stderr))
+        time.sleep(4)
+        self.assertEqual(["start", "start", "end"], log.read_text().splitlines())
