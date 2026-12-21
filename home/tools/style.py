@@ -50,6 +50,7 @@ def file_findings(file: SourceFile) -> set[Finding]:
         functions.else_after_exit,
         returns.many_returns,
         parameters.many_parameters,
+        returns.wide_returns,
         functions.logs_in_execute,
         functions.counters_on_models,
         functions.single_use_locals,
