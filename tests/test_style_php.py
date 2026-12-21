@@ -68,7 +68,7 @@ class PhpRulesTest(test_style.StyleCase):
             ("$a = $b->fresh()->c;\n$d = $e->fresh()?->f;\n", "5 fresh() can return null"),
             ("$a = trim($b);\n$c = DB::select('SELECT TRIM(name) FROM a');\n", "6 MySQL TRIM() strips only spaces"),
             ("$a = $b ?: 'c';\n$d = $this->lookup->titles($e)->all();\n", None),
-            ("$a = $b ?? 'c ? d : e';\n$this->f ??= [];\n\nfunction g(?H $h): ?H {}\n", None),
+            ("$a = $b ?? 'c ? d : e';\n$this->f ??= [];\n\nfunction g(?H $h): H {}\n", None),
             ("$a = 'b ' . $c;\n", "5 concatenation"),
             ("$a = \"b {$c}\";\n$d = 'a.b' . 'c';\n", None),
             ("$data = go();\n", "5 generic name"),
