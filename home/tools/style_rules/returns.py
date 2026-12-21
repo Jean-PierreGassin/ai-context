@@ -31,7 +31,7 @@ def returns_by_function(file: SourceFile) -> dict[str, list[int]]:
 def many_returns(file: SourceFile) -> Iterator[Hit]:
     maximum_returns = 3
     now = {key: lines for key, lines in returns_by_function(file).items() if len(lines) > maximum_returns}
-    before = try_git(file.repo, "show", f"{file.base}:{file.path}") if now else ""
+    before = try_git(file.repo, "show", f"{file.base}:{file.real}") if now else ""
     earlier = returns_by_function(SourceFile(file.repo, file.base, file.path, {}, before)) if before else {}
     counted = {key.rsplit("#", 1)[0]: len(lines) for key, lines in earlier.items()}
 
@@ -89,7 +89,7 @@ def wide_signatures(file: SourceFile, numbers: Iterable[int]) -> dict[str, int]:
 
 def wide_returns(file: SourceFile) -> Iterator[Hit]:
     now = wide_signatures(file, file.added) if re.search(r"(?<!\.blade)\.(?:php|py)$", file.path) else {}
-    before = try_git(file.repo, "show", f"{file.base}:{file.path}") if now else ""
+    before = try_git(file.repo, "show", f"{file.base}:{file.real}") if now else ""
     earlier = SourceFile(file.repo, file.base, file.path, {}, before)
     was_wide = wide_signatures(earlier, range(1, len(earlier.lines) + 1)) if before else {}
     advice = "return one type, such as a result object or enum that callers check instead"

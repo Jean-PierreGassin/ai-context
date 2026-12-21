@@ -32,7 +32,7 @@ def spanning_patterns(file: SourceFile) -> Iterator[Hit]:
 
 def was_above(file: SourceFile, start: str) -> bool:
     name = re.match(r"function\s+(\w+)|dataset\(\s*['\"]?([\w-]*)", start)
-    before = try_git(file.repo, "show", f"{file.base}:{file.path}") if name else ""
+    before = try_git(file.repo, "show", f"{file.base}:{file.real}") if name else ""
     words = re.escape(name[1] or name[2]) if name else ""
 
     return bool(words) and bool(

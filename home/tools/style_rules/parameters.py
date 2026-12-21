@@ -80,7 +80,7 @@ def many_parameters(file: SourceFile) -> Iterator[Hit]:
         for key, block, count, limit in counts(file)
         if count > limit and file.has_added(block.first, file.line_at(block.opening - 1))
     ]
-    before = try_git(file.repo, "show", f"{file.base}:{file.path}") if now else ""
+    before = try_git(file.repo, "show", f"{file.base}:{file.real}") if now else ""
     earlier = {key: count for key, _, count, _ in counts(SourceFile(file.repo, file.base, file.path, {}, before))}
 
     for key, block, count, limit in now:
