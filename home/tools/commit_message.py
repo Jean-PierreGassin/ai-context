@@ -26,11 +26,15 @@ def has_own_format(root: str) -> bool:
     )
 
 
-def branch_key(root: str) -> str:
+def ticket_key(root: str, message: str) -> str:
+    subjects = try_git(root, "log", "-500", "--format=%s").splitlines()
+    starts = [re.match(r"(?:\w+(?:\([^)]*\))?!?:\s*)?\[?([A-Z][A-Z0-9]+)-\d+", subject) for subject in subjects]
+    projects = {found[1] for found in starts if found}
+    subject = next((line for line in message.splitlines() if not line.startswith("#")), "")
     branch = try_git(root, "branch", "--show-current")
-    found = re.search(rf"\b{KEY}\b", branch) or re.match(r"([a-z]{2,}[0-9]*-\d+)(?=-|$)", branch)
+    keys = [*re.findall(r"(?<![A-Za-z0-9])([A-Za-z][A-Za-z0-9]+-\d+)", branch), *re.findall(rf"\b{KEY}\b", subject)]
 
-    return found[0].upper() if found else ""
+    return next((key.upper() for key in keys if key.upper().split("-")[0] in projects), "")
 
 
 def problems(message: str, key: str) -> list[str]:
@@ -44,7 +48,6 @@ def problems(message: str, key: str) -> list[str]:
         return []
 
     subject, body = lines[0], lines[2:]
-    key = key or next(iter(re.findall(rf"\b{KEY}\b", subject)), "")
     trailers = next(
         (index for index in range(len(body)) if all(re.match(r"^[\w-]+: \S", line) for line in body[index:])), None
     )
@@ -81,7 +84,8 @@ def check(root: str, path: str) -> int:
     if "commit-message" in chosen.get("off", []) or has_own_format(root):
         return 0
 
-    found = problems(pathlib.Path(root, path).read_text(), branch_key(root))
+    message = pathlib.Path(root, path).read_text()
+    found = problems(message, ticket_key(root, message))
     is_observed = chosen["mode"] == "observe" or "commit-message" in chosen.get("observe", [])
 
     if found:

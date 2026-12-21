@@ -40,8 +40,9 @@ class EngTest(GuardCase):
         command = f"python3 -B {TOOLS / 'eng.py'} hook commit-msg"
         self.git("config", "--global", "hook.ai-context-message.event", "commit-msg")
         self.git("config", "--global", "hook.ai-context-message.command", command)
-        self.git("switch", "-q", "-c", "de-234-ready-page")
         self.write({"commit": ""}, self.settings)
+        self.commit({"seed.txt": "seed\n"}, "DE-1 - Seed the history")
+        self.git("switch", "-q", "-c", "de-234-ready-page")
 
         def commit(message: str) -> tuple[int, str]:
             self.write({"app.txt": message})
@@ -68,6 +69,10 @@ class EngTest(GuardCase):
                 code, said = commit(message)
                 self.assertEqual((1, True) if expected else (0, True), (code, expected in said if expected else True))
 
+        self.git("switch", "-q", "-c", "php-84-upgrade")
+        self.assertEqual(0, commit("Support UTF-8 file names")[0])
+        self.git("switch", "-q", "-c", "jp/de-235-page")
+        self.assertIn("does not start with 'DE-235 - '", commit("Show a page")[1])
         self.write({"commitlint.config.js": "export default {}\n"})
         self.assertEqual(0, commit("fix(tickets): show a ready page")[0])
 
