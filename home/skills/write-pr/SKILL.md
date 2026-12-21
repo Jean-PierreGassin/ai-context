@@ -6,7 +6,7 @@ description: Draft, open and edit pull requests. Use when writing a title or bod
 1. If the branch mixes unrelated changes, split it into one pull request per focus without asking.
 2. Finish `prove-change` on the last commit.
 3. If workflows request people by path or by a bot's risk rating, read them first. Should this change summon reviewers, report why and wait for the user.
-4. Open it as a Draft assigned to the user, unless they asked for Ready. When it waits for them, your message gives its level and the reason `risk.py` prints.
+4. Open it as a Draft assigned to the user (`--assignee @me`), unless they asked for Ready. A pull request you work on without an assignee gets one: `gh pr edit <number> --add-assignee @me`. When it waits for them, your message gives its level and the reason `risk.py` prints.
 5. Never push to main or master: every change reaches them through a merged pull request. Amp-hosted skill and plugin repositories are the exception: they publish by pushing to main.
 
 ## Writing

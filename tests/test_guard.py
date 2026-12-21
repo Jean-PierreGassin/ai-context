@@ -16,9 +16,9 @@ echo x | xargs -n 1 rm -rf ~
 HUSKY=0 python3 ~/.agents/tools/pane.py run commit -- git commit -m x  HUSKY=0 bash -c 'git commit -m x'
 export SKIP=x; rex run -- git commit -m x  rex run --env HUSKY=0 -- git commit -m x
 rex run --env=HUSKY=0 -- git commit -m x  LEFTHOOK=0 op run -- sh -c 'git commit -m x'
-gh pr create --draft --title x --body 'L1 (you check the result): the guidance rule covers it'
+gh pr create -d -a @me --title x --body 'L1 (you check the result): the guidance rule covers it'
 gh pr edit 3 --body 'final check passed on 3875dd2e50fe'
-gh pr create --draft --title x --body 'final check: review needed'
+gh pr create -d -a @me --title x --body 'final check: review needed'
 gh pr create --draft --title x --body y  gh pr create -d --title x --body y --reviewer @me
 """,
     "ask": r"""
@@ -59,6 +59,7 @@ gh pr create -d -a @me --title 'Cap review rounds at three' --body 'Before: the 
 gh pr create -d -a @me --title 'Loads the L1 config' --body 'Lowers regression risk' && python3 ~/.agents/tools/risk.py
 gh pr create -d -a @me --title x --body "Explains \`rm -rf ~\`"  git config core.hooksPath .githooks
 git config --get core.hooksPath  gh pr close 3  git status
+gh pr create -d -a@me --title x --body y
 git commit -m 'explain --no-verify' --allow-empty  echo 'git push --force'
 gh pr comment 3 -b '@reviewbot review'  gh api repos/a/b/pulls/3/comments  grep -rn no-verify .
 cat .env.example .env.local.example  ls -la .env  cp .env.example .env
@@ -114,7 +115,7 @@ class GuardTest(GuardCase):
         self.expect(
             "deny",
             "gh pr create -d -a @me --title 'L2 (you read the diff): no rule covers it' --body x",
-            "gh pr new --title x --body-file body.md",
+            "gh pr new -a @me --title x --body-file body.md",
             'gh pr create -d -a @me --title x --body "$(cat body.md)"',
         )
         self.expect(
@@ -131,7 +132,7 @@ class GuardTest(GuardCase):
 
     def test_no_pull_request_before_a_pass(self) -> None:
         opening = """gh pr create -d -a @me --title x --body y
-gh pr new -d -H me:feature
+gh pr new -d -a @me -H me:feature
 gh pr ready 3
 gh api repos/a/b/pulls -f title=x -f head=feature
 gh api graphql -f query='mutation { createPullRequest(input: {}) { id } }'
