@@ -59,6 +59,7 @@ def decide(command_line: str, directory: str, session: str = "") -> tuple[str, s
             leaks.problem(command, command_line, earlier.committed, branch),
             leaks.harness_detail(command, command_line),
             merge_reason if merge == "deny" else "",
+            approvals.unassigned_pr(command),
         )
 
         if refusal := next(filter(None, refusals), ""):
