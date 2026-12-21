@@ -80,7 +80,7 @@ console.log(JSON.stringify(await handle({ tool, input: JSON.parse(input) }, { ui
     @unittest.skipUnless(shutil.which("bun"), "needs bun")
     def test_amp_plugin_asks_the_guard(self) -> None:
         self.environment["PATH"] += f":{pathlib.Path(shutil.which('bun')).parent}"
-        self.assertEqual("The guard is broken. Ask the user.", self.amp("make test")["message"])
+        self.assertRegex(self.amp("make test")["message"], r"\(exit 2\)(.|\n)*guard.py.*No suc")
         (self.home / ".agents").mkdir()
         (self.home / ".agents/tools").symlink_to(TOOLS)
         self.git("clone", "-q", str(self.repo), str(self.home / "code"))
