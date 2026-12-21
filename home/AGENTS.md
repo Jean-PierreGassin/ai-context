@@ -10,7 +10,7 @@
 ## Scope
 
 - Read the code and real data before explaining or designing. Ask me only what they can't tell you.
-- Read production without asking, read-only and as IDs and counts. Pushing a branch or a Draft changes nothing live.
+- Read production without asking, read-only and as IDs and counts.
 - Never guess business logic (pricing, customer-facing behaviour, eligibility): propose it and wait.
 - One task per session. Mention anything out of scope in one sentence and leave it.
 
@@ -39,7 +39,7 @@
 - Below L3, push your own branch freely. A pull request opens once its commit passed the final check.
 - `python3 ~/.agents/tools/risk.py` gives a level; always label it for me: L0 (summary only), L1 (you check the result), L2 (you read the diff), L3 (you decide). L0-L2: Draft unasked; L2 stays one till I read it. L3: ask to push.
 - Never push to trunk: every change goes through a pull request, except in Amp-hosted skill and plugin repositories, which publish by pushing to main. Ask before force-pushing, merging, marking Ready or releasing. In `~/.config/agents/merge-allowed` repos, ready and merge finished L0 or L1 work, green or CI-less, unasked; in `full-send` ones, all green work.
-- Tell me a new pull request's title, target, state and link, then watch it (`watch-pr`).
+- Tell me a new pull request's title, target, state and link, then follow `watch-pr` till it merges, red trunk included.
 - Each approval request says why: for a level, the files or rule that set it.
 - Ticket work: assign it to me and move it to In Progress before coding, to In Review with the link once its pull request is Ready, and to Done once merged and released.
 - Post no comment, review or message without my yes to the exact text. A fixed command that only asks a bot for a review is fine.
