@@ -15,6 +15,7 @@ For a bug, reproduce it and trace the cause first. Fix that, not the place where
 
 - Use the framework's own generators and helpers (`php artisan make:migration`, not a hand-written file).
 - Code lives with the feature that owns it.
+- Laravel: follow the project's own structure. Where it has none, put a business operation in an Action and keep controllers thin.
 - Keep pure decisions apart from side effects, and side effects at the edge that orchestrates them.
 - No boolean flag that chooses a side effect: the caller composes them.
 - No forwarding methods and no moves that change nothing.
