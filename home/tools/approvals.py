@@ -1,7 +1,8 @@
 import itertools
+import pathlib
 import re
 
-from changes import try_git
+from changes import STATE, try_git
 from github import action_of, is_bot_request, value_of, writes_through_api
 from shell import Command, resolve
 
@@ -49,6 +50,35 @@ def posts_through_api(words: list[str]) -> bool:
     )
 
     return bool(posts) and writes_through_api(words)
+
+
+def unassigned_pr(command: Command) -> str:
+    words = command.words
+    is_create = command.name == "gh" and action_of(command) in ("pr create", "pr new") and "--help" not in words
+    is_assigned = any(re.match(r"-[b-zA-Z]*a|--assignee(=|$)", word) for word in words)
+
+    return "Assign it to the user: add --assignee @me." if is_create and not is_assigned else ""
+
+
+def unread_write_pr(command: Command, session: str) -> str:
+    rules, given = pathlib.Path(__file__).parents[1] / "skills" / "write-pr" / "SKILL.md", STATE / "write-pr-given"
+    action = action_of(command) if command.name == "gh" else ""
+    texts = any(re.match(r"(-b|-t|-F|--body|--body-file|--title)(=|$)", word) for word in command.words)
+    writes = action in ("pr create", "pr new") or (action == "pr edit" and texts)
+    is_given = given.is_file() and session in given.read_text().split()
+
+    if not (session and writes and rules.is_file()) or is_given:
+        return ""
+
+    return f"Write the title and body by write-pr, which follows, then run the command again.\n\n{rules.read_text()}"
+
+
+def remember_write_pr(session: str) -> None:
+    given = STATE / "write-pr-given"
+    given.parent.mkdir(parents=True, exist_ok=True)
+
+    with given.open("a") as file:
+        file.write(f"{session}\n")
 
 
 def needs_yes(command: Command) -> str:
