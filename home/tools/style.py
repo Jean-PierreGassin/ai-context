@@ -64,7 +64,7 @@ def file_findings(file: SourceFile) -> set[Finding]:
     )
     hits = {} if file.is_generated else {hit for rule in rules for hit in rule(file)}
 
-    return {Finding(file.path, number, message, file.lines[number - 1].strip()) for number, message in hits}
+    return {Finding(file.real, number, message, file.lines[number - 1].strip()) for number, message in hits}
 
 
 def findings(repo: str, lines: dict[str, dict[int, str]], base: str = "") -> list[Finding]:

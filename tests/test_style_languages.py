@@ -5,6 +5,17 @@ GO_STEP = "\n\tif {} {{\n\t\treturn {}\n\t}}\n"
 
 
 class LanguagesTest(StyleCase):
+    def test_a_shell_script_without_a_suffix_is_known_by_its_shebang(self) -> None:
+        script = "#!/usr/bin/env bash\n# install the tools\necho a\n"
+        self.check(
+            (".agents/setup", script, "1 new shell script without set -euo pipefail"),
+            (".agents/setup", script, "2 comment"),
+            ("bin/notes", "# install the tools\necho a\n", None),
+        )
+        self.write({".agents/setup": script})
+        found = style.findings(str(self.repo), {".agents/setup": dict(enumerate(script.splitlines(), 1))})
+        self.assertEqual({".agents/setup"}, {finding.path for finding in found})
+
     def test_more_than_three_returns_in_every_language(self) -> None:
         go_guards = "".join(GO_STEP.format(f"b == {name}", name) for name in "cdef")
         go_errors = "".join(GO_STEP.format(f"err := run({name}); err != nil", "err") for name in "cdef")
