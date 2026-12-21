@@ -53,16 +53,19 @@ def decide(command_line: str, directory: str, session: str = "") -> tuple[str, s
 
         branch = earlier.branches.get(root_of(approvals.git_parts(command)[0]), "") if earlier.branches else ""
         merge, merge_reason = merges.decide(command, branch, has_new_commit=bool(earlier.committed))
+        unread = approvals.unread_write_pr(command, session)
         refusals = (
             deletes.problem(command, made),
             git_refusal(command, command_line, earlier) if command.name == "git" else "",
             leaks.problem(command, command_line, earlier.committed, branch),
             leaks.harness_detail(command, command_line),
+            unread,
             merge_reason if merge == "deny" else "",
             approvals.unassigned_pr(command),
         )
 
         if refusal := next(filter(None, refusals), ""):
+            approvals.remember_write_pr(session) if refusal == unread else None
             return "deny", refusal
 
         earlier.has_changed |= commit.changes_files(command, is_writing=is_writing)
