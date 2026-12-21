@@ -10,12 +10,20 @@ def nested_parentheses(depth: int) -> str:
     return rf"(?:[^()]|\({nested_parentheses(depth - 1)}\))*" if depth else "[^()]*"
 
 
+def nested_brackets(depth: int) -> str:
+    inner = f"{nested_brackets(depth - 1)}*" if depth else r"[^()\[\]]*"
+
+    return rf"(?:[^()\[\]]|\({inner}\)|\[{inner}\])"
+
+
 NESTED = nested_parentheses(depth=4)
+ELEMENT = nested_brackets(depth=4)
 
 
 def rows_for(file: SourceFile, table: str) -> Iterator[list[str]]:
     for row in (
         table.replace("NESTED", NESTED)
+        .replace("ELEMENT", ELEMENT)
         .replace("MODEL", MODEL)
         .replace("FLUENT", FLUENT)
         .replace("ADJECTIVES", ADJECTIVES)
@@ -36,6 +44,8 @@ def line_patterns(file: SourceFile) -> Iterator[Hit]:
         file,
         r"""
         \.php$  code  chain of more than one call on a line (put each call on its own line)  ^(?!.*(?:FLUENT)).*?(?:\??->\w+\(NESTED\)\??->\w+\(|\b(?:[A-Z]\w*|self|static)::(?!query\(\)|factory\()\w+\(NESTED\)\??->\w+\()
+        \.php$  code  chain of more than one call inside an argument (put each call on its own line, fluent builders included)  ^(?=.*(?:FLUENT)).*?(?:\w\((?:[^()]|\(NESTED\))*?|^\s*(?!.*;\s*$)(?:(?:static\s+)?fn\s*\([^)]*\)\s*=>\s*|[^=()]*=>\s*)?[$\w\\]*(?:::\w+\(NESTED\))?(?:\??->\w+)*?)(?:\??->\w+\(NESTED\)\??->\w+\(|\b(?:[A-Z]\w*|self|static)::(?!query\(\)|factory\()\w+\(NESTED\)\??->\w+\()
+        PHP$  code  array with several key => value pairs on one line (one pair per line, with a trailing comma)  \[(?=ELEMENT*=>)ELEMENT*,\s*[^\s\]]|^\s*ELEMENT*=>ELEMENT*,\s*[^\s\])]
         \.php$  code  new inside an argument list (build it in a named variable first, unless it is the sole, simple argument)  ^(?!\s*(?:return\s+)?event\(\s*new\s+[\w\\]+\((?!.*\bnew\s)).*?(?:,\s*new\s|(?<![\w\\])(?!(?:and|array|case|catch|echo|else|elseif|fn|for|foreach|function|if|include|list|match|or|print|require|return|switch|throw|use|while|xor|yield)\b|\d)[\w\\]+\s*\((?:[^()]|\(NESTED\)|\((?!NESTED\))|\((?=[^()]*\bnew\s))*?\b(?!(?<=\w\()new\s+[\w\\]+(?:\(\s*(?:[\w$:>.-]|'[^']*'|"[^"]*")*\s*\))?\s*\))new\s)
         \.php$  code  event(new ...) with several arguments on one line (one argument per line)  \bevent\(\s*new\s+[\w\\]+\((?:[^()]|\(NESTED\))*,(?:[^()]|\(NESTED\))*\S(?:[^()]|\(NESTED\))*\)
         \.php$  code  forceFill (it skips $fillable; use update([...]) with fillable attributes)  ->forceFill\(
