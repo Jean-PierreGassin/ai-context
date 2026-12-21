@@ -5,7 +5,7 @@ from dataclasses import dataclass
 
 from changes import merge_base, root_of
 from report import changed
-from style_rules import functions, layout, lines, names, patterns, placement, returns, spans, sql, values
+from style_rules import functions, layout, lines, names, parameters, patterns, placement, returns, spans, sql, values
 from style_rules.source import SourceFile
 
 
@@ -49,6 +49,7 @@ def file_findings(file: SourceFile) -> set[Finding]:
         functions.long_functions,
         functions.else_after_exit,
         returns.many_returns,
+        parameters.many_parameters,
         functions.logs_in_execute,
         functions.counters_on_models,
         functions.single_use_locals,
