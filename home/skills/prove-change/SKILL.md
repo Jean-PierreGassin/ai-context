@@ -32,14 +32,14 @@ Then try to break the change, and record that too. Where they apply: run it twic
 
 ## 3. Run the review
 
-`python3 ~/.agents/tools/final_check.py <evidence folder>`
+`python3 ~/.agents/tools/final_check.py <evidence folder>`. For a stacked branch, add `. <the branch it stacks on>`, here and to `risk.py`, and `--base` to `prove_tests.py`.
 
-- For a stacked branch, add `. <the branch it stacks on>`, here and to `risk.py`, and `--base` to `prove_tests.py`.
-- It starts no agents. Once the evidence is complete it writes briefs to `<evidence folder>/review/` and lists them. You run them as fresh subagents, each given only `Read <brief> and do what it says.`, never your own view of the change.
-- The first round looks at everything: one subagent per `## ` angle of `review_find.md`, all at once, looks for problems. Then one more tries to reproduce each, unless they found nothing. Only a confirmed problem that matters in real use fails the change.
-- Wait for every subagent, then run the check again: it reads their answers and records the verdict for this commit. A new commit needs new briefs.
-- On a fail, fix every `important` one in one go, with the same mistake elsewhere. Change nothing else: leave a `nit` unless it is one line.
-- After a fix, record the tests again and what the fix touches. Keep the other entries in `run.txt`: each names its commit.
+1. Once the evidence is complete, the check writes briefs to `<evidence folder>/review/` and lists them.
+2. Run each as a fresh subagent, given only `Read <brief> and do what it says.`, never your own view of the change. The ones that look for problems start together. The one that reproduces what they found comes after, unless they found nothing.
+3. Run the check again before you commit anything: it reads their answers and records the verdict for this commit. A new commit needs new briefs.
+4. On a fail, fix every `important` one in one go, with the same mistake elsewhere. Leave a `nit` unless it is one line, and change nothing else.
+5. Commit, record the tests and what the fix touches again, and go back to step 1 without asking. Keep the other entries in `run.txt`: each names its commit. Later rounds have one brief, which checks only the fixes.
+
 - The same kind of problem twice means the design is wrong: change it, such as a fixed list of what is allowed instead of guesses at what is not.
-- Each later round has one brief, which checks only the fixes. Fix and check again until it passes, without asking. If a fix leaves the same problem open, the check stops: show the user what is open.
-- Report the verdict and everything it lists as they are. `python3 ~/.agents/tools/records.py` shows how many rounds changes take.
+- If a fix leaves the same problem open, the check stops: show the user what is open.
+- Report the verdict and everything it lists as they are.
