@@ -34,6 +34,11 @@ def ticket_key(root: str, message: str) -> str:
     branch = try_git(root, "branch", "--show-current")
     keys = [*re.findall(r"(?<![A-Za-z0-9])([A-Za-z][A-Za-z0-9]+-\d+)", branch), *re.findall(rf"\b{KEY}\b", subject)]
 
+    plain = [*re.findall(rf"\b{KEY}\b", branch), *re.findall(rf"^(?:\w+(?:\([^)]*\))?!?:\s*)?\[?({KEY})\b", subject)]
+
+    if not projects:
+        return next(iter(plain), "")
+
     return next((key.upper() for key in keys if key.upper().split("-")[0] in projects), "")
 
 

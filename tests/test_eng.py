@@ -73,6 +73,8 @@ class EngTest(GuardCase):
         self.assertEqual(0, commit("Support UTF-8 file names")[0])
         self.git("switch", "-q", "-c", "jp/de-235-page")
         self.assertIn("does not start with 'DE-235 - '", commit("Show a page")[1])
+        self.git("checkout", "-q", "--orphan", "fresh")
+        self.assertIn("'DE-9 - '", commit("fix(tickets): DE-9 show a page")[1])
         self.write({"commitlint.config.js": "export default {}\n"})
         self.assertEqual(0, commit("fix(tickets): show a ready page")[0])
 
