@@ -51,6 +51,14 @@ def posts_through_api(words: list[str]) -> bool:
     return bool(posts) and writes_through_api(words)
 
 
+def unassigned_pr(command: Command) -> str:
+    words = command.words
+    is_create = command.name == "gh" and action_of(command) in ("pr create", "pr new") and "--help" not in words
+    is_assigned = any(re.match(r"-[b-zA-Z]*a|--assignee(=|$)", word) for word in words)
+
+    return "Assign it to the user: add --assignee @me." if is_create and not is_assigned else ""
+
+
 def needs_yes(command: Command) -> str:
     words = command.words
 

@@ -36,6 +36,48 @@ class EngTest(GuardCase):
         self.assertIn("(observe) echo bad", done.stderr)
         self.assertEqual(("pass", ""), self.decide("git commit -m x"))
 
+    def test_a_commit_message_follows_git_commit_unless_the_repository_has_its_own(self) -> None:
+        command = f"python3 -B {TOOLS / 'eng.py'} hook commit-msg"
+        self.git("config", "--global", "hook.ai-context-message.event", "commit-msg")
+        self.git("config", "--global", "hook.ai-context-message.command", command)
+        self.write({"commit": ""}, self.settings)
+        self.commit({"seed.txt": "seed\n"}, "DE-1 - Seed the history")
+        self.git("switch", "-q", "-c", "de-234-ready-page")
+
+        def commit(message: str) -> tuple[int, str]:
+            self.write({"app.txt": message})
+            self.git("add", "-A")
+            done = subprocess.run(
+                ["git", "-C", str(self.repo), "commit", "-q", "-m", message],
+                env=self.environment,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            return done.returncode, done.stderr
+
+        cases = [
+            ("fix(tickets): DE-234 show a ready page", "type prefix"),
+            ("Show a ready page\n\n- Adds a page", "does not start with 'DE-234 - '"),
+            ("DE-234 - Show a ready page\n\nIt adds a page.", "not a bullet"),
+            ("DE-234 - Show a ready page\n\n- Adds a page.", "ends with a full stop"),
+            ("DE-234 - Show a ready page\n\n- Adds a page\n  for tickets\n\nAmp-Thread-ID: https://a/T-1", None),
+        ]
+
+        for message, expected in cases:
+            with self.subTest(message=message):
+                code, said = commit(message)
+                self.assertEqual((1, True) if expected else (0, True), (code, expected in said if expected else True))
+
+        self.git("switch", "-q", "-c", "php-84-upgrade")
+        self.assertEqual(0, commit("Support UTF-8 file names")[0])
+        self.git("switch", "-q", "-c", "jp/de-235-page")
+        self.assertIn("does not start with 'DE-235 - '", commit("Show a page")[1])
+        self.git("checkout", "-q", "--orphan", "fresh")
+        self.assertIn("'DE-9 - '", commit("fix(tickets): DE-9 show a page")[1])
+        self.write({"commitlint.config.js": "export default {}\n"})
+        self.assertEqual(0, commit("fix(tickets): show a ready page")[0])
+
     def test_slow_analysis_waits_for_the_push(self) -> None:
         self.write({"commit": "lint * *.txt phpstan $FILES\n"}, self.settings)
         self.write({"policy.toml": '[repos."*"]\nmode = "enforce"\n'}, self.settings)
@@ -104,5 +146,6 @@ class EngTest(GuardCase):
         self.assertIn("the locked tools are not installed", said)
         self.assertIn("eng.py hook pre-commit", (home / ".gitconfig").read_text())
         self.assertIn("eng.py hook pre-push", (home / ".gitconfig").read_text())
+        self.assertIn("eng.py hook commit-msg", (home / ".gitconfig").read_text())
         act("uninstall")
         self.assertNotIn("ai-context", (home / ".gitconfig").read_text())

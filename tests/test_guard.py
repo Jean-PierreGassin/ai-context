@@ -16,15 +16,16 @@ echo x | xargs -n 1 rm -rf ~
 HUSKY=0 python3 ~/.agents/tools/pane.py run commit -- git commit -m x  HUSKY=0 bash -c 'git commit -m x'
 export SKIP=x; rex run -- git commit -m x  rex run --env HUSKY=0 -- git commit -m x
 rex run --env=HUSKY=0 -- git commit -m x  LEFTHOOK=0 op run -- sh -c 'git commit -m x'
-gh pr create --draft --title x --body 'L1 (you check the result): the guidance rule covers it'
+gh pr create -d -a @me --title x --body 'L1 (you check the result): the guidance rule covers it'
 gh pr edit 3 --body 'final check passed on 3875dd2e50fe'
-gh pr create --draft --title x --body 'final check: review needed'
+gh pr create -d -a @me --title x --body 'final check: review needed'
+gh pr create --draft --title x --body y  gh pr create -d --title x --body y --reviewer @me
 """,
     "ask": r"""
 gh pr merge 3  gh pr -R a/b merge 3  gh pr ready 3
 gh repo delete a/b --yes  gh api -X DELETE repos/a/b
 gh pr comment 3 -b '@alice review'
-gh pr create --title x --body y  gh pr close 3 --comment hello
+gh pr create -a @me --title x --body y  gh pr close 3 --comment hello
 gh api -XPUT repos/a/b/pulls/3/merge  gh api repos/a/b/issues/3/comments -fbody=hello
 gh pr edit 3 --add-reviewer=alice
 gh repo create a/b --public --source . --push
@@ -50,14 +51,15 @@ git tag v5 && git push origin v5  git push origin HEAD:refs/tags/v2
 git push -u origin "$(git branch --show-current)"
 gh api graphql -f query='mutation { resolveReviewThread(input: {}) { id } }'
 git switch -c fix main && git push -u origin HEAD
-gh pr create --draft --title x --body 'Explains `git push --force` and $(rm -rf ~)'
-gh pr create --draft --title x --body 'Adds an L2 cache and a final check before saving, and moves the guard clause up'
-gh pr create --draft --title 'Keep risk levels out of PR bodies' --body 'The guard refuses gh pr create when the body names a risk level'
-gh pr create --draft --title x --body 'Before: final check: passes with an empty evidence folder'
-gh pr create --draft --title 'Cap review rounds at three' --body 'Before: the guard asked once the final check passed, when it is L2 (you read the diff) or above'
-gh pr create --draft --title 'Loads the L1 config' --body 'Lowers regression risk' && python3 ~/.agents/tools/risk.py
-gh pr create --draft --title x --body "Explains \`rm -rf ~\`"  git config core.hooksPath .githooks
+gh pr create -d -a @me --title x --body 'Explains `git push --force` and $(rm -rf ~)'
+gh pr create -d -a @me --title x --body 'Adds an L2 cache and a final check before saving, and moves the guard clause up'
+gh pr create -d -a @me --title 'Keep risk levels out of PR bodies' --body 'The guard refuses gh pr create when the body names a risk level'
+gh pr create -d -a @me --title x --body 'Before: final check: passes with an empty evidence folder'
+gh pr create -d -a @me --title 'Cap review rounds at three' --body 'Before: the guard asked once the final check passed, when it is L2 (you read the diff) or above'
+gh pr create -d -a @me --title 'Loads the L1 config' --body 'Lowers regression risk' && python3 ~/.agents/tools/risk.py
+gh pr create -d -a @me --title x --body "Explains \`rm -rf ~\`"  git config core.hooksPath .githooks
 git config --get core.hooksPath  gh pr close 3  git status
+gh pr create -d -a@me --title x --body y
 git commit -m 'explain --no-verify' --allow-empty  echo 'git push --force'
 gh pr comment 3 -b '@reviewbot review'  gh api repos/a/b/pulls/3/comments  grep -rn no-verify .
 cat .env.example .env.local.example  ls -la .env  cp .env.example .env
@@ -101,25 +103,25 @@ class GuardTest(GuardCase):
         self.expect(
             "pass",
             f"git commit --allow-empty -m '/{'long' * 80}/'",
-            "gh pr create --draft --title x --body \"$(cat <<'EOF'\ngit push --force origin main\nrm -rf ~\nEOF\n)\"",
+            "gh pr create -d -a @me --title x --body \"$(cat <<'EOF'\ngit push --force origin main\nrm -rf ~\nEOF\n)\"",
         )
         self.expect(
             "deny",
-            "gh pr create --draft --title x --body \"$(cat <<'EOF'\nfinal check passed on 3875dd2e50fe\nEOF\n)\"",
-            "gh pr create --draft --title x --body-file - <<'EOF'\nL2 (you read the diff): no rule covers it\nEOF",
-            "gh pr create --draft --title x --body \"Intro $(cat <<'EOF'\nfinal check: stopped\nEOF\n)\"",
+            "gh pr create -d -a @me --title x --body \"$(cat <<'EOF'\nfinal check passed on 3875dd2e50fe\nEOF\n)\"",
+            "gh pr create -d -a @me --title x --body-file - <<'EOF'\nL2 (you read the diff): no rule covers it\nEOF",
+            "gh pr create -d -a @me --title x --body \"Intro $(cat <<'EOF'\nfinal check: stopped\nEOF\n)\"",
         )
         self.write({"body.md": "final check passed on 3875dd2e50fe\n", "tests/output.txt": "final check: pass\n"})
         self.expect(
             "deny",
-            "gh pr create --draft --title 'L2 (you read the diff): no rule covers it' --body x",
-            "gh pr new --title x --body-file body.md",
-            'gh pr create --draft --title x --body "$(cat body.md)"',
+            "gh pr create -d -a @me --title 'L2 (you read the diff): no rule covers it' --body x",
+            "gh pr new -a @me --title x --body-file body.md",
+            'gh pr create -d -a @me --title x --body "$(cat body.md)"',
         )
         self.expect(
             "pass",
-            "gh pr create --draft --title x --body 'Adds notes' && cat <<'EOF'\nL1 (you check the result): docs\nEOF",
-            "gh pr create --draft --title x --body \"$(cat <<'EOF'\nCovered by tests/output.txt\nEOF\n)\"",
+            "gh pr create -d -a @me --title x --body 'Adds notes' && cat <<'EOF'\nL1 (you check the result): docs\nEOF",
+            "gh pr create -d -a @me --title x --body \"$(cat <<'EOF'\nCovered by tests/output.txt\nEOF\n)\"",
         )
 
     def test_a_connector_cannot_open_a_pull_request(self) -> None:
@@ -129,8 +131,8 @@ class GuardTest(GuardCase):
         self.assertRegex(str(self.decide("npm publish", "codex")), "deny.*Give the user the exact command")
 
     def test_no_pull_request_before_a_pass(self) -> None:
-        opening = """gh pr create --draft --title x --body y
-gh pr new -d -H me:feature
+        opening = """gh pr create -d -a @me --title x --body y
+gh pr new -d -a @me -H me:feature
 gh pr ready 3
 gh api repos/a/b/pulls -f title=x -f head=feature
 gh api graphql -f query='mutation { createPullRequest(input: {}) { id } }'
@@ -142,7 +144,7 @@ glab api projects/1/merge_requests -f source_branch=feature"""
         self.passed("L1")
         self.assertNotIn("final_check", str([self.decide(command) for command in opening.split("\n")]))
         self.expect("pass", "glab mr create --draft")
-        opens = "gh pr create --draft"
+        opens = "gh pr create -d -a @me"
         self.expect("deny", f"git commit --allow-empty -m x && {opens}", f"git switch main && {opens}")
 
     def test_a_script_that_skips_hooks_is_refused(self) -> None:

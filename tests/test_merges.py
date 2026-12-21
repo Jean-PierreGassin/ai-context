@@ -65,7 +65,7 @@ class MergeTest(GuardCase):
 
     def test_a_full_send_repository_merges_without_a_final_check_or_a_question(self) -> None:
         self.write({"full-send": "Owner/Thing\n"}, self.settings)
-        self.expect("pass", "gh pr merge 3 --squash", "gh pr ready 3", "gh pr create --draft --fill")
+        self.expect("pass", "gh pr merge 3 --squash", "gh pr ready 3", "gh pr create --draft --fill -a @me")
         self.passed("L3")
         self.expect("pass", "gh pr merge 3 --squash")
         self.view("FAILURE")
