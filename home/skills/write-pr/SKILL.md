@@ -7,7 +7,6 @@ description: Draft, open and edit pull requests. Use when writing a title or bod
 2. Finish `prove-change` on the last commit.
 3. If workflows request people by path or by a bot's risk rating, read them first. Should this change summon reviewers, report why and wait for the user.
 4. Open it as a Draft assigned to the user (`--assignee @me`), unless they asked for Ready. A pull request you work on without an assignee gets one: `gh pr edit <number> --add-assignee @me`. When it waits for them, your message gives its level and the reason `risk.py` prints.
-5. Never push to main or master: every change reaches them through a merged pull request. Amp-hosted skill and plugin repositories are the exception: they publish by pushing to main.
 
 ## Writing
 
@@ -26,10 +25,10 @@ description: Draft, open and edit pull requests. Use when writing a title or bod
 
 A change people can see gets a before and after table, even for one case: screenshots, or a short recording for motion. One with nothing visible gets no pictures.
 
-1. Capture before and after in the orb, from the same page at the same viewport size and crop.
+1. Capture before and after from the same page, at the same viewport size and crop.
 2. Use only test or seeded data: never real customer names, emails or other personal data. Blur anything that slips in.
-3. Publish each with `thread_file_url` and `public: true`. In a cell, embed it at a fixed width so pictures stay readable and even: `<img src="url" alt="what it shows" width="400">`.
-4. GitHub does not play videos hosted elsewhere. For motion, make a GIF, publish it, and put it in the cell with the video linked under it: `<img src="gif url" alt="..." width="400"><br>[Video](video url)`. `ffmpeg -i demo.mp4 -vf "fps=10,scale=800:-1:flags=lanczos,split[a][b];[a]palettegen[p];[b][p]paletteuse" -loop 0 demo.gif`
+3. Publish each where GitHub can load it (in Amp, `thread_file_url` with `public: true`). Embed it in its cell at a fixed width: `<img src="url" alt="what it shows" width="400">`.
+4. GitHub does not play videos hosted elsewhere. For motion, embed a GIF with the video linked under it: `<img src="gif url" alt="..." width="400"><br>[Video](video url)`.
 
 A visible change:
 
@@ -39,7 +38,6 @@ A visible change:
 | | Before | After |
 |---|---|---|
 | Venue with 30 events | <img src="url" alt="10 events, furthest first" width="400"> | <img src="url" alt="25 per page, soonest first" width="400"> |
-| Moving to page 2 | Not reachable | <img src="gif url" alt="Page 2 loading, newest first" width="400"><br>[Video](video url) |
 ```
 
 A bug:

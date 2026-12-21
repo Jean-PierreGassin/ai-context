@@ -35,5 +35,3 @@ Answer these first. The answers decide what goes in, not what you happen to know
 
 - Check every statement against the code, and run every command.
 - Read it from the top as that reader. Where they would stop, guess or scroll back, rewrite.
-
-The ideas come from Diátaxis, Simplified Technical English (ASD-STE100) and the plain-language guides of Google, Microsoft and GOV.UK.
