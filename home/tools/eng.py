@@ -4,6 +4,7 @@ import sys
 import time
 
 import checks
+import commit_message
 import doctor
 import policy
 import roundtrip
@@ -54,16 +55,18 @@ def fix(root: str) -> int:
     return 0
 
 
-def hook(root: str, event: str) -> int:
+def hook(root: str, event: str, given: list[str]) -> int:
     push_seconds = 240
 
     if try_git(root, "rev-parse", "-q", "--verify", "MERGE_HEAD"):
         return 0
 
-    if event == "pre-push":
-        return check(root, "base", "", "slow", push_seconds)
+    by_event = {
+        "commit-msg": lambda: commit_message.check(root, given[0]),
+        "pre-push": lambda: check(root, "base", "", "slow", push_seconds),
+    }
 
-    return check(root, "staged", "", "fast")
+    return by_event.get(event, lambda: check(root, "staged", "", "fast"))()
 
 
 def show(lines: list[str]) -> int:
@@ -78,7 +81,7 @@ def main(arguments: list[str]) -> int:
     parser.add_argument("what", nargs="?", default="", help="hook: pre-commit, pre-push, install or uninstall")
     parser.add_argument("--staged", action="store_true", help="check the staged files")
     parser.add_argument("--base", default="", help="check everything since this branch left REF")
-    options = parser.parse_known_args(arguments)[0]
+    options, given = parser.parse_known_args(arguments)
     root = root_of(".")
 
     if options.command in ("tools", "setup"):
@@ -93,7 +96,7 @@ def main(arguments: list[str]) -> int:
 
     how = "staged" if options.staged else "base" if options.base else "changed"
     commands = {
-        "hook": lambda: hook(root, options.what),
+        "hook": lambda: hook(root, options.what, given),
         "check": lambda: check(root, how, options.base),
         "fix": lambda: fix(root),
         "explain": lambda: show(checks.explain(root, files_of(root, how, options.base)[0])),

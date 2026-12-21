@@ -7,7 +7,7 @@ import toolset
 from changes import try_git
 
 ENG = "test ! -f ~/.agents/tools/eng.py || python3 -B ~/.agents/tools/eng.py hook"
-HOOKS = {"ai-context": "pre-commit", "ai-context-push": "pre-push"}
+HOOKS = {"ai-context": "pre-commit", "ai-context-push": "pre-push", "ai-context-message": "commit-msg"}
 TOOLS = {
     "Python": ["ruff"],
     "PHP": ["php", "composer", "pint", "rector", "phpstan"],
