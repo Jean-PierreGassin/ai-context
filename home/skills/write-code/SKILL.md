@@ -20,6 +20,13 @@ For a bug, reproduce it and trace the cause first. Fix that, not the place where
 - No forwarding methods and no moves that change nothing.
 - Variants of one concept share a shape.
 - Guard clauses first.
+- A public method reads as a summary: its steps are private methods named for what they do.
+- PHP: name the arguments of the class's own methods, even a lone one. Framework calls stay positional.
+- Put a rule where every path passes through it, not in each caller.
+- Which values belong together, and their labels, live on the enum, not in constant lists.
+- The order of entries never changes behaviour.
+- Keep vendor names out of tables, columns, cache keys and queues.
+- Log ids and facts, never names or message text, and once per failure.
 - A value used once goes inline, without a name. A number that does not explain itself gets one, right where it is used.
 - Group a step's short assignments, put blank lines between steps, and never pad to align.
 - Use domain words. Name collections by meaning (`acceptedInvoices`) and put units in names (`timeoutSeconds`).
