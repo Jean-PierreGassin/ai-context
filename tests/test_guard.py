@@ -154,3 +154,4 @@ glab api projects/1/merge_requests -f source_branch=feature"""
             self.assertEqual("deny", self.decide(command)[0], command)
 
         self.assertNotEqual("deny", self.decide("sh tidy.sh")[0])
+        self.expect("pass", f"python3 -c 'print({'1+' * 200}1)'")

@@ -44,7 +44,9 @@ export default function (amp: PluginAPI) {
 		const done = spawnSync('python3', ['-B', guard, 'amp'], { input: asked, timeout: 60_000 })
 
 		if (done.status !== 0) {
-			return { action: 'reject-and-continue', message: 'The guard is broken. Ask the user.' }
+			const why = done.error?.message ?? (done.signal ? `killed by ${done.signal}` : `exit ${done.status}`)
+			const tail = String(done.stderr ?? '').slice(-2000)
+			return { action: 'reject-and-continue', message: `The guard is broken (${why}). Ask the user.\n\n${tail}` }
 		}
 
 		const output = done.stdout.toString().trim()

@@ -1,4 +1,5 @@
 import itertools
+import os
 import pathlib
 import re
 
@@ -51,7 +52,7 @@ def script_skips_hooks(command: Command) -> bool:
     named += [command.words[0]] if command.words and "/" in command.words[0] else []
     paths = [pathlib.Path(resolve(command.directory, word)) for word in named]
     biggest_script = 200_000
-    scripts = [path for path in paths if path.is_file() and path.stat().st_size < biggest_script]
+    scripts = [path for path in paths if os.path.isfile(path) and path.stat().st_size < biggest_script]  # noqa: PTH113, RUF100
 
     for path in scripts:
         text = path.read_text(errors="replace")
