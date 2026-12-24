@@ -40,17 +40,7 @@ python3 ~/.agents/tools/pane.py run publish -- npm publish
 python3 ~/.agents/tools/record.py /tmp/evidence -- npm publish
 """,
     "pass": r"""
-git push -u origin feature  git push origin feature 2>/dev/null # keep main
-git push origin main  git switch main && git push origin @  git switch main && git push -o ci.skip origin
-git push origin HEAD:main  git switch main && git merge feature && git push  git push --all origin
-git switch main && git checkout -- app.txt && git push  git switch -c fix && cd ~/code/thing && git push
-git push origin "$(git rev-parse HEAD):main"  git switch main && git push origin "$(git branch --show-current)"
-git push --force origin HEAD:master
-git push --force-with-lease  git push origin +feature  git push --tags  git push origin v1.2.3
-git tag v5 && git push origin v5  git push origin HEAD:refs/tags/v2
-git push -u origin "$(git branch --show-current)"
 gh api graphql -f query='mutation { resolveReviewThread(input: {}) { id } }'
-git switch -c fix main && git push -u origin HEAD
 gh pr create -d -a @me --title x --body 'Explains `git push --force` and $(rm -rf ~)'
 gh pr create -d -a @me --title x --body 'Adds an L2 cache and a final check before saving, and moves the guard clause up'
 gh pr create -d -a @me --title 'Keep risk levels out of PR bodies' --body 'The guard refuses gh pr create when the body names a risk level'

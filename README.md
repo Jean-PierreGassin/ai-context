@@ -19,7 +19,7 @@ To pass, the agent runs the change and saves what happened. Fresh subagents look
 
 - **Rules:** one page on scope, proof, Git and when to ask you.
 - **Skills:** thirteen short guides, for planning, testing, documentation and review. `draft-pr` overrides an Amp workspace skill.
-- **A guard:** it refuses commands that destroy work, skip Git hooks or leak secrets. It asks before a release, comment, review or merge, and merges only proven, green work.
+- **A guard:** it refuses commands that destroy work, skip Git hooks or leak secrets. It asks before a trunk or force push, release, comment, review or merge, and merges only proven, green work.
 - **Style checks:** house rules and the project's linters for PHP, Python, TS/JS/Vue, Go, Rust, shell and Terraform check added lines: fast ones per edit and commit, slow ones like phpstan on push, all at turn end. `eng.py` has `explain`, `check`, `fix` and `doctor`.
 - **A live view:** watch tests and servers run in a terminal with panes (Rex).
 - **Jobs:** read-only runs that sort new work, check production or write a brief.
@@ -68,7 +68,7 @@ Any other agent gets the rules and skills only. If it doesn't read `~/.agents`, 
 
 ## Know the limits
 
-- The guard sees only commands that go through an agent. It is not a sandbox, and a script can still do what the guard would refuse.
+- The guard sees only an agent's commands. It is not a sandbox: a script can still do what it would refuse.
 - The rules come from one developer's way of working, with small pull requests on GitHub.
 
 ## Contributing
