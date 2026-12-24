@@ -10,7 +10,7 @@ description: Create, use and remove Git worktrees, and hand work to other agents
 
 ## When to send out helpers
 
-- Reading that splits into independent parts, such as research, code or logs, may go to helpers without asking. Start them together, three at most, each returning a short summary with its sources.
+- Reading that splits into independent parts, such as research, code or logs, may go to helpers without asking. Start them together, two at most, each returning a short summary with its sources.
 - Pick the model and effort for each job: the cheapest model at low effort for searching and listing, a middle one for reading and summarising, your own only for judgement.
 - Do it yourself when it takes a few steps, when the next step depends on the last, or when explaining it costs more than doing it.
 - Keep writing in one agent, unless the parts share no files or decisions and each has its own check.
