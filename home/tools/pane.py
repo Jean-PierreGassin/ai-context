@@ -68,13 +68,19 @@ def move(folder: str, title: str = "") -> int:
             "Give a title of one to four plain words that says what the chat is for, without a ticket number."
         )
 
+    if thread := os.environ.get("AMP_CURRENT_THREAD_ID") if title else "":
+        done = subprocess.run(["amp", "threads", "rename", thread, title], capture_output=True, text=True, check=False)
+
+        if done.returncode:
+            raise SystemExit(f"The thread keeps its title: {(done.stderr or done.stdout).strip()}")
+
+    if not PANE:
+        return 0
+
     shared = try_git(folder, "rev-parse", "--path-format=absolute", "--git-common-dir")
 
     if not shared:
         raise SystemExit(f"{folder} is not in a Git repository.")
-
-    if not PANE:
-        return 0
 
     path = pathlib.Path(shared)
     name = path.parent.name if path.name == ".git" else path.stem

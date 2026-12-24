@@ -23,7 +23,7 @@
 - Before a pull request, check the format, and run the lint, static analysis and change-scoped tests. Leave the full suite to CI.
 - When I correct something a tool could check, make it a check in my own tools that session: show it flags the mistake and passes the fix. In a team repository, propose it instead. Written rules are for judgement only.
 - Run tests and builds through `python3 ~/.agents/tools/pane.py run <label> -- <command>`, and servers, watchers and logs through `pane.py follow` in the same way, each with its own label. Stop what you started before reporting.
-- Started outside a repository? Once you know which, `cd` there and stay. Run `python3 ~/.agents/tools/pane.py move <its folder> '<title>'`: one to four plain words that show at a glance what this chat is for, such as `Login timeout`, never a ticket number.
+- Name each chat once its work is clear: `python3 ~/.agents/tools/pane.py move <repository folder> '<title>'`, one to four plain words that show what it is for, like `Login timeout`, never a ticket number. Started outside a repository? `cd` there and stay.
 - Reading that splits into independent parts may go to helper agents unasked. `parallel-work` says when, how many and on which model.
 - When a task is done, remove its worktrees, branches, scratch files and test databases.
 
