@@ -99,7 +99,7 @@ class CheckCase(ToolTest):
     def setUp(self) -> None:
         super().setUp()
         self.evidence = self.folder / "evidence"
-        self.environment["REX_BLOCK"] = "mine"
+        self.environment.setdefault("REX_BLOCK", "mine")
         self.write({"goal.md": "Say two.\n"}, self.evidence)
         self.reviewer()
 
@@ -144,3 +144,35 @@ class CheckCase(ToolTest):
         done = self.tool("record", str(self.evidence), "--", *command)
 
         return done.stdout + done.stderr
+
+
+class RexCase(ToolTest):
+    def rex(
+        self, *labels: str, home: str = "", size: tuple[int, int] = (224, 78), tab: str = "Window 0d615774"
+    ) -> None:
+        panes = [{"label": label, "block_id": f"old{at}"} for at, label in enumerate(labels)]
+        layout = {"rect": [0, 0, 1, 1 / (len(panes) + 1)], "block_id": "mine"}
+
+        for pane in panes:
+            rect = [0, 0, 1, 1 / (len(panes) + 1)]
+            layout = {"split": {"before": layout, "after": {"rect": rect, "block_id": pane["block_id"]}}}
+
+        answers = {
+            "block ls": {"blocks": panes},
+            "session inspect": {
+                "active_window_id": "tab",
+                "windows": [{"window_id": "tab", "label": tab, "layers": [{"layout": layout}]}],
+            },
+            "block call": {"columns": size[0], "rows": size[1] // (len(panes) + 1)},
+            "split": {"block_ids": ["new"]},
+            "whoami": {"window_id": "tab", "session_id": "here"},
+            "ls": {"sessions": [{"label": "start", "session_id": "here"}, {"label": home, "session_id": "home"}]},
+            "new": {"session_id": "made"},
+            "client ls": {"clients": [{"client_id": "mac", "info": {"kind": "app", "platform": "macos"}}]},
+        }
+        cases = "\n".join(f"'{words} '*) echo '{json.dumps(answer)}';;" for words, answer in answers.items())
+        self.program("rex", f'echo "$*" >> {self.folder}/asked\ncase "$* " in\n{cases}\nesac')
+        self.environment.setdefault("REX_BLOCK", "mine")
+
+    def asked(self) -> str:
+        return (self.folder / "asked").read_text()

@@ -1,6 +1,5 @@
 import contextlib
 import json
-import re
 import sys
 
 import pane
@@ -9,18 +8,12 @@ import tabs
 from changes import root_of
 
 
-def label_of(tab: str) -> str:
-    windows = panes.rex("session", "inspect", panes.PANE, "--json")["windows"]
-
-    return {window["window_id"]: window["label"] for window in windows}[tab]
-
-
 def ask_for_title(tab: str, label: str, chat: str) -> None:
     known = tabs.facts(tab)
-    is_left_over = label == known.get("title") and chat != known.get("chat")
-    tabs.remember(tab, chat=chat)
+    is_left_over = label == known.get("title") and known.get(panes.PANE, chat) != chat
+    tabs.remember(tab, panes.PANE, chat)
 
-    if not is_left_over and not is_unnamed(label):
+    if not is_left_over and not tabs.is_unnamed(label):
         return
 
     problem = f"This tab's title, `{label}`, is from an earlier chat." if is_left_over else "This tab has no title."
@@ -33,10 +26,6 @@ def ask_for_title(tab: str, label: str, chat: str) -> None:
     print(json.dumps({"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": ask}}))
 
 
-def is_unnamed(label: str) -> bool:
-    return bool(re.fullmatch(r"Window [0-9a-f]{8}", label))
-
-
 def main() -> None:
     event = json.load(sys.stdin)
 
@@ -45,11 +34,11 @@ def main() -> None:
             return
 
         tab = panes.own_tab()["window_id"]
-        label = label_of(tab)
+        label = tabs.label_of(tab)
 
         if event["hook_event_name"] == "UserPromptSubmit":
             ask_for_title(tab, label, event.get("session_id", ""))
-        elif is_unnamed(label) and root_of(event["cwd"]):
+        elif tabs.is_unnamed(label) and root_of(event["cwd"]):
             pane.move(event["cwd"])
 
 

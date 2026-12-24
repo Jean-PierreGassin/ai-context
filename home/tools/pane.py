@@ -82,8 +82,7 @@ def move(folder: str, title: str = "") -> int:
     here = own_tab()
 
     if title:
-        rex("window", "rename", here["window_id"], title)
-        tabs.remember(here["window_id"], title=title)
+        tabs.retitle(here["window_id"], title)
 
     sessions = rex("ls", "--json")["sessions"]
     homes = [session["session_id"] for session in sessions if (session.get("label") or "").lower() == name.lower()]
