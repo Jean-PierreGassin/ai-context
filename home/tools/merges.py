@@ -131,6 +131,6 @@ def refusal(request: dict | None, directory: str, *, is_allowed: bool, is_full_s
         (not is_full_send and not is_allowed, "Its repository is not in merge-allowed."),
     ]
     refused = next((reason for is_refused, reason in reasons if is_refused), "")
-    asked = next((reason for is_asked, reason in questions if is_asked), "")
+    asked = " ".join(reason for is_asked, reason in questions if is_asked)
 
     return ("deny", refused) if refused else ("ask", asked) if asked else ("", "")

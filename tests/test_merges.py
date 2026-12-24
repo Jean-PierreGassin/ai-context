@@ -87,6 +87,8 @@ class MergeTest(GuardCase):
         self.explain("These checks failed: job CANCELLED, job FAILURE.", "gh pr ready 3")
         self.expect("ask", "gh pr ready 3")
         self.expect("deny", "gh pr merge 3")
+        self.passed("L3")
+        self.explain("job FAILURE. It is L3 because no risk rule covers", "gh pr ready 3")
         self.write({"full-send": "Owner/Thing\n"}, self.settings)
         self.expect("ask", "gh pr ready 3")
         self.view("FAILURE", body="- [ ] Run it")
