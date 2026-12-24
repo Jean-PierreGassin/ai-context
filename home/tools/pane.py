@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 
+import tabs
 from changes import try_git
 from panes import PANE, NoPaneError, finish, own_tab, rex, show
 
@@ -60,7 +61,23 @@ def run(kind: str, name: str, command: list[str]) -> int:
     return code if code >= 0 else signal_base - code
 
 
-def move(folder: str, title: str = "") -> int:
+def rename_thread(title: str) -> str:
+    thread = os.environ.get("AMP_CURRENT_THREAD_ID")
+
+    if not thread:
+        return ""
+
+    command = ["amp", "threads", "rename", thread, title]
+
+    try:
+        subprocess.run(command, capture_output=True, text=True, check=True, timeout=30)
+    except (OSError, subprocess.SubprocessError) as error:
+        return f"The thread keeps its title: {(getattr(error, 'stderr', '') or str(error)).strip()}"
+
+    return ""
+
+
+def name_chat(folder: str, title: str) -> int:
     most_words = 4
 
     if re.match(r"[A-Za-z]+-\d", title) or len(title.split()) > most_words:
@@ -68,15 +85,18 @@ def move(folder: str, title: str = "") -> int:
             "Give a title of one to four plain words that says what the chat is for, without a ticket number."
         )
 
-    if thread := os.environ.get("AMP_CURRENT_THREAD_ID") if title else "":
-        done = subprocess.run(["amp", "threads", "rename", thread, title], capture_output=True, text=True, check=False)
+    problem = rename_thread(title) if title else ""
 
-        if done.returncode:
-            raise SystemExit(f"The thread keeps its title: {(done.stderr or done.stdout).strip()}")
+    if PANE:
+        move(folder, title)
 
-    if not PANE:
-        return 0
+    if problem:
+        raise SystemExit(problem)
 
+    return 0
+
+
+def move(folder: str, title: str = "") -> None:
     shared = try_git(folder, "rev-parse", "--path-format=absolute", "--git-common-dir")
 
     if not shared:
@@ -87,16 +107,18 @@ def move(folder: str, title: str = "") -> int:
     here = own_tab()
 
     if title:
-        rex("window", "rename", here["window_id"], title)
+        tabs.retitle(here["window_id"], title)
 
     sessions = rex("ls", "--json")["sessions"]
     homes = [session["session_id"] for session in sessions if (session.get("label") or "").lower() == name.lower()]
 
     if here["session_id"] not in homes:
         home = homes[0] if homes else rex("new", name, "--json", "--", "true")["session_id"]
+        was_on_screen = tabs.is_on_screen(here["window_id"], here["session_id"])
         rex("window", "move", here["window_id"], "-s", here["session_id"], "--to", home)
 
-    return 0
+        if was_on_screen:
+            tabs.show(here["window_id"], home)
 
 
 if __name__ == "__main__":
@@ -105,7 +127,7 @@ if __name__ == "__main__":
             sys.exit(run(kind, label, command))
         case ["move", folder, *title]:
             try:
-                sys.exit(move(folder, " ".join(title)))
+                sys.exit(name_chat(folder, " ".join(title)))
             except NoPaneError as error:
                 sys.exit(f"The tab stays where it is: {error}")
         case _:

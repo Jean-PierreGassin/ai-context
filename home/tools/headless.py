@@ -19,11 +19,12 @@ def strict_object(properties: dict) -> dict:
 def run(
     command: list[str], folder: str, text: str, given: dict | None = None, seconds: float | None = None
 ) -> str | None:
-    no_pane = {name: value for name, value in os.environ.items() if name != "REX_BLOCK"} | (given or {})
+    chat = {"REX_BLOCK", "AMP_CURRENT_THREAD_ID"}
+    own = {name: value for name, value in os.environ.items() if name not in chat} | (given or {})
 
     try:
         done = subprocess.run(
-            command, cwd=folder, env=no_pane, input=text, capture_output=True, text=True, check=False, timeout=seconds
+            command, cwd=folder, env=own, input=text, capture_output=True, text=True, check=False, timeout=seconds
         )
     except subprocess.TimeoutExpired:
         return None
