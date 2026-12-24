@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 
+import tabs
 from changes import try_git
 from panes import PANE, NoPaneError, finish, own_tab, rex, show
 
@@ -82,13 +83,18 @@ def move(folder: str, title: str = "") -> int:
 
     if title:
         rex("window", "rename", here["window_id"], title)
+        tabs.remember(here["window_id"], title=title)
 
     sessions = rex("ls", "--json")["sessions"]
     homes = [session["session_id"] for session in sessions if (session.get("label") or "").lower() == name.lower()]
 
     if here["session_id"] not in homes:
         home = homes[0] if homes else rex("new", name, "--json", "--", "true")["session_id"]
+        was_on_screen = tabs.is_on_screen(here["window_id"], here["session_id"])
         rex("window", "move", here["window_id"], "-s", here["session_id"], "--to", home)
+
+        if was_on_screen:
+            tabs.show(here["window_id"], home)
 
     return 0
 

@@ -21,12 +21,16 @@ class PaneTest(ToolTest):
 
         answers = {
             "block ls": {"blocks": panes},
-            "session inspect": {"windows": [{"window_id": "tab", "label": tab, "layers": [{"layout": layout}]}]},
+            "session inspect": {
+                "active_window_id": "tab",
+                "windows": [{"window_id": "tab", "label": tab, "layers": [{"layout": layout}]}],
+            },
             "block call": {"columns": size[0], "rows": size[1] // (len(panes) + 1)},
             "split": {"block_ids": ["new"]},
             "whoami": {"window_id": "tab", "session_id": "here"},
             "ls": {"sessions": [{"label": "start", "session_id": "here"}, {"label": home, "session_id": "home"}]},
             "new": {"session_id": "made"},
+            "client ls": {"clients": [{"client_id": "mac", "info": {"kind": "app", "platform": "macos"}}]},
         }
         cases = "\n".join(f"'{words} '*) echo '{json.dumps(answer)}';;" for words, answer in answers.items())
         self.program("rex", f'echo "$*" >> {self.folder}/asked\ncase "$* " in\n{cases}\nesac')
@@ -132,10 +136,10 @@ class PaneTest(ToolTest):
 
         self.assertIn("not in a Git repository", self.tool("pane", "move", str(self.home), "x").stderr)
 
-    def settle(self, event: str, folder: pathlib.Path, tab: str = "Window 0d615774") -> str:
+    def settle(self, event: str, folder: pathlib.Path, tab: str = "Window 0d615774", chat: str = "") -> str:
         (self.folder / "asked").write_text("")
         self.rex(home="Thing", tab=tab)
-        done = self.tool("settle", text=json.dumps({"hook_event_name": event, "cwd": str(folder)}))
+        done = self.tool("settle", text=json.dumps({"hook_event_name": event, "cwd": str(folder), "session_id": chat}))
         self.assertEqual((0, ""), (done.returncode, done.stderr))
 
         return done.stdout + self.asked()
@@ -154,6 +158,29 @@ class PaneTest(ToolTest):
         self.program("rex", "exit 1")
         event = json.dumps({"hook_event_name": "CwdChanged", "cwd": str(self.repo)})
         self.assertEqual(("", ""), (self.tool("settle", text=event).stdout, self.tool("settle", text=event).stderr))
+
+    def test_the_view_follows_only_the_tab_on_screen(self) -> None:
+        select = "-C mac do session.select session_id=home window_id=tab"
+
+        for shown, wanted in (("host/here", True), ("host/other", False), ("", False)):
+            with self.subTest(shown):
+                self.program("osascript", f"echo {shown}")
+                self.assertEqual(wanted, select in self.settle("CwdChanged", self.repo))
+
+    def test_a_new_chat_replaces_the_title_an_earlier_one_gave(self) -> None:
+        self.program("osascript", "exit 1")
+        self.rex(home="Thing")
+        self.tool("pane", "move", str(self.repo), "Login timeout")
+
+        for chat, tab, wanted in (
+            ("one", "Login timeout", True),
+            ("one", "Login timeout", False),
+            ("two", "Login timeout", True),
+            ("three", "By hand", False),
+        ):
+            with self.subTest(chat=chat, wanted=wanted):
+                said = self.settle("UserPromptSubmit", self.repo, tab=tab, chat=chat)
+                self.assertEqual(wanted, "from an earlier chat" in said)
 
     def test_a_title_says_what_the_chat_is_for(self) -> None:
         self.rex(home="Thing")
