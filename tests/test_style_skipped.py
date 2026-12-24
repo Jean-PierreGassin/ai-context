@@ -20,6 +20,7 @@ class SkippedTestsTest(StyleCase):
             ("src/post.test.ts", "test.concurrent.only('mail', () => {})"),
             ("src/post.test.ts", "it.skip.each([1, 2])('mail %i', () => {})"),
             ("src/post.test.ts", "describe.only(PostService.name, () => {})"),
+            ("src/post.test.ts", "describe.skip(PostService.name, () => {})"),
             ("src/post.test.ts", "fit.each([1, 2])('mail %i', () => {})"),
             ("src/post.test.ts", "xdescribe(PostService.name, () => {})"),
             ("src/post.test.ts", "xit('sends mail', () => {})"),
