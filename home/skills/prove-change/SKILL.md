@@ -35,7 +35,7 @@ Then try to break the change, and record that too. Where they apply: run it twic
 `python3 ~/.agents/tools/final_check.py <evidence folder>`. For a stacked branch, add `. <the branch it stacks on>`, here and to `risk.py`, and `--base` to `prove_tests.py`.
 
 1. Once the evidence is complete, the check writes briefs to `<evidence folder>/review/` and lists them.
-2. Run each as a fresh subagent, given only `Read <brief> and do what it says.`, never your own view of the change. The ones that look for problems start together. The one that reproduces what they found comes after, unless they found nothing.
+2. Run each as a fresh subagent, given only `Read <brief> and do what it says.`, never your own view of the change. The ones that look for problems run two at a time. The one that reproduces what they found comes after, unless they found nothing.
 3. Run the check again before you commit anything: it reads their answers and records the verdict for this commit. A new commit needs new briefs.
 4. On a fail, fix every `important` one in one go, with the same mistake elsewhere. Leave a `nit` unless it is one line, and change nothing else.
 5. Commit, record the tests and what the fix touches again, and go back to step 1 without asking. Keep the other entries in `run.txt`: each names its commit. Later rounds have one brief, which checks only the fixes.
