@@ -3,7 +3,7 @@ import re
 from approvals import git_parts, push_targets
 from changes import try_git
 from github import action_of
-from shell import UNKNOWN, Command
+from shell import CHECKED_OUT, UNKNOWN, Command
 
 
 def short_flags(arguments: list[str]) -> str:
@@ -28,7 +28,7 @@ def destinations(directory: str, arguments: list[str], branch: str) -> list[str]
 
     targets = [re.sub(r"^(refs/)?heads/", "", name.lstrip("+").rpartition(":")[2]) for name in names]
 
-    return [current if target in ("", "@", "HEAD", UNKNOWN) else target for target in targets]
+    return [current if target in ("@", "HEAD", CHECKED_OUT) else target for target in targets]
 
 
 def trunks(directory: str) -> set[str]:
@@ -37,7 +37,7 @@ def trunks(directory: str) -> set[str]:
     return {"main", "master", "*", *filter(None, defaults)}
 
 
-def question(command: Command, branch: str) -> str:
+def question(command: Command, branch: str, command_line: str) -> str:
     directory, subcommand, arguments = git_parts(command) if command.name == "git" else ("", "", [])
     is_dry_run = "--dry-run" in arguments or "n" in short_flags(arguments)
     pushes_stack = action_of(command) in ("stack push", "stack submit", "stack sync")
@@ -48,7 +48,8 @@ def question(command: Command, branch: str) -> str:
     if pushes_stack or is_forced(arguments, push_targets(arguments)[1]):
         return "This is a force push, which can overwrite commits on the remote."
 
-    reaches_all = {"--all", "--branches"} & set(arguments)
-    is_trunk = reaches_all or trunks(directory) & set(destinations(directory, arguments, branch))
+    reached = set(destinations(directory, arguments, branch))
+    named = set(re.findall(r"[\w./-]+", command_line)) if UNKNOWN in reached else set()
+    is_trunk = {"--all", "--branches"} & set(arguments) or trunks(directory) & (reached | named)
 
     return "This pushes to trunk without a pull request." if is_trunk else ""

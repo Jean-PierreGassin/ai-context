@@ -71,7 +71,9 @@ def decide(command_line: str, directory: str, session: str = "") -> tuple[str, s
 
         earlier.has_changed |= commit.changes_files(command, is_writing=is_writing)
         questions.append(
-            merge_reason if merge == "ask" else approvals.needs_yes(command) or pushes.question(command, branch)
+            merge_reason
+            if merge == "ask"
+            else approvals.needs_yes(command) or pushes.question(command, branch, command_line)
         )
         made_now.append(deletes.made_repository(command))
 

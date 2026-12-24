@@ -23,6 +23,7 @@ class PushTest(GuardCase):
         git switch main && git merge feature && git push  git switch main && git checkout -- app.txt && git push
         git switch main && git push origin "$(git branch --show-current)"  git switch main && git push --follow-tags
         cd ~/code/thing && git push  git switch -c fix && cd ~/code/thing && git push  git -C ~/code/thing push origin trunk  bash -c 'git push origin main'
+        for b in main develop; do git push origin feature:$b; done
         git push origin HEAD:heads/main  git switch main && git push upstream  git switch main && git push ../fork
         python3 ~/.agents/tools/pane.py run push -- git push origin main
         """,
@@ -35,6 +36,7 @@ class PushTest(GuardCase):
         git push  git push -u origin feature  git push origin feature 2>/dev/null # keep main  git push origin HEAD
         git push -u origin "$(git branch --show-current)"  git switch -c fix main && git push -u origin HEAD
         git switch main && cd ~/code/thing && git switch -c fix && git push  git push origin main:feature
+        for b in one two; do git push origin $b; done
         git push --tags  git switch main && git push --tags  git push origin v1.2.3  git push origin HEAD:refs/tags/v2
         git tag v5 && git push origin v5  git push origin --delete feature  git push origin feature/main
         git push --dry-run origin main  git push -n --force  git push -o force origin feature  git push -ofast origin feature
@@ -59,6 +61,16 @@ class PushTest(GuardCase):
         self.git("remote", "rename", "origin", "upstream")
         self.git("switch", "-q", "main")
         self.expect("ask", "git push", "git push origin", "git push upstream")
+
+    def test_a_target_the_guard_cannot_read_is_not_taken_for_the_branch_checked_out(self) -> None:
+        self.git("switch", "-q", "main")
+        self.expect(
+            "pass", "for b in one two; do git push origin --delete $b; done", 'git push origin "$(cat tag.txt)"'
+        )
+        self.expect(
+            "ask", 'git push origin "$(git branch --show-current)"', "git push origin $(git branch --show-current)"
+        )
+        self.expect("ask", 'B=$(git rev-parse --abbrev-ref HEAD); git push origin "$B"')
 
     def test_every_agent_stops_at_a_push_to_trunk(self) -> None:
         for agent, wanted in (("amp", "ask"), ("codex", "deny")):

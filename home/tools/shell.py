@@ -9,6 +9,7 @@ from changes import root_of
 from quoting import PUNCTUATION, hide_literals, show_literals, tokens
 
 UNKNOWN = "\0"
+CHECKED_OUT = "\0branch"
 ASSIGNMENT = re.compile(r"([A-Za-z_]\w*)=(.*)", re.DOTALL)
 
 
@@ -93,7 +94,12 @@ def commands(
     while found := re.search(r"[$<>]\(([^()]*)\)|`([^`]*)`", text):
         inner = (found[1] or found[2] or "").strip()
         yield from commands(inner, directory, dict(variables))
-        replacement = root_of(directory) if inner == "git rev-parse --show-toplevel" else UNKNOWN
+        known = {
+            "git rev-parse --show-toplevel": root_of(directory),
+            "git branch --show-current": CHECKED_OUT,
+            "git rev-parse --abbrev-ref HEAD": CHECKED_OUT,
+        }
+        replacement = known.get(inner, UNKNOWN)
         text = text[: found.start()] + replacement + text[found.end() :]
 
     outer, exported = [], dict(inherited or {})
