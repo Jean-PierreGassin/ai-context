@@ -91,7 +91,7 @@ def brief(root: str, folder: pathlib.Path, facts: list[str], last: dict, commit:
 
     finders = ", ".join(str(review / f"{name}.md") for name in texts if name != "verify")
 
-    return [start, f"All at once: {finders}", f"Then, unless they all found nothing: {review / 'verify.md'}", again]
+    return [start, f"Two at a time: {finders}", f"Then, unless they all found nothing: {review / 'verify.md'}", again]
 
 
 def load(path: pathlib.Path, schema: dict) -> dict | None:
