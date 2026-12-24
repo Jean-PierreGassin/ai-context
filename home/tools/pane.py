@@ -80,7 +80,7 @@ def rename_thread(title: str) -> str:
 def name_chat(folder: str, title: str) -> int:
     most_words = 4
 
-    if re.match(r"[A-Za-z]+-\d", title) or len(title.split()) > most_words:
+    if re.search(r"\b[A-Za-z]\w*-\d|#\d", title) or len(title.split()) > most_words:
         raise SystemExit(
             "Give a title of one to four plain words that says what the chat is for, without a ticket number."
         )

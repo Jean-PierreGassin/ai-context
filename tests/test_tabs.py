@@ -83,7 +83,13 @@ class TabTest(RexCase):
     def test_a_title_says_what_the_chat_is_for(self) -> None:
         self.rex(home="Thing")
 
-        for title in ("KEY-12 Login timeout", "key-12", "Make the login wait a bit longer"):
+        for title in (
+            "KEY-12 Login timeout",
+            "key-12",
+            "Fix KEY26-71",
+            "#1234 Login",
+            "Make the login wait a bit longer",
+        ):
             self.assertIn("without a ticket number", self.tool("pane", "move", str(self.repo), title).stderr)
 
     def test_a_title_names_the_amp_thread_with_and_without_a_pane(self) -> None:
