@@ -15,29 +15,25 @@ def is_forced(arguments: list[str], names: list[str]) -> bool:
     return long or "f" in short_flags(arguments) or any(name.startswith("+") for name in names)
 
 
-def landing_branch(directory: str, remote: str, branch: str) -> str:
-    current = branch or try_git(directory, "branch", "--show-current")
-    tracked = try_git(directory, "rev-parse", "--abbrev-ref", f"{current}@{{push}}")
-
-    return tracked.removeprefix(f"{remote}/") or current
-
-
 def destinations(directory: str, arguments: list[str], branch: str) -> list[str]:
-    remote, names = push_targets(arguments)
+    _, names = push_targets(arguments)
+    current = branch or try_git(directory, "branch", "--show-current")
+
+    if not names and "--tags" in arguments:
+        return []
 
     if not names:
-        return [] if "--tags" in arguments else [landing_branch(directory, remote, branch)]
+        return [current, try_git(directory, "for-each-ref", "--format=%(push:lstrip=3)", f"refs/heads/{current}")]
 
-    current = branch or try_git(directory, "branch", "--show-current")
-    targets = [name.lstrip("+").rpartition(":")[2].removeprefix("refs/heads/") for name in names]
+    targets = [re.sub(r"^(refs/)?heads/", "", name.lstrip("+").rpartition(":")[2]) for name in names]
 
     return [current if target in ("", "@", "HEAD", UNKNOWN) else target for target in targets]
 
 
-def trunks(directory: str, remote: str) -> set[str]:
-    default = try_git(directory, "rev-parse", "--abbrev-ref", f"{remote}/HEAD").removeprefix(f"{remote}/")
+def trunks(directory: str) -> set[str]:
+    defaults = try_git(directory, "for-each-ref", "--format=%(symref:lstrip=3)", "refs/remotes/*/HEAD").splitlines()
 
-    return {"main", "master", "*", default} - {""}
+    return {"main", "master", "*", *filter(None, defaults)}
 
 
 def question(command: Command, branch: str) -> str:
@@ -46,12 +42,12 @@ def question(command: Command, branch: str) -> str:
     if subcommand != "push" or "--dry-run" in arguments or "n" in short_flags(arguments):
         return ""
 
-    remote, names = push_targets(arguments)
+    _, names = push_targets(arguments)
 
     if is_forced(arguments, names):
         return "This is a force push, which can overwrite commits on the remote."
 
     reaches_all = {"--all", "--branches"} & set(arguments)
-    is_trunk = reaches_all or trunks(directory, remote) & set(destinations(directory, arguments, branch))
+    is_trunk = reaches_all or trunks(directory) & set(destinations(directory, arguments, branch))
 
-    return "This pushes to trunk. Changes go there through a pull request." if is_trunk else ""
+    return "This pushes to trunk without a pull request." if is_trunk else ""

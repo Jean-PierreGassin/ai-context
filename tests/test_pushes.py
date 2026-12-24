@@ -22,7 +22,8 @@ class PushTest(GuardCase):
         git switch main && git push  git switch main && git push origin @  git switch main && git push -o ci.skip origin
         git switch main && git merge feature && git push  git switch main && git checkout -- app.txt && git push
         git switch main && git push origin "$(git branch --show-current)"  git switch main && git push --follow-tags
-        cd ~/code/thing && git push  git -C ~/code/thing push origin trunk  bash -c 'git push origin main'
+        cd ~/code/thing && git push  git switch -c fix && cd ~/code/thing && git push  git -C ~/code/thing push origin trunk  bash -c 'git push origin main'
+        git push origin HEAD:heads/main  git switch main && git push upstream  git switch main && git push ../fork
         python3 ~/.agents/tools/pane.py run push -- git push origin main
         """,
             ("ask", "force"): r"""
@@ -53,3 +54,13 @@ class PushTest(GuardCase):
         self.expect("pass", "git push")
         self.git("config", "push.default", "upstream")
         self.expect("ask", "git push")
+
+    def test_a_plain_push_asks_when_trunk_is_on_a_remote_with_another_name(self) -> None:
+        self.git("remote", "rename", "origin", "upstream")
+        self.git("switch", "-q", "main")
+        self.expect("ask", "git push", "git push origin", "git push upstream")
+
+    def test_every_agent_stops_at_a_push_to_trunk(self) -> None:
+        for agent, wanted in (("amp", "ask"), ("codex", "deny")):
+            for command in ("git push origin main", "git push -f"):
+                self.assertEqual(wanted, self.decide(command, agent)[0], f"{agent}: {command}")
