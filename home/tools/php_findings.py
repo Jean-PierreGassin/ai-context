@@ -5,6 +5,7 @@ import subprocess
 import sys
 
 from changes import rewritten_lines
+from php_docblocks import needless_docblocks
 from php_head import new_since_head
 from report import changed
 
@@ -127,6 +128,12 @@ def report(root: pathlib.Path, tool: str, command: list[str], files: list[str]) 
 
     if tool == "phpstan":
         kept += new_since_head(root, command, files, found, old_lines)
+        kept += needless_docblocks(
+            root,
+            {path: added[path] for path in files if path in added},
+            found,
+            lambda swap, some: analysis_findings(root, tool, [*command, *swap], some),
+        )
 
     reported = [f"{path}:{line}: {text}" for path, line, text in kept]
 
