@@ -61,21 +61,46 @@ def run(kind: str, name: str, command: list[str]) -> int:
     return code if code >= 0 else signal_base - code
 
 
-def move(folder: str, title: str = "") -> int:
+def rename_thread(title: str) -> str:
+    thread = os.environ.get("AMP_CURRENT_THREAD_ID")
+
+    if not thread:
+        return ""
+
+    command = ["amp", "threads", "rename", thread, title]
+
+    try:
+        subprocess.run(command, capture_output=True, text=True, check=True, timeout=30)
+    except (OSError, subprocess.SubprocessError) as error:
+        return f"The thread keeps its title: {(getattr(error, 'stderr', '') or str(error)).strip()}"
+
+    return ""
+
+
+def name_chat(folder: str, title: str) -> int:
     most_words = 4
 
-    if re.match(r"[A-Za-z]+-\d", title) or len(title.split()) > most_words:
+    if re.search(r"\b[A-Za-z]\w*-\d|#\d", title) or len(title.split()) > most_words:
         raise SystemExit(
             "Give a title of one to four plain words that says what the chat is for, without a ticket number."
         )
 
+    problem = rename_thread(title) if title else ""
+
+    if PANE:
+        move(folder, title)
+
+    if problem:
+        raise SystemExit(problem)
+
+    return 0
+
+
+def move(folder: str, title: str = "") -> None:
     shared = try_git(folder, "rev-parse", "--path-format=absolute", "--git-common-dir")
 
     if not shared:
         raise SystemExit(f"{folder} is not in a Git repository.")
-
-    if not PANE:
-        return 0
 
     path = pathlib.Path(shared)
     name = path.parent.name if path.name == ".git" else path.stem
@@ -95,8 +120,6 @@ def move(folder: str, title: str = "") -> int:
         if was_on_screen:
             tabs.show(here["window_id"], home)
 
-    return 0
-
 
 if __name__ == "__main__":
     match sys.argv[1:]:
@@ -104,7 +127,7 @@ if __name__ == "__main__":
             sys.exit(run(kind, label, command))
         case ["move", folder, *title]:
             try:
-                sys.exit(move(folder, " ".join(title)))
+                sys.exit(name_chat(folder, " ".join(title)))
             except NoPaneError as error:
                 sys.exit(f"The tab stays where it is: {error}")
         case _:

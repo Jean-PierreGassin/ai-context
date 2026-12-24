@@ -83,5 +83,36 @@ class TabTest(RexCase):
     def test_a_title_says_what_the_chat_is_for(self) -> None:
         self.rex(home="Thing")
 
-        for title in ("KEY-12 Login timeout", "key-12", "Make the login wait a bit longer"):
+        for title in (
+            "KEY-12 Login timeout",
+            "key-12",
+            "Fix KEY26-71",
+            "#1234 Login",
+            "Make the login wait a bit longer",
+        ):
             self.assertIn("without a ticket number", self.tool("pane", "move", str(self.repo), title).stderr)
+
+    def test_a_title_names_the_amp_thread_with_and_without_a_pane(self) -> None:
+        self.program("amp", f'echo "$*" >> {self.folder}/amp')
+        self.environment["AMP_CURRENT_THREAD_ID"] = "T-1"
+        self.assertEqual(0, self.tool("pane", "move", str(self.home), "Login timeout").returncode)
+        self.rex(home="Thing")
+        self.assertEqual(0, self.tool("pane", "move", str(self.repo), "Fix it").returncode)
+        self.assertEqual(0, self.tool("pane", "move", str(self.repo)).returncode)
+        self.assertEqual(
+            "threads rename T-1 Login timeout\nthreads rename T-1 Fix it\n", (self.folder / "amp").read_text()
+        )
+        self.assertIn("window rename tab Fix it", self.asked())
+
+    def test_a_thread_that_keeps_its_title_says_why_and_the_tab_still_gets_it(self) -> None:
+        self.environment["AMP_CURRENT_THREAD_ID"] = "T-1"
+        self.rex(home="Thing")
+        missing = self.tool("pane", "move", str(self.repo), "Fix it")
+        self.program("amp", "echo no access >&2; exit 1")
+        refused = self.tool("pane", "move", str(self.repo), "Fix it")
+
+        for done, why in ((missing, "No such file"), (refused, "no access")):
+            self.assertEqual(1, done.returncode)
+            self.assertRegex(done.stderr, rf"^The thread keeps its title: .*{why}")
+
+        self.assertEqual(2, self.asked().count("window rename tab Fix it"))
