@@ -2,6 +2,7 @@ import re
 
 from approvals import git_parts, push_targets
 from changes import try_git
+from github import action_of
 from shell import UNKNOWN, Command
 
 
@@ -38,13 +39,13 @@ def trunks(directory: str) -> set[str]:
 
 def question(command: Command, branch: str) -> str:
     directory, subcommand, arguments = git_parts(command) if command.name == "git" else ("", "", [])
+    is_dry_run = "--dry-run" in arguments or "n" in short_flags(arguments)
+    pushes_stack = action_of(command) in ("stack push", "stack submit", "stack sync")
 
-    if subcommand != "push" or "--dry-run" in arguments or "n" in short_flags(arguments):
+    if not pushes_stack and (subcommand != "push" or is_dry_run):
         return ""
 
-    _, names = push_targets(arguments)
-
-    if is_forced(arguments, names):
+    if pushes_stack or is_forced(arguments, push_targets(arguments)[1]):
         return "This is a force push, which can overwrite commits on the remote."
 
     reaches_all = {"--all", "--branches"} & set(arguments)

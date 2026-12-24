@@ -29,7 +29,7 @@ class PushTest(GuardCase):
             ("ask", "force"): r"""
         git push --force  git push -f origin feature  git push -uf origin feature  git push --force-with-lease
         git push --force-with-lease=feature:abc origin feature  git push origin +feature  git push --mirror
-        git push --force origin HEAD:main  git push origin +HEAD:main
+        git push --force origin HEAD:main  git push origin +HEAD:main  gh stack push  gh stack sync
         """,
             ("pass", ""): r"""
         git push  git push -u origin feature  git push origin feature 2>/dev/null # keep main  git push origin HEAD
@@ -38,7 +38,7 @@ class PushTest(GuardCase):
         git push --tags  git switch main && git push --tags  git push origin v1.2.3  git push origin HEAD:refs/tags/v2
         git tag v5 && git push origin v5  git push origin --delete feature  git push origin feature/main
         git push --dry-run origin main  git push -n --force  git push -o force origin feature  git push -ofast origin feature
-        git push --no-force origin feature  git fetch origin main  git stash push main
+        git push --no-force origin feature  git fetch origin main  git stash push main  gh stack view
         """,
         }
 
