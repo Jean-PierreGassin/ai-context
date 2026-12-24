@@ -9,6 +9,7 @@ import events
 import hook_skips
 import leaks
 import merges
+import pushes
 import shell
 from changes import root_of
 
@@ -69,7 +70,9 @@ def decide(command_line: str, directory: str, session: str = "") -> tuple[str, s
             return "deny", refusal
 
         earlier.has_changed |= commit.changes_files(command, is_writing=is_writing)
-        questions.append(merge_reason if merge == "ask" else approvals.needs_yes(command))
+        questions.append(
+            merge_reason if merge == "ask" else approvals.needs_yes(command) or pushes.question(command, branch)
+        )
         made_now.append(deletes.made_repository(command))
 
     question = next(filter(None, questions), "")
