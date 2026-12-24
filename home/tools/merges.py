@@ -10,6 +10,7 @@ UNPROVEN = (
     "This commit has no passing final check. Run: python3 ~/.agents/tools/final_check.py <evidence folder>"
     " (prove-change says what goes in it)."
 )
+GREEN = {"SUCCESS", "NEUTRAL", "SKIPPED"}
 
 
 def opens_pull_request(command: Command) -> bool:
@@ -64,9 +65,18 @@ def pull_request(command: Command) -> dict | None:
         return None
 
     request = json.loads(found)
-    states = {check.get("conclusion") or check.get("state") for check in request["statusCheckRollup"]}
+    checks = [(check.get("conclusion") or check.get("state"), check) for check in request["statusCheckRollup"]]
+    waiting = {None, "", "PENDING", "EXPECTED"}
+    failed = {check.get("name") or check.get("context") for state, check in checks if state not in GREEN | waiting}
+    is_ready = action_of(command) == "pr ready"
 
-    return {"headRefOid": request["headRefOid"], "states": states, "body": request.get("body")}
+    return {
+        "headRefOid": request["headRefOid"],
+        "states": {state for state, _ in checks},
+        "body": request.get("body"),
+        "is_ready": is_ready,
+        "failed": sorted(failed) if is_ready else [],
+    }
 
 
 def decide(command: Command, branch: str, *, has_new_commit: bool) -> tuple[str, str]:
@@ -101,7 +111,7 @@ def refusal(request: dict | None, directory: str, *, is_allowed: bool, is_full_s
     level, why = proof.get("level"), proof.get("reason")
     open_box = re.search(r"^[\s>]*(?:[-*+]|\d+[.)])\s+\[ \]", request["body"] or "", re.MULTILINE)
     reasons = [
-        (request["states"] - {"SUCCESS", "NEUTRAL", "SKIPPED"}, "Its checks are not green yet."),
+        (request["states"] - GREEN and not request.get("is_ready"), "Its checks are not green yet."),
         (not files and not request["states"], "Its head commit is not here. Run it in its clone after `git fetch`."),
         (has_ci and not request["states"], "Its checks do not exist yet. Wait for them."),
         (
@@ -114,15 +124,13 @@ def refusal(request: dict | None, directory: str, *, is_allowed: bool, is_full_s
             f"Its final check gives no reason for {level}. Rerun it to record one.",
         ),
     ]
-    questions = (
-        []
-        if is_full_send
-        else [
-            (level not in ("L0", "L1"), f"It is {level} because {why}."),
-            (not is_allowed, "Its repository is not in merge-allowed."),
-        ]
-    )
+    failed = request.get("failed")
+    questions = [
+        (failed, f"These checks failed: {', '.join(failed or [])}."),
+        (not is_full_send and level not in ("L0", "L1"), f"It is {level} because {why}."),
+        (not is_full_send and not is_allowed, "Its repository is not in merge-allowed."),
+    ]
     refused = next((reason for is_refused, reason in reasons if is_refused), "")
-    asked = next((reason for is_asked, reason in questions if is_asked), "")
+    asked = " ".join(reason for is_asked, reason in questions if is_asked)
 
     return ("deny", refused) if refused else ("ask", asked) if asked else ("", "")
