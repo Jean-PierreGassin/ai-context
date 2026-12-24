@@ -12,7 +12,7 @@ class RoundTripTest(ToolTest):
         super().setUp()
         self.commit({"web/a.ts": "export const a = 1\n", "web/.prettierrc": "{}\n"})
         self.write({"web/a.ts": "export const a = 1\nexport const b = 2\n"})
-        self.mine = ["sed -i s/const/let/ $FILES"]
+        self.mine = ["perl -pi -e s/const/let/ $FILES"]
         patched = mock.patch.dict(os.environ, self.environment)
         patched.start()
         self.addCleanup(patched.stop)

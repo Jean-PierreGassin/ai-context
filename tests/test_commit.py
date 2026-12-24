@@ -67,7 +67,7 @@ class CommitTest(GuardCase):
         self.explain("A rule that is wrong is the user's to change", "git commit -m x")
 
     def test_an_edit_checks_only_that_file(self) -> None:
-        self.write({"commit": "format * *.txt sed -i s/bad/good/ $FILES\nlint * *.txt false\n"}, self.settings)
+        self.write({"commit": "format * *.txt perl -pi -e s/bad/good/ $FILES\nlint * *.txt false\n"}, self.settings)
         self.commit({"old.ts": "const a = 1; // old\n"})
         self.write({"old.ts": "const a = 1; // old\nconst b = 2;\n", "new.ts": "const c = 1; // new\n"})
         self.write({"app.txt": "bad\n", "other.txt": "bad\n", ".gitignore": "kept.ts\n", "kept.ts": "// x\n"})
@@ -86,7 +86,7 @@ class CommitTest(GuardCase):
 
     def test_an_edit_is_formatted_by_the_project_formatter_that_owns_it(self) -> None:
         self.write({".prettierrc": "{}\n", "a.ts": "const bad = 1;\n"})
-        self.write({"node_modules/.bin/prettier": '#!/bin/sh\nfor f; do :; done\nsed -i s/bad/good/ "$f"\n'})
+        self.write({"node_modules/.bin/prettier": '#!/bin/sh\nfor f; do :; done\nperl -pi -e s/bad/good/ "$f"\n'})
         (self.repo / "node_modules/.bin/prettier").chmod(0o755)
         said = self.tool("commit", "a.ts").stdout
         self.assertEqual(("const good = 1;\n", True), ((self.repo / "a.ts").read_text(), "a.ts was formatted" in said))
@@ -94,7 +94,7 @@ class CommitTest(GuardCase):
         self.write({"eslint.config.js": "export default []\n"})
         self.write(
             {
-                "node_modules/.bin/eslint": '#!/bin/sh\nfor f; do :; done\ncase "$*" in *--fix*) sed -i s/bad/fixed/ "$f";; esac\necho []\n'
+                "node_modules/.bin/eslint": '#!/bin/sh\nfor f; do :; done\ncase "$*" in *--fix*) perl -pi -e s/bad/fixed/ "$f";; esac\necho []\n'
             }
         )
         (self.repo / "node_modules/.bin/eslint").chmod(0o755)

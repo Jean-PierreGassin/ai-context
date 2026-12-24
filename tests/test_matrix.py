@@ -51,7 +51,7 @@ class MatrixTest(ToolTest):
         self.assertNotIn("Fix each", done.stderr)
 
     def test_the_project_formatter_owns_layout_where_mine_would_disagree(self) -> None:
-        self.write({"commit": "format * *.php sed -i 's/array()/[]/' $FILES\n"}, self.settings)
+        self.write({"commit": "format * *.php perl -pi -e 's/array\\(\\)/[]/' $FILES\n"}, self.settings)
         mine = self.project("mine", "jean-pierregassin/mine", {"a.php": ""})
         theirs = self.project("theirs", "tixelrocks/theirs", {"a.php": "", ".php-cs-fixer.dist.php": "<?php\n"})
 
