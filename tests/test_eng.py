@@ -107,7 +107,8 @@ class EngTest(GuardCase):
 
     def test_policy_observes_or_turns_off_one_tool_and_a_commit_never_rewrites(self) -> None:
         self.write(
-            {"commit": "format * *.php sed -i s/bad/good/ $FILES\nlint * *.txt echo bad $FILES; false\n"}, self.settings
+            {"commit": "format * *.php perl -pi -e s/bad/good/ $FILES\nlint * *.txt echo bad $FILES; false\n"},
+            self.settings,
         )
         policy = '[repos."owner/*"]\nmode = "enforce"\nobserve = ["echo"]\n'
         self.write({"policy.toml": policy}, self.settings)
