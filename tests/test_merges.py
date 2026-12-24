@@ -11,7 +11,11 @@ class MergeTest(GuardCase):
 
     def view(self, *states: str, body: str = "") -> None:
         answer = json.dumps(
-            {"headRefOid": self.head, "statusCheckRollup": [{"conclusion": s} for s in states], "body": body}
+            {
+                "headRefOid": self.head,
+                "statusCheckRollup": [{"name": f"job {s}", "conclusion": s} for s in states],
+                "body": body,
+            }
         )
         self.program("gh", f"case \"$*\" in 'pr view 3 '*) echo '{answer}';; esac")
 
@@ -72,6 +76,21 @@ class MergeTest(GuardCase):
         self.explain("not green", "gh pr merge 3 --squash")
         self.view("SUCCESS", body="- [ ] Run it")
         self.explain("open checkboxes", "gh pr merge 3 --squash")
+
+    def test_ready_waits_for_no_check_and_asks_about_a_failed_one(self) -> None:
+        self.write({"merge-allowed": "Owner/Thing\n"}, self.settings)
+        self.passed("L1")
+        self.view("SUCCESS", "")
+        self.expect("pass", "gh pr ready 3")
+        self.explain("not green", "gh pr merge 3")
+        self.view("SUCCESS", "", "FAILURE", "CANCELLED")
+        self.explain("These checks failed: job CANCELLED, job FAILURE.", "gh pr ready 3")
+        self.expect("ask", "gh pr ready 3")
+        self.expect("deny", "gh pr merge 3")
+        self.write({"full-send": "Owner/Thing\n"}, self.settings)
+        self.expect("ask", "gh pr ready 3")
+        self.view("FAILURE", body="- [ ] Run it")
+        self.expect("deny", "gh pr ready 3")
 
     def test_a_merge_request_has_the_same_gate(self) -> None:
         def glab(status: str, body: str = "") -> None:
