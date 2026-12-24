@@ -49,7 +49,11 @@ def question(command: Command, branch: str, command_line: str) -> str:
         return "This is a force push, which can overwrite commits on the remote."
 
     reached = set(destinations(directory, arguments, branch))
-    named = set(re.findall(r"[\w./-]+", command_line)) if UNKNOWN in reached else set()
-    is_trunk = {"--all", "--branches"} & set(arguments) or trunks(directory) & (reached | named)
+    looped = " ".join(re.findall(r"\bfor\s+\w+\s+in\s([^;\n]*)", re.sub(r"\$\([^()]*\)", "", command_line)))
+
+    if UNKNOWN in reached:
+        reached |= set(re.findall(r"[\w./-]+", looped))
+
+    is_trunk = {"--all", "--branches"} & set(arguments) or trunks(directory) & reached
 
     return "This pushes to trunk without a pull request." if is_trunk else ""

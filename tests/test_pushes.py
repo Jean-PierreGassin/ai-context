@@ -37,6 +37,8 @@ class PushTest(GuardCase):
         git push -u origin "$(git branch --show-current)"  git switch -c fix main && git push -u origin HEAD
         git switch main && cd ~/code/thing && git switch -c fix && git push  git push origin main:feature
         for b in one two; do git push origin $b; done
+        git fetch origin main; for b in one two; do git push origin $b; done
+        for b in $(git branch --merged main); do git push origin --delete $b; done
         git push --tags  git switch main && git push --tags  git push origin v1.2.3  git push origin HEAD:refs/tags/v2
         git tag v5 && git push origin v5  git push origin --delete feature  git push origin feature/main
         git push --dry-run origin main  git push -n --force  git push -o force origin feature  git push -ofast origin feature
@@ -70,6 +72,8 @@ class PushTest(GuardCase):
         self.expect(
             "ask", 'git push origin "$(git branch --show-current)"', "git push origin $(git branch --show-current)"
         )
+        self.expect("ask", 'git push origin "$(git symbolic-ref --short HEAD)"')
+        self.expect("ask", 'git push origin "$(git -C . branch --show-current 2>/dev/null)"')
         self.expect("ask", 'B=$(git rev-parse --abbrev-ref HEAD); git push origin "$B"')
 
     def test_every_agent_stops_at_a_push_to_trunk(self) -> None:

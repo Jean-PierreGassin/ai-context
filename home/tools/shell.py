@@ -94,12 +94,13 @@ def commands(
     while found := re.search(r"[$<>]\(([^()]*)\)|`([^`]*)`", text):
         inner = (found[1] or found[2] or "").strip()
         yield from commands(inner, directory, dict(variables))
-        known = {
-            "git rev-parse --show-toplevel": root_of(directory),
-            "git branch --show-current": CHECKED_OUT,
-            "git rev-parse --abbrev-ref HEAD": CHECKED_OUT,
-        }
-        replacement = known.get(inner, UNKNOWN)
+        replacement = root_of(directory) if inner == "git rev-parse --show-toplevel" else UNKNOWN
+
+        if re.match(
+            r"git (-C \S+ )?(branch --show-current|(rev-parse --abbrev-ref|symbolic-ref .*--short) HEAD)", inner
+        ):
+            replacement = CHECKED_OUT
+
         text = text[: found.start()] + replacement + text[found.end() :]
 
     outer, exported = [], dict(inherited or {})
