@@ -8,7 +8,7 @@ from support import ToolTest
 
 class GoInstallTest(ToolTest):
     def test_orb_setup_installs_each_golangci_lint_once_and_again_when_built_with_an_older_go(self) -> None:
-        for name in ("sudo", "uv"):
+        for name in ("sudo", "uv", "php"):
             self.program(name, "true")
         self.program("composer", f"echo composer >> {self.folder}/go.txt")
         self.program(
