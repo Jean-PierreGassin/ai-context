@@ -12,7 +12,7 @@ def keep_building(command: list[str], folder: pathlib.Path, environment: dict | 
             sys.executable,
             "-B",
             __file__,
-            f"/tmp/ai-context-{command[0]}{str(folder).replace('/', '-')}.lock",
+            f"/tmp/ai-context-{f'{command[0]}{folder}'.replace('/', '-')}.lock",
             "900",
             *command,
         ],
