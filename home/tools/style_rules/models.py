@@ -7,29 +7,39 @@ from style_rules.fragments import MODEL
 from style_rules.functions import functions_in
 from style_rules.source import Hit, SourceFile
 
+FOUND = (
+    "method on a model that is no scope or relationship"
+    r" (move it to a query or an Action, or mark a parent's method #[\Override])"
+)
+
 
 def belongs_on_model(file: SourceFile, block: Block) -> bool:
     lines_above = 6
     framework = (
-        r"__\w+|casts|boot\w*|prun\w+|new[A-Z]\w*|uniqueIds|getRouteKey\w*|resolve\w*Binding\w*|to(?:Searchable)?Array"
-        r"|searchable\w+|shouldBeSearchable|makeAllSearchable\w*|getActivitylogOptions|register\w+|broadcast\w+"
-        r"|routeNotification\w+|preferredLocale"
+        r"__\w+|casts|boot|booting|booted|prunable|pruning|uniqueIds|toArray|preferredLocale|routeNotificationFor[A-Z]\w*"
+        r"|new(?:Collection|EloquentBuilder|Factory|Pivot|UniqueId)|getRouteKey(?:Name)?"
+        r"|resolve(?:RouteBinding(?:Query)?|ChildRouteBinding)|toSearchableArray|searchable(?:As|Using)"
+        r"|shouldBeSearchable|makeAllSearchableUsing|getScoutKey(?:Name)?|getActivitylogOptions"
+        r"|registerMedia(?:Collections|Conversions)|broadcast(?:On|As|With)"
     )
-    qualified = r"\??(?:\\?\w+\\)*"
+    relation = (
+        r"BelongsTo(?:Many)?|HasMany(?:Through)?|HasOne(?:Through|OrMany|OrManyThrough)?"
+        r"|Morph(?:One|Many|To|ToMany|OneOrMany)|Relation"
+    )
     shapes = (
         rf"\bfunction (?:(?:{framework})\s*\(|scope[A-Z])",
-        rf"\(\s*{qualified}Builder\s+\$",
-        rf"\)\s*:\s*{qualified}(?:Belongs|Has|Morph|Relation)\w*$",
-        r"^public function \w+\(\)\s*:\s*\??string$",
+        rf"\)\s*:\s*\??(?:\\?\w+\\)*(?:{relation})$",
+        r"^public (?:static )?function \w+\(\)\s*:\s*\??string$",
     )
     attribute = r"#\[[^\n]*\b(?:Scope|Override)\b[^\n]*\]\s*(?:#\[[^\n]*\]\s*)*$"
-    relationship = r"\$this->(?:has(?:One|Many)|belongsTo|morph)\w*\("
+    relationship = r"\breturn\s+\$this->(?:has(?:One|Many)|belongsTo|morph)\w*\("
     above = "\n".join(file.lexed.code[: block.start].split("\n")[-lines_above:])
+    is_untyped = block.header.endswith(")")
 
     return bool(
         re.search("|".join(shapes), block.header)
         or re.search(attribute, above)
-        or re.search(relationship, file.lexed.code[block.start : block.closing])
+        or (is_untyped and re.search(relationship, file.lexed.code[block.start : block.closing]))
     )
 
 
@@ -44,4 +54,4 @@ def methods_on_models(file: SourceFile) -> Iterator[Hit]:
         is_known = method and re.search(rf"\bfunction\s+&?{method[1]}\s*\(", before)
 
         if method and block.first in file.added and not is_known and not belongs_on_model(file, block):
-            yield block.first, "method on a model that is no scope or relationship (move it to a query or an Action)"
+            yield block.first, FOUND

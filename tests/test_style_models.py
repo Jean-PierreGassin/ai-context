@@ -22,7 +22,18 @@ class ModelMethodsTest(test_style.StyleCase):
             ("    public function tickets(): HasMany\n    {\n        return $this->tickets;\n    }", None),
             ("    public function tickets()\n    {\n        return $this->hasMany(Ticket::class);\n    }", None),
             ("    protected function scopeOpen($query)\n    {\n        return $query;\n    }", None),
-            ("    protected function open(Builder $query): Builder\n    {\n        return $query;\n    }", None),
+            (
+                "    protected function open(Builder $query): Builder\n    {\n        return $query;\n    }",
+                f"7 {FOUND}",
+            ),
+            ("    public function newInvoice(): Invoice\n    {\n        return $this->invoice;\n    }", f"7 {FOUND}"),
+            ("    public function registerSale(): void\n    {\n        $this->save();\n    }", f"7 {FOUND}"),
+            ("    public function seats(): HashedSeats\n    {\n        return $this->seats;\n    }", f"7 {FOUND}"),
+            (
+                "    public function sell(): void\n    {\n        $this->hasOne(Sale::class)->create();\n    }",
+                f"7 {FOUND}",
+            ),
+            ("    public static function label(): string\n    {\n        return 'a';\n    }", None),
             ("    #[Scope]\n    protected function open($query): void\n    {\n        $query->a();\n    }", None),
             (
                 "    #[\\Override]\n    #[Pure]\n    public function save(): bool\n    {\n        return true;\n    }",
@@ -39,4 +50,7 @@ class ModelMethodsTest(test_style.StyleCase):
     def test_a_method_the_model_already_had_may_change(self) -> None:
         body = "    public function ship({}): void\n    {{\n        $this->save();\n    }}"
         self.ship({"app/Post.php": self.on_model(body.format(""))})
-        self.check(("app/Post.php", self.on_model(body.format("int $a")), None))
+        changed = body.format("int $a")
+        self.check(("app/Post.php", self.on_model(changed), None))
+        found = self.found("app/Post.php", self.on_model(changed + "\n\n" + changed.replace("ship", "send")))
+        self.assertEqual(["12"], [finding.split()[0] for finding in found])
