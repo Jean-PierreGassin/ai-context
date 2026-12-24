@@ -64,9 +64,9 @@ def line_patterns(file: SourceFile) -> Iterator[Hit]:
         Test\.php$  code  Mockery::on (use withArgs() or Mockery::capture())  \bMockery::on\(
         Test\.php$  code  setTestNow (use freezeTime() and travel())  \bsetTestNow\(
         Test\.php$  text  hardcoded path in a request (use route())  \b(?:get|post|put|patch|delete|options)(?:Json)?\(\s*['"]/[^'"]
-        Test\.php$  code  skipped or focused test (fix it, or leave it failing and say what blocks it)  ^\s*(?:\}|(?:it|test|describe)\(.*)\)->(?:skip|todo|only)\(|->markTest(?:Skipped|Incomplete)\(
-        \.(?:test|spec)\.[cm]?[jt]sx?$  code  skipped or focused test (fix it, or leave it failing and say what blocks it)  \b(?:it|test|describe)\.(?:skip|todo|only)\b|(?<![\w.])(?:x(?:it|test|describe)|f(?:it|describe))\(
-        (?:^|/)test_\w+\.py$|_test\.py$  code  skipped or focused test (fix it, or leave it failing and say what blocks it)  @(?:pytest\.mark|unittest)\.(?:skip|xfail|expectedFailure)\b
+        Test\.php$  code  skipped or focused test (fix it, or leave it failing and say what blocks it)  ->(?:only|todo)\(\)|->skip\((?:'[^']*'|"[^"]*")?\)|(?:->|::)markTestIncomplete\(
+        \.(?:test|spec)\.[cm]?[jt]sx?$  code  skipped or focused test (fix it, or leave it failing and say what blocks it)  (?<![\w.])(?:it|test|describe)(?:\.\w+)*\.(?:skip|todo|only)(?:\.each\b|\(\s*['"`])|(?<![\w.])(?:x(?:it|test|describe)|f(?:it|describe))\(\s*['"`]
+        (?:^|/)test_\w+\.py$|_test\.py$  code  skipped or focused test (fix it, or leave it failing and say what blocks it)  \bpytest\.mark\.skip\b|@(?:unittest\.)?(?:skip|expectedFailure)\b
         \.(?:vue|[jt]sx?|[mc]js)$  code  if without braces (add braces)  ^\s*(?:\}\s*else\s+)?if\s*\(NESTED\)\s*[^\s{]
         \.mdx?$  prose  em dash (use a comma, a colon or two sentences)  —
         \.mdx?$  prose  emoji in a document (remove it)  [⌚⌛⏩-⏳◽◾☀-⛿✅✊✋✨❌❎❓-❗\u2795-➗➰➿⬛⬜⭐⭕️\U0001f004-\U0001faff]
