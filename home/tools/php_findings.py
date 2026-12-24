@@ -104,7 +104,7 @@ def analysis_findings(root: pathlib.Path, tool: str, command: list[str], files: 
 
     return [
         (
-            str(pathlib.Path(path.split(" (in context of ")[0]).relative_to(root)),
+            path.split(" (in context of ")[0].removeprefix(f"{root}/"),
             message.get("line", 0),
             message["message"],
         )
@@ -132,7 +132,7 @@ def report(root: pathlib.Path, tool: str, command: list[str], files: list[str]) 
             root,
             {path: added[path] for path in files if path in added},
             found,
-            lambda swap, some: analysis_findings(root, tool, [*command, *swap], some),
+            lambda *swap: analysis_findings(root, tool, [*command, *swap], files),
         )
 
     reported = [f"{path}:{line}: {text}" for path, line, text in kept]
