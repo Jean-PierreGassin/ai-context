@@ -51,7 +51,7 @@ Without settings, finished work waits as a draft pull request, and nothing is me
 | `policy.toml` | `[repos."<glob>"]`: `mode` `enforce` or `observe`, tools to `observe` or `off`. Default: every repo enforces |
 | `risk` | `L0` (a summary) to `L3` (you decide). `category <name> L1 <repository glob> [path globs]`: per file, the first fit, else `L2`; the change takes the highest. `trigger <name> L3 path\|line <pattern> [-- follow-up]` raises it |
 | `merge-allowed` | Repositories where finished `L0` and `L1` work merges without asking |
-| `full-send` | Where green work merges without a final check or asking |
+| `full-send` | Where green work merges or hits trunk, no final check or yes |
 | `release` | What releases a repository: `auto` (a merge) or `tag` |
 | `public-denylist` | Patterns that must never reach a public repository. To cover pushes you type, run `python3 ~/.agents/tools/leaks.py "$1"` in a `pre-push` hook |
 | `style-check` | `camel-case-constants <repository glob>`, for camelCase script constants. `allow-name <word> <repository glob>`, for a generic word that names its domain |

@@ -38,7 +38,7 @@
 - Commit without asking. Only at L2 do I read the diff.
 - Below L3, push your own branch freely. A pull request opens once its commit passed the final check.
 - `python3 ~/.agents/tools/risk.py` gives a level; always label it for me: L0 (summary only), L1 (you check the result), L2 (you read the diff), L3 (you decide). L0-L2: Draft unasked; L2 stays one till I read it. L3: ask to push.
-- Never push to trunk: every change goes through a pull request, except in Amp-hosted skill and plugin repositories, which publish by pushing to main. Ask before force-pushing, merging, marking Ready or releasing. In `~/.config/agents/merge-allowed` repos, ready and merge finished L0 or L1 work, green or CI-less, unasked; in `full-send` ones, all green work.
+- Never push to trunk: every change goes through a pull request, except in `full-send` repositories and Amp-hosted skill and plugin ones. Ask before force-pushing, merging, marking Ready or releasing. In `~/.config/agents/merge-allowed` repos, ready and merge finished L0 or L1 work, green or CI-less, unasked; in `full-send` ones, all green work.
 - Tell me a new pull request's title, target, state and link, then follow `watch-pr` till it merges, red trunk included.
 - Each approval request says why: for a level, the files or rule that set it.
 - Ticket work: assign it to me and move it to In Progress before coding, to In Review with the link once its pull request is Ready, and to Done once merged and released.
