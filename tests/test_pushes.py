@@ -76,6 +76,20 @@ class PushTest(GuardCase):
         self.expect("ask", 'git push origin "$(git -C . branch --show-current 2>/dev/null)"')
         self.expect("ask", 'B=$(git rev-parse --abbrev-ref HEAD); git push origin "$B"')
 
+    def test_a_full_send_repository_pushes_to_trunk_but_still_asks_before_a_force_push(self) -> None:
+        self.git("remote", "add", "fork", "https://github.com/other/thing.git")
+        self.write({"full-send": "Owner/Thing\n"}, self.settings)
+        self.expect("pass", "git push origin main", "git push origin HEAD:main", "git switch main && git push")
+        self.expect("ask", "git push fork main", "git push --force origin main", "git push origin +HEAD:main")
+        self.git("switch", "-q", "main")
+        self.git("config", "branch.main.pushRemote", "fork")
+        self.expect("ask", "git push")
+        self.expect("pass", "git push origin")
+        self.git("switch", "-q", "feature")
+        self.expect("ask", "git switch main && git push")
+        self.write({"full-send": "owner/other\n"}, self.settings)
+        self.expect("ask", "git push origin main")
+
     def test_every_agent_stops_at_a_push_to_trunk(self) -> None:
         for agent, wanted in (("amp", "ask"), ("codex", "deny")):
             for command in ("git push origin main", "git push -f"):

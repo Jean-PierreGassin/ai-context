@@ -1,7 +1,7 @@
 import re
 
 from approvals import git_parts, push_targets
-from changes import try_git
+from changes import repository, setting, try_git
 from github import action_of
 from shell import CHECKED_OUT, UNKNOWN, Command
 
@@ -37,6 +37,15 @@ def trunks(directory: str) -> set[str]:
     return {"main", "master", "*", *filter(None, defaults)}
 
 
+def is_full_send(directory: str, arguments: list[str], branch: str) -> bool:
+    remote, _ = push_targets(arguments)
+    current = branch or try_git(directory, "branch", "--show-current")
+    default = try_git(directory, "for-each-ref", "--format=%(push:remotename)", f"refs/heads/{current}")
+    reached = remote if remote in arguments else default or remote
+
+    return repository(directory, reached) in {line.lower() for line in setting("full-send")}
+
+
 def question(command: Command, branch: str, command_line: str) -> str:
     directory, subcommand, arguments = git_parts(command) if command.name == "git" else ("", "", [])
     is_dry_run = "--dry-run" in arguments or "n" in short_flags(arguments)
@@ -56,4 +65,6 @@ def question(command: Command, branch: str, command_line: str) -> str:
 
     is_trunk = {"--all", "--branches"} & set(arguments) or trunks(directory) & reached
 
-    return "This pushes to trunk without a pull request." if is_trunk else ""
+    is_asked = is_trunk and not is_full_send(directory, arguments, branch)
+
+    return "This pushes to trunk without a pull request." if is_asked else ""
